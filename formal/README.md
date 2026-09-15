@@ -23,7 +23,7 @@ Run: `cd formal/fifo && sby -f fifo.sby`.
 |---|---|
 | `arb/arb.sby` | **PASS — unbounded (k-induction, depth 24)**: mutual exclusion, m_* follow the granted master, core loses only to a steal, host wait ≤ STEAL+1, free slot always goes to the host |
 | `fifo/fifo.sby` | **PASS — bounded (BMC depth 20, boolector)** for level/full/empty tracking and the two-token ordering property; the k-induction step (depth 12) finds an unreachable start state (a token in storage without its `seen` flag) — needs strengthening invariants relating the scoreboard to the occupied slots. Open. |
-| `tio/outt_exact.sby` | not yet run (waits for the final `tempo_tio`) |
+| `tio/outt_exact.sby` | **PASS — bounded (BMC depth 40, boolector, 19 s)**: for a symbolic deadline T, value and mask, an `OUTT`/`OUTTB` accepted while `TIME < T` leaves the masked POUT bits unchanged through cycle T and sets them exactly from cycle T+1, with arbitrary `RDTIME`/`INP` traffic interleaved. Base case of the k-induction (depth 20) passes; the induction step needs invariants about the timed-output FIFO contents. Open. |
 
 Run notes: sby copies `[files]` into the work directory, so `[script]` must
 reference them by basename; `-I.` for the include.

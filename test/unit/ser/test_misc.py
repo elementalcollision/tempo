@@ -16,6 +16,7 @@ from ser_util import (
     ST_TX_BUSY,
     ST_TX_UNDERRUN,
     bit_order,
+    drive_rx_bit_pattern,
     gen_boundaries,
     make_cfg,
     make_period,
@@ -223,8 +224,25 @@ async def test_k_sstop_clears_everything(dut):
     assert int(dut.ovr_mask.value) == 0, "ovr_mask should be released after SSTOP"
     assert int(dut.ovr_val.value) == 0
 
+    # A fresh SCFG/SPER/SSTART/SIN session afterward re-arms and receives
+    # cleanly (SSTOP does not brick the unit): confirms the sticky flags
+    # and armed/valid state were genuinely cleared, not just masked.
+    cfg2 = make_cfg(in_pin=9, rx_en=1, linecode=LC_NRZ)
+    await scfg(dut, unit, cfg2)
+    await sper(dut, unit, make_period(period_int, period_frac))
+    t1 = (int(dut.time_q.value) + 20) & MASK32
+    await sstart(dut, unit, t1)
+    await rx_arm_only(dut, unit, 7)
+
+    word = 0b11000011
+    bits = bit_order(word, 8, msb_first=0)
+    boundaries2 = gen_boundaries(t1, period_int, period_frac, 8)
+    from ser_util import drive_rx_bit_pattern
+    await drive_rx_bit_pattern(dut, 9, bits, boundaries2)
     rd = await sin(dut, unit, 7)
-    assert rd == 0, "SIN after SSTOP should re-arm cleanly and eventually just block/return fresh"
+    assert rd == word, f"post-SSTOP session: got {rd:#x} expected {word:#x}"
+
+    await sstop(dut, unit)
 
 
 # --------------------------------------------------------- (l) ovr merge
