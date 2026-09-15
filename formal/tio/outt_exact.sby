@@ -1,0 +1,16 @@
+[options]
+mode prove
+depth 20
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -formal outt_props.v
+read_verilog -formal -I../../src ../../src/tempo_tio.v
+prep -top outt_props
+
+[files]
+outt_props.v
+../../src/tempo_tio.v
+../../src/tempo_defs.vh

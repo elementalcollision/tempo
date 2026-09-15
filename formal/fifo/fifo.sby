@@ -1,0 +1,22 @@
+[tasks]
+prove
+bmc
+
+[options]
+prove: mode prove
+prove: depth 12
+bmc: mode bmc
+bmc: depth 20
+
+[engines]
+prove: smtbmc yices
+bmc: smtbmc boolector
+
+[script]
+read_verilog -formal fifo_props.v
+read_verilog -I../../src ../../src/tempo_fifo.v
+prep -top fifo_props
+
+[files]
+fifo_props.v
+../../src/tempo_fifo.v
