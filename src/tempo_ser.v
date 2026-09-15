@@ -203,18 +203,39 @@ module tempo_ser (
   wire       cont_bit = tx_data_q[cont_idx];
   wire       load_bit = hold_data_q[load_idx];
 
-  // cpha=0 in a clocked-like mode drives the first bit of a freshly loaded
-  // word immediately (not gated on an edge) per ARCH.md sec 7; every other
-  // regime loads synchronously with its normal cadence event.
-  wire load_gate = (clocked_like && !cpha) ? 1'b1 : tx_event;
-  wire load_fire = load_gate && !tx_active_q && hold_valid_q;
-  wire adv_fire  = tx_event  &&  tx_active_q && !load_fire;
-  wire und_fire  = tx_event  && !tx_active_q && !hold_valid_q && tx_sent_q && !load_fire;
+  // Word lifecycle.
+  //  * pure timeline: a word is loaded at a boundary event when the shifter
+  //    is idle and stays "active" until its last bit's boundary has passed.
+  //  * clocked-like (SPI master/slave): a word stays active until its LAST
+  //    BIT HAS BEEN SAMPLED (tx_done_q marks "all bits driven and sampled,
+  //    waiting for the next drive event"). The next word is loaded either
+  //    immediately when the shifter is idle (cpha=0 also drives its first
+  //    bit right away, as SPI requires before the first leading edge) or,
+  //    for gapless streams, at the drive event that follows the last sample
+  //    (the trailing edge for cpha=0, the leading edge for cpha=1), so the
+  //    previous word's last bit is never clobbered before it is sampled and
+  //    byte framing on the wire is preserved.
+  reg        tx_done_q;
+  reg [4:0]  tx_samp_q;          // clocked-like: index of the next bit to be sampled
 
-  wire active_bit     = load_fire ? load_bit : cont_bit;
-  wire tx_will_output = tx_active_q || load_fire;
+  wire load_tl    = pure_timeline && tx_event && !tx_active_q && hold_valid_q;
+  wire load_idle  = clocked_like && !tx_active_q && hold_valid_q;
+  wire load_chain = clocked_like && tx_active_q && tx_done_q && drive_ev && hold_valid_q;
+  wire go_idle    = clocked_like && tx_active_q && tx_done_q && drive_ev && !hold_valid_q;
+  wire load_fire  = load_tl || load_idle || load_chain;
+  // cpha=1 idle load: the first bit is driven at the first leading edge, not now
+  wire load_bypass = load_fire && !(load_idle && cpha);
 
-  wire clk_active = (tx_en && (tx_active_q || load_fire)) || (rx_en && rx_armed_q);
+  wire adv_fire  = tx_event && tx_active_q && !tx_done_q && !load_fire && (tx_pos_q <= tx_nbits_q);
+  wire und_fire  = (pure_timeline && tx_event && !tx_active_q && !hold_valid_q && tx_sent_q && !load_fire) ||
+                   (slave_mode && go_idle);
+
+  wire active_bit     = load_bypass ? load_bit : cont_bit;
+  wire tx_will_output = load_bypass || (tx_active_q && !tx_done_q && !go_idle);
+
+  // master clock: runs while a TX word is in flight (through the trailing
+  // edge after its last sample); RX-only masters keep it running while armed
+  wire clk_active = tx_en ? ((tx_active_q && !go_idle) || load_fire) : (rx_en && rx_armed_q);
 
   // ------------------------------------------------------------------- RX
   wire manchester_rx_active = rx_en && is_manchester && pure_timeline;
@@ -270,7 +291,7 @@ module tempo_ser (
             out_lvl_q <= tx_will_output ? (is_mode3 ? active_bit : ~active_bit) : idle_lvl;
           else if (half_ev)
             out_lvl_q <= tx_last_active_q ? (is_mode3 ? ~tx_last_bit_q : tx_last_bit_q) : idle_lvl;
-        end else if (tx_event || load_fire) begin
+        end else if (tx_event || load_fire || go_idle) begin
           // "|| load_fire": in a clocked-like mode with cpha=0, load_gate
           // is unconditionally 1 (ARCH.md sec 7's "drive the first bit as
           // soon as a word is loaded"), so load_fire can fire on a cycle
@@ -359,16 +380,31 @@ module tempo_ser (
       tx_active_q   <= 1'b0;
       tx_sent_q     <= 1'b0;
       tx_underrun_q <= 1'b0;
+      tx_done_q     <= 1'b0;
+      tx_samp_q     <= 5'd0;
     end else if (stop) begin
       hold_valid_q  <= 1'b0;
       tx_active_q   <= 1'b0;
       tx_sent_q     <= 1'b0;
       tx_underrun_q <= 1'b0;
+      tx_done_q     <= 1'b0;
+      tx_samp_q     <= 5'd0;
     end else begin
       if (tx_we) begin
         hold_data_q  <= wdata;
         hold_nbits_q <= tx_nbits;
         hold_valid_q <= 1'b1;
+      end
+
+      // clocked-like sample bookkeeping (independent of the drive path)
+      if (clocked_like && tx_active_q && !tx_done_q && samp_ev) begin
+        if (tx_samp_q == tx_nbits_q) tx_done_q <= 1'b1;
+        else                         tx_samp_q <= tx_samp_q + 5'd1;
+      end
+      if (go_idle) begin
+        tx_active_q <= 1'b0;
+        tx_done_q   <= 1'b0;
+        tx_samp_q   <= 5'd0;
       end
 
       if (load_fire) begin
@@ -383,19 +419,25 @@ module tempo_ser (
         tx_nbits_q   <= hold_nbits_q;
         hold_valid_q <= 1'b0;
         tx_sent_q    <= 1'b1;
-        if (hold_nbits_q == 5'd0) begin
-          tx_active_q <= 1'b0;
+        tx_done_q    <= 1'b0;
+        tx_samp_q    <= 5'd0;
+        if (clocked_like) begin
+          // active until the last bit is sampled; pos = next bit to drive
+          tx_active_q <= 1'b1;
+          tx_pos_q    <= load_bypass ? 5'd1 : 5'd0;
+        end else if (hold_nbits_q == 5'd0) begin
+          tx_active_q <= 1'b0;   // 1-bit timeline word: fully sent by the bypass
           tx_pos_q    <= 5'd0;
         end else begin
           tx_active_q <= 1'b1;
           tx_pos_q    <= 5'd1;
         end
       end else if (adv_fire) begin
-        if (tx_pos_q == tx_nbits_q) tx_active_q <= 1'b0;
-        else                        tx_pos_q    <= tx_pos_q + 5'd1;
-      end else if (und_fire) begin
-        tx_underrun_q <= 1'b1;
+        if (clocked_like)                tx_pos_q    <= tx_pos_q + 5'd1;   // done is decided by sampling
+        else if (tx_pos_q == tx_nbits_q) tx_active_q <= 1'b0;
+        else                             tx_pos_q    <= tx_pos_q + 5'd1;
       end
+      if (und_fire) tx_underrun_q <= 1'b1;
     end
   end
 

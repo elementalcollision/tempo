@@ -79,11 +79,11 @@ async def _master_tx_probe(dut, cpol, cpha, unit=0):
         )
         await wait_until_time(dut, expected_tail[-1][0])
 
-    # Clock: active (both edges) for as many cells as the word actually
-    # occupies, then idle at cpol. cpha=0's bit0 is "free" (pre-staged
-    # before any edge, ARCH.md sec 7), so an n-bit word only consumes n-1
-    # full clock cycles; cpha=1 has no such bypass and uses all n.
-    n_active_cells = NBITS - 1 if cpha == 0 else NBITS
+    # Clock: active (both edges) for exactly one cell per bit, then idle at
+    # cpol. For cpha=0 the pre-staged bit0 is *sampled* by the first leading
+    # edge, so an n-bit word still occupies n full clock cycles (standard
+    # SPI); the word stays in flight until its last bit has been sampled.
+    n_active_cells = NBITS
     expected_clk = compress(
         expected_master_clock(boundaries, half_off, cpol, n_active_cells), initial=cpol
     )
