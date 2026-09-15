@@ -486,13 +486,21 @@ def _li_word_count(value: int) -> int:
     return 2
 
 
-def _li_words(rd: int, value: int, file: str, lineno: int) -> List[int]:
+def _li_words(rd: int, value: int, file: str, lineno: int, force_words: Optional[int] = None) -> List[int]:
+    """`force_words`, when given, must be pass 1's `_li_word_count` result
+    for this exact statement (computed with whatever was resolvable at the
+    time -- see `_stmt_word_count`). It is needed because pass 1 may have
+    conservatively reserved 2 words for a forward-referenced value that
+    later turns out to fit in 1: pass 2 must still emit 2 words in that
+    case, or this instruction's actual size would no longer match the
+    address pass 1 already committed every later label/instruction to."""
     if not (-0x80000000 <= value <= 0xFFFFFFFF):
         raise AsmError(f"li: value {value} does not fit in 32 bits", file, lineno)
     uval = value & 0xFFFFFFFF
-    if -32768 <= value <= 32767:
-        return [_try_encode("ADDI", file, lineno, rd=rd, rs=0, imm=value)]
-    if 0 <= uval <= 0xFFFF:
+    fits_one_word = (-32768 <= value <= 32767) or (0 <= uval <= 0xFFFF)
+    if fits_one_word and force_words != 2:
+        if -32768 <= value <= 32767:
+            return [_try_encode("ADDI", file, lineno, rd=rd, rs=0, imm=value)]
         return [_try_encode("ORI", file, lineno, rd=rd, rs=0, imm=uval)]
     hi = (uval >> 16) & 0xFFFF
     lo = uval & 0xFFFF
@@ -511,14 +519,16 @@ _PSEUDO_FIXED_WORDS = {
 
 
 def _expand_pseudo(mnemonic: str, operand_texts: Sequence[str], symbols: Dict[str, int],
-                    this_word_addr: int, file: str, lineno: int) -> List[int]:
+                    this_word_addr: int, file: str, lineno: int,
+                    expected_words: Optional[int] = None) -> List[int]:
     """Expand a pseudo-instruction (ISA.md section 6) into real encoded
-    words. Called only in pass 2, once every symbol is known."""
+    words. Called only in pass 2, once every symbol is known. `expected_words`
+    is pass 1's word count for this statement -- see `_li_words`."""
     if mnemonic == "LI":
         _check_n(operand_texts, 2, mnemonic, file, lineno)
         rd = _resolve_reg(operand_texts[0], file, lineno)
         value, _ = eval_expr(operand_texts[1], symbols, file, lineno, allow_forward=False)
-        return _li_words(rd, value, file, lineno)
+        return _li_words(rd, value, file, lineno, force_words=expected_words)
     if mnemonic == "MOV":
         _check_n(operand_texts, 2, mnemonic, file, lineno)
         rd = _resolve_reg(operand_texts[0], file, lineno)
@@ -636,9 +646,10 @@ _MEM_MNEMONICS = ("LW", "SW", "LB", "SB")
 
 
 def encode_instruction(mnemonic: str, operand_texts: Sequence[str], symbols: Dict[str, int],
-                        this_word_addr: int, file: str, lineno: int) -> List[int]:
+                        this_word_addr: int, file: str, lineno: int,
+                        expected_words: Optional[int] = None) -> List[int]:
     """Encode one source instruction line (already pseudo-op-aware) into
-    one or more 32-bit words."""
+    one or more 32-bit words. `expected_words`: see `_li_words`."""
     mnemonic = mnemonic.upper()
     if mnemonic == "WAIT":
         raise AsmError(
@@ -649,7 +660,7 @@ def encode_instruction(mnemonic: str, operand_texts: Sequence[str], symbols: Dic
     if mnemonic == "HALT" and len(operand_texts) == 0:
         return [_try_encode("HALT", file, lineno, imm=0)]
     if mnemonic in _PSEUDO_FIXED_WORDS or mnemonic == "LI":
-        return _expand_pseudo(mnemonic, operand_texts, symbols, this_word_addr, file, lineno)
+        return _expand_pseudo(mnemonic, operand_texts, symbols, this_word_addr, file, lineno, expected_words)
     if mnemonic in _MEM_MNEMONICS:
         if len(operand_texts) != 2:
             raise AsmError(f"{mnemonic}: expected 2 operands (reg, memory), got {len(operand_texts)}", file, lineno)
@@ -852,7 +863,7 @@ class Assembler:
             elif st.kind == "insn":
                 if pos % 4 != 0:
                     raise AsmError(f"instruction not word-aligned (byte offset {pos}) -- insert .align before it", st.file, st.lineno)
-                words = encode_instruction(st.mnemonic, st.operand_texts, self.symbols, pos // 4, st.file, st.lineno)
+                words = encode_instruction(st.mnemonic, st.operand_texts, self.symbols, pos // 4, st.file, st.lineno, st.nwords)
                 data = b"".join(struct.pack("<I", isa.mask32(w)) for w in words)
                 self._write(pos, data, st.file, st.lineno)
                 self._listing.append((pos, "word", words, st.file, st.lineno, st.raw_text))

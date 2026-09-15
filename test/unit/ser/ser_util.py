@@ -256,6 +256,19 @@ def expected_nrz_nrzi(words_bits, boundaries, idle, linecode, start_level=0):
     return out
 
 
+def expected_master_clock(boundaries, half_off, cpol, n_active_cells):
+    """Full per-event (observed_time, level) list for a master-generated
+    clock active for the first n_active_cells cells of `boundaries`
+    (leading edge -> ~cpol at boundaries[k], trailing edge -> cpol at
+    boundaries[k]+half_off, for k=0..n_active_cells-1), idling at cpol
+    once the word(s) run out."""
+    out = []
+    for k in range(n_active_cells):
+        out.append((observed(boundaries[k]), 1 - cpol))
+        out.append((observed(boundaries[k] + half_off), cpol))
+    return out
+
+
 def expected_manchester(words_bits, boundaries, half_off, inverted):
     """Full (observed_time, level) list, two entries per bit (boundary
     phase then mid-bit phase)."""

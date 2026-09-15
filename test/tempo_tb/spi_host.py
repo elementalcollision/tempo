@@ -10,10 +10,11 @@ CS_n low per transaction, all multi-byte values little-endian.
     uo_out[0] MISO   (read here)
     uo_out[1] IRQ    (read via .irq)
 
-HOST.md: "The slave samples MOSI on the rising SCK edge and drives MISO
-on the falling edge." -- so this driver sets up MOSI before the rising
-edge and samples MISO late in the high phase (set by the slave at the
-previous falling edge, stable throughout).
+HOST.md: the slave samples MOSI on the rising SCK edge and presents the
+next MISO bit shortly after that same edge (2-3 core clocks later), so a
+standard mode-0 master that samples MISO on the rising edge always sees a
+stable bit. This driver sets MOSI before the rising edge and samples MISO
+immediately before driving the rising edge.
 """
 
 from __future__ import annotations
@@ -147,10 +148,10 @@ class SpiHost:
             bit = (tx_byte >> (7 - i)) & 1
             self._set_bit(2, bit)                       # MOSI valid before rising edge
             await ClockCycles(self.dut.clk, self.half)
-            self._set_bit(0, 1)                          # rising edge: slave samples MOSI
+            rx = (rx << 1) | self._get_miso()            # mode 0: sample MISO on the rising edge
+            self._set_bit(0, 1)                          # rising edge: slave samples MOSI, then advances MISO
             await ClockCycles(self.dut.clk, self.half)
-            rx = (rx << 1) | self._get_miso()            # sample MISO (set up at prior falling edge)
-            self._set_bit(0, 0)                          # falling edge: slave updates MISO
+            self._set_bit(0, 0)                          # falling edge
         return rx & 0xFF
 
     async def _transact(self, tx_bytes: bytes) -> bytes:

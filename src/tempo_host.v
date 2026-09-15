@@ -322,16 +322,18 @@ module tempo_host #(
       pop_wait <= h_pop;
       if (pop_wait) dreg <= h_pop_data;
 
-      // ---- MISO bit shifter: advances once per bit on the (full-margin)
-      // detected rising edge, except the byte-completing edge, where the
-      // byte-level FSM below loads the next byte's value (and its MSB)
-      // directly.
+      // ---- MISO bit driver: tx_shift holds the CURRENT byte statically --
+      // it is only (re)loaded by the byte-level FSM below, once per
+      // byte_done, together with miso_o's first (MSB) bit. On every other
+      // detected rising edge (full-period margin), advance miso_o to the
+      // next bit of that SAME byte, indexed by bit_cnt (0..6 here, since
+      // bit_cnt==7 is byte_done): bit_cnt=i has just seen bit (7-i) sampled,
+      // so the next bit to expose is (7-(i+1)) = (6-i).
       if (cs_s) begin
         miso_o   <= 1'b0;
         tx_shift <= 8'h00;
       end else if (sck_rise && !byte_done) begin
-        miso_o   <= tx_shift[7];
-        tx_shift <= {tx_shift[6:0], 1'b0};
+        miso_o <= tx_shift[3'd6 - bit_cnt];
       end
 
       // ---- byte-level command FSM ----

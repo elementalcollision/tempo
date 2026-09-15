@@ -95,6 +95,13 @@ module tempo_ser (
   reg tx_last_bit_q;      // bit value latched at the last tx_event, for the
   reg tx_last_active_q;   // Manchester half-event (tx_pos_q has already
                           // advanced past it by then -- see NOTES-ser.md S8)
+  reg clk_cell_active_q;  // latched at each master-mode leading edge: was a
+                          // word in flight when this half-cycle started? Used
+                          // to still fire the matching trailing edge even if
+                          // the word's last bit clears tx_active_q in between
+                          // (see NOTES-ser.md S12), so the generated clock
+                          // always completes the cycle it started and parks
+                          // back at cpol rather than stopping at ~cpol.
 
   // ------------------------------------------------------------ cfg fields
   wire [4:0] out_pin   = cfg_q[4:0];
@@ -226,18 +233,20 @@ module tempo_ser (
   // ------------------------------------------------------------- TX/clk out
   always @(posedge clk) begin
     if (rst) begin
-      out_lvl_q        <= 1'b0;
-      clk_lvl_q        <= 1'b0;
-      clkpin_prev_q    <= 1'b0;
-      tx_last_bit_q    <= 1'b0;
-      tx_last_active_q <= 1'b0;
+      out_lvl_q         <= 1'b0;
+      clk_lvl_q         <= 1'b0;
+      clkpin_prev_q     <= 1'b0;
+      tx_last_bit_q     <= 1'b0;
+      tx_last_active_q  <= 1'b0;
+      clk_cell_active_q <= 1'b0;
     end else begin
       clkpin_prev_q <= pin_in_clk;
 
       if (stop) begin
-        out_lvl_q        <= idle_lvl;
-        clk_lvl_q        <= cpol;
-        tx_last_active_q <= 1'b0;
+        out_lvl_q         <= idle_lvl;
+        clk_lvl_q         <= cpol;
+        tx_last_active_q  <= 1'b0;
+        clk_cell_active_q <= 1'b0;
       end else begin
         if (tx_event) begin
           tx_last_bit_q    <= active_bit;
@@ -249,7 +258,17 @@ module tempo_ser (
             out_lvl_q <= tx_will_output ? (is_mode3 ? active_bit : ~active_bit) : idle_lvl;
           else if (half_ev)
             out_lvl_q <= tx_last_active_q ? (is_mode3 ? ~tx_last_bit_q : tx_last_bit_q) : idle_lvl;
-        end else if (tx_event) begin
+        end else if (tx_event || load_fire) begin
+          // "|| load_fire": in a clocked-like mode with cpha=0, load_gate
+          // is unconditionally 1 (ARCH.md sec 7's "drive the first bit as
+          // soon as a word is loaded"), so load_fire can fire on a cycle
+          // with no edge at all, i.e. tx_event (=drive_ev, edge-gated)
+          // false. Without this, tx_pos_q/tx_active_q would advance
+          // (in the TX always block below) but out_lvl_q would never be
+          // written, leaving bit 0 invisible until the *second* edge.
+          // effective_nrzi/effective_manchester are pure_timeline-only,
+          // where load_gate==tx_event always, so this added condition
+          // does not change anything for them. See NOTES-ser.md S8.
           if (effective_nrzi) begin
             if (tx_will_output && (active_bit == 1'b0)) out_lvl_q <= ~out_lvl_q;
           end else begin
@@ -257,9 +276,11 @@ module tempo_ser (
           end
         end
 
-        if (master_mode && clk_active) begin
-          if (lead_pulse)       clk_lvl_q <= ~cpol;
-          else if (trail_pulse) clk_lvl_q <=  cpol;
+        if (master_mode && lead_pulse) clk_cell_active_q <= clk_active;
+
+        if (master_mode) begin
+          if (lead_pulse && clk_active)         clk_lvl_q <= ~cpol;
+          else if (trail_pulse && clk_cell_active_q) clk_lvl_q <= cpol;
         end
       end
     end

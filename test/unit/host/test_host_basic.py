@@ -74,7 +74,7 @@ async def test_cs_abort_mid_write_no_partial(dut):
 
     rsp = await spi.transfer([HCMD_READ_MEM] + addr_bytes(addr) + [0] +
                               [0, 0, 0, 0])
-    readback = from_le_bytes(rsp[3:7])
+    readback = from_le_bytes(rsp[4:8])
     assert readback == sentinel, (
         f"partial write corrupted memory: expected {sentinel:#x}, got {readback:#x}"
     )

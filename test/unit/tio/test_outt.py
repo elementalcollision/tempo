@@ -231,7 +231,7 @@ async def test_outt_same_cycle_immediate_vs_timed_timed_wins(dut):
 
     while int(dut.time_q.value) < T - 1:
         await tick(sim)
-    await ReadOnly()
+        await ReadOnly()
     assert int(dut.time_q.value) == T - 1
 
     val_i, mask_i = 0x000F, 0x00FF
@@ -244,3 +244,45 @@ async def test_outt_same_cycle_immediate_vs_timed_timed_wins(dut):
         f"the timed write must win over a same-cycle immediate write: "
         f"got={got:#x} expected={val_t & mask_t:#x}"
     )
+
+
+@cocotb.test()
+async def test_outtb_broadcast_exactness(dut):
+    """ISA v0.1.2: OUTT with f=1 (OUTTB) broadcasts bit 0 of rs to every
+    masked pin, at the same exact scheduled cycle as plain OUTT."""
+    sim = await setup(dut)
+    samples = start_pout_monitor(sim)
+    mask = 0x0C03  # pins 0,1,10,11 (matches the ISA v0.1.2 example)
+
+    await ReadOnly()
+    predicted_set = predict_done_time(sim, 0, lambda t: True)
+    target_set = u32(predicted_set + 10)
+
+    pout_before = int(dut.pout_q.value)
+    start_idx = len(samples)
+    _, _, attempts, t_done = await issue(sim, OP_OUTT, 0, a=1, b=target_set, imm=mask, f=1)
+    assert attempts == 1, "OUTTB must complete in 1 attempt into an empty FIFO, same as OUTT"
+    assert t_done == predicted_set
+
+    await wait_until_sampled(sim, samples, target_set, margin=3)
+    for tm, po in samples[start_idx:]:
+        if tm <= target_set:
+            assert (po & mask) == (pout_before & mask), f"set: changed early at t={tm}"
+        else:
+            assert (po & mask) == mask, f"set: rs=1 must broadcast-set every masked pin by t={tm}"
+
+    # rs=0 clears the same pins, timed on the other thread
+    await ReadOnly()
+    predicted_clr = predict_done_time(sim, 1, lambda t: True)
+    target_clr = u32(predicted_clr + 10)
+    start_idx2 = len(samples)
+    _, _, attempts2, t_done2 = await issue(sim, OP_OUTT, 1, a=0, b=target_clr, imm=mask, f=1)
+    assert attempts2 == 1
+    assert t_done2 == predicted_clr
+
+    await wait_until_sampled(sim, samples, target_clr, margin=3)
+    for tm, po in samples[start_idx2:]:
+        if tm <= target_clr:
+            assert (po & mask) == mask, f"clr: changed early at t={tm}"
+        else:
+            assert (po & mask) == 0, f"clr: rs=0 must broadcast-clear every masked pin by t={tm}"

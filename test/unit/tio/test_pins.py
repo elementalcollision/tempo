@@ -1,6 +1,6 @@
-"""Immediate pin ops (OUTP/SETP/CLRP), PINCFG->uio_oe/uio_out, INP
-synchronized-input latency + POUT loopback, RDTIME.
-ISA.md 1.4, 4.4; ARCH.md sec 6.
+"""Immediate pin ops (OUTP/SETP/CLRP), OUTPB broadcast (f=1), PINCFG->
+uio_oe/uio_out, INP synchronized-input latency + POUT loopback, RDTIME.
+ISA.md 1.4, 4.4, 3 (0x36 f=1 OUTPB, v0.1.2); ARCH.md sec 6.
 """
 
 import cocotb
@@ -165,3 +165,29 @@ async def test_rdtime(dut):
     rd, _, attempts, t_done = await issue(sim, OP_RDTIME, 0)
     assert attempts == 1
     assert rd == t_done, f"RDTIME must return time_q of its own completion cycle: rd={rd} t_done={t_done}"
+
+
+@cocotb.test()
+async def test_outpb_broadcast(dut):
+    """ISA v0.1.2: OUTP with f=1 (OUTPB) broadcasts bit 0 of rs to every
+    masked pin instead of taking value bits at the mask positions."""
+    sim = await setup(dut)
+    mask = 0x0C03  # pins 0,1,10,11
+
+    _, _, attempts, _ = await issue(sim, OP_OUTP, 0, a=1, imm=mask, f=1)
+    assert attempts == 1, "OUTPB must complete in 1 attempt, same as OUTP"
+    assert int(dut.pout_q.value) & mask == mask, "rs[0]=1 must set every masked pin"
+    assert int(dut.pout_q.value) & ~mask & 0xFFFF == 0, "unmasked bits must be untouched"
+
+    await issue(sim, OP_OUTP, 1, a=0, imm=mask, f=1)
+    assert int(dut.pout_q.value) & mask == 0, "rs[0]=0 must clear every masked pin"
+
+    # f=1 with a value whose bit 0 is 0 but other bits are 1 still broadcasts 0
+    await issue(sim, OP_OUTP, 0, a=0xFFFE, imm=mask, f=1)
+    assert int(dut.pout_q.value) & mask == 0, "only rs[0] matters for the broadcast, not the rest of rs"
+
+    # f=0 on the same opcode is plain OUTP: value bits at the mask positions
+    await issue(sim, OP_OUTP, 1, a=mask, imm=mask, f=0)
+    assert int(dut.pout_q.value) & mask == mask & ~0x0300, (
+        "f=0 must still behave as plain OUTP (host bits 8,9 forced 0)"
+    )

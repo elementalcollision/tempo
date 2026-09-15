@@ -45,11 +45,16 @@ async def test_watch_rising_edge_timestamp(dut):
     c = sim.n  # == time_q: only tick() has advanced the clock so far
     dut.uio_in.value = 1 << pin
 
-    # 2-flop sync: pins_q[pin] (and hence the edge) is visible starting c+2
-    while int(dut.time_q.value) < c + 2:
+    # 2-flop sync: pins_q[pin] (and hence the edge) is detected during
+    # cycle c+2; pending (a registered flop set combinationally from that
+    # detection) is therefore only visible starting c+3. Count ticks
+    # directly (sim.n stays in lockstep with time_q) rather than looping
+    # on a ReadOnly-less read of time_q, which can observe a stale
+    # pre-edge value on this toolchain (see issue()'s docstring).
+    for _ in range(3):
         await tick(sim)
     await ReadOnly()
-    assert int(dut.time_q.value) == c + 2
+    assert int(dut.time_q.value) == c + 3
     assert (int(dut.w_pending_q.value) >> tid) & 1 == 1
 
     rd, flag, _, _ = await issue(sim, OP_WAITE, tid, a=0, rs_zero=True)
@@ -73,9 +78,13 @@ async def test_watch_falling_edge_timestamp(dut):
     c = sim.n  # == time_q: only tick() has advanced the clock so far
     dut.uio_in.value = 0x00
 
-    while int(dut.time_q.value) < c + 2:
+    # see test_watch_rising_edge_timestamp for the c+2 (detect) / c+3
+    # (pending visible) distinction and why this counts instead of
+    # polling time_q
+    for _ in range(3):
         await tick(sim)
     await ReadOnly()
+    assert int(dut.time_q.value) == c + 3
     assert (int(dut.w_pending_q.value) >> tid) & 1 == 1
 
     rd, flag, _, _ = await issue(sim, OP_WAITE, tid, a=0, rs_zero=True)
@@ -135,10 +144,14 @@ async def test_watch_overrun_on_second_edge_before_consumption(dut):
 
     c1 = sim.n  # == time_q: only tick() has advanced the clock so far
     dut.uio_in.value = 1 << pin
-    while int(dut.time_q.value) < c1 + 2:
+    evt1_expected = c1 + 2  # the edge is detected during cycle c1+2 (2-flop sync)
+    # pending (registered from that detection) is visible starting c1+3;
+    # see test_watch_rising_edge_timestamp. Count ticks directly rather
+    # than polling a ReadOnly-less read of time_q.
+    for _ in range(3):
         await tick(sim)
     await ReadOnly()
-    evt1_expected = c1 + 2
+    assert int(dut.time_q.value) == c1 + 3
     assert (int(dut.w_pending_q.value) >> tid) & 1 == 1
     assert (int(dut.w_overrun_q.value) >> tid) & 1 == 0
 
