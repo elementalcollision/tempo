@@ -162,8 +162,8 @@ when it fits).
 | 0x33 | `SB rt, [rs + simm16]` | I | byte store of rt[7:0] (2 slots) |
 | 0x34 | `INP rd` | R | rd = PINS[23:0] (immediate sample) |
 | 0x35 | `INT rd, rs` | R | rd = PINS sampled at TIME == rs (blocking, ≥2 slots) |
-| 0x36 | `OUTP rs, mask16` | P | POUT = (POUT & ~mask) \| (rs[15:0] & mask), immediate |
-| 0x37 | `OUTT rs, rt, mask16` | P | same, applied at TIME == rt (timed; blocks while the thread's 2 timed-output slots are full) |
+| 0x36 | `OUTP rs, mask16` / `OUTPB rs, mask16` (f=1) | P | POUT = (POUT & ~mask) \| (rs[15:0] & mask), immediate; `OUTPB`: value = {16{rs[0]}} (bit 0 broadcast to all masked pins) |
+| 0x37 | `OUTT rs, rt, mask16` / `OUTTB rs, rt, mask16` (f=1) | P | same, applied at TIME == rt (timed; blocks while the thread's 2 timed-output slots are full); `OUTTB`: value = {16{rs[0]}} |
 | 0x38 | `SETP mask16` / `SETPT rt, mask16` (f=1) | P | POUT \|= mask, immediate / at TIME == rt |
 | 0x39 | `CLRP mask16` / `CLRPT rt, mask16` (f=1) | P | POUT &= ~mask, immediate / at TIME == rt |
 | 0x3A | `PINCFG rs` | R | {OD[7:0], DIR[7:0]} = rs[15:0] |
@@ -353,17 +353,23 @@ software for reflected-output CRCs. Reset: width 32, poly 0, value 0, refin 0.
 
 ```
 ; r1 = byte, r2 = period (cycles per bit), r3 = time cursor, TX on pin 10
+        setp    0x0400               ; line idle high
         ori     r4, r1, 0x100        ; frame = {stop=1, data, start=0}
-        slli    r4, r4, 1            ; start bit is 0 at LSB
+        slli    r4, r4, 11           ; start bit (0) lands at bit 10 = the pin position
         rdtime  r3
-        addi    r3, r3, 16           ; first edge a little in the future
+        addi    r3, r3, 600          ; idle high for > 1 bit before the first start bit
         li      r5, 10               ; 10 bits
-loop:   outt    r4, r3, 0x0400       ; pin 10 <- bit 0 of r4 at TIME == r3
+loop:   outt    r4, r3, 0x0400       ; pin 10 <- bit 10 of r4 at TIME == r3
         srli    r4, r4, 1
         add     r3, r3, r2           ; next edge time
         djnz    r5, loop
         waitt   r3, 0                ; wait for the stop bit to complete
 ```
+`OUTT`/`OUTP` take the value bits at the *same positions* as the mask, so a
+shift register must be aligned to the pin (`slli r4, r4, 11` above); the
+broadcast forms `OUTPB`/`OUTTB` (f = 1) instead copy bit 0 of `rs` to every
+masked pin, so the same loop works unshifted and can drive several pins with
+one bit.
 Each `OUTT` lands on the exact cycle in `r3`; the loop's 4 instructions
 (8 clocks) are far shorter than any bit period, so the timed-output FIFO
 never fills. The same byte with the serializer is one `SOUT`.

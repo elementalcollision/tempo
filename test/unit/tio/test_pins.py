@@ -27,24 +27,20 @@ async def test_outp_basic_and_host_bits_ignored(dut):
 
     _, _, attempts, _ = await issue(sim, OP_OUTP, 0, a=0xFFFF, imm=0xFFFF)
     assert attempts == 1, "OUTP must complete in 1 attempt"
-    await ReadOnly()
     assert int(dut.pout_q.value) == 0xFCFF, (
         "bits 8,9 (host-owned) must stay 0 even with mask=all-ones"
     )
 
     # CLRP over a sub-mask
     await issue(sim, OP_CLRP, 0, imm=0x00F0)
-    await ReadOnly()
     assert int(dut.pout_q.value) == 0xFC0F
 
     # SETP targeting only the host-owned bits 8,9: no visible effect
     await issue(sim, OP_SETP, 1, imm=0x0300)
-    await ReadOnly()
     assert int(dut.pout_q.value) == 0xFC0F, "writes to bits 8,9 must be ignored"
 
     # OUTP back to a known all-zero state
     await issue(sim, OP_OUTP, 1, a=0x0000, imm=0xFFFF)
-    await ReadOnly()
     assert int(dut.pout_q.value) == 0x0000
 
 
@@ -53,19 +49,15 @@ async def test_setp_clrp_masks(dut):
     sim = await setup(dut)
 
     await issue(sim, OP_SETP, 0, imm=0x0F0F)
-    await ReadOnly()
     assert int(dut.pout_q.value) == 0x0F0F
 
     await issue(sim, OP_SETP, 1, imm=0xF0F0)
-    await ReadOnly()
     assert int(dut.pout_q.value) == 0xFCFF, "bits 8,9 of the new mask must be dropped"
 
     await issue(sim, OP_CLRP, 0, imm=0x00FF)
-    await ReadOnly()
     assert int(dut.pout_q.value) == 0xFC00
 
     await issue(sim, OP_CLRP, 1, imm=0xFFFF)
-    await ReadOnly()
     assert int(dut.pout_q.value) == 0x0000
 
 
@@ -83,7 +75,6 @@ async def test_pincfg_combos_drive_oe_and_out(dut):
     od_v = 0x0C  # 0b0000_1100
     rs = (od_v << 8) | dir_v
     await issue(sim, OP_PINCFG, 1, a=rs)
-    await ReadOnly()
 
     assert int(dut.pcfg_q.value) == rs, "pcfg_q must read back {OD,DIR}"
 
@@ -108,19 +99,16 @@ async def test_pincfg_all_input_and_all_output(dut):
 
     # all inputs: dir=0, od=0 -> oe=0 regardless of pout
     await issue(sim, OP_PINCFG, 1, a=0x0000)
-    await ReadOnly()
     assert int(dut.uio_oe_q.value) == 0x00
     assert int(dut.uio_out_q.value) == 0xF0
 
     # all push-pull outputs: dir=0xFF, od=0
     await issue(sim, OP_PINCFG, 0, a=0x00FF)
-    await ReadOnly()
     assert int(dut.uio_oe_q.value) == 0xFF
     assert int(dut.uio_out_q.value) == 0xF0
 
     # all open-drain: dir=don't care, od=0xFF
     await issue(sim, OP_PINCFG, 1, a=0xFF00)
-    await ReadOnly()
     exp_oe = exp_uio_oe(0x00, 0xFF, 0xF0)
     assert int(dut.uio_oe_q.value) == exp_oe
     assert int(dut.uio_out_q.value) == 0x00, "open-drain always drives uio_out=0"

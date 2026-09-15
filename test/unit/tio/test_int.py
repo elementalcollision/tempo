@@ -99,7 +99,6 @@ async def test_int_two_threads_independent(dut):
     t0 = u32(now + 12)
     rd0, _, attempts0, td0 = await issue(sim, OP_INT, 0, a=t0)
 
-    await ReadOnly()
     now = int(dut.time_q.value)
     t1 = u32(now + 12)
     rd1, _, attempts1, td1 = await issue(sim, OP_INT, 1, a=t1)

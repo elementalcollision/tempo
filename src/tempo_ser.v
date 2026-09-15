@@ -144,11 +144,20 @@ module tempo_ser (
   wire [31:0] q3_diff   = time_q - t_q3_q;
   /* verilator lint_on UNUSEDSIGNAL */
 
+  // t_half_q/t_q1_q/t_q3_q are only re-latched to this cell's targets AT
+  // a bnd_ev (see the always block below), using the pre-edge t_next_q;
+  // on that same cycle, before the edge, they still hold the PREVIOUS
+  // cell's (already-passed) targets, which a plain time_q compare would
+  // read as "reached" (period > half/q1/q3 offset always) -- a spurious
+  // one-cycle-early fire. Excluding bnd_ev's own cycle is safe because
+  // every legitimate half/q1/q3 offset is >=1 (period>=2, or >=4 for
+  // Manchester), so the real event never coincides with a boundary.
+  // See NOTES-ser.md S11.
   wire tl_gate = running_q && !clk_src;
   wire bnd_ev  = tl_gate && !bnd_diff[31];
-  wire half_ev = tl_gate && !half_diff[31];
-  wire q1_ev   = tl_gate && !q1_diff[31];
-  wire q3_ev   = tl_gate && !q3_diff[31];
+  wire half_ev = tl_gate && !half_diff[31] && !bnd_ev;
+  wire q1_ev   = tl_gate && !q1_diff[31]   && !bnd_ev;
+  wire q3_ev   = tl_gate && !q3_diff[31]   && !bnd_ev;
 
   // ------------------------------------------------------------- mode mux
   wire pure_timeline = running_q && !clk_src && !clk_gen;

@@ -149,14 +149,14 @@ def _uart_tx_program(byte0: int, byte1: int, period: int = UART_BAUD_115200) -> 
     """The OUTT bit-bang loop from ISA.md section 5, run twice (unrolled),
     once per byte. r2 holds the (shared) bit period; r1/r3/r4/r5 are
     reused/re-initialized per byte exactly as in the worked example."""
-    prog = enc.words(enc.li(2, period))
+    prog = enc.words(enc.setp(UART_TX_MASK), enc.li(2, period))  # idle high, then period
     for byte in (byte0, byte1):
         prog += enc.words(
             enc.li(1, byte),
             enc.ori(4, 1, 0x100),          # frame = {stop=1, data, start=0}
-            enc.slli(4, 4, 1),             # start bit is 0 at LSB
+            enc.slli(4, 4, 1 + UART_TX_PIN),  # frame aligned to the pin position (OUTT masks value bits in place)
             enc.rdtime(3),
-            enc.addi(3, 3, 16),            # first edge a little in the future
+            enc.addi(3, 3, 600),           # idle high > 1 bit time before the start bit
             enc.li(5, 10),                 # 10 bits
             enc.outt(4, 3, UART_TX_MASK),  # loop: pin <- bit 0 of r4 at TIME==r3
             enc.srli(4, 4, 1),

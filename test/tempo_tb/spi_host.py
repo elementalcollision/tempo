@@ -201,7 +201,8 @@ class SpiHost:
         """Returns the list of words popped from the C2H FIFO (may be empty)."""
         await self._cs_assert()
         await self._xfer_byte(HCMD.POP)
-        n = await self._xfer_byte(0x00)
+        await self._xfer_byte(0x00)          # dummy byte (HOST.md section 1)
+        n = await self._xfer_byte(0x00)      # C2H fill level
         words = []
         for _ in range(n):
             b = bytearray(4)

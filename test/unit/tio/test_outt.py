@@ -87,7 +87,6 @@ async def test_outt_fifo_full_blocks_third_push(dut):
     _, _, aB, _ = await issue(sim, OP_OUTT, tid, a=0x2222, b=target_b, imm=0x00FF)
     assert aB == 1
 
-    await ReadOnly()
     level = (int(dut.toq_level.value) >> (tid * 2)) & 0x3
     assert level == 2, f"FIFO must report full (level=2), got {level}"
 
@@ -97,7 +96,6 @@ async def test_outt_fifo_full_blocks_third_push(dut):
     assert aC > 1, "a third push into a full FIFO must block"
     assert tC == predicted_c_attempt, f"tC={tC} predicted={predicted_c_attempt}"
 
-    await ReadOnly()
     assert (int(dut.pout_q.value) & 0x00FF) == 0x11, "A must have just fired, freeing the slot C used"
     level = (int(dut.toq_level.value) >> (tid * 2)) & 0x3
     assert level == 2, "B and C are now queued: full again"
@@ -175,7 +173,6 @@ async def test_outt_late_flag_and_fires_in_push_cycle_successor(dut):
     # never fires in the push cycle (t_done); being late, it fires in the
     # push cycle's successor (t_done+1), which -- by the general exactness
     # rule -- becomes visible in pout starting (t_done+1)+1 = t_done+2.
-    await ReadOnly()
     assert int(dut.time_q.value) == t_done + 1
     assert (int(dut.pout_q.value) & mask) == (pout_before & mask), (
         "must not be visible yet at t_done+1"
@@ -242,7 +239,6 @@ async def test_outt_same_cycle_immediate_vs_timed_timed_wins(dut):
     assert attempts_i == 1
     assert t_done_i == T, f"the immediate op must land exactly on the fire cycle T (got {t_done_i})"
 
-    await ReadOnly()
     got = int(dut.pout_q.value) & 0xFF
     assert got == (val_t & mask_t), (
         f"the timed write must win over a same-cycle immediate write: "

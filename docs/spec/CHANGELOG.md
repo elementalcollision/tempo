@@ -12,3 +12,8 @@ opcodes — 0x1D `SER`, 0x1E `CRC`, 0x1F `SYS` — with the `rt` field as the
 sub-opcode (`u_sub[2:0]` on the unit bus). Instruction layout, all other
 opcodes, the `f` bit and assembly syntax are unchanged. Unit ops without a
 destination encode `rd = 0`; the core writes `u_rd` to `rd` for every unit op.
+
+## v0.1.2 — 2026-09-15
+* `OUTP`/`OUTT` with f = 1 (`OUTPB`/`OUTTB`): broadcast bit 0 of `rs` to every
+  masked pin. The §5 UART example now pre-shifts the frame to the pin position.
+* `POP` host command clarified: command, dummy byte, level byte, then words.

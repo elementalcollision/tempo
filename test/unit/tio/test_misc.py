@@ -38,7 +38,6 @@ async def test_treset_clears_thread_state_only(dut):
 
     # --- thread 0: build up FIFO / late / watcher-pending state ---
     await issue(sim, OP_OUTT, 0, a=0x00AA, b=u32(now + 200), imm=0x00FF)
-    await ReadOnly()
     await issue(sim, OP_INT, 0, a=int(dut.time_q.value))  # already-due -> sets late[0]
     await issue(sim, OP_WATCH, 0, imm=watch_imm(1, COND_HIGH, 0))
     for _ in range(3):
@@ -94,7 +93,6 @@ async def test_treset_does_not_clear_shared_pout_dir_od(dut):
     sim = await setup(dut)
     await issue(sim, OP_OUTP, 0, a=0x00AA, imm=0x00FF)
     await issue(sim, OP_PINCFG, 1, a=0x00FF)
-    await ReadOnly()
     pout_before = int(dut.pout_q.value)
     pcfg_before = int(dut.pcfg_q.value)
 
@@ -120,7 +118,6 @@ async def test_ser_override_merging(dut):
     assert pd == 0xF5, f"pin_drive={pd:#x}: low nibble from override, high nibble from POUT"
 
     await issue(sim, OP_PINCFG, 1, a=0x00FF)  # dir=0xFF push-pull, od=0
-    await ReadOnly()
     assert int(dut.uio_out_q.value) == 0xF5, "uio_out_q must follow the overridden pin_drive"
 
     dut.ser_ovr_mask.value = 0x0000
@@ -138,7 +135,6 @@ async def test_late_clr(dut):
     now = int(dut.time_q.value)
 
     await issue(sim, OP_INT, tid, a=now)  # already-due arm -> sets late
-    await ReadOnly()
     assert (int(dut.late_q.value) >> tid) & 1 == 1
 
     await pulse_late_clr(sim, tid)
@@ -152,10 +148,8 @@ async def test_late_clr_only_affects_its_own_thread(dut):
     await ReadOnly()
     now0 = int(dut.time_q.value)
     await issue(sim, OP_INT, 0, a=now0)
-    await ReadOnly()
     now1 = int(dut.time_q.value)
     await issue(sim, OP_INT, 1, a=now1)
-    await ReadOnly()
     assert (int(dut.late_q.value) & 0x3) == 0x3
 
     await pulse_late_clr(sim, 0)

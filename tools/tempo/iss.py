@@ -511,20 +511,23 @@ class Machine:
         mask = 0
         val = 0
         for s in self.ser:
-            if not s.running or not s.tx_en:
+            if not s.running:
                 continue
-            m = 1 << (s.out_pin & 0xF)
-            if s.diff and s.out_pin < 15:
-                m |= 1 << ((s.out_pin + 1) & 0xF)
-            if s.clk_gen:
-                m |= 1 << (s.clk_pin & 0xF)
+            m = 0
             v = 0
-            if (m >> (s.out_pin & 0xF)) & 1:
+            if s.tx_en:
+                m |= 1 << (s.out_pin & 0xF)
                 v |= s.tx_line_level << (s.out_pin & 0xF)
                 if s.diff and s.out_pin < 15:
+                    m |= 1 << ((s.out_pin + 1) & 0xF)
                     v |= (1 - s.tx_line_level) << ((s.out_pin + 1) & 0xF)
             if s.clk_gen:
+                # A master clock can run standalone (RX-only) -- not gated
+                # on tx_en.
+                m |= 1 << (s.clk_pin & 0xF)
                 v |= s.clk_level << (s.clk_pin & 0xF)
+            if m == 0:
+                continue
             val = (val & ~m) | (v & m)
             mask |= m
         return mask & 0xFFFF, val & 0xFFFF
@@ -609,10 +612,23 @@ class Machine:
             return _StepOutcome(True)
         t["OUTP"] = h_outp
 
+        def h_outpb(m, tid, d, first):
+            th = m.threads[tid]
+            bit = th.read(d.operands["rs"]) & 1
+            m._apply_pout(d.operands["mask"], 0xFFFF if bit else 0)
+            return _StepOutcome(True)
+        t["OUTPB"] = h_outpb
+
         def h_outt(m, tid, d, first):
             th = m.threads[tid]
             return m._queue_timed(th, th.read(d.operands["rt"]), th.read(d.operands["rs"]), d.operands["mask"])
         t["OUTT"] = h_outt
+
+        def h_outtb(m, tid, d, first):
+            th = m.threads[tid]
+            bit = th.read(d.operands["rs"]) & 1
+            return m._queue_timed(th, th.read(d.operands["rt"]), 0xFFFF if bit else 0, d.operands["mask"])
+        t["OUTTB"] = h_outtb
 
         def h_setp(m, tid, d, first):
             m._apply_pout(d.operands["mask"], 0xFFFF)

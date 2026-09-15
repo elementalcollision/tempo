@@ -166,7 +166,6 @@ async def test_watch_overrun_on_second_edge_before_consumption(dut):
     )
 
     await issue(sim, OP_WATCH, tid, imm=imm)
-    await ReadOnly()
     assert (int(dut.w_overrun_q.value) >> tid) & 1 == 0, "a fresh WATCH re-arm must clear overrun"
 
 

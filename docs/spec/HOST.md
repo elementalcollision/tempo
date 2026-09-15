@@ -27,7 +27,7 @@ is high MISO drives 0.
 | 0x03 | `WRITE_CSR` | `idx`, 4 data bytes | – |
 | 0x04 | `READ_CSR` | `idx`, one dummy byte, 4 clocks of bytes | 4 data bytes |
 | 0x05 | `PUSH` | words (4 bytes each) → H2C FIFO; a word that finds the FIFO full is dropped and `STATUS.h2c_ovf` set | – |
-| 0x06 | `POP` | one dummy byte then clock out | byte 1 = C2H fill level `n`, then `n` words; each word is popped when its 4th byte has been shifted out |
+| 0x06 | `POP` | one dummy byte, then clock out bytes | the byte after the dummy byte = C2H fill level `n` (0..4), then `n` words (4 bytes each); each word is popped when its 4th byte has been shifted out. Sequence on MOSI: `06 00 00 [4 bytes] ...`; MISO: `-- -- n w0[0] w0[1] w0[2] w0[3] w1[0] ...` |
 | 0x07 | `STATUS` | clock out 4 bytes | `STATUS` CSR value (no index byte) |
 | 0x08 | `ID` | clock out 4 bytes | `0x54 0x45 0x4D 0x50` ("TEMP") |
 
