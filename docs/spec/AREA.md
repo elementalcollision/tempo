@@ -67,3 +67,17 @@ The serializer grew by ~19K um^2 (363 flops/unit) with the bug fixes for
 Manchester/master-mode timing; it is now the first target of the diet
 (quarter-bit timestamp registers, per-unit 32-bit comparators, duplicated
 holding/shift registers).
+
+### Timing (first LibreLane run, post-CTS repair, typical corner nom_typ_1p20V_25C)
+
+| Metric | Value |
+|---|---:|
+| setup worst slack @ 20 ns | +3.91 ns (TNS 0) |
+| hold worst slack | +0.29 ns (TNS 0) |
+| clock skew (setup/hold) | 0.37 / -0.44 ns |
+
+Slow-corner (1.08 V, 125 C) signoff numbers follow the final STA once routing
+completes; the first detailed-routing pass reported 18.6K violations, the
+second 15.7K at 40% — convergence to be confirmed. If it does not converge,
+the next levers are lower placement density around the macro, a larger
+macro halo, and the area diet.
