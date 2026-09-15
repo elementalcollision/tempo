@@ -2,7 +2,7 @@
   "//": "TEMPO LibreLane configuration for Tiny Tapeout ihp-sg13cmos5l, 6x4 tiles.",
   "//": "Based on the TT cmos5l template and the ttihp-sram-test SRAM macro example.",
 
-  "PL_TARGET_DENSITY_PCT": 55,
+  "PL_TARGET_DENSITY_PCT": 60,
   "CLOCK_PERIOD": 20,
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
@@ -18,7 +18,7 @@
     "RM_IHPSG13_1P_1024x32_c2_bm_bist": {
       "instances": {
         "u_top.u_mem.g_ihp.u_sram": {
-          "location": [820, 300],
+          "location": [832, 187],
           "orientation": "N"
         }
       },

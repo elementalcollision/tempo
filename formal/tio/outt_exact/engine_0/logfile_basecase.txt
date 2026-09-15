@@ -1,0 +1,19 @@
+##   0:00:00  Solver: yices
+##   0:00:00  Checking assumptions in step 0..
+##   0:00:00  Checking assertions in step 0..
+##   0:00:00  Checking assumptions in step 1..
+##   0:00:00  Checking assertions in step 1..
+##   0:00:00  Checking assumptions in step 2..
+##   0:00:00  Checking assertions in step 2..
+##   0:00:00  Checking assumptions in step 3..
+##   0:00:00  Checking assertions in step 3..
+##   0:00:00  BMC failed!
+##   0:00:00  Value for anyconst outt_props.MASK (outt_props.v:33.63-33.67): 32768
+##   0:00:00  Value for anyconst outt_props.T (outt_props.v:33.29-33.30): 1
+##   0:00:00  Value for anyconst outt_props.VAL (outt_props.v:33.58-33.61): 16385
+##   0:00:00  Assert failed in outt_props: outt_props.v:58.36-58.75 (_witness_.check_assert_outt_props_v_58_65)
+##   0:00:00  Writing trace to VCD file: engine_0/trace.vcd
+##   0:00:00  Writing trace to Verilog testbench: engine_0/trace_tb.v
+##   0:00:00  Writing trace to constraints file: engine_0/trace.smtc
+##   0:00:00  Writing trace to Yosys witness file: engine_0/trace.yw
+##   0:00:00  Status: failed

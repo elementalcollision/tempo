@@ -235,7 +235,7 @@ module tempo_tio #(
             wire toq_push_accept = toq_push_req && !toq_full;
 
             // head (index 0) fires when reached(); never in its push cycle
-            // since fire reads only already-registered state (see NOTES S-fifo).
+            // since fire reads only already-registered state (see NOTES-tio.md S3).
             wire toq_fire = (toq_cnt_q != {TCW{1'b0}}) && reached(time_q, toq_t_q[0]);
 
             wire toq_late_set = toq_push_accept && reached(time_q, toq_push_time);
@@ -360,7 +360,7 @@ module tempo_tio #(
 
             // pending/evt_time and overrun are independent so that an edge
             // coincident with a WAITE/WAITP consumption still latches an
-            // overrun rather than being silently absorbed (NOTES-tio.md S11).
+            // overrun rather than being silently absorbed (NOTES-tio.md S7).
             always @(posedge clk) begin
                 if (rst || treset[g]) begin
                     w_pending_r <= 1'b0;

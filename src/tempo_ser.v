@@ -247,6 +247,18 @@ module tempo_ser (
         clk_lvl_q         <= cpol;
         tx_last_active_q  <= 1'b0;
         clk_cell_active_q <= 1'b0;
+      end else if (start_we) begin
+        // Without this, out_lvl_q/clk_lvl_q keep whatever value they last
+        // held (power-on 0, or a previous session's final level) through
+        // the window between "running" going high and the first real
+        // tx_event/lead_pulse -- visibly wrong whenever that stale value
+        // isn't already idle_lvl/cpol (e.g. cpol=1: the clock would
+        // appear to glitch low the instant SSTART fires, well before any
+        // edge). See NOTES-ser.md S12.
+        out_lvl_q         <= idle_lvl;
+        clk_lvl_q         <= cpol;
+        tx_last_active_q  <= 1'b0;
+        clk_cell_active_q <= 1'b0;
       end else begin
         if (tx_event) begin
           tx_last_bit_q    <= active_bit;

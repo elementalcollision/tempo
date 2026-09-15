@@ -153,16 +153,14 @@ async def test_a_nrz_tx_underrun_then_idle(dut):
     await sout(dut, unit, w2, NBITS - 1)
     await wait_cycles(dut, (NBITS + 4) * (period_int + 1) + 20)
 
-    # out_lvl_q's reset value (0) is what actually sits on the pin up to
-    # the first boundary event on a never-yet-stopped unit, regardless of
-    # cfg.idle -- it is only pulled to idle_lvl by an explicit SSTOP or by
-    # a boundary finding nothing queued (see NOTES-ser.md S4/S10). Since
-    # this test never calls SSTOP before t0, 0 (not idle_lvl) is the
+    # out_lvl_q is pulled to idle_lvl at SSTART itself (not just at SSTOP,
+    # or lazily by the first boundary finding nothing queued -- NOTES-ser.md
+    # S4/S12), so idle_lvl is already on the pin before t0 and is the
     # correct "already there" seed for compress() here.
     all_bits = bit_order(w0, NBITS, 0) + bit_order(w1, NBITS, 0)
     expected_head = compress(expected_nrz_nrzi(all_bits, boundaries[:2 * NBITS], idle=idle_lvl,
                                                 linecode=LC_NRZ, start_level=idle_lvl),
-                              initial=0)
+                              initial=idle_lvl)
     mon.stop()
     got_head = [e for e in mon.events if t0 <= e[0] <= observed(t_w1_end)]
     assert got_head == expected_head, f"gapless head mismatch: {got_head} vs {expected_head}"

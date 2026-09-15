@@ -77,10 +77,13 @@ async def _master_tx_probe(dut, cpol, cpha, unit=0):
         )
         await wait_until_time(dut, expected_tail[-1][0])
 
-    # Clock: active (both edges) for exactly the NBITS cells the word
-    # occupies, then idle at cpol.
+    # Clock: active (both edges) for as many cells as the word actually
+    # occupies, then idle at cpol. cpha=0's bit0 is "free" (pre-staged
+    # before any edge, ARCH.md sec 7), so an n-bit word only consumes n-1
+    # full clock cycles; cpha=1 has no such bypass and uses all n.
+    n_active_cells = NBITS - 1 if cpha == 0 else NBITS
     expected_clk = compress(
-        expected_master_clock(boundaries, half_off, cpol, n_active_cells=NBITS), initial=cpol
+        expected_master_clock(boundaries, half_off, cpol, n_active_cells), initial=cpol
     )
     await wait_until_time(dut, expected_clk[-1][0] + 2 * (period_int + 1))
 
@@ -90,10 +93,14 @@ async def _master_tx_probe(dut, cpol, cpha, unit=0):
     assert got_clk == expected_clk, f"cpol={cpol} cpha={cpha}: clk got {got_clk} expected {expected_clk}"
 
     if cpha == 1:
-        got_tx = out_mon.since(t0)
+        # Bounded above by the last real bit's time: after that the word
+        # ends and out_lvl_q legitimately goes to idle_lvl at the next
+        # boundary (an extra, correct transition outside this word's own
+        # bit sequence, not part of what's being checked here).
+        got_tx = [e for e in out_mon.events if t0 <= e[0] <= expected_tx[-1][0]]
         assert got_tx == expected_tx, f"cpol={cpol} cpha={cpha}: TX got {got_tx} expected {expected_tx}"
     else:
-        got_tail = [e for e in out_mon.events if e[0] > observed(t0 - 5)]
+        got_tail = [e for e in out_mon.events if e[0] > (t0 - 5)]
         assert got_tail == expected_tail, f"cpol={cpol} cpha={cpha}: TX tail got {got_tail} expected {expected_tail}"
 
     await sstop(dut, unit)

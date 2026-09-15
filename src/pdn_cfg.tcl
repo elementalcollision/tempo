@@ -1,12 +1,14 @@
-# Custom PDN configuration for SRAM macro integration
+# Custom PDN configuration for SRAM macro integration on sg13cmos5l.
 #
-# The SRAM macro (RM_IHPSG13_1P_1024x8_c2_bm_bist) has power pins
-# (VDD!, VDDARRAY!, VSS!) on Metal4. The default macro PDN grid tries
-# to connect TopMetal1↔TopMetal2, which fails when FP_PDN_MULTILAYER=0
-# (no TopMetal2 stripes). This custom config connects Metal4↔TopMetal1
-# for the macro grid instead.
+# Partially derived from
+# https://github.com/urish/ttihp-sram-test/blob/main/src/pdn_cfg.tcl.
 #
-# Based on librelane's default pdn_cfg.tcl.
+# This file SHOULD work with all IHP SRAM macros (after rotation and patching
+# with extend_pdn.py, although the rotation should be fixable), but was only
+# tested with RM_IHPSG13_1P_1024x8_c2_bm_bist as of March 2026.
+#
+# TODO: bring up to date with changes made to LibreLane 3's default
+# configuration (if any).
 
 source $::env(SCRIPTS_DIR)/openroad/common/set_global_connections.tcl
 set_global_connections
@@ -15,7 +17,6 @@ set secondary []
 foreach vdd $::env(VDD_NETS) gnd $::env(GND_NETS) {
     if { $vdd != $::env(VDD_NET)} {
         lappend secondary $vdd
-
         set db_net [[ord::get_db_block] findNet $vdd]
         if {$db_net == "NULL"} {
             set net [odb::dbNet_create [ord::get_db_block] $vdd]
@@ -23,10 +24,8 @@ foreach vdd $::env(VDD_NETS) gnd $::env(GND_NETS) {
             $net setSigType "POWER"
         }
     }
-
     if { $gnd != $::env(GND_NET)} {
         lappend secondary $gnd
-
         set db_net [[ord::get_db_block] findNet $gnd]
         if {$db_net == "NULL"} {
             set net [odb::dbNet_create [ord::get_db_block] $gnd]
@@ -39,13 +38,14 @@ foreach vdd $::env(VDD_NETS) gnd $::env(GND_NETS) {
 set_voltage_domain -name CORE -power $::env(VDD_NET) -ground $::env(GND_NET) \
     -secondary_power $secondary
 
-# Stdcell grid: single-layer (TopMetal1 vertical stripes only)
+# STDCELL grid exports Metal4 (Vertical) ONLY
 define_pdn_grid \
     -name stdcell_grid \
     -starts_with POWER \
     -voltage_domain CORE \
-    -pins $::env(PDN_VERTICAL_LAYER)
+    -pins "$::env(PDN_VERTICAL_LAYER)"
 
+# Vertical stripes (Metal4)
 add_pdn_stripe \
     -grid stdcell_grid \
     -layer $::env(PDN_VERTICAL_LAYER) \
@@ -68,7 +68,7 @@ if { $::env(PDN_ENABLE_RAILS) == 1 } {
         -layers "$::env(PDN_RAIL_LAYER) $::env(PDN_VERTICAL_LAYER)"
 }
 
-# SRAM macro grid: connect Metal4 (macro power pins) to TopMetal1 (PDN stripes)
+# SRAM macro grid & connections
 define_pdn_grid \
     -macro \
     -default \
@@ -76,6 +76,19 @@ define_pdn_grid \
     -starts_with POWER \
     -halo "$::env(PDN_HORIZONTAL_HALO) $::env(PDN_VERTICAL_HALO)"
 
+# openroad doesn't like connecting power straps to rings on the same layer, even if the layer on the side the strap is touching is different, so avoid using Metal4.
+add_pdn_ring \
+    -grid macro \
+    -layers "Metal2 Metal3" \
+    -spacings "$::env(PDN_HSPACING) $::env(PDN_VSPACING)" \
+    -widths "$::env(PDN_HWIDTH) $::env(PDN_VWIDTH)" \
+    -core_offsets 11 \
+    -add_connect
+
 add_pdn_connect \
     -grid macro \
-    -layers "Metal4 $::env(PDN_VERTICAL_LAYER)"
+    -layers "Metal3 Metal4"
+
+add_pdn_connect \
+    -grid macro \
+    -layers "Metal2 Metal4"
