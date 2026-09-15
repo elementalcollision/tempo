@@ -249,19 +249,3 @@ async def test_pins_oe(dut):
 
 
 # ---------------------------------------------------------------------------
-@cocotb.test(skip=True)
-async def test_i2c_master_smoke(dut):
-    """Placeholder: TEMPO acting as I2C master (bit-banged via PINCFG
-    open-drain + OUTP/INP, since I2C's ack/clock-stretch semantics don't
-    map onto the generic serializer) against tempo_tb.models.i2c.I2cSlaveModel.
-
-    Skipped until an I2C-master firmware example exists under fw/examples/
-    (docs/spec/VERIFICATION.md L3 test list); the model side is already
-    validated independently in test/tempo_tb/tests/test_i2c_model.py.
-    """
-    pins, host = await boot(dut)
-    slave = I2cSlaveModel(pins, scl_pin=0, sda_pin=1, address=0x50, registers=bytearray(16))
-    slave.start()
-    # TODO: await host.load_program(<i2c master firmware>, base=0); run;
-    # wait_halted; assert slave.log matches the expected transaction shape.
-    assert False, "pending: no I2C-master firmware example yet"
