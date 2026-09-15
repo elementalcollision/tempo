@@ -1,0 +1,32 @@
+name: tempo-ci
+on: [push, workflow_dispatch]
+jobs:
+  lint-unit-system:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Install simulators
+        run: sudo apt-get update && sudo apt-get install -y iverilog verilator yosys
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Python deps
+        run: pip install -r test/requirements.txt
+      - name: Toolchain tests
+        run: python -m pytest tools/tempo/tests -q
+      - name: Lint
+        run: make lint
+      - name: Unit tests
+        run: make unit
+      - name: System tests
+        run: make test
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sim-results
+          path: |
+            test/**/results.xml
+            test/**/*.fst

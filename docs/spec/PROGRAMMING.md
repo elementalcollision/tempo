@@ -1,0 +1,96 @@
+# Programming TEMPO — patterns for protocol firmware
+
+This is the "how to write a new protocol in an afternoon" guide. It assumes
+`ISA.md`. All examples are in `fw/examples/`.
+
+## 1. The time cursor
+
+Keep a register (`r3` by convention) holding the *next scheduled time*. Every
+edge you produce is `SETPT/CLRPT/OUTT` at the cursor, and you advance the
+cursor by the bit period. The CPU runs ahead of the wire; the timed-output
+FIFO (2 entries per thread) absorbs the difference. Rules:
+
+* Re-sync the cursor with `rdtime r3; addi r3, r3, margin` after any wait
+  whose length you do not control (e.g. a blocking `pop`). Otherwise the
+  cursor is stale, writes fire "late" (immediately) and the `LATE` flag is
+  set — visible in `RDSTAT` and in the `STATUS` CSR.
+* Never queue more than two timed writes before something that blocks
+  until they fire (`WAITT`, `WAITP`, `INT`), or the third write blocks the
+  thread — harmless, but it makes the program's own timing depend on the
+  wire.
+* Costs: 2 clocks per instruction, 4 per load/store. At 50 MHz a 434-cycle
+  UART bit leaves room for ~200 instructions per bit.
+
+## 2. Anchoring on an observed edge
+
+`WATCH pin, cond` + `WAITE rd` gives you the exact cycle of an edge even if
+the thread was busy. Anchor everything that follows on that timestamp:
+
+```
+        watch   PIN_RX, W_FALL
+        waite   r2, r0            ; r2 = cycle of the start bit edge
+        addi    r2, r2, HALF_BIT
+        sstart  0, r2             ; serializer samples at r2 + k*period
+        sin     r3, 0, 10
+```
+
+Because the watcher is persistent, an edge arriving while you are still
+processing the previous byte is latched (with `overrun` if a second one
+arrives). Use `WAITP` for one-shot waits with a timeout (`BTO` afterwards).
+
+## 3. Serializers: when to use them
+
+* Bit rate above ~1 Mbit/s, or gapless streams (SPI, USB, Ethernet): use a
+  serializer. It shifts one bit per boundary with a 24.8 fixed-point period
+  (fractional baud rates are exact on average) and double-buffers words.
+* Master mode (`S_CLKGEN`) generates the clock; clocked mode
+  (`S_CLKSRC_EXT`) follows an external clock (slave). `cpol/cpha` follow SPI
+  conventions.
+* NRZI (`S_NRZI`) and Manchester (`S_MANCH`) are line codes for USB and
+  10BASE-T. `S_DIFF` mirrors the complement on the next pin.
+* The serializer only owns the *value* of its pins; direction (`PINCFG`)
+  is yours.
+
+## 4. Open-drain buses
+
+`PINCFG` with the `OD` bit set makes a `uio` pin drive low for 0 and release
+for 1. Reading the pin back (`INP`, `INT`, watcher) sees the real bus level,
+so clock stretching and multi-master arbitration are just reads.
+
+## 5. Two threads
+
+Thread 1 starts at `PC1` (host CSR, default word 0x200). Share data through
+memory (a ring buffer) or the 8 signal flags (`SIGSET`/`WAITSIG`). Threads
+never disturb each other's timing; only the host's memory port can (bounded
+to one stolen slot per 16 cycles while it is active).
+
+## 6. CRC
+
+```
+        li      r1, 31 | (1<<8)   ; width 32, reflect input
+        crccfg  r1
+        li      r1, -1
+        crcinit r1
+        li      r1, 0x04C11DB7
+        crcpoly r1
+        ...
+        crcfeed r2, 8             ; one byte
+        ...
+        crcrd   r1
+        brev    r1, r1            ; reflect output
+        xor     r1, r1, r6        ; r6 = -1: final XOR
+```
+
+## 7. Talking to the host
+
+`POP`/`PUSH` block on empty/full; `POPNB`/`PUSHNB` set `TO` instead. `IRQ n`
+raises host flags; the host reads `STATUS`, `FLAGS`, pops the C2H FIFO.
+Finish with `HALT 0`; the host polls `halted`.
+
+## 8. Debugging
+
+* `HALT code` at any point: the host reads `HALTCODE` and the registers
+  through CSRs 0x10–0x1F.
+* `RDSTAT` shows `TO`, `LATE`, watcher pending/overrun, FIFO levels.
+* Run the same binary on the ISS (`python -m tools.tempo.iss prog.bin
+  --trace --pin-log`) to see every instruction and every pad edge.
