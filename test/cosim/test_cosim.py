@@ -34,7 +34,7 @@ MAX_CYCLES = 200_000
 def run_iss(words):
     m = Machine()
     m.load_words(words, 0)
-    m.write_csr(CSR_CTRL, 1)
+    m.write_csr(CSR_CTRL, 1 | (1 << 16))
     m.run_until_halted(MAX_CYCLES)
     assert m.halted(0), "ISS: program did not halt"
     return {
@@ -52,7 +52,7 @@ async def run_rtl(dut, words):
     # may read before writing (real SRAM powers up random; sim memory is X).
     await host.write_mem(DATA_WORD0 * 4, [0] * DATA_WORDS)
     await host.load_program(words, 0)
-    await host.write_csr(CSR_CTRL, 1)
+    await host.write_csr(CSR_CTRL, 1 | (1 << 16))
     await host.wait_halted(0, timeout_cycles=MAX_CYCLES * 2)
     regs = [await host.read_csr(CSR_T0_R0 + i) for i in range(1, 8)]
     return {

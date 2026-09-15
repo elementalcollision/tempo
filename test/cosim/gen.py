@@ -103,6 +103,7 @@ class Gen:
             rt = self.reg()
             self.emit(f"rdtime {rt}")
             self.emit(f"waitt {rt}, {self.r.randint(0, 40)}")
+            self.emit(f"li {rt}, 0")     # absolute TIME differs between ISS and RTL (host load latency)
         else:
             self.emit("nop")
 

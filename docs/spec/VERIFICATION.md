@@ -86,3 +86,12 @@ derived from the contract sentences in `ARCH.md` §6.
   data area over SPI before each seed. Real SRAM powers up random, so
   firmware must never rely on unwritten memory; the generator will later be
   extended with "load before store" tracking to make this explicit.
+* Of the next 16 seeds, 11 matched; the 5 mismatches were all traced
+  (`test/cosim/test_trace.py`, per-instruction state comparison) to
+  `RDTIME`: the RTL had spent ~90K cycles loading the program over SPI, and
+  even with `CTRL.time_rst` written together with `run`, the thread's first
+  instruction lands on an arbitrary clock parity relative to the host write,
+  so `TIME` differs by one cycle from the ISS. No ALU, branch, memory or pin
+  operation diverged in 500+ traced instructions. The generator now clears a
+  register after using it for `WAITT`; making the ISS phase-exact relative
+  to a host write is future work.
