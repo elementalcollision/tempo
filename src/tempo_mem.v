@@ -80,6 +80,16 @@ module tempo_mem #(
           .A_BIST_BM   (32'b0)
       );
     end else begin : g_generic
+`ifndef SYNTHESIS
+      // Simulation/FPGA model only: start from all-zero contents so that a
+      // program reading a never-written word gets 0 (as the ISS models) rather
+      // than X. Real SRAM powers up with random contents; firmware must not
+      // rely on this. Yosys treats this as a memory init (fine for BRAM).
+      integer init_i;
+      initial begin
+        for (init_i = 0; init_i < (1 << AW); init_i = init_i + 1) mem[init_i] = 32'd0;
+      end
+`endif
       always @(posedge clk) begin
         if (en && we) begin
           if (be[0]) mem[addr][7:0]   <= wdata[7:0];

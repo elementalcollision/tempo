@@ -48,6 +48,9 @@ def run_iss(words):
 
 async def run_rtl(dut, words):
     host = SpiHost(dut)
+    # Match the ISS's zero-initialised memory: zero the data area the generator
+    # may read before writing (real SRAM powers up random; sim memory is X).
+    await host.write_mem(DATA_WORD0 * 4, [0] * DATA_WORDS)
     await host.load_program(words, 0)
     await host.write_csr(CSR_CTRL, 1)
     await host.wait_halted(0, timeout_cycles=MAX_CYCLES * 2)

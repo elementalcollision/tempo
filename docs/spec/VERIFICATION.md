@@ -73,3 +73,16 @@ agent implemented one block from the contract with its own tests; the
 integrator wrote the co-sim harness from the ISS, so the RTL author and
 the golden model author are different agents. Formal properties were
 derived from the contract sentences in `ARCH.md` §6.
+
+## 7. Co-simulation findings (sprint 0)
+
+* The first random seed matched the ISS exactly (r1..r7, POUT, PINCFG,
+  HALTCODE, 256 data words).
+* Seed 2 diverged because the generated program branched on a word it had
+  never written: RTL simulation memory starts as X, the ISS as 0, and the
+  X propagated from the PC into the unit bus and even the host port (reads
+  came back as 0). Resolution: the generic simulation memory model starts
+  from zero (`tempo_mem.v`, sim only) and the co-sim harness zero-fills the
+  data area over SPI before each seed. Real SRAM powers up random, so
+  firmware must never rely on unwritten memory; the generator will later be
+  extended with "load before store" tracking to make this explicit.
