@@ -5,10 +5,27 @@ for the FIFO, CRC and system-unit blocks. Nothing in this file overrides those
 documents; it records how ambiguities were resolved and one suspected spec
 defect that could not be resolved locally.
 
-## 1. Suspected spec problem: opcodes 0x40-0x56 do not fit the 6-bit op field
+## 1. Spec problem found and fixed at the project level: opcodes 0x40-0x56
+   did not fit the 6-bit op field
 
-**Severity: high, project-wide, not fixed here (out of scope for this
-change).** Reported to `main`, `rtl-core` and `toolchain` for coordination.
+**Update: resolved.** This was reported to `main`/`rtl-core`/`toolchain`
+while implementing this change, and fixed at the spec level in
+`docs/spec/CHANGELOG.md` v0.1.1: SER/CRC/SYS became three group opcodes
+(`OP_SER=6'h1D`, `OP_CRC=6'h1E`, `OP_SYS=6'h1F`, all comfortably inside
+the 6-bit field) with the instruction's `rt` field carried on the unit bus
+as a new 3-bit `u_sub` signal selecting the specific operation within the
+group (`` `SUB_CRCCFG ``..`` `SUB_CRCRD `` for CRC, `` `SUB_PUSH ``..
+`` `SUB_RDSTAT `` for SYS; see `tempo_defs.vh`). `tempo_crc_block.v` and
+`tempo_sys.v` were updated accordingly: every op decode is now
+`u_op == OP_CRC/OP_SYS && u_sub == SUB_*`, both blocks gained a `u_sub`
+input port, and an unrecognized `u_sub` value (5-7 for CRC, 7 for SYS) is
+a harmless no-op (`u_done=1`, no state change), matching the resolution's
+"undefined sub-opcode" rule. The original analysis below is kept for
+context (and because it's what the fix addresses), followed by how the
+fix was verified.
+
+**Severity (as originally found): high, project-wide.** Below is the
+analysis as reported to `main`, `rtl-core` and `toolchain` at the time.
 
 `ISA.md` §2's encoding diagram gives the opcode field 6 bits, `ir[31:26]`
 (also `` `IR_OP(ir) `` in `tempo_defs.vh`, and every `u_op` port in `ARCH.md`
@@ -52,26 +69,30 @@ defect, reproducible by hardware and by any correctly-following assembler
 alike, not something a single block's RTL can paper over.
 
 I checked whether the high opcodes could be renumbered into unused slots
-within `0x00`-`0x3F` instead of widening the field: only ~7 slots are free
-(`0x0F`, `0x1B`-`0x1F`, `0x2F`), but 19 opcodes need homes (7 SER + 5 CRC +
-7 SYS). Renumbering does not fit either; widening the op field (e.g. to 7
-bits, `ir[31:25]`) looks like the only clean fix, but that changes the
-encoding diagram, `IR_OP`, every `u_op` port, `tempo_core`'s decode and the
-assembler/ISS -- well beyond this change's scope (`ISA.md`/`ARCH.md`/
-`tempo_defs.vh` are explicitly not to be edited here, and `tempo_core.v` /
-the toolchain are owned elsewhere).
+within `0x00`-`0x3F` instead of widening anything: only ~7 slots are free
+(`0x0F`, `0x1B`-`0x1F`, `0x2F`), but 19 individual opcodes needed homes (7
+SER + 5 CRC + 7 SYS) -- renumbering each to its own top-level slot doesn't
+fit. The fix that actually landed (v0.1.1) sidesteps that count entirely:
+it doesn't need 19 free top-level slots, only 3 (`0x1D`/`0x1E`/`0x1F`, all
+previously unused), because the 19 operations become sub-opcodes selected
+by the instruction's existing `rt` field (already present in every
+instruction word, now also exported on the unit bus as `u_sub[2:0]`)
+rather than needing distinct top-level opcode values at all. That's a
+smaller, more local change than widening the op field would have been --
+no encoding-diagram bit-boundary changes, no `IR_OP`/`u_op` width changes
+anywhere.
 
-**Resolution used in this change**: `tempo_crc_block.v` and `tempo_sys.v`
-`` `include "tempo_defs.vh" `` and compare `u_op` against its macros exactly
-as given, so they stay self-consistent with `tempo_top.v`'s existing
-response mux (which already has the identical truncating comparisons, e.g.
-`u_op >= 6'h48`). Their own cocotb testbenches drive `u_op` with the same
-truncation applied (masked to 6 bits, matching what any 6-bit signal would
-actually carry), so the unit tests below are internally consistent and
-green. This does **not** make CRC/SYS/SER ops distinguishable from the low
-ALU ops they collide with once `tempo_core` is actually decoding
-instruction words for real -- that needs the project-wide fix above before
-full-chip integration.
+**Fix applied in this file set**: `tempo_crc_block.v` and `tempo_sys.v`
+each gained a `u_sub` input port; every op decode became
+`u_op == OP_CRC/OP_SYS && u_sub == SUB_*` (see `tempo_defs.vh` for the
+`SUB_*` macros); an unrecognized `u_sub` (5-7 for CRC, 7 for SYS) is a
+harmless `u_done=1` no-op. Verified: `test/unit/crc/test_crc.py`'s
+`test_outside_crc_group_no_done` and `test_undefined_subop_is_harmless_nop`,
+and the equivalent pair in `test/unit/sys/test_sys.py`, exercise both the
+group-opcode gating and the undefined-sub-opcode behavior directly; every
+other CRC/SYS test drives real instructions through the new `OP_CRC`/
+`OP_SYS` + `u_sub` encoding exclusively (no test relies on the old,
+now-removed `OP_CRCCFG`.."OP_RDSTAT` macros).
 
 ## 2. tempo_fifo
 

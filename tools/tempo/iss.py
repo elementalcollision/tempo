@@ -140,6 +140,63 @@ class _StepOutcome:
 
 
 # ==========================================================================
+# Serializer (ISA.md 4.7 / ARCH.md sec 7): one instance per unit (0, 1).
+# ==========================================================================
+
+@dataclass
+class SerState:
+    idx: int
+    # config (SCFG)
+    out_pin: int = 0
+    in_pin: int = 0
+    clk_pin: int = 0
+    tx_en: bool = False
+    rx_en: bool = False
+    clk_src: bool = False    # 0 internal timeline, 1 external clock
+    clk_gen: bool = False    # drive clk_pin (master)
+    cpol: bool = False
+    cpha: bool = False
+    msb_first: bool = True
+    linecode: int = 0        # 0 NRZ, 1 NRZI, 2 Manchester, 3 Manchester-inv
+    diff: bool = False
+    idle: int = 0
+
+    period: int = 0          # 24.8 fixed point (raw SPER value)
+    t0: int = 0
+    t_next: int = 0
+    frac: int = 0
+    running: bool = False
+    mid_done: bool = False
+    rx_q1_done: bool = False
+    rx_q3_done: bool = False
+    rx_sample1: int = 0
+    rx_sample2: int = 0
+
+    tx_hold: int = 0
+    tx_hold_nbits: int = 0
+    tx_hold_valid: bool = False
+    tx_shift: int = 0
+    tx_bits_left: int = 0
+    tx_cur_bit: int = 0
+    tx_line_level: int = 0
+    tx_started: bool = False
+    tx_underrun: bool = False
+
+    rx_armed: bool = False
+    rx_nbits: int = 0
+    rx_shift: int = 0
+    rx_count: int = 0
+    rx_data: int = 0
+    rx_valid: bool = False
+    rx_overrun: bool = False
+    rx_prev_level: int = 0
+    manch_viol: bool = False
+
+    clk_prev: int = 0
+    clk_level: int = 0       # master mode: currently-driven clock level
+
+
+# ==========================================================================
 # Machine
 # ==========================================================================
 
@@ -167,11 +224,15 @@ class Machine:
         # ---- misc sticky/global state ----
         self.illegal = False
 
+        # ---- serializers (ISA.md 4.7) ----
+        self.ser: List[SerState] = [SerState(0), SerState(1)]
+
         self._exec_table: Dict[str, Callable[["Machine", int, isa.Decoded, bool], _StepOutcome]] = {}
         self._register_alu_handlers()
         self._register_branch_handlers()
         self._register_mem_handlers()
         self._register_misc_handlers()
+        self._register_ser_handlers()
 
         self._trace_enabled = False
         self.trace_lines: List[str] = []
@@ -439,7 +500,29 @@ class Machine:
         self._ext_drive[pin_index & 0x1F] = 1 if value else 0
 
     def _ser_override(self) -> Tuple[int, int]:
-        return (0, 0)  # extended by the serializer layer
+        """Combined {mask,val} of pins the serializers are currently
+        driving (ARCH.md sec 7): OR of both units' masks; unit 1 wins on
+        overlap."""
+        mask = 0
+        val = 0
+        for s in self.ser:
+            if not s.running or not s.tx_en:
+                continue
+            m = 1 << (s.out_pin & 0xF)
+            if s.diff and s.out_pin < 15:
+                m |= 1 << ((s.out_pin + 1) & 0xF)
+            if s.clk_gen:
+                m |= 1 << (s.clk_pin & 0xF)
+            v = 0
+            if (m >> (s.out_pin & 0xF)) & 1:
+                v |= s.tx_line_level << (s.out_pin & 0xF)
+                if s.diff and s.out_pin < 15:
+                    v |= (1 - s.tx_line_level) << ((s.out_pin + 1) & 0xF)
+            if s.clk_gen:
+                v |= s.clk_level << (s.clk_pin & 0xF)
+            val = (val & ~m) | (v & m)
+            mask |= m
+        return mask & 0xFFFF, val & 0xFFFF
 
     def _pin_drive(self, i: int) -> int:
         """What the chip wants to drive at pin-space index i (0-7 uio, 10-15
@@ -632,6 +715,264 @@ class Machine:
         return (self.pins_q >> th.w_pin) & 1
 
     # ---------------------------------------------------------------
+    # Serializers (ISA.md 4.7, ARCH.md sec 7)
+    # ---------------------------------------------------------------
+
+    def _register_ser_handlers(self) -> None:
+        t = self._exec_table
+
+        def h_scfg(m, tid, d, first):
+            th = m.threads[tid]
+            s = m.ser[d.operands["u"]]
+            v = th.read(d.operands["rs"])
+            s.out_pin = v & 0x1F
+            s.in_pin = (v >> 5) & 0x1F
+            s.clk_pin = (v >> 10) & 0x1F
+            s.tx_en = bool((v >> 15) & 1)
+            s.rx_en = bool((v >> 16) & 1)
+            s.clk_src = bool((v >> 17) & 1)
+            s.clk_gen = bool((v >> 18) & 1)
+            s.cpol = bool((v >> 19) & 1)
+            s.cpha = bool((v >> 20) & 1)
+            s.msb_first = bool((v >> 21) & 1)
+            s.linecode = (v >> 22) & 0x3
+            s.diff = bool((v >> 24) & 1)
+            s.idle = (v >> 25) & 1
+            return _StepOutcome(True)
+        t["SCFG"] = h_scfg
+
+        def h_sper(m, tid, d, first):
+            th = m.threads[tid]
+            m.ser[d.operands["u"]].period = th.read(d.operands["rs"]) & 0xFFFFFFFF
+            return _StepOutcome(True)
+        t["SPER"] = h_sper
+
+        def h_sstart(m, tid, d, first):
+            th = m.threads[tid]
+            s = m.ser[d.operands["u"]]
+            s.t0 = th.read(d.operands["rs"]) & 0xFFFFFFFF
+            s.t_next = s.t0
+            s.frac = 0
+            s.running = True
+            s.mid_done = s.rx_q1_done = s.rx_q3_done = False
+            s.tx_line_level = s.idle
+            s.clk_level = 1 if s.cpol else 0
+            s.clk_prev = (self.pins_q >> s.clk_pin) & 1
+            return _StepOutcome(True)
+        t["SSTART"] = h_sstart
+
+        def h_sout(m, tid, d, first):
+            th = m.threads[tid]
+            s = m.ser[d.operands["u"]]
+            if s.tx_hold_valid:
+                return _StepOutcome(False)
+            nbits = d.operands["nbits"]
+            word_mask = 0xFFFFFFFF if nbits >= 32 else (1 << nbits) - 1
+            s.tx_hold = th.read(d.operands["rs"]) & word_mask
+            s.tx_hold_nbits = nbits
+            s.tx_hold_valid = True
+            return _StepOutcome(True)
+        t["SOUT"] = h_sout
+
+        def h_sin(m, tid, d, first):
+            th = m.threads[tid]
+            s = m.ser[d.operands["u"]]
+            if first and not s.rx_armed:
+                s.rx_armed = True
+                s.rx_nbits = d.operands["nbits"]
+                s.rx_shift = 0
+                s.rx_count = 0
+            if s.rx_valid:
+                th.write(d.operands["rd"], s.rx_data)
+                s.rx_valid = False
+                return _StepOutcome(True)
+            return _StepOutcome(False)
+        t["SIN"] = h_sin
+
+        def h_sstat(m, tid, d, first):
+            th = m.threads[tid]
+            s = m.ser[d.operands["u"]]
+            status = (
+                (1 if s.rx_valid else 0)
+                | ((1 if s.rx_overrun else 0) << 1)
+                | ((1 if s.tx_bits_left > 0 else 0) << 2)
+                | ((1 if s.tx_hold_valid else 0) << 3)
+                | ((1 if s.running else 0) << 4)
+                | ((1 if s.tx_underrun else 0) << 5)
+                | ((1 if s.manch_viol else 0) << 6)
+                | ((s.tx_bits_left & 0xFF) << 8)
+                | ((max(0, s.rx_nbits - s.rx_count) & 0xFF) << 16)
+            )
+            th.write(d.operands["rd"], status)
+            return _StepOutcome(True)
+        t["SSTAT"] = h_sstat
+
+        def h_sstop(m, tid, d, first):
+            s = m.ser[d.operands["u"]]
+            s.running = False
+            s.tx_bits_left = 0
+            s.tx_hold_valid = False
+            s.rx_armed = False
+            s.rx_overrun = False
+            return _StepOutcome(True)
+        t["SSTOP"] = h_sstop
+
+    def _ser_shift_out_bit(self, s: SerState) -> int:
+        if s.msb_first:
+            bit = (s.tx_shift >> (s.tx_bits_left - 1)) & 1
+        else:
+            bit = s.tx_shift & 1
+            s.tx_shift >>= 1
+        s.tx_bits_left -= 1
+        return bit
+
+    def _ser_rx_push_bit(self, s: SerState, bit: int) -> None:
+        if not s.rx_armed:
+            return
+        if s.msb_first:
+            s.rx_shift = ((s.rx_shift << 1) | bit) & 0xFFFFFFFF
+        else:
+            s.rx_shift = (s.rx_shift | (bit << s.rx_count)) & 0xFFFFFFFF
+        s.rx_count += 1
+        if s.rx_count >= s.rx_nbits:
+            word = s.rx_shift & (_mask32((1 << s.rx_nbits) - 1) if s.rx_nbits < 32 else 0xFFFFFFFF)
+            if not s.rx_valid:
+                s.rx_data = word
+                s.rx_valid = True
+            else:
+                s.rx_overrun = True
+            s.rx_shift = 0
+            s.rx_count = 0
+
+    def _ser_boundary_tx(self, s: SerState) -> None:
+        if s.tx_bits_left == 0:
+            if s.tx_hold_valid:
+                s.tx_shift = s.tx_hold
+                s.tx_bits_left = s.tx_hold_nbits
+                s.tx_hold_valid = False
+            elif s.tx_started:
+                s.tx_underrun = True
+        if s.tx_bits_left > 0:
+            bit = self._ser_shift_out_bit(s)
+            s.tx_started = True
+            s.tx_cur_bit = bit
+            if s.linecode == 0:
+                s.tx_line_level = bit
+            elif s.linecode == 1:
+                if bit == 0:
+                    s.tx_line_level = 1 - s.tx_line_level
+            elif s.linecode == 2:
+                s.tx_line_level = 1 - bit
+            else:
+                s.tx_line_level = bit
+        else:
+            if s.linecode != 1:
+                s.tx_line_level = s.idle
+
+    def _ser_mid_tx(self, s: SerState) -> None:
+        if s.linecode == 2:
+            s.tx_line_level = s.tx_cur_bit
+        elif s.linecode == 3:
+            s.tx_line_level = 1 - s.tx_cur_bit
+
+    def _ser_boundary_rx_simple(self, s: SerState) -> None:
+        level = (self.pins_q >> s.in_pin) & 1
+        if s.linecode == 0:
+            bit = level
+        else:
+            bit = 1 if level == s.rx_prev_level else 0
+        s.rx_prev_level = level
+        self._ser_rx_push_bit(s, bit)
+
+    def _ser_rx_manchester_finish(self, s: SerState) -> None:
+        if s.rx_sample1 == s.rx_sample2:
+            s.manch_viol = True
+        self._ser_rx_push_bit(s, s.rx_sample2)
+
+    def _ser_tick_timeline(self, s: SerState) -> None:
+        if not s.running:
+            return
+        manchester = s.linecode in (2, 3)
+        quarter = s.period >> 10
+        half = s.period >> 9
+        three_q = (3 * s.period) >> 10
+
+        if manchester and s.rx_en and not s.rx_q1_done:
+            if isa.sign_extend(self.time - (s.t_next + quarter), 32) >= 0:
+                s.rx_sample1 = (self.pins_q >> s.in_pin) & 1
+                s.rx_q1_done = True
+        if manchester and s.tx_en and not s.mid_done:
+            if isa.sign_extend(self.time - (s.t_next + half), 32) >= 0:
+                self._ser_mid_tx(s)
+                s.mid_done = True
+        if manchester and s.rx_en and not s.rx_q3_done:
+            if isa.sign_extend(self.time - (s.t_next + three_q), 32) >= 0:
+                s.rx_sample2 = (self.pins_q >> s.in_pin) & 1
+                s.rx_q3_done = True
+                self._ser_rx_manchester_finish(s)
+
+        if isa.sign_extend(self.time - s.t_next, 32) >= 0:
+            if s.tx_en:
+                self._ser_boundary_tx(s)
+            if s.rx_en and not manchester:
+                self._ser_boundary_rx_simple(s)
+            combined = (s.t_next << 8) | s.frac
+            combined += s.period
+            s.t_next = (combined >> 8) & 0xFFFFFFFF
+            s.frac = combined & 0xFF
+            s.mid_done = s.rx_q1_done = s.rx_q3_done = False
+
+    def _ser_edge_kind(self, s: SerState, prev: int, cur: int) -> Optional[str]:
+        """Classify a clk_pin transition as 'lead' or 'trail' per cpol
+        (ARCH.md sec 7: leading edge is the first edge of a bit cell)."""
+        if prev == cur:
+            return None
+        rising = cur == 1
+        leading = (rising and not s.cpol) or (not rising and s.cpol)
+        return "lead" if leading else "trail"
+
+    def _ser_clocked_edge(self, s: SerState, kind: str) -> None:
+        drive_edge = "lead" if not s.cpha else "trail"
+        sample_edge = "trail" if not s.cpha else "lead"
+        if kind == drive_edge and s.tx_en:
+            self._ser_boundary_tx(s)
+        if kind == sample_edge and s.rx_en:
+            level = (self.pins_q >> s.in_pin) & 1
+            self._ser_rx_push_bit(s, level)
+
+    def _ser_tick_clocked_slave(self, s: SerState) -> None:
+        level = (self.pins_q >> s.clk_pin) & 1
+        kind = self._ser_edge_kind(s, s.clk_prev, level)
+        s.clk_prev = level
+        if kind is not None:
+            self._ser_clocked_edge(s, kind)
+
+    def _ser_tick_clocked_master(self, s: SerState) -> None:
+        if not s.running:
+            return
+        if isa.sign_extend(self.time - s.t_next, 32) >= 0:
+            new_level = 1 - s.clk_level
+            s.clk_level = new_level
+            kind = self._ser_edge_kind(s, 1 - new_level, new_level)
+            if kind is not None:
+                self._ser_clocked_edge(s, kind)
+            combined = (s.t_next << 8) | s.frac
+            combined += (s.period >> 1) & 0xFFFFFFFF  # a full bit needs 2 clock edges
+            s.t_next = (combined >> 8) & 0xFFFFFFFF
+            s.frac = combined & 0xFF
+
+    def _tick_serializers(self) -> None:
+        for s in self.ser:
+            if not s.running:
+                continue
+            if not s.clk_src and not s.clk_gen:
+                self._ser_tick_timeline(s)
+            elif s.clk_gen:
+                self._ser_tick_clocked_master(s)
+            else:
+                self._ser_tick_clocked_slave(s)
+
+    # ---------------------------------------------------------------
     # Core cycle model
     # ---------------------------------------------------------------
 
@@ -758,6 +1099,7 @@ class Machine:
         # overlapping mask bits, since it applies after thread 0 -- ISA.md 4.5).
         for th in self.threads:
             self._fire_timed(th)
+        self._tick_serializers()
         self._log_output_changes()
         for th in self.threads:
             self._tick_watcher(th)

@@ -55,6 +55,8 @@ module tt_um_elementalcollision_tempo (
   assign uio_out = uio_out_q;
   assign uio_oe  = uio_oe_q;
 
-  wire _unused = &{ena, 1'b0};
+  // pin_drive[7:0] reach the pads through uio_out_q/uio_oe_q (open-drain aware);
+  // pin_drive[9:8] are the host-owned uo_out[1:0] positions.
+  wire _unused = &{ena, pin_drive[9:0], 1'b0};
 
 endmodule

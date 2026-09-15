@@ -69,13 +69,25 @@ module tempo_tio #(
 
     // ------------------------------------------------------------------
     // reached(t) := signed(time_q - t) >= 0  (ISA 1.5)
+    //
+    // `now_v` is an explicit argument (always called as reached(time_q, t)
+    // below) rather than an implicit reference to the module-scope time_q
+    // register. A function that reads outer-scope state without it also
+    // appearing in its argument list is legal Verilog, but at least one
+    // simulator in this project's toolchain (Icarus Verilog) does not
+    // treat a continuous assignment that calls such a function as
+    // sensitive to that outer-scope signal, so wires built on it never
+    // re-evaluate as time_q free-runs. Passing time_q explicitly makes
+    // every dependency a literal token in the calling expression, which
+    // is sensitivity-list-safe everywhere. See NOTES-tio.md.
     // ------------------------------------------------------------------
     /* verilator lint_off UNUSEDSIGNAL */
     function reached;
+        input [31:0] now_v;
         input [31:0] t;
         reg   [31:0] diff;    // only the sign bit is consumed, by design
         begin
-            diff    = time_q - t;
+            diff    = now_v - t;
             reached = ~diff[31];
         end
     endfunction
@@ -216,9 +228,9 @@ module tempo_tio #(
 
             // head (index 0) fires when reached(); never in its push cycle
             // since fire reads only already-registered state (see NOTES S-fifo).
-            wire toq_fire = (toq_cnt_q != {TCW{1'b0}}) && reached(toq_t_q[0]);
+            wire toq_fire = (toq_cnt_q != {TCW{1'b0}}) && reached(time_q, toq_t_q[0]);
 
-            wire toq_late_set = toq_push_accept && reached(toq_push_time);
+            wire toq_late_set = toq_push_accept && reached(time_q, toq_push_time);
 
             // tail index = (count - 1 if firing this cycle else count); only
             // read while toq_push_accept, which guarantees count < DEPTH, so
@@ -274,8 +286,8 @@ module tempo_tio #(
 
             wire int_arm      = is_int && u_first;
             wire int_consume  = is_int && !u_first && int_ready_q;
-            wire int_capture  = int_armed_q && reached(int_t_q);
-            wire int_late_set = int_arm && reached(u_a);
+            wire int_capture  = int_armed_q && reached(time_q, int_t_q);
+            wire int_late_set = int_arm && reached(time_q, u_a);
 
             always @(posedge clk) begin
                 if (rst || treset[g]) begin
@@ -318,7 +330,7 @@ module tempo_tio #(
                                                   : ( pin_old & ~pin_cur);
 
             wire waite_or_waitp_active = is_waite || (is_waitp && !u_first);
-            wire wait_formula_done     = w_pending_r | (!u_rs_zero & reached(u_a));
+            wire wait_formula_done     = w_pending_r | (!u_rs_zero & reached(time_q, u_a));
             wire consume               = waite_or_waitp_active && wait_formula_done;
             wire waitp_finish          = is_waitp && !u_first && wait_formula_done;
 
@@ -447,7 +459,7 @@ module tempo_tio #(
                 end
 
                 `OP_WAITT: begin
-                    u_done = reached(u_a + {{16{u_imm[15]}}, u_imm});
+                    u_done = reached(time_q, u_a + {{16{u_imm[15]}}, u_imm});
                 end
 
                 `OP_WATCH: begin

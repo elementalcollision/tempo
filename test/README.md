@@ -1,0 +1,149 @@
+# TEMPO test suite
+
+Three independent kinds of tests live here (docs/spec/VERIFICATION.md has
+the full layer map, L0-L6):
+
+| What | Where | Run with |
+|---|---|---|
+| L3 system tests (cocotb, full chip + SPI host) | `test/system/` | `make -C test` (this directory) |
+| L5 gate-level tests (same system tests, post-synthesis netlist) | `test/system/` | `make -C test GATES=yes` |
+| L1 unit tests (cocotb, one RTL module at a time) | `test/unit/<module>/` | `make unit` (repo root) or `make -C test/unit/<module>` |
+| Harness self-tests (pure Python, no simulator) | `test/tempo_tb/tests/` | `pytest test/tempo_tb/tests` |
+
+## Setup
+
+```bash
+export PATH=/Users/dave/Claude_Primary/Jane_Street_ASIC/.venv/bin:/opt/homebrew/bin:$PATH
+```
+
+This puts the project's cocotb 2.0.1 virtualenv and Icarus Verilog 13 on
+`PATH`. Verify with `cocotb-config --version` and `iverilog -V`.
+
+## Running the system tests
+
+```bash
+make -C test              # RTL sim, generic on-chip memory
+make -C test MEM=ihp      # RTL sim against the behavioural IHP SRAM macro
+make -C test GATES=yes    # gate-level sim (needs PDK_ROOT and a synthesized
+                           # test/gate_level_netlist.v -- see below)
+```
+
+`make -C test` (equivalently `cd test && make`) always works from the repo
+root; it does not depend on the caller's working directory. `make test`
+from the repo root's own `Makefile` does the same thing.
+
+Output: `test/results.xml` (JUnit; CI fails the build if it contains a
+`failure`), `test/tb.fst` (waveform -- open with `gtkwave test/tb.fst
+test/tb.gtkw` or `surfer test/tb.fst`), and `test/sim_build/{rtl,gl}/` for
+compiled simulation artifacts.
+
+### Variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SIM` | `icarus` | cocotb simulator backend |
+| `GATES` | unset | `yes` selects the gate-level flow: `$(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/{sg13cmos5l_io,sg13cmos5l_stdcell}/verilog/*.v` plus `test/gate_level_netlist.v` (produced by the GDS/LibreLane flow, or copied in by hand for a local run), with `-DGL_TEST -DFUNCTIONAL -DUSE_POWER_PINS -DSIM -DUNIT_DELAY=#1` |
+| `MEM` | unset | `ihp` (RTL sim only, i.e. not combined with `GATES=yes`) substitutes `test/models/RM_IHPSG13_1P_{core_behavioral,1024x32_c2}_bm_bist.v` for `tempo_mem`'s generic `reg [31:0] mem[]` array, with `-DTEMPO_MEM_IHP -DFUNCTIONAL` |
+| `PDK_ROOT` | unset | required only for `GATES=yes`; the IHP PDK install root |
+| `UPDATE_EXPECT` | unset | `1` creates/overwrites `test/system/expect/*.txt` golden waveform files instead of comparing against them (`tempo_tb.ascii_wave.expect`) |
+| `COCOTB_TESTCASE` | unset | comma-separated test function name(s) to run instead of the whole module, e.g. `COCOTB_TESTCASE=test_run_halt make -C test` |
+
+`test/Makefile` sets `COCOTB_TOPLEVEL=tb`, `COCOTB_TEST_MODULES=test_system`,
+and exports `PYTHONPATH` so `test/tempo_tb` and `test/system` (hence
+`enc_min`) are importable regardless of the invoking shell's own
+`PYTHONPATH`.
+
+### Regenerating a waveform golden file
+
+The first time a new `ascii_wave.expect(name, text)` call runs (or after an
+intentional change to what it renders), create its golden:
+
+```bash
+UPDATE_EXPECT=1 make -C test COCOTB_TESTCASE=test_uart_tx_bitbang
+```
+
+then re-run without `UPDATE_EXPECT` and inspect `git diff` on the new
+`test/system/expect/*.txt` file before committing it.
+
+## Running the unit tests (L1)
+
+```bash
+make unit                         # every test/unit/<module>/ that exists
+make -C test/unit/<module>        # one module
+```
+
+`make unit` is a no-op until `test/unit/<module>/Makefile` directories
+exist; each such Makefile is expected to follow the same TT-template shape
+as `test/Makefile` (its own `COCOTB_TOPLEVEL`/`COCOTB_TEST_MODULES` for a
+single RTL module in isolation, per docs/spec/VERIFICATION.md L1).
+
+## Running the harness self-tests (no simulator)
+
+```bash
+pytest test/tempo_tb/tests
+```
+
+These validate `test/tempo_tb/ascii_wave.py` (golden-file rendering) and
+the independent protocol peer models (`test/tempo_tb/models/{uart,spi,i2c}.py`)
+against each other and against a hand-rolled I2C master stub, using
+`test/tempo_tb/tests/fake_pins.py` -- a pure-Python, cocotb-free
+`PinBus`-shaped stub with a manually driven cycle clock (`FakePinBus`).
+This is what makes it possible to validate the protocol models before any
+RTL exists, and to keep validating them in isolation afterwards. See that
+file's docstring for how it composes two independent `FakePinBus` *views*
+of one shared bus to model real open-drain contention (e.g. an I2C slave
+and master both driving SDA).
+
+A plain import/compile check for the cocotb-dependent modules (which
+`pytest` alone doesn't exercise, since it never touches `cocotb.*` APIs):
+
+```bash
+cd test && PYTHONPATH=system:. python -c "
+import tempo_tb, tempo_tb.models.uart, tempo_tb.models.spi, tempo_tb.models.i2c
+import test_system, enc_min
+"
+```
+
+## Layout
+
+```
+test/
+  Makefile              cocotb Makefile for the system tests (this doc)
+  tb.v                  TT testbench wrapper (instantiates the DUT as `user_project`)
+  tb.gtkw               saved GTKWave layout for test/tb.fst
+  requirements.txt      pytest / cocotb / pyyaml pins
+  models/               IHP SRAM macro models for MEM=ihp (behavioural + wrapper)
+  tempo_tb/             the harness package (see its own module docstrings)
+    pins.py             PinBus: TT pin-space <-> DUT boundary port resolution
+    spi_host.py         SpiHost: HOST.md SPI master + boot-sequence helpers
+    ascii_wave.py       waveform rendering + golden-file expect()
+    models/             independent UART/SPI/I2C peer models
+    tests/              pytest unit tests for everything above (no simulator)
+  system/
+    test_system.py      the L3 cocotb tests
+    enc_min.py           small local TEMPO instruction encoder (ISA.md)
+    expect/             golden waveform files for ascii_wave.expect()
+  unit/<module>/        L1 per-module cocotb tests (populated separately)
+  cosim/                L2 core-vs-ISS co-simulation harness (populated separately)
+```
+
+## Assumptions worth knowing about
+
+* Pin-space indices follow ISA.md 1.4 / ARCH.md 11 exactly: `0..7` = `uio[7:0]`,
+  `8`/`9` = `uo_out[0]`/`uo_out[1]` (host MISO/IRQ), `10..15` = `uo_out[7:2]`,
+  `16..18` = `ui_in[0:2]` (host SCK/CS_n/MOSI), `19..23` = `ui_in[7:3]`.
+  `PinBus.set_input`/`get_output` only accept the non-host ranges; the host
+  pins are driven/read directly by `SpiHost`.
+* `SpiHost` and `PinBus` both read-modify-write `ui_in` so that user-pin
+  drives (`PinBus`, bits 7:3) and host SPI drives (`SpiHost`, bits 2:0)
+  never clobber each other. Construct `PinBus` before `SpiHost` (or before
+  any test code drives pins) so there is a defined (0) baseline to
+  read-modify-write from.
+* `HALT` does not clear the host's `CTRL.run` bit; tests that load a second
+  program into an already-halted thread explicitly clear `run` and pulse
+  `treset` first (see `test_system._stop_and_reset_thread`).
+* `ascii_wave`/models talk to any object exposing `resolved(pin)`,
+  `set_input(pin, value)`, `watch(*pins)`, `.cycle`, and `async
+  wait_cycle()` -- never a raw `dut` -- which is what lets the same model
+  code run against the real `PinBus` (cocotb) and `FakePinBus` (plain
+  asyncio, pytest) unmodified.

@@ -126,7 +126,12 @@ def _idle_inputs(dut):
 
 async def setup(dut, seed=None):
     """Start the clock, apply reset, and return a fresh Sim. After this
-    returns, dut.time_q reads 0 (the first post-reset cycle, ISA 1.5)."""
+    returns, dut.time_q reads 0 (the first post-reset cycle, ISA 1.5) and
+    the simulation sits at a normal (writable) point -- deliberately NOT
+    ReadOnly, so callers may immediately drive inputs (uio_in, u_req, ...).
+    Reading a registered output (like time_q) here is safe without an
+    extra ReadOnly: its value was already committed by the last RisingEdge.
+    """
     if seed is not None:
         random.seed(seed)
     await start_clock(dut)
@@ -134,9 +139,9 @@ async def setup(dut, seed=None):
     dut.rst.value = 1
     for _ in range(5):
         await RisingEdge(dut.clk)
-    dut.rst.value = 0
-    await RisingEdge(dut.clk)  # first post-reset cycle: time_q == 0 here
-    await ReadOnly()
+    dut.rst.value = 0  # this same cycle (not yet advanced) is the first
+    # post-reset cycle: rst was 1 through the last edge above, so time_q
+    # was just committed to 0 and reads 0 from here until the next edge.
     return Sim(dut)
 
 

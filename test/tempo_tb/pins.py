@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import cocotb
 from cocotb.handle import LogicObject
-from cocotb.triggers import ReadOnly, ReadWrite, RisingEdge
+from cocotb.triggers import NextTimeStep, ReadOnly, RisingEdge
 
 __all__ = ["PinBus", "PinContention", "UIO_RANGE", "UO_RANGE", "UI_RANGE"]
 
@@ -117,7 +117,13 @@ class PinBus:
             await ReadOnly()
             resolved_uio = self._resolve_uio()
             self._record_watched()
-            await ReadWrite()
+            # NextTimeStep, not ReadWrite: cocotb 2.0's ReadWrite trigger
+            # explicitly refuses to be awaited while the current reaction
+            # is itself still a ReadOnly callback (see
+            # cocotb._gpi_triggers.ReadWrite._prime). NextTimeStep has no
+            # such restriction and is exactly "the next phase where writes
+            # are legal again", which is what we actually want here.
+            await NextTimeStep()
             self._apply_uio_in(resolved_uio)
 
     # ------------------------------------------------------------------

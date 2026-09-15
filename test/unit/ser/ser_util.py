@@ -222,11 +222,18 @@ def nrzi_levels(bits, start_level=0):
     return levels
 
 
-def compress(pairs):
+def compress(pairs, initial=None):
     """Drop consecutive duplicate values from a (time, value) list -- what
-    a change-triggered monitor would show for the same underlying signal."""
+    a change-triggered monitor would show for the same underlying signal.
+
+    `initial` is the value the signal already held just before the first
+    pair (e.g. cfg.idle, sitting on the pin since tx_en was set, well
+    before t0): if the first computed value coincidentally equals it, no
+    transition is visible and no entry is emitted for it, exactly like the
+    real monitor. Defaults to None, which never matches a 0/1 level, so
+    the first pair is always kept (the old, idle-agnostic behaviour)."""
     out = []
-    last = None
+    last = initial
     for t, v in pairs:
         if v != last:
             out.append((t, v))
@@ -308,6 +315,25 @@ def ovr_mask_bit_getter(dut, pin):
 async def wait_cycles(dut, n):
     for _ in range(n):
         await RisingEdge(dut.clk)
+
+
+async def wait_until_time(dut, target_time, limit=2_000_000):
+    """Advance the clock until dut.time_q >= target_time (plain 32-bit
+    compare; fine for the small deltas these tests use, no wraparound
+    handling needed). Always returns one RisingEdge past the ReadOnly
+    sample that detected the condition, so it is always safe for the
+    caller to write signals immediately after (cocotb forbids writing
+    during ReadOnly)."""
+    n = 0
+    while True:
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        reached = int(dut.time_q.value) >= target_time
+        await RisingEdge(dut.clk)
+        if reached:
+            return
+        n += 1
+        assert n < limit, "wait_until_time: exceeded limit"
 
 
 async def drive_pin(dut, pin, value, cur=0):

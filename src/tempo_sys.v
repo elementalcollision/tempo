@@ -109,15 +109,18 @@ module tempo_sys #(
   wire push_attempt = sys_active && (u_sub == `SUB_PUSH);
   wire pop_attempt  = sys_active && (u_sub == `SUB_POP);
 
+  // pop_now first (no forward dependency): icarus requires a wire be
+  // declared before use even in continuous-assignment form.
+  wire pop_now  = pop_attempt  && !h2c_empty;
+
   // "Room" for a push on each direction. A push into a full fifo is still
   // accepted by tempo_fifo when a simultaneous pop is asserted on the same
-  // instance (net level unchanged), so both push_now/pop_now below and the
-  // room checks account for that -- see docs/spec/NOTES-sys.md.
-  wire c2h_room = !c2h_full  | h_pop;    // thread push, possibly rescued by a host pop
-  wire h2c_room = !h_h2c_full | pop_now; // host push, possibly rescued by a thread pop
+  // instance (net level unchanged), so both push_now/pop_now and the room
+  // checks account for that -- see docs/spec/NOTES-sys.md.
+  wire c2h_room = !c2h_full   | h_pop;    // thread push, possibly rescued by a host pop
+  wire h2c_room = !h_h2c_full | pop_now;  // host push, possibly rescued by a thread pop
 
   wire push_now = push_attempt && c2h_room;
-  wire pop_now  = pop_attempt  && !h2c_empty;
 
   tempo_fifo #(.WIDTH(32), .DEPTH(FIFO_DEPTH)) u_c2h_fifo (
     .clk(clk), .rst(rst),

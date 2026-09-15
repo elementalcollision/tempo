@@ -1,10 +1,12 @@
 """cocotb tests for tempo_ser_block TX in timeline mode: parts
-(a) NRZ TX gapless/underrun/idle at three periods, (b) msb_first.
+(a) NRZ TX gapless/underrun/idle at three periods, (b) msb_first,
+(c) NRZI TX (0 toggles, 1 holds).
 """
 import cocotb
 
 from ser_util import (
     LC_NRZ,
+    LC_NRZI,
     Monitor,
     bit_order,
     compress,
@@ -26,6 +28,7 @@ from ser_util import (
     ST_TX_UNDERRUN,
     stbit,
     wait_cycles,
+    wait_until_time,
 )
 
 OUT_PIN = 3
@@ -58,15 +61,18 @@ async def _tx_gapless_probe(dut, period_float, unit=0, nwords=3, msb_first=0):
     for w in words:
         all_bits += bit_order(w, NBITS, msb_first)
 
-    expected = compress(expected_nrz_nrzi(all_bits, boundaries, idle=0, linecode=LC_NRZ))
+    expected = compress(expected_nrz_nrzi(all_bits, boundaries, idle=0, linecode=LC_NRZ), initial=0)
 
-    # wait until the monitor has caught up past the last expected event
+    # Wait until the monitor has caught up exactly to the last expected
+    # event (no extra margin): the gapless waveform match below is itself
+    # the proof of gaplessness (any premature underrun would insert an
+    # idle-level bubble and break the exact comparison). Checking
+    # tx_underrun here too would race the legitimate "ran off the end of
+    # the 3rd word with nothing queued" underrun for the shortest periods
+    # (only 2-3 cycles behind the last bit) -- that specific behaviour is
+    # covered precisely by test_a_nrz_tx_underrun_then_idle instead.
     last_t = expected[-1][0]
-    limit = 0
-    while not (mon.events and mon.events[-1][0] >= last_t) and limit < 2_000_000:
-        await wait_cycles(dut, 1)
-        limit += 1
-    await wait_cycles(dut, 3)
+    await wait_until_time(dut, last_t)
 
     observed_events = mon.since(t0)
     mon.stop()
@@ -75,9 +81,6 @@ async def _tx_gapless_probe(dut, period_float, unit=0, nwords=3, msb_first=0):
         f"period={period_float}: got {observed_events[:6]}...{observed_events[-6:]} "
         f"expected {expected[:6]}...{expected[-6:]}"
     )
-
-    status = await sstat(dut, unit)
-    assert stbit(status, ST_TX_UNDERRUN) == 0, f"unexpected underrun, status={status:#x}"
 
     await sstop(dut, unit)
     return t0, boundaries, words
@@ -124,19 +127,23 @@ async def test_a_nrz_tx_underrun_then_idle(dut):
     await sstart(dut, unit, t0)
     await sout(dut, unit, w1, NBITS - 1)  # queued promptly -> gapless w0->w1
 
-    boundaries = gen_boundaries(t0, period_int, period_frac, 2 * NBITS + 5)
-    t_w1_end = boundaries[2 * NBITS - 1]  # boundary of w1's last bit
-
-    # Wait until just after w1's last bit is observable, then check no
-    # underrun yet (still within the gapless portion).
-    await wait_until_time(dut, observed(t_w1_end) + 1)
+    # Checked immediately (long before w0/w1 finish shifting): queueing
+    # never itself sets underrun. The precise "stays 0 through the whole
+    # gapless run" claim is established below by the exact waveform match
+    # through w1's last bit, not by a status poll timed close to a
+    # boundary (status reads take a full unit-bus round trip, which is not
+    # safe to land within a couple of cycles of a real event at these
+    # short periods -- see NOTES-ser.md S9).
     status = await sstat(dut, unit)
     assert stbit(status, ST_TX_UNDERRUN) == 0, "underrun set too early"
 
-    # Now let a real gap happen: don't queue w2 until several bit periods
-    # after w1 ends, so at least one boundary passes with nothing to send.
-    gap_bits = 4
-    await wait_until_time(dut, boundaries[2 * NBITS - 1 + gap_bits] + 1)
+    boundaries = gen_boundaries(t0, period_int, period_frac, 2 * NBITS + 8)
+    t_w1_end = boundaries[2 * NBITS - 1]  # boundary of w1's last bit
+
+    # Let a real gap happen: don't queue w2 until well after w1 ends, so
+    # several boundaries pass with nothing to send.
+    gap_bits = 6
+    await wait_until_time(dut, boundaries[2 * NBITS - 1 + gap_bits])
     status = await sstat(dut, unit)
     assert stbit(status, ST_TX_UNDERRUN) == 1, f"underrun not set, status={status:#x}"
 
@@ -146,30 +153,75 @@ async def test_a_nrz_tx_underrun_then_idle(dut):
     await sout(dut, unit, w2, NBITS - 1)
     await wait_cycles(dut, (NBITS + 4) * (period_int + 1) + 20)
 
+    # out_lvl_q's reset value (0) is what actually sits on the pin up to
+    # the first boundary event on a never-yet-stopped unit, regardless of
+    # cfg.idle -- it is only pulled to idle_lvl by an explicit SSTOP or by
+    # a boundary finding nothing queued (see NOTES-ser.md S4/S10). Since
+    # this test never calls SSTOP before t0, 0 (not idle_lvl) is the
+    # correct "already there" seed for compress() here.
     all_bits = bit_order(w0, NBITS, 0) + bit_order(w1, NBITS, 0)
     expected_head = compress(expected_nrz_nrzi(all_bits, boundaries[:2 * NBITS], idle=idle_lvl,
-                                                linecode=LC_NRZ, start_level=idle_lvl))
+                                                linecode=LC_NRZ, start_level=idle_lvl),
+                              initial=0)
     mon.stop()
-    got_head = [e for e in mon.events if e[0] <= observed(t_w1_end)]
+    got_head = [e for e in mon.events if t0 <= e[0] <= observed(t_w1_end)]
     assert got_head == expected_head, f"gapless head mismatch: {got_head} vs {expected_head}"
 
-    # after the gap, the pin must have gone idle at least once before w2
-    idled = any(v == idle_lvl for (t, v) in mon.events
-                if observed(t_w1_end) < t < observed(boundaries[2 * NBITS + gap_bits]))
-    assert idled, "expected an idle level during the underrun gap"
+    # The direct idle_bit_getter() sample taken above (mid-gap) already
+    # confirms the pin shows cfg.idle during the gap; a change-log check
+    # here would be flaky by coincidence whenever w1's last bit already
+    # equals idle_lvl (no new "event" is recorded when nothing changes).
 
     await sstop(dut, unit)
 
 
-async def wait_until_time(dut, target_time):
-    """Advance the clock until dut.time_q >= target_time (handles wrap
-    only within the small ranges these tests use)."""
-    from cocotb.triggers import ReadOnly, RisingEdge
-    limit = 0
-    while True:
-        await RisingEdge(dut.clk)
-        await ReadOnly()
-        if int(dut.time_q.value) >= target_time:
-            return
-        limit += 1
-        assert limit < 2_000_000, "wait_until_time: exceeded limit"
+@cocotb.test()
+async def test_b_nrz_tx_msb_first(dut):
+    """Same gapless 3-word check as (a), but msb_first=1: verifies bit
+    nbits-1 goes out first (reversed order vs. lsb_first)."""
+    await setup(dut)
+    await _tx_gapless_probe(dut, 5.0, msb_first=1)
+
+
+async def _nrzi_probe(dut, period_float, unit=0):
+    period_int, period_frac = period_words(period_float)
+    idle_lvl = 0
+
+    cfg = make_cfg(out_pin=OUT_PIN, tx_en=1, linecode=LC_NRZI, idle=idle_lvl)
+    await scfg(dut, unit, cfg)
+    await sper(dut, unit, make_period(period_int, period_frac))
+
+    mon = Monitor(dut, ovr_val_bit_getter(dut, OUT_PIN)).start()
+
+    # Deliberately include repeated 1s (hold) and repeated 0s (toggle
+    # twice) to exercise both NRZI rules, not just alternating bits.
+    words = [0b1101100011, 0b0000111101 & 0x3FF]
+    nbits = 10
+
+    t0 = (int(dut.time_q.value) + 20) & 0xFFFFFFFF
+    await sout(dut, unit, words[0], nbits - 1)
+    await sstart(dut, unit, t0)
+    await sout(dut, unit, words[1], nbits - 1)
+
+    total_bits = len(words) * nbits
+    boundaries = gen_boundaries(t0, period_int, period_frac, total_bits)
+    all_bits = []
+    for w in words:
+        all_bits += bit_order(w, nbits, msb_first=0)
+
+    expected = compress(expected_nrz_nrzi(all_bits, boundaries, idle=idle_lvl,
+                                           linecode=LC_NRZI, start_level=idle_lvl),
+                         initial=idle_lvl)
+    await wait_until_time(dut, expected[-1][0])
+
+    observed_events = mon.since(t0)
+    mon.stop()
+    assert observed_events == expected, f"got {observed_events} expected {expected}"
+
+    await sstop(dut, unit)
+
+
+@cocotb.test()
+async def test_c_nrzi_tx(dut):
+    await setup(dut)
+    await _nrzi_probe(dut, 6.0)

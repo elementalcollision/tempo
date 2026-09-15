@@ -134,6 +134,7 @@ module tempo_top #(
   wire [7:0]  flags_q, flags_clr, sig_q;
   wire [9:0]  irq_mask;
   wire [NT-1:0] run_active = run & ~halted;
+  wire        host_rd_underrun;   // diagnostic only (READ_MEM prefetch missed); not exposed in v0.1
 
   tempo_sys #(.NT(NT)) u_sys (
       .clk(clk), .rst(rst),
@@ -163,7 +164,8 @@ module tempo_top #(
       .flags_q(flags_q), .sig_q(sig_q), .h2c_level(h_h2c_level), .c2h_level(h_c2h_level),
       .h2c_ovf(h2c_ovf), .h2c_ovf_clr(h2c_ovf_clr), .irq(irq),
       .h_push(h_push), .h_push_data(h_push_data), .h_push_ok(h_push_ok),
-      .h_pop(h_pop), .h_pop_data(h_pop_data), .flags_clr(flags_clr), .irq_mask(irq_mask)
+      .h_pop(h_pop), .h_pop_data(h_pop_data), .flags_clr(flags_clr), .irq_mask(irq_mask),
+      .rd_underrun(host_rd_underrun)
   );
 
   // ------------------------------------------------------------------ unit response mux (ARCH.md §5)
@@ -177,6 +179,6 @@ module tempo_top #(
   assign u_flag    = sel_tio ? tio_flag    : sel_ser ? ser_flag    : sel_crc ? crc_flag    : sel_sys ? sys_flag    : 1'b0;
   assign u_flag_we = sel_tio ? tio_flag_we : sel_ser ? ser_flag_we : sel_crc ? crc_flag_we : sel_sys ? sys_flag_we : 1'b0;
 
-  wire _unused = &{commit_dbg, h_h2c_full, 1'b0};
+  wire _unused = &{commit_dbg, h_h2c_full, h_c2h_empty, host_rd_underrun, 1'b0};
 
 endmodule
