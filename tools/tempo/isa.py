@@ -54,6 +54,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 __all__ = [
     "NUM_REGISTERS",
     "MEM_WORDS",
+    "EXT_OPCODE",
     "REGISTERS",
     "REG_NAMES",
     "InstrDef",
@@ -65,6 +66,7 @@ __all__ = [
     "mask32",
     "resolve_register",
     "encode",
+    "encode_raw",
     "decode",
 ]
 
@@ -139,16 +141,56 @@ class EncodeError(ValueError):
 # packings" (BFE, BBS/BBC, WATCH/WAITP, SOUT/SIN, CRCFEED, J/JAL) live.
 
 
+# --------------------------------------------------------------------------
+# SPEC BUG (see docs/spec/NOTES-toolchain.md for the full writeup): the op
+# field is unambiguously 6 bits (ISA.md's own diagram; tempo_defs.vh's
+# `IR_OP(ir) = ir[31:26]`; ARCH.md's tempo_core port `output reg [5:0]
+# u_op`; tempo_top.v's `wire [5:0] u_op`), yet ISA.md section 3 assigns
+# opcodes up to 0x56 to the serializer/CRC/host-FIFO groups. Groups 1-4
+# (0x00-0x3F) alone already use 57 of the 64 values a 6-bit field can hold
+# (7 gaps remain: 0x0F, 0x1B-0x1F, 0x2F -- 0x0F is MOV, explicitly "not a
+# distinct opcode"). The 19 opcode-groups documented at 0x40-0x56 cannot be
+# renumbered into that leftover space (7 slots for 19 needed) or into any
+# 6-bit encoding at all: 76 distinct opcode identities do not fit in 64
+# slots, even with zero gaps. tempo_top.v's own range checks
+# (`u_op >= 6'h40`) inherit the same bug and cannot be synthesized as
+# written. This is a real inconsistency in the given materials, not a
+# matter of interpretation.
+#
+# Resolution implemented here: reserve the one genuinely-unused 6-bit op
+# value, 0x2F, as an internal "extended opcode" escape. Instructions in the
+# 0x40-0x56 range are encoded with opcode=EXT_OPCODE and carry a 5-bit
+# `ext_tag` (0..18, one per opcode-group, assigned in ISA.md document
+# order) packed into imm16 bits [15:11] -- bits every one of these 19
+# instructions leaves unused in its documented encoding (the largest real
+# immediate among them is an 8-bit mask). rd/rs/rt/f and imm16[10:0] keep
+# their normal, per-instruction documented meaning; f is still available
+# as SER's real unit-select 'u' operand or as the usual variant selector.
+# This is entirely internal to this module: `encode()`/`decode()` still
+# take/return plain mnemonics and operand names, so asm.py/disasm.py/iss.py
+# need no awareness of it. The other 57 opcodes (0x00-0x3F) are completely
+# unaffected and match tempo_defs.vh bit-for-bit.
+# --------------------------------------------------------------------------
+
+EXT_OPCODE = 0x2F
+
+
 @dataclass(frozen=True)
 class InstrDef:
     mnemonic: str
-    opcode: int                 # 6-bit opcode
+    opcode: int                 # 6-bit opcode as actually encoded (see
+                                 # EXT_OPCODE note above: for escaped instrs
+                                 # this is EXT_OPCODE, not their ISA.md label)
     fmt: str                    # documentation only: R / I / B / J / P / '-'
     f_value: Optional[int]      # 0 or 1 if this mnemonic fixes f (a variant
                                  # selector); None if f is the free 'u' operand
     operand_names: Tuple[str, ...]  # asm-syntax operand order
     imm_kind: str                # key into _PACK / _UNPACK
     doc: str = ""
+    ext_tag: Optional[int] = None   # see EXT_OPCODE note; None for the 57
+                                     # opcodes that fit directly in 6 bits
+    doc_opcode: Optional[int] = None  # the ISA.md-documented opcode number,
+                                       # for escaped instructions only (info)
 
 
 # fmt: off
@@ -215,29 +257,34 @@ _TABLE_ROWS: List[InstrDef] = [
     InstrDef("WATCH",   0x3D, "I", 0, ("pin", "cond", "enable"),          "watch",  "configure watcher"),
     InstrDef("WAITE",   0x3E, "R", 0, ("rd", "rs"),                      "none",   "block for watcher event"),
     InstrDef("WAITP",   0x3F, "I", 0, ("rd", "rs", "pin", "cond"),        "waitp",  "one-shot WATCH+WAITE+disable"),
-    InstrDef("SCFG",    0x40, "R", None, ("u", "rs"),                    "none",   "serializer u config = rs"),
-    InstrDef("SPER",    0x41, "R", None, ("u", "rs"),                    "none",   "serializer u period = rs"),
-    InstrDef("SSTART",  0x42, "R", None, ("u", "rs"),                    "none",   "anchor timeline at t0=rs, start"),
-    InstrDef("SOUT",    0x43, "I", None, ("u", "rs", "nbits"),            "nbits5", "queue nbits of rs for TX"),
-    InstrDef("SIN",     0x44, "I", None, ("rd", "u", "nbits"),            "nbits5", "arm/receive nbits into rd"),
-    InstrDef("SSTAT",   0x45, "R", None, ("rd", "u"),                    "none",   "rd = serializer status"),
-    InstrDef("SSTOP",   0x46, "R", None, ("u",),                        "none",   "stop serializer u"),
-    InstrDef("CRCCFG",  0x48, "R", 0, ("rs",),                          "none",   "CRC config = rs"),
-    InstrDef("CRCINIT", 0x49, "R", 0, ("rs",),                          "none",   "CRC value = rs"),
-    InstrDef("CRCPOLY", 0x4A, "R", 0, ("rs",),                          "none",   "CRC polynomial = rs"),
-    InstrDef("CRCFEED", 0x4B, "I", 0, ("rs", "n"),                       "n4",     "feed n bits of rs"),
-    InstrDef("CRCRD",   0x4C, "R", 0, ("rd",),                          "none",   "rd = current CRC value"),
-    InstrDef("PUSH",    0x50, "R", 0, ("rs",),                          "none",   "push rs to C2H FIFO (blocking)"),
-    InstrDef("PUSHNB",  0x50, "R", 1, ("rs",),                          "none",   "push rs to C2H FIFO (non-blocking)"),
-    InstrDef("POP",     0x51, "R", 0, ("rd",),                          "none",   "pop H2C FIFO into rd (blocking)"),
-    InstrDef("POPNB",   0x51, "R", 1, ("rd",),                          "none",   "pop H2C FIFO into rd (non-blocking)"),
-    InstrDef("SIGSET",  0x52, "I", 0, ("mask",),                        "uimm8",  "set signal flags"),
-    InstrDef("SIGCLR",  0x53, "I", 0, ("mask",),                        "uimm8",  "clear signal flags"),
-    InstrDef("WAITSIG", 0x54, "I", 0, ("mask",),                        "uimm8",  "block until any flag set"),
-    InstrDef("WAITSIGC",0x54, "I", 1, ("mask",),                        "uimm8",  "as WAITSIG, clears them atomically"),
-    InstrDef("IRQ",     0x55, "I", 0, ("mask",),                        "uimm8",  "set host flags"),
-    InstrDef("RDSTAT",  0x56, "R", 0, ("rd",),                          "none",   "rd = thread status word"),
-    InstrDef("RDSTATC", 0x56, "R", 1, ("rd",),                          "none",   "as RDSTAT, clears sticky LATE"),
+    # The 19 opcode-groups below are documented at 0x40-0x56, which does not
+    # fit in the 6-bit op field -- see the EXT_OPCODE note above. `opcode`
+    # is EXT_OPCODE for all of them; `doc_opcode` records ISA.md's original
+    # (unencodable) label and `ext_tag` (0..18, document order) is the real
+    # discriminator, packed into imm16[15:11] by encode()/decode().
+    InstrDef("SCFG",    EXT_OPCODE, "R", None, ("u", "rs"),             "none",   "serializer u config = rs", ext_tag=0, doc_opcode=0x40),
+    InstrDef("SPER",    EXT_OPCODE, "R", None, ("u", "rs"),             "none",   "serializer u period = rs", ext_tag=1, doc_opcode=0x41),
+    InstrDef("SSTART",  EXT_OPCODE, "R", None, ("u", "rs"),             "none",   "anchor timeline at t0=rs, start", ext_tag=2, doc_opcode=0x42),
+    InstrDef("SOUT",    EXT_OPCODE, "I", None, ("u", "rs", "nbits"),     "nbits5", "queue nbits of rs for TX", ext_tag=3, doc_opcode=0x43),
+    InstrDef("SIN",     EXT_OPCODE, "I", None, ("rd", "u", "nbits"),     "nbits5", "arm/receive nbits into rd", ext_tag=4, doc_opcode=0x44),
+    InstrDef("SSTAT",   EXT_OPCODE, "R", None, ("rd", "u"),             "none",   "rd = serializer status", ext_tag=5, doc_opcode=0x45),
+    InstrDef("SSTOP",   EXT_OPCODE, "R", None, ("u",),                 "none",   "stop serializer u", ext_tag=6, doc_opcode=0x46),
+    InstrDef("CRCCFG",  EXT_OPCODE, "R", 0, ("rs",),                   "none",   "CRC config = rs", ext_tag=7, doc_opcode=0x48),
+    InstrDef("CRCINIT", EXT_OPCODE, "R", 0, ("rs",),                   "none",   "CRC value = rs", ext_tag=8, doc_opcode=0x49),
+    InstrDef("CRCPOLY", EXT_OPCODE, "R", 0, ("rs",),                   "none",   "CRC polynomial = rs", ext_tag=9, doc_opcode=0x4A),
+    InstrDef("CRCFEED", EXT_OPCODE, "I", 0, ("rs", "n"),                "n4",     "feed n bits of rs", ext_tag=10, doc_opcode=0x4B),
+    InstrDef("CRCRD",   EXT_OPCODE, "R", 0, ("rd",),                   "none",   "rd = current CRC value", ext_tag=11, doc_opcode=0x4C),
+    InstrDef("PUSH",    EXT_OPCODE, "R", 0, ("rs",),                   "none",   "push rs to C2H FIFO (blocking)", ext_tag=12, doc_opcode=0x50),
+    InstrDef("PUSHNB",  EXT_OPCODE, "R", 1, ("rs",),                   "none",   "push rs to C2H FIFO (non-blocking)", ext_tag=12, doc_opcode=0x50),
+    InstrDef("POP",     EXT_OPCODE, "R", 0, ("rd",),                   "none",   "pop H2C FIFO into rd (blocking)", ext_tag=13, doc_opcode=0x51),
+    InstrDef("POPNB",   EXT_OPCODE, "R", 1, ("rd",),                   "none",   "pop H2C FIFO into rd (non-blocking)", ext_tag=13, doc_opcode=0x51),
+    InstrDef("SIGSET",  EXT_OPCODE, "I", 0, ("mask",),                 "uimm8",  "set signal flags", ext_tag=14, doc_opcode=0x52),
+    InstrDef("SIGCLR",  EXT_OPCODE, "I", 0, ("mask",),                 "uimm8",  "clear signal flags", ext_tag=15, doc_opcode=0x53),
+    InstrDef("WAITSIG", EXT_OPCODE, "I", 0, ("mask",),                 "uimm8",  "block until any flag set", ext_tag=16, doc_opcode=0x54),
+    InstrDef("WAITSIGC",EXT_OPCODE, "I", 1, ("mask",),                 "uimm8",  "as WAITSIG, clears them atomically", ext_tag=16, doc_opcode=0x54),
+    InstrDef("IRQ",     EXT_OPCODE, "I", 0, ("mask",),                 "uimm8",  "set host flags", ext_tag=17, doc_opcode=0x55),
+    InstrDef("RDSTAT",  EXT_OPCODE, "R", 0, ("rd",),                   "none",   "rd = thread status word", ext_tag=18, doc_opcode=0x56),
+    InstrDef("RDSTATC", EXT_OPCODE, "R", 1, ("rd",),                   "none",   "as RDSTAT, clears sticky LATE", ext_tag=18, doc_opcode=0x56),
 ]
 # fmt: on
 
@@ -245,16 +292,24 @@ OPCODE_TABLE: Tuple[InstrDef, ...] = tuple(_TABLE_ROWS)
 BY_MNEMONIC: Dict[str, InstrDef] = {d.mnemonic: d for d in OPCODE_TABLE}
 
 # Opcode -> InstrDef, or -> {0: InstrDef, 1: InstrDef} when f selects between
-# two distinct mnemonics sharing one opcode (e.g. SETP/SETPT).
+# two distinct mnemonics sharing one opcode (e.g. SETP/SETPT). Instructions
+# with ext_tag set (see EXT_OPCODE above) are indexed separately by tag
+# rather than here by opcode, since they all share opcode == EXT_OPCODE.
 _OPCODE_INDEX: Dict[int, object] = {}
+_EXT_TAG_INDEX: Dict[int, object] = {}
 for _d in OPCODE_TABLE:
-    if _d.f_value is None:
-        _OPCODE_INDEX[_d.opcode] = _d
+    if _d.ext_tag is not None:
+        assert _d.opcode == EXT_OPCODE, f"{_d.mnemonic}: ext_tag set but opcode != EXT_OPCODE"
+        _index, _key = _EXT_TAG_INDEX, _d.ext_tag
     else:
-        slot = _OPCODE_INDEX.setdefault(_d.opcode, {})
-        assert isinstance(slot, dict), f"opcode 0x{_d.opcode:02X} mixes f-variant and non-variant defs"
+        _index, _key = _OPCODE_INDEX, _d.opcode
+    if _d.f_value is None:
+        _index[_key] = _d
+    else:
+        slot = _index.setdefault(_key, {})
+        assert isinstance(slot, dict), f"{_d.mnemonic}: opcode/tag mixes f-variant and non-variant defs"
         slot[_d.f_value] = _d
-del _d, slot
+del _d, _index, _key, slot
 
 
 # --------------------------------------------------------------------------
@@ -540,6 +595,11 @@ def encode(mnemonic: str, **operands: int) -> int:
         raise EncodeError(f"{d.mnemonic}: unexpected operand(s) {sorted(provided)}")
 
     imm16 = _PACK[d.imm_kind](d.mnemonic, imm_names, imm_values)
+    if d.ext_tag is not None:
+        # See EXT_OPCODE note: pack the escape tag into imm16[15:11]. Every
+        # escaped instruction's imm_kind fits in imm16[7:0], so this can
+        # never collide with the packer's own output.
+        imm16 = (imm16 & 0x07FF) | ((d.ext_tag & 0x1F) << 11)
 
     word = (
         ((d.opcode & 0x3F) << 26)
@@ -550,6 +610,62 @@ def encode(mnemonic: str, **operands: int) -> int:
         | (imm16 & 0xFFFF)
     )
     return word
+
+
+def encode_raw(mnemonic: str, imm16: int, **reg_operands: int) -> int:
+    """Like :func:`encode`, but the caller supplies the pre-packed 16-bit
+    ``imm16`` field directly instead of the decomposed named operands.
+
+    Used by the assembler for the "packed immediate" spelling that a few
+    instructions accept as an alternative to their friendly decomposed
+    operands (e.g. ``watch imm`` alongside ``watch pin, cond``; ``bfe rd,
+    rs, imm`` alongside ``bfe rd, rs, pos, width``). Register/unit operands
+    ('rd'/'rs'/'rt'/'u') are still passed by name and validated normally.
+    """
+    key = mnemonic.strip().upper()
+    d = BY_MNEMONIC.get(key)
+    if d is None:
+        raise EncodeError(f"unknown mnemonic {mnemonic!r}")
+    if not (0 <= imm16 <= 0xFFFF):
+        raise EncodeError(f"{d.mnemonic}: packed immediate {imm16} out of range 0..65535")
+
+    provided = dict(reg_operands)
+    rd = rs = rt = 0
+    f_bit = 0 if d.f_value is None else d.f_value
+
+    if "rd" in d.operand_names:
+        if "rd" not in provided:
+            raise EncodeError(f"{d.mnemonic}: missing operand 'rd'")
+        rd = resolve_register(provided.pop("rd"))
+    if "rs" in d.operand_names:
+        if "rs" not in provided:
+            raise EncodeError(f"{d.mnemonic}: missing operand 'rs'")
+        rs = resolve_register(provided.pop("rs"))
+    if "rt" in d.operand_names:
+        if "rt" not in provided:
+            raise EncodeError(f"{d.mnemonic}: missing operand 'rt'")
+        rt = resolve_register(provided.pop("rt"))
+    if "u" in d.operand_names:
+        if "u" not in provided:
+            raise EncodeError(f"{d.mnemonic}: missing operand 'u' (unit select)")
+        u = provided.pop("u")
+        if u not in (0, 1):
+            raise EncodeError(f"{d.mnemonic}: unit select 'u' = {u!r} must be 0 or 1")
+        f_bit = u
+    if provided:
+        raise EncodeError(f"{d.mnemonic}: unexpected operand(s) {sorted(provided)}")
+
+    if d.ext_tag is not None:
+        imm16 = (imm16 & 0x07FF) | ((d.ext_tag & 0x1F) << 11)
+
+    return (
+        ((d.opcode & 0x3F) << 26)
+        | ((rd & 0x7) << 23)
+        | ((rs & 0x7) << 20)
+        | ((rt & 0x7) << 17)
+        | ((f_bit & 0x1) << 16)
+        | (imm16 & 0xFFFF)
+    )
 
 
 def decode(word: int) -> Decoded:
@@ -563,7 +679,12 @@ def decode(word: int) -> Decoded:
     f_bit = (word >> 16) & 0x1
     imm = word & 0xFFFF
 
-    entry = _OPCODE_INDEX.get(op)
+    if op == EXT_OPCODE:
+        # See EXT_OPCODE note: the real discriminator is the 5-bit tag in
+        # imm[15:11], not (op, f) alone.
+        entry = _EXT_TAG_INDEX.get((imm >> 11) & 0x1F)
+    else:
+        entry = _OPCODE_INDEX.get(op)
     if entry is None:
         return Decoded(word, op, f_bit, rd, rs, rt, imm, mnemonic="NOP", illegal=True, operands={})
 

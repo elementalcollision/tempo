@@ -1,0 +1,455 @@
+/*
+ * tempo_core — barrel-threaded fetch/execute core for TEMPO.
+ * See docs/spec/ARCH.md sections 2-3 (normative) and docs/spec/NOTES-core.md
+ * for every design decision summarized in the comments below (ambiguity
+ * resolutions, the additional host-facing ports, commit_dbg semantics).
+ *
+ * NT==2 ONLY in this version: the phase/issue/execute scheduling below is
+ * written directly for two threads (see the "§2 phase" section). Per-thread
+ * STATE is generated over NT so a future NT==1 (or other) variant mainly
+ * needs new scheduling in that one section; everywhere else already
+ * generalizes.
+ */
+`default_nettype none
+`include "tempo_defs.vh"
+
+module tempo_core #(
+    parameter NT          = 2,
+    parameter AW           = 10,
+    parameter DEBUG_REGS   = 1
+) (
+    input  wire        clk,
+    input  wire        rst,
+
+    // memory request (issue cycle); rdata is valid in the next cycle
+    output reg          mem_req,
+    output reg          mem_we,
+    output reg  [3:0]   mem_be,
+    output reg  [AW-1:0] mem_addr,
+    output reg  [31:0]  mem_wdata,
+    input  wire          mem_grant,
+    input  wire [31:0]   mem_rdata,
+
+    // thread control (from host CSRs)
+    input  wire [NT-1:0] run,
+    input  wire [NT-1:0] step,
+    input  wire [NT-1:0] treset,
+    input  wire [NT-1:0] resume,
+    input  wire [AW-1:0] pc_init_1,
+    output wire [NT-1:0] halted,
+    output wire [NT*8-1:0] haltcode,
+    output wire [NT*AW-1:0] pc_dbg,
+    output reg          illegal,
+    input  wire          illegal_clr,
+
+    // task additions beyond ARCH.md §3 (see NOTES-core.md)
+    output wire [NT-1:0] to_q,
+    input  wire [NT-1:0] pc_we,
+    input  wire [AW-1:0] pc_wdata,
+    input  wire          dbg_tid,
+    input  wire [2:0]    dbg_ridx,
+    output wire [31:0]   dbg_rdata,
+    output wire [NT-1:0] commit_dbg,
+
+    // unit request bus (execute cycle of the requesting thread)
+    output reg          u_req,
+    output reg          u_first,
+    output reg  [5:0]   u_op,
+    output reg          u_f,
+    output reg          u_tid,
+    output reg  [31:0]  u_a,
+    output reg  [31:0]  u_b,
+    output reg  [15:0]  u_imm,
+    output reg          u_rs_zero,
+    input  wire          u_done,
+    input  wire [31:0]   u_rd,
+    input  wire          u_flag,
+    input  wire          u_flag_we
+);
+
+  // ---------------------------------------------------------------------
+  // §2 phase: NT==2 only. `phase` toggles every cycle; the issuing thread
+  // this cycle is `phase`, the executing thread is the other one (it
+  // issued last cycle, and mem_rdata now holds its registered SRAM read).
+  // ---------------------------------------------------------------------
+  reg phase;
+  always @(posedge clk) begin
+    if (rst) phase <= 1'b0;
+    else     phase <= ~phase;
+  end
+  wire iss_t = phase;
+  wire exe_t = ~phase;
+
+  // ---------------------------------------------------------------------
+  // Per-thread state (ARCH.md §3 "Per-thread state").
+  // ---------------------------------------------------------------------
+  reg [AW-1:0] pc_r           [0:NT-1];
+  reg [31:0]   ir_r           [0:NT-1];
+  reg          ir_valid_r     [0:NT-1];
+  reg          fetch_pending_r[0:NT-1];
+  reg          mem_pending_r  [0:NT-1];
+  reg          data_pending_r [0:NT-1];
+  reg          mem_is_load_r  [0:NT-1];
+  reg [2:0]    mem_rd_r       [0:NT-1];
+  reg          mem_byte_r     [0:NT-1];
+  reg [1:0]    mem_lo_r       [0:NT-1];
+  reg [AW-1:0] mem_word_addr_r[0:NT-1];
+  reg          mem_we_r       [0:NT-1];
+  reg [31:0]   mem_wdata_r    [0:NT-1];
+  reg [3:0]    mem_be_r       [0:NT-1];
+  reg          halted_r       [0:NT-1];
+  reg [7:0]    haltcode_r     [0:NT-1];
+  reg          to_flag_r      [0:NT-1];
+  reg          step_arm_r     [0:NT-1];
+
+  assign halted   = {halted_r[1],   halted_r[0]};   // NT==2: thread0 in low bits
+  assign haltcode = {haltcode_r[1], haltcode_r[0]};
+  assign pc_dbg   = {pc_r[1],       pc_r[0]};
+  assign to_q     = {to_flag_r[1],  to_flag_r[0]};
+
+  // ---------------------------------------------------------------------
+  // §3 issue logic (combinational): the issuing thread's (iss_t) request,
+  // in priority order -- a pending data access first, else a fetch if the
+  // thread is active and idle between instructions, else no request.
+  // ---------------------------------------------------------------------
+  always @(*) begin
+    mem_req   = 1'b0;
+    mem_we    = 1'b0;
+    mem_be    = 4'hF;
+    mem_addr  = {AW{1'b0}};
+    mem_wdata = 32'b0;
+    if (mem_pending_r[iss_t]) begin
+      mem_req   = 1'b1;
+      mem_we    = mem_we_r[iss_t];
+      mem_be    = mem_be_r[iss_t];
+      mem_addr  = mem_word_addr_r[iss_t];
+      mem_wdata = mem_wdata_r[iss_t];
+    end else if ((run[iss_t] | step_arm_r[iss_t]) && !halted_r[iss_t] && !ir_valid_r[iss_t]) begin
+      mem_req  = 1'b1;
+      mem_addr = pc_r[iss_t];
+    end
+  end
+
+  // ---------------------------------------------------------------------
+  // §3 execute logic (combinational): decode whatever instruction word is
+  // available for the executing thread (exe_t) this cycle, drive the ALU
+  // and unit bus, and compute the commit values consumed by the per-thread
+  // sequential block below.
+  // ---------------------------------------------------------------------
+  wire fetch_pending_cur = fetch_pending_r[exe_t];
+  wire ir_valid_cur       = ir_valid_r[exe_t];
+  wire data_pending_cur   = data_pending_r[exe_t];
+  wire have_instr         = fetch_pending_cur || ir_valid_cur;
+  wire decode_active      = !data_pending_cur && have_instr;
+  wire [31:0] instr       = fetch_pending_cur ? mem_rdata : ir_r[exe_t];
+
+  wire [5:0]  op    = `IR_OP(instr);
+  wire [2:0]  rd_f  = `IR_RD(instr);
+  wire [2:0]  rs_f  = `IR_RS(instr);
+  wire [2:0]  rt_f  = `IR_RT(instr);
+  wire        f_bit = `IR_F(instr);
+  wire [15:0] imm16 = `IR_IMM(instr);
+
+  wire [31:0] simm32 = {{16{imm16[15]}}, imm16};
+  wire [31:0] uimm32 = {16'b0, imm16};
+
+  // ---- register file read ports (§3: two combinational read ports) -----
+  // DJNZ reads/writes its "rd" field as the loop register (rs/rt are 0,
+  // unused, per ISA.md §2); every other opcode reads rs normally.
+  wire [2:0] ra_sel = (op == `OP_DJNZ) ? rd_f : rs_f;
+  wire [31:0] a_val = (ra_sel == 3'b0) ? 32'b0 : rf[{exe_t, ra_sel}];
+  wire [31:0] b_val = (rt_f   == 3'b0) ? 32'b0 : rf[{exe_t, rt_f}];
+
+  // ---- ALU operand mux: `b` carries the already-extended immediate for
+  // I-form ops (tempo_alu.v header / NOTES-core.md "ALU / core division of
+  // labour"); DJNZ asks the ALU for a-1 via a synthetic OP_SUB request.
+  reg [5:0]  alu_op_sel;
+  reg [31:0] alu_b;
+  always @(*) begin
+    alu_op_sel = op;
+    alu_b      = b_val;
+    case (op)
+      `OP_ADDI, `OP_SLTI, `OP_SLTIU, `OP_LW, `OP_SW, `OP_LB, `OP_SB:
+        alu_b = simm32;
+      `OP_ANDI, `OP_ORI, `OP_XORI, `OP_LUI,
+      `OP_SLLI, `OP_SRLI, `OP_SRAI, `OP_RORI:
+        alu_b = uimm32; // shift-immediates only need the low 5 bits of this
+      `OP_DJNZ: begin
+        alu_op_sel = `OP_SUB;
+        alu_b      = 32'd1;
+      end
+      default: ; // R-form ops keep alu_b = b_val; branches/jumps/unit ops/
+                 // BREV/SEXT/BFE/HALT/NOP/LW,SW,LB,SB-address-calc(above)
+                 // don't need this mux at all (y unused, or default-add).
+    endcase
+  end
+
+  wire [31:0] alu_y;
+  wire        alu_eq, alu_lt, alu_ltu;
+  tempo_alu u_alu (
+      .a   (a_val),
+      .b   (alu_b),
+      .op  (alu_op_sel),
+      .imm (imm16),
+      .y   (alu_y),
+      .eq  (alu_eq),
+      .lt  (alu_lt),
+      .ltu (alu_ltu)
+  );
+
+  // ---- branch/jump target (a plain adder, not routed through tempo_alu;
+  // see NOTES-core.md "branch target adder") -----------------------------
+  wire is_bbx = (op == `OP_BBS) || (op == `OP_BBC);
+  wire is_j   = (op == `OP_J)   || (op == `OP_JAL);
+  wire is_jr  = (op == `OP_JR)  || (op == `OP_JALR);
+
+  wire [AW-1:0] pc_plus1 = pc_r[exe_t] + {{(AW-1){1'b0}}, 1'b1};
+  wire [31:0]   off_sext = is_bbx ? {{21{imm16[15]}}, imm16[15:5]} : {{16{imm16[15]}}, imm16};
+  wire [31:0]   branch_target32 = {{(32-AW){1'b0}}, pc_plus1} + off_sext;
+  wire [AW-1:0] branch_target   = branch_target32[AW-1:0];
+  wire [AW-1:0] jump_target     = instr[AW-1:0];
+  wire [AW-1:0] reg_target      = a_val[AW-1:0];
+  wire [31:0]   link_val        = {{(32-AW){1'b0}}, pc_plus1};
+
+  reg branch_cond;
+  always @(*) begin
+    case (op)
+      `OP_BEQ:  branch_cond = alu_eq;
+      `OP_BNE:  branch_cond = !alu_eq;
+      `OP_BLT:  branch_cond = alu_lt;
+      `OP_BGE:  branch_cond = !alu_lt;
+      `OP_BLTU: branch_cond = alu_ltu;
+      `OP_BGEU: branch_cond = !alu_ltu;
+      `OP_BTO:  branch_cond = f_bit ? !to_flag_r[exe_t] : to_flag_r[exe_t]; // f=0 BTO, f=1 BNTO
+      `OP_BBS:  branch_cond = a_val[imm16[4:0]];
+      `OP_BBC:  branch_cond = !a_val[imm16[4:0]];
+      `OP_DJNZ: branch_cond = (alu_y != 32'b0); // alu_y = rd-1 (forced OP_SUB above)
+      default:  branch_cond = 1'b0;
+    endcase
+  end
+  wire is_branch_op = (op==`OP_BEQ)||(op==`OP_BNE)||(op==`OP_BLT)||(op==`OP_BGE)||
+                       (op==`OP_BLTU)||(op==`OP_BGEU)||(op==`OP_BTO)||(op==`OP_BBS)||
+                       (op==`OP_BBC)||(op==`OP_DJNZ);
+
+  wire [AW-1:0] next_pc = (is_branch_op && branch_cond) ? branch_target :
+                           is_j                          ? jump_target   :
+                           is_jr                          ? reg_target    :
+                                                             pc_plus1;
+
+  // ---- unit bus (ARCH.md §5): ALL of 0x34-0x56 routes through it, incl.
+  // the always-complete ones (their owning unit must return u_done=1). ---
+  wire is_unit_op = (op >= 6'h34) && (op <= 6'h56);
+
+  always @(*) begin
+    u_req     = decode_active && is_unit_op;
+    u_first   = u_req && fetch_pending_cur;
+    u_op      = op;
+    u_f       = f_bit;
+    u_tid     = exe_t;
+    u_a       = a_val;
+    u_b       = b_val;
+    u_imm     = imm16;
+    u_rs_zero = (rs_f == 3'b0);
+  end
+
+  wire done = decode_active && (is_unit_op ? u_done : 1'b1);
+
+  // ---- memory op (LW/SW/LB/SB) address/data staging --------------------
+  wire is_mem_op = (op==`OP_LW)||(op==`OP_SW)||(op==`OP_LB)||(op==`OP_SB);
+  wire is_store  = (op==`OP_SW)||(op==`OP_SB);
+  wire is_byte   = (op==`OP_LB)||(op==`OP_SB);
+  wire [31:0]   eff_addr32     = alu_y; // default ALU case: a+b = rs+simm16
+  wire [AW-1:0] eff_word_addr  = eff_addr32[AW+1:2];
+  wire [3:0]    mem_be_sel     = is_byte ? (4'b0001 << eff_addr32[1:0]) : 4'hF;
+  wire [31:0]   mem_wdata_sel  = is_byte ? {4{b_val[7:0]}} : b_val;
+  wire          is_halt        = (op == `OP_HALT);
+
+  // ---- rd write-back (non-load case; loads are handled in the register-
+  // file section below, completing later at the data_pending cycle) ------
+  reg rd_we_op;
+  always @(*) begin
+    case (op)
+      `OP_ADD,`OP_SUB,`OP_AND,`OP_OR,`OP_XOR,`OP_SLL,`OP_SRL,`OP_SRA,
+      `OP_SLT,`OP_SLTU,`OP_ROR,`OP_BREV,`OP_SEXT,`OP_BFE,
+      `OP_ADDI,`OP_ANDI,`OP_ORI,`OP_XORI,`OP_SLLI,`OP_SRLI,`OP_SRAI,
+      `OP_LUI,`OP_SLTI,`OP_SLTIU,`OP_RORI,
+      `OP_DJNZ, `OP_JAL, `OP_JALR,
+      `OP_INP, `OP_INT, `OP_RDTIME, `OP_WAITE, `OP_WAITP, `OP_SIN,
+      `OP_SSTAT, `OP_CRCRD, `OP_POP, `OP_RDSTAT:
+        rd_we_op = 1'b1;
+      default:
+        rd_we_op = 1'b0;
+    endcase
+  end
+  wire is_link = (op == `OP_JAL) || (op == `OP_JALR);
+  wire [31:0] reg_wdata = is_unit_op ? u_rd : (is_link ? link_val : alu_y);
+
+  // ---- illegal-opcode detection (sticky `illegal`, ARCH.md §3 rule 6) --
+  reg is_known_core_op;
+  always @(*) begin
+    case (op)
+      `OP_NOP,`OP_ADD,`OP_SUB,`OP_AND,`OP_OR,`OP_XOR,`OP_SLL,`OP_SRL,`OP_SRA,
+      `OP_SLT,`OP_SLTU,`OP_ROR,`OP_BREV,`OP_SEXT,`OP_BFE,
+      `OP_ADDI,`OP_ANDI,`OP_ORI,`OP_XORI,`OP_SLLI,`OP_SRLI,`OP_SRAI,`OP_LUI,
+      `OP_SLTI,`OP_SLTIU,`OP_RORI,
+      `OP_BEQ,`OP_BNE,`OP_BLT,`OP_BGE,`OP_BLTU,`OP_BGEU,`OP_J,`OP_JAL,`OP_JR,
+      `OP_JALR,`OP_DJNZ,`OP_BTO,`OP_BBS,`OP_BBC,`OP_HALT,
+      `OP_LW,`OP_SW,`OP_LB,`OP_SB:
+        is_known_core_op = 1'b1;
+      default:
+        is_known_core_op = 1'b0;
+    endcase
+  end
+  wire illegal_pulse = decode_active && !is_known_core_op && !is_unit_op;
+
+  always @(posedge clk) begin
+    if (rst) illegal <= 1'b0;
+    else if (illegal_pulse) illegal <= 1'b1;          // a fresh illegal wins over a same-cycle clear
+    else if (illegal_clr || (|treset)) illegal <= 1'b0;
+  end
+
+  // ---- commit_dbg (task addition, NT==2 only; see NOTES-core.md) -------
+  // Pulses combinationally in the execute cycle whose clock edge commits
+  // an instruction: either a load/store's data phase completing, or any
+  // other instruction's single execute phase completing (done, and not a
+  // memory op, whose "done" cycle is only the address-compute half).
+  wire commit_now = data_pending_cur || (done && !is_mem_op);
+  assign commit_dbg[0] = commit_now && (exe_t == 1'b0);
+  assign commit_dbg[1] = commit_now && (exe_t == 1'b1);
+
+  // ---------------------------------------------------------------------
+  // Register file (ARCH.md §3): 7x32 flops per thread (r0 hardwired 0 via
+  // the read muxes above/below and a write-enable guard), NT*8 entries
+  // indexed {tid, regnum} (NT==2 => tid is 1 bit). One write port, shared
+  // by the ordinary rd write-back above and load completion below (they
+  // are mutually exclusive per cycle: data_pending_cur gates §3 execute
+  // rule 1 vs rule 2-5, so `done` is never simultaneously true for the
+  // same thread). No forwarding needed: a thread's next read is >= NT-1
+  // cycles after its write.
+  // ---------------------------------------------------------------------
+  reg [31:0] rf [0:NT*8-1];
+
+  wire [7:0] byte_lane_sel = (mem_lo_r[exe_t]==2'b00) ? mem_rdata[7:0]   :
+                              (mem_lo_r[exe_t]==2'b01) ? mem_rdata[15:8]  :
+                              (mem_lo_r[exe_t]==2'b10) ? mem_rdata[23:16] :
+                                                          mem_rdata[31:24];
+  wire [31:0] load_result = mem_byte_r[exe_t] ? {24'b0, byte_lane_sel} : mem_rdata;
+
+  wire        rf_we_load = data_pending_cur && mem_is_load_r[exe_t];
+  wire        rf_we_done = done && rd_we_op;
+  wire [2:0]  rf_waddr   = data_pending_cur ? mem_rd_r[exe_t] : rd_f;
+  wire [31:0] rf_wdata   = data_pending_cur ? load_result     : reg_wdata;
+  wire        rf_we      = (rf_we_load || rf_we_done) && (rf_waddr != 3'b0);
+
+  integer ri;
+  always @(posedge clk) begin
+    if (rst) begin
+      for (ri = 0; ri < NT*8; ri = ri + 1) rf[ri] <= 32'b0;
+    end else begin
+      if (rf_we) rf[{exe_t, rf_waddr}] <= rf_wdata;
+      // treset clears its thread's registers last, so it wins over a
+      // same-cycle write to the same address (see NOTES-core.md).
+      if (treset[0]) for (ri = 0; ri < 8;      ri = ri + 1) rf[ri] <= 32'b0;
+      if (NT > 1 && treset[1]) for (ri = 8; ri < 16; ri = ri + 1) rf[ri] <= 32'b0;
+    end
+  end
+
+  // ---- host debug read port (task addition) -----------------------------
+  generate
+    if (DEBUG_REGS) begin : g_dbg_regs
+      assign dbg_rdata = (dbg_ridx == 3'b0) ? 32'b0 : rf[{dbg_tid, dbg_ridx}];
+    end else begin : g_dbg_regs_off
+      assign dbg_rdata = 32'b0;
+    end
+  endgenerate
+
+  // ---------------------------------------------------------------------
+  // Per-thread state (sequential). One always block per thread (generated
+  // over NT) covers everything that mutates that thread's state: host
+  // pulses (pc_we/resume/step/treset), the issue-cycle consequence of a
+  // grant, and the execute-cycle commit. iss_t/exe_t never equal the same
+  // value for a given thread in a given cycle (NT==2), so the issue- and
+  // execute-cycle sections below never race on the same field.
+  // ---------------------------------------------------------------------
+  genvar gt;
+  generate
+    for (gt = 0; gt < NT; gt = gt + 1) begin : g_thread_state
+      wire idle_local = !ir_valid_r[gt] && !fetch_pending_r[gt] &&
+                         !mem_pending_r[gt] && !data_pending_r[gt];
+
+      always @(posedge clk) begin
+        if (rst || treset[gt]) begin
+          pc_r[gt]            <= (gt == 0) ? {AW{1'b0}} : pc_init_1;
+          ir_r[gt]            <= 32'b0;
+          ir_valid_r[gt]      <= 1'b0;
+          fetch_pending_r[gt] <= 1'b0;
+          mem_pending_r[gt]   <= 1'b0;
+          data_pending_r[gt]  <= 1'b0;
+          mem_is_load_r[gt]   <= 1'b0;
+          mem_rd_r[gt]        <= 3'b0;
+          mem_byte_r[gt]      <= 1'b0;
+          mem_lo_r[gt]        <= 2'b0;
+          mem_word_addr_r[gt] <= {AW{1'b0}};
+          mem_we_r[gt]        <= 1'b0;
+          mem_wdata_r[gt]     <= 32'b0;
+          mem_be_r[gt]        <= 4'b0;
+          halted_r[gt]        <= 1'b0;
+          haltcode_r[gt]      <= 8'b0;
+          to_flag_r[gt]       <= 1'b0;
+          step_arm_r[gt]      <= 1'b0;
+        end else begin
+          // ---- host PC write: only while stopped and fully idle -------
+          if (pc_we[gt] && !run[gt] && idle_local)
+            pc_r[gt] <= pc_wdata;
+
+          // ---- host resume / step pulses -------------------------------
+          if (resume[gt]) halted_r[gt] <= 1'b0;
+          if (step[gt])   step_arm_r[gt] <= 1'b1;
+
+          // ---- issue-cycle consequence: latch fetch/data phase on grant
+          if (iss_t == gt && mem_grant) begin
+            if (mem_pending_r[gt]) begin
+              data_pending_r[gt] <= 1'b1;
+              mem_pending_r[gt]  <= 1'b0;
+            end else begin
+              fetch_pending_r[gt] <= 1'b1;
+            end
+          end
+
+          // ---- execute-cycle commit ------------------------------------
+          if (exe_t == gt[0]) begin
+            if (data_pending_r[gt]) begin
+              data_pending_r[gt] <= 1'b0; // register writeback done above
+            end else if (done) begin
+              fetch_pending_r[gt] <= 1'b0;
+              ir_valid_r[gt]      <= 1'b0;
+              pc_r[gt]            <= next_pc;
+              if (step_arm_r[gt] && !step[gt]) step_arm_r[gt] <= 1'b0;
+              if (is_mem_op) begin
+                mem_pending_r[gt]   <= 1'b1;
+                mem_word_addr_r[gt] <= eff_word_addr;
+                mem_we_r[gt]        <= is_store;
+                mem_be_r[gt]        <= mem_be_sel;
+                mem_wdata_r[gt]     <= mem_wdata_sel;
+                mem_is_load_r[gt]   <= !is_store;
+                mem_rd_r[gt]        <= rd_f;
+                mem_byte_r[gt]      <= is_byte;
+                mem_lo_r[gt]        <= eff_addr32[1:0];
+              end
+              if (is_halt) begin
+                halted_r[gt]   <= 1'b1;
+                haltcode_r[gt] <= imm16[7:0];
+              end
+              if (is_unit_op && u_flag_we) to_flag_r[gt] <= u_flag;
+            end else if (have_instr) begin
+              fetch_pending_r[gt] <= 1'b0;
+              ir_r[gt]            <= instr;
+              ir_valid_r[gt]      <= 1'b1;
+            end
+          end
+        end
+      end
+    end
+  endgenerate
+
+endmodule

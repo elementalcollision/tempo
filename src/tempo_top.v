@@ -64,6 +64,7 @@ module tempo_top #(
 
   wire        u_req, u_first, u_f, u_tid, u_rs_zero;
   wire [5:0]  u_op;
+  wire [2:0]  u_sub;
   wire [31:0] u_a, u_b;
   wire [15:0] u_imm;
   wire        u_done;
@@ -79,7 +80,7 @@ module tempo_top #(
       .to_q(to_q), .pc_we(pc_we), .pc_wdata(pc_wdata),
       .dbg_tid(dbg_tid), .dbg_ridx(dbg_ridx), .dbg_rdata(dbg_rdata), .commit_dbg(commit_dbg),
       .u_req(u_req), .u_first(u_first), .u_op(u_op), .u_f(u_f), .u_tid(u_tid),
-      .u_a(u_a), .u_b(u_b), .u_imm(u_imm), .u_rs_zero(u_rs_zero),
+      .u_a(u_a), .u_b(u_b), .u_imm(u_imm), .u_sub(u_sub), .u_rs_zero(u_rs_zero),
       .u_done(u_done), .u_rd(u_rd), .u_flag(u_flag), .u_flag_we(u_flag_we)
   );
 
@@ -113,7 +114,7 @@ module tempo_top #(
   tempo_ser_block u_ser (
       .clk(clk), .rst(rst), .time_q(time_q), .pins_q(pins_q),
       .u_req(u_req), .u_first(u_first), .u_op(u_op), .u_f(u_f), .u_tid(u_tid),
-      .u_a(u_a), .u_b(u_b), .u_imm(u_imm),
+      .u_a(u_a), .u_b(u_b), .u_imm(u_imm), .u_sub(u_sub),
       .u_done(ser_done), .u_rd(ser_rd), .u_flag(ser_flag), .u_flag_we(ser_flag_we),
       .ovr_mask(ser_ovr_mask), .ovr_val(ser_ovr_val)
   );
@@ -121,7 +122,7 @@ module tempo_top #(
   tempo_crc_block u_crc (
       .clk(clk), .rst(rst),
       .u_req(u_req), .u_first(u_first), .u_op(u_op), .u_f(u_f), .u_tid(u_tid),
-      .u_a(u_a), .u_b(u_b), .u_imm(u_imm),
+      .u_a(u_a), .u_b(u_b), .u_imm(u_imm), .u_sub(u_sub),
       .u_done(crc_done), .u_rd(crc_rd), .u_flag(crc_flag), .u_flag_we(crc_flag_we)
   );
 
@@ -137,7 +138,7 @@ module tempo_top #(
   tempo_sys #(.NT(NT)) u_sys (
       .clk(clk), .rst(rst),
       .u_req(u_req), .u_first(u_first), .u_op(u_op), .u_f(u_f), .u_tid(u_tid),
-      .u_a(u_a), .u_b(u_b), .u_imm(u_imm), .u_rs_zero(u_rs_zero),
+      .u_a(u_a), .u_b(u_b), .u_imm(u_imm), .u_sub(u_sub), .u_rs_zero(u_rs_zero),
       .u_done(sys_done), .u_rd(sys_rd), .u_flag(sys_flag), .u_flag_we(sys_flag_we),
       .h_push(h_push), .h_push_data(h_push_data), .h_push_ok(h_push_ok),
       .h_pop(h_pop), .h_pop_data(h_pop_data),
@@ -166,10 +167,10 @@ module tempo_top #(
   );
 
   // ------------------------------------------------------------------ unit response mux (ARCH.md §5)
-  wire sel_tio = (u_op >= 6'h34) && (u_op <= 6'h3F);
-  wire sel_ser = (u_op >= 6'h40) && (u_op <= 6'h46);
-  wire sel_crc = (u_op >= 6'h48) && (u_op <= 6'h4C);
-  wire sel_sys = (u_op >= 6'h50) && (u_op <= 6'h56);
+  wire sel_tio = (u_op >= 6'h34);            // 0x34..0x3F
+  wire sel_ser = (u_op == `OP_SER);          // 0x1D, sub-op in u_sub
+  wire sel_crc = (u_op == `OP_CRC);          // 0x1E
+  wire sel_sys = (u_op == `OP_SYS);          // 0x1F
 
   assign u_done    = sel_tio ? tio_done    : sel_ser ? ser_done    : sel_crc ? crc_done    : sel_sys ? sys_done    : 1'b1;
   assign u_rd      = sel_tio ? tio_rd      : sel_ser ? ser_rd      : sel_crc ? crc_rd      : sel_sys ? sys_rd      : 32'd0;

@@ -61,25 +61,32 @@
 `define OP_WATCH   6'h3D
 `define OP_WAITE   6'h3E
 `define OP_WAITP   6'h3F
-`define OP_SCFG    6'h40
-`define OP_SPER    6'h41
-`define OP_SSTART  6'h42
-`define OP_SOUT    6'h43
-`define OP_SIN     6'h44
-`define OP_SSTAT   6'h45
-`define OP_SSTOP   6'h46
-`define OP_CRCCFG  6'h48
-`define OP_CRCINIT 6'h49
-`define OP_CRCPOLY 6'h4A
-`define OP_CRCFEED 6'h4B
-`define OP_CRCRD   6'h4C
-`define OP_PUSH    6'h50   // f=1 PUSHNB
-`define OP_POP     6'h51   // f=1 POPNB
-`define OP_SIGSET  6'h52
-`define OP_SIGCLR  6'h53
-`define OP_WAITSIG 6'h54   // f=1 WAITSIGC
-`define OP_IRQ     6'h55
-`define OP_RDSTAT  6'h56   // f=1 RDSTATC
+// Group opcodes (v0.1.1): the rt field [19:17] is the sub-opcode, exported as u_sub.
+`define OP_SER     6'h1D   // f = unit index
+`define OP_CRC     6'h1E
+`define OP_SYS     6'h1F   // f = NB / C variant
+// SER sub-opcodes
+`define SUB_SCFG   3'd0
+`define SUB_SPER   3'd1
+`define SUB_SSTART 3'd2
+`define SUB_SOUT   3'd3
+`define SUB_SIN    3'd4
+`define SUB_SSTAT  3'd5
+`define SUB_SSTOP  3'd6
+// CRC sub-opcodes
+`define SUB_CRCCFG  3'd0
+`define SUB_CRCINIT 3'd1
+`define SUB_CRCPOLY 3'd2
+`define SUB_CRCFEED 3'd3
+`define SUB_CRCRD   3'd4
+// SYS sub-opcodes
+`define SUB_PUSH    3'd0   // f=1 PUSHNB
+`define SUB_POP     3'd1   // f=1 POPNB
+`define SUB_SIGSET  3'd2
+`define SUB_SIGCLR  3'd3
+`define SUB_WAITSIG 3'd4   // f=1 WAITSIGC
+`define SUB_IRQ     3'd5
+`define SUB_RDSTAT  3'd6   // f=1 RDSTATC
 
 // ---- instruction field extraction ----
 `define IR_OP(ir)  ir[31:26]
@@ -87,6 +94,7 @@
 `define IR_RS(ir)  ir[22:20]
 `define IR_RT(ir)  ir[19:17]
 `define IR_F(ir)   ir[16]
+`define IR_SUB(ir) ir[19:17]   // same bits as rt: sub-opcode for OP_SER/OP_CRC/OP_SYS
 `define IR_IMM(ir) ir[15:0]
 
 // ---- host SPI commands ----

@@ -17,12 +17,12 @@ with the defaults.
 | `tempo_alu.v` | `tempo_alu` | combinational ALU incl. funnel shifter, BFE, SEXT, BREV, compare |
 | `tempo_arb.v` | `tempo_arb` | single-port memory arbiter (core vs host, 16-cycle steal) |
 | `tempo_mem.v` | `tempo_mem` | memory wrapper; `IMPL` = `"generic"` \| `"ihp"` \| `"dff"` |
-| `tempo_tio.v` | `tempo_tio` | TIME, pin registers/synchronizers, timed-output FIFOs, timed sample, watchers; ops 0x34–0x3F |
+| `tempo_tio.v` | `tempo_tio` | TIME, pin registers/synchronizers, timed-output FIFOs, timed sample, watchers; ops 0x34–0x3F (unchanged by the group encoding) |
 | `tempo_ser.v` | `tempo_ser` | one serializer unit |
-| `tempo_ser_block.v` | `tempo_ser_block` | two `tempo_ser`, op decode 0x40–0x46, pin override merge |
+| `tempo_ser_block.v` | `tempo_ser_block` | two `tempo_ser`, decode of group opcode 0x1D (`u_sub`), pin override merge |
 | `tempo_crc.v` | `tempo_crc` | one programmable CRC engine |
-| `tempo_crc_block.v` | `tempo_crc_block` | one CRC per thread, op decode 0x48–0x4C |
-| `tempo_sys.v` | `tempo_sys` | H2C/C2H FIFOs, thread signals, host flags, IRQ, RDSTAT; ops 0x50–0x56 |
+| `tempo_crc_block.v` | `tempo_crc_block` | one CRC per thread, decode of group opcode 0x1E (`u_sub`) |
+| `tempo_sys.v` | `tempo_sys` | H2C/C2H FIFOs, thread signals, host flags, IRQ, RDSTAT; group opcode 0x1F (`u_sub`) |
 | `tempo_host.v` | `tempo_host` | SPI slave, command parser, CSRs, memory master, FIFO access |
 | `tempo_fifo.v` | `tempo_fifo` | generic synchronous FIFO (`DEPTH`, `WIDTH`) with level output |
 | `tempo_defs.vh` | – | opcode and CSR constants (`localparam`s via `include`) |
@@ -80,6 +80,7 @@ module tempo_core #(parameter NT = 2, parameter AW = 10) (
   output reg  [31:0] u_a,          // value of rs
   output reg  [31:0] u_b,          // value of rt
   output reg  [15:0] u_imm,
+  output reg  [2:0]  u_sub,        // rt field of the instruction: sub-opcode of the SER/CRC/SYS groups
   output reg         u_rs_zero,    // rs field == r0 (used by WAITE "no timeout")
   input  wire        u_done,       // combinational: instruction completes this cycle
   input  wire [31:0] u_rd,         // result to write to rd when done
@@ -112,11 +113,13 @@ Execute-cycle rules for thread T:
    else: idle.
 3. Decode `instr`, read `rs`, `rt` (from the register file; r0 = 0),
    compute ALU result / branch target / memory address.
-4. Determine `done`: 1 for non-unit ops; `u_done` for unit ops
-   (opcodes 0x34–0x56 except 0x36, 0x38 f=0, 0x39 f=0, 0x3A, 0x3B which are
-   still routed through the unit bus but always complete: units must return
-   `u_done = 1` for them).
-5. If `done`: write `rd` (ALU result, link, `u_rd`), update `pc`
+4. Determine `done`: 1 for non-unit ops; `u_done` for unit ops. Unit ops
+   are opcodes 0x34–0x3F (TIO) and the group opcodes 0x1D (SER), 0x1E (CRC),
+   0x1F (SYS); the `rt` field is exported as `u_sub`. Ops that always
+   complete (0x36, 0x38 f=0, 0x39 f=0, 0x3A, 0x3B, ...) are still routed
+   through the unit bus and the unit returns `u_done = 1`.
+5. If `done`: write `rd` (ALU result, link, `u_rd` — for every unit op,
+   since instructions without a destination encode rd = r0), update `pc`
    (`pc+1`, branch target, jump target), `ir_valid <= 0`, `to_flag` per
    `u_flag_we`; for `LW/LB/SW/SB` set `mem_pending` and friends; for
    `HALT` set `halted`, `haltcode`; if `step_arm` clear it.
@@ -181,12 +184,12 @@ either.
 All units share the `u_*` bus. Each unit decodes the opcodes it owns and
 drives its own `done/rd/flag/flag_we`; `tempo_top` selects by opcode range:
 
-| Opcode range | Unit |
-|---|---|
-| 0x34–0x3F | `tempo_tio` |
-| 0x40–0x46 | `tempo_ser_block` |
-| 0x48–0x4C | `tempo_crc_block` |
-| 0x50–0x56 | `tempo_sys` |
+| Opcode | Unit | Sub-opcode (`u_sub` = rt field) |
+|---|---|---|
+| 0x34–0x3F | `tempo_tio` | – |
+| 0x1D (`SER`) | `tempo_ser_block` | 0 SCFG, 1 SPER, 2 SSTART, 3 SOUT, 4 SIN, 5 SSTAT, 6 SSTOP; `u_f` = unit |
+| 0x1E (`CRC`) | `tempo_crc_block` | 0 CRCCFG, 1 CRCINIT, 2 CRCPOLY, 3 CRCFEED, 4 CRCRD |
+| 0x1F (`SYS`) | `tempo_sys` | 0 PUSH, 1 POP, 2 SIGSET, 3 SIGCLR, 4 WAITSIG, 5 IRQ, 6 RDSTAT; `u_f` = NB/C variant |
 
 Contract for every unit op:
 * The unit may change state only in a cycle where `u_req` is high and the
@@ -266,7 +269,7 @@ module tempo_ser (
   output wire [15:0] ovr_mask, ovr_val      // pins this unit is currently driving
 );
 ```
-`tempo_ser_block` maps `SCFG/SPER/SSTART/SSTOP` to strobes with `done=1`;
+`tempo_ser_block` decodes `u_op == 0x1D` with `u_sub` and maps `SCFG/SPER/SSTART/SSTOP` to strobes with `done=1`;
 `SOUT`: `done = tx_ready` (strobe on done); `SIN`: on `u_first` and the
 receiver idle ⇒ `rx_arm`; `done = rx_valid` (pop on done); `SSTAT`:
 `u_rd = status`. Unit index = `u_f`. Override merge: OR of both units'

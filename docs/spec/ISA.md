@@ -92,7 +92,14 @@ All instructions are 32 bits, little-endian in memory.
   instruction). `J`/`JAL` targets are absolute word addresses (`uimm16`,
   low 10 bits used).
 * Fields not used by an instruction must be encoded as 0 (the assembler
-  guarantees this; hardware ignores them).
+  guarantees this; hardware ignores them). In particular, unit operations
+  without a destination register carry `rd = 0`; hardware may write `u_rd`
+  to `rd` for *every* unit op (writes to r0 are dropped).
+* **Group opcodes.** The serializer, CRC and system operations share three
+  opcodes; the `rt` field (which none of them needs as a register index) is
+  the sub-opcode, written `op.sub` below. Opcode 0x1D = `SER` (f selects the
+  unit), 0x1E = `CRC`, 0x1F = `SYS` (f selects the non-blocking/clearing
+  variant). The core exports the `rt` field to the units as `u_sub[2:0]`.
 
 Assembly syntax: `MNEMONIC rd, rs, rt` / `MNEMONIC rd, rs, imm`, comments
 `;` or `#`, labels `name:`, directives `.org N`, `.word v,...`, `.byte`,
@@ -164,27 +171,29 @@ when it fits).
 | 0x3D | `WATCH imm` | I | configure watcher: pin = imm[4:0], cond = imm[6:5], enable = imm[7]; clears pending event |
 | 0x3E | `WAITE rd, rs` | R | block for watcher event; rd = event timestamp. If rs != r0 and TIME reaches rs first: rd = TIME, TO = 1 |
 | 0x3F | `WAITP rd, rs, imm` | I | one-shot: arm watcher (pin imm[4:0], cond imm[6:5]), then as `WAITE`, then disable watcher |
-| 0x40 | `SCFG u, rs` | R | serializer u (= f) config = rs |
-| 0x41 | `SPER u, rs` | R | serializer period = rs (24.8 fixed point cycles/bit) |
-| 0x42 | `SSTART u, rs` | R | anchor timeline at t0 = rs and start (timeline mode) / enable (clocked mode) |
-| 0x43 | `SOUT u, rs, nbits` | I | queue nbits (imm[4:0]+1) of rs for transmission (blocks while the holding register is full) |
-| 0x44 | `SIN rd, u, nbits` | I | receive: arm RX word length nbits (imm[4:0]+1) on first use; block until a word is available; rd = word |
-| 0x45 | `SSTAT rd, u` | R | rd = serializer status (see 4.7) |
-| 0x46 | `SSTOP u` | R | stop serializer u, flush buffers, release its pins to POUT |
-| 0x48 | `CRCCFG rs` | R | CRC config: width−1 = rs[4:0], refin = rs[8] |
-| 0x49 | `CRCINIT rs` | R | CRC value = rs (right-aligned, width bits) |
-| 0x4A | `CRCPOLY rs` | R | CRC polynomial = rs (right-aligned, width bits, implicit top bit omitted) |
-| 0x4B | `CRCFEED rs, n` | I | feed n = imm[3:0] (1..8) bits of rs; MSB-first from bit n−1 (refin=0) or LSB-first from bit 0 (refin=1) |
-| 0x4C | `CRCRD rd` | R | rd = current CRC value (right-aligned) |
-| 0x50 | `PUSH rs` / `PUSHNB rs` (f=1) | R | push rs to C2H FIFO; blocking / non-blocking (TO = 1 if full, nothing pushed) |
-| 0x51 | `POP rd` / `POPNB rd` (f=1) | R | pop from H2C FIFO into rd; blocking / non-blocking (TO = 1 if empty, rd = 0) |
-| 0x52 | `SIGSET mask8` | I | set inter-thread signal flags imm[7:0] |
-| 0x53 | `SIGCLR mask8` | I | clear signal flags imm[7:0] |
-| 0x54 | `WAITSIG mask8` / `WAITSIGC mask8` (f=1) | I | block until any flag in imm[7:0] is set; f=1 also clears those flags atomically on completion |
-| 0x55 | `IRQ mask8` | I | set host flags imm[7:0] (visible in `FLAGS` CSR, may drive the IRQ pin) |
-| 0x56 | `RDSTAT rd` / `RDSTATC rd` (f=1) | R | rd = thread status word (4.8); f=1 also clears the sticky LATE bit |
+| 0x1D.0 | `SCFG u, rs` | R | serializer u (= f) config = rs |
+| 0x1D.1 | `SPER u, rs` | R | serializer period = rs (24.8 fixed point cycles/bit) |
+| 0x1D.2 | `SSTART u, rs` | R | anchor timeline at t0 = rs and start (timeline mode) / enable (clocked mode) |
+| 0x1D.3 | `SOUT u, rs, nbits` | I | queue nbits (imm[4:0]+1) of rs for transmission (blocks while the holding register is full) |
+| 0x1D.4 | `SIN rd, u, nbits` | I | receive: arm RX word length nbits (imm[4:0]+1) on first use; block until a word is available; rd = word |
+| 0x1D.5 | `SSTAT rd, u` | R | rd = serializer status (see 4.7) |
+| 0x1D.6 | `SSTOP u` | R | stop serializer u, flush buffers, release its pins to POUT |
+| 0x1E.0 | `CRCCFG rs` | R | CRC config: width−1 = rs[4:0], refin = rs[8] |
+| 0x1E.1 | `CRCINIT rs` | R | CRC value = rs (right-aligned, width bits) |
+| 0x1E.2 | `CRCPOLY rs` | R | CRC polynomial = rs (right-aligned, width bits, implicit top bit omitted) |
+| 0x1E.3 | `CRCFEED rs, n` | I | feed n = imm[3:0] (1..8) bits of rs; MSB-first from bit n−1 (refin=0) or LSB-first from bit 0 (refin=1) |
+| 0x1E.4 | `CRCRD rd` | R | rd = current CRC value (right-aligned) |
+| 0x1F.0 | `PUSH rs` / `PUSHNB rs` (f=1) | R | push rs to C2H FIFO; blocking / non-blocking (TO = 1 if full, nothing pushed) |
+| 0x1F.1 | `POP rd` / `POPNB rd` (f=1) | R | pop from H2C FIFO into rd; blocking / non-blocking (TO = 1 if empty, rd = 0) |
+| 0x1F.2 | `SIGSET mask8` | I | set inter-thread signal flags imm[7:0] |
+| 0x1F.3 | `SIGCLR mask8` | I | clear signal flags imm[7:0] |
+| 0x1F.4 | `WAITSIG mask8` / `WAITSIGC mask8` (f=1) | I | block until any flag in imm[7:0] is set; f=1 also clears those flags atomically on completion |
+| 0x1F.5 | `IRQ mask8` | I | set host flags imm[7:0] (visible in `FLAGS` CSR, may drive the IRQ pin) |
+| 0x1F.6 | `RDSTAT rd` / `RDSTATC rd` (f=1) | R | rd = thread status word (4.8); f=1 also clears the sticky LATE bit |
 
-Undefined opcodes execute as `NOP` (and set `STATUS.illegal` for the host).
+Undefined opcodes and undefined sub-opcodes (0x1D.7, 0x1E.5–7, 0x1F.7) execute
+as `NOP` (and set `STATUS.illegal` for the host). Opcode values 0x40 and above
+do not exist: the field is 6 bits wide.
 
 ## 4. Semantics in detail
 

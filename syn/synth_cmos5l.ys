@@ -1,0 +1,68 @@
+# TEMPO ASIC synthesis template for IHP SG13G2 (sg13cmos5l), Yosys 0.69.
+#
+# This file is a TEMPLATE, not a runnable script: synth_cmos5l.sh fills in
+# the @@TOKEN@@ placeholders below (source list, top module, liberty path,
+# dont_use cells, ...) and writes the result to
+# syn/out/<top>.generated.ys before running it with `yosys -s`.
+#
+#   - To change the *shape* of the synthesis flow (add a step, reorder
+#     something), edit this file. Yosys script syntax only understands '#'
+#     comments, not '//' - keep it that way if you edit this.
+#   - To change *inputs* (top module, source files, liberty, defines, which
+#     cells are excluded), set the environment variables documented in
+#     syn/README.md instead - you should not need to touch this file for
+#     that.
+#
+# Flow, mirroring the IHP sg13cmos5l LibreLane hints shipped with the PDK
+# (libs.tech/librelane/sg13cmos5l_stdcell/{synth_exclude.cells,config.tcl,
+# latch_map.v,mux2_map.v,mux4_map.v,tribuff_map.v}):
+#
+#   1. read_verilog   - elaborate whatever RTL currently exists
+#   2. hierarchy      - fix the top module, fail early+clearly if missing
+#   3. synth -top ... - generic synthesis, *no* -flatten: submodule
+#                        boundaries are kept so `stat -hierarchy` can later
+#                        report area per module, not just for the whole chip
+#   4. techmap        - LibreLane maps latches/muxes/tristate buffers to
+#                        specific stdcells (SYNTH_LATCH_MAP / SYNTH_MUX_MAP /
+#                        SYNTH_MUX4_MAP / SYNTH_TRISTATE_MAP in config.tcl)
+#                        instead of leaving them for abc to figure out from
+#                        the liberty file. Without this step a 2:1 mux gets
+#                        built from AOI/OAI gates instead of the dedicated,
+#                        cheaper sg13cmos5l_mux2_1 cell.
+#   5. dfflibmap      - map flip-flops to the real stdcell library
+#                        (dfflibmap does NOT touch latches - step 4 already
+#                        handled those - only $_DFF_*/$_SDFF_* cells)
+#   6. abc -liberty   - technology-map the remaining combinational logic
+#   7. opt_clean/check - tidy up and sanity-check the mapped netlist
+#   8. write_verilog + stat - emit the gate-level netlist, and both a
+#      human-readable and a JSON (syn/report.py-readable) area report
+#
+# Cells listed in synth_exclude.cells (clock-gating and scan-DFF variants
+# LibreLane also avoids at this PDK) are passed to dfflibmap/abc as
+# repeated -dont_use flags rather than deleted from the liberty file, so
+# abc can still use them for equivalence checking internally but will not
+# place them in the output netlist.
+
+read_verilog @@READ_VERILOG_FLAGS@@ @@SOURCE_FILES@@
+
+hierarchy -check -top @@TOP@@
+
+synth -top @@TOP@@
+
+# --- LibreLane-style primitive mapping (latches / mux2 / mux4 / tristate) ---
+@@TECHMAP_LINES@@
+
+# --- technology mapping against the real sg13cmos5l liberty ---
+dfflibmap -liberty @@LIB@@ @@DONT_USE_FF@@
+abc -liberty @@LIB@@ @@DONT_USE_ABC@@ @@ABC_CONSTR@@
+
+opt_clean
+check
+
+write_verilog -noattr @@OUT_NETLIST@@
+
+# human-readable, then the same data as JSON for syn/report.py.
+# NOTE: `stat -json` prints to the yosys console, it does not take a
+# filename - `tee -o` is what actually redirects it to a file.
+stat -liberty @@LIB@@ -top @@TOP@@
+tee -o @@OUT_STAT_JSON@@ stat -liberty @@LIB@@ -hierarchy -top @@TOP@@ -json
