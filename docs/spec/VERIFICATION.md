@@ -95,3 +95,5 @@ derived from the contract sentences in `ARCH.md` §6.
   operation diverged in 500+ traced instructions. The generator now clears a
   register after using it for `WAITT`; making the ISS phase-exact relative
   to a host write is future work.
+* Result after the fixes: **24 of 24 seeds match** (`COSIM_SEEDS=24`), ~2000
+  instructions, every architectural comparison identical.
