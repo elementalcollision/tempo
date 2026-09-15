@@ -1,0 +1,65 @@
+# Tiny Tapeout project information
+project:
+  title:        "TEMPO timed-I/O protocol emulator"
+  author:       "Dave Graham (elementalcollision)"
+  discord:      ""
+  description:  "2-thread barrel CPU with timestamped pin I/O, serializers and CRC: UART/SPI/I2C/USB-LS/10BASE-T in firmware"
+  language:     "Verilog"
+  clock_hz:     50000000
+
+  # Jane Street protocol emulator competition: 6x4 tiles
+  tiles: "6x4"
+
+  top_module:  "tt_um_elementalcollision_tempo"
+
+  source_files:
+    - "tt_um_elementalcollision_tempo.v"
+    - "tempo_top.v"
+    - "tempo_core.v"
+    - "tempo_alu.v"
+    - "tempo_arb.v"
+    - "tempo_mem.v"
+    - "tempo_tio.v"
+    - "tempo_ser.v"
+    - "tempo_ser_block.v"
+    - "tempo_crc.v"
+    - "tempo_crc_block.v"
+    - "tempo_sys.v"
+    - "tempo_host.v"
+    - "tempo_fifo.v"
+    - "RM_IHPSG13_1P_1024x32_c2_bm_bist.v"
+
+# The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
+pinout:
+  # Inputs
+  ui[0]: "HOST_SCK"
+  ui[1]: "HOST_CS_N"
+  ui[2]: "HOST_MOSI"
+  ui[3]: "PIN19"
+  ui[4]: "PIN20"
+  ui[5]: "PIN21"
+  ui[6]: "PIN22"
+  ui[7]: "PIN23"
+
+  # Outputs
+  uo[0]: "HOST_MISO"
+  uo[1]: "IRQ"
+  uo[2]: "PIN10"
+  uo[3]: "PIN11"
+  uo[4]: "PIN12"
+  uo[5]: "PIN13"
+  uo[6]: "PIN14"
+  uo[7]: "PIN15"
+
+  # Bidirectional pins
+  uio[0]: "PIN0"
+  uio[1]: "PIN1"
+  uio[2]: "PIN2"
+  uio[3]: "PIN3"
+  uio[4]: "PIN4"
+  uio[5]: "PIN5"
+  uio[6]: "PIN6"
+  uio[7]: "PIN7"
+
+# Do not change!
+yaml_version: 6

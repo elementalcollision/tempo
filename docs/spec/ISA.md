@@ -1,0 +1,374 @@
+# TEMPO ISA Reference — v0.1 (frozen 2026-09-15)
+
+TEMPO is a 32-bit, load/store, barrel-threaded microcontroller core whose
+instruction set treats **time as an operand**. This document is normative for
+the assembler (`tools/tempo/asm.py`), the instruction-set simulator
+(`tools/tempo/iss.py`) and the RTL (`src/`). Any change requires a bump in
+`docs/spec/CHANGELOG.md` and simultaneous updates to all three.
+
+## 1. Programmer's model
+
+### 1.1 Threads
+* `NUM_THREADS = 2` hardware threads, ids 0 and 1. Each thread has its own
+  program counter and register file. Threads issue strictly alternately, one
+  instruction per **slot**; a slot is `NUM_THREADS` clock cycles. Thread 0
+  executes in even cycles' execute phase, thread 1 in odd.
+* Instruction cost is fixed and independent of the other thread:
+  * ordinary instruction: 1 slot (2 clocks at NUM_THREADS=2)
+  * `LW/LB/SW/SB`: 2 slots
+  * blocking instructions: 1 slot per attempt; they re-attempt every slot
+    until their condition holds (the thread is *stalled*; the other thread is
+    unaffected).
+* A thread is *running* when its `run` bit in the host `CTRL` CSR is set. A
+  thread stops (`halted`) when it executes `HALT`. The host may halt, step,
+  reset and restart threads at any time (see `HOST.md`).
+
+### 1.2 Registers (per thread)
+| Name | Width | Notes |
+|---|---|---|
+| `r0` | 32 | always reads 0; writes ignored |
+| `r1`..`r6` | 32 | general purpose |
+| `r7` (`lr`) | 32 | general purpose; default link register for `JAL` |
+| `PC` | 10 | word address of the next instruction (memory has 1024 words) |
+| `TO` | 1 | timeout/status flag, written by blocking ops (see 4.6) |
+| `LATE` | 1 | sticky: a timed op was issued after its deadline (cleared by `RDSTAT` with f=1) |
+
+Register file contents are reset to 0 on thread reset.
+
+### 1.3 Memory
+* One unified 4 KB SRAM: 1024 x 32-bit words. Instructions are fetched by
+  word address `PC`. Data is byte-addressed: byte address `A` maps to word
+  `A[11:2]`, byte lane `A[1:0]`, little-endian.
+* `LW/SW` require `A[1:0] == 0` (the two low bits are ignored by hardware).
+* Addresses are taken modulo 4096.
+* Thread 0 starts at word 0 after reset. Thread 1 starts at the word held in
+  the host CSR `PC1` (reset value 0x200 = byte address 0x800).
+* The host can read and write memory at any time; the arbiter gives host
+  accesses free slots (a stalled or halted thread does not fetch) and, if
+  none appears within 16 cycles, steals one slot. This is the only way a
+  host can perturb thread timing; use the FIFOs for run-time data exchange
+  if that matters.
+
+### 1.4 Pin space
+A 24-bit vector `PINS[23:0]`:
+
+| Bits | Pins | Direction | Notes |
+|---|---|---|---|
+| `[7:0]` | `uio[7:0]` | bidir | per-pin `dir` and `od` (open drain) config |
+| `[15:8]` | `uo_out[7:0]` | out | bits 8,9 (`uo_out[0]`,`uo_out[1]`) are owned by the host port (MISO, IRQ); writes to them are ignored |
+| `[23:16]` | `ui_in[7:0]` | in | bits 16,17,18 are the host SPI (SCK, CS_n, MOSI); readable |
+
+* Output register `POUT[15:0]` drives `uio_out[7:0]` (bits 7:0) and
+  `uo_out[7:2]` (bits 15:10). Reset value 0.
+* `DIR[7:0]`: 1 = `uio[i]` driven (OE=1), 0 = input. Reset 0.
+* `OD[7:0]`: 1 = open-drain: `uio_oe[i] = ~POUT[i]`, `uio_out[i] = 0`. Reset 0.
+* Reads (`INP`, `INT`, watcher, serializers) see `PINS` where bits `[7:0]`
+  and `[23:16]` are pad inputs passed through a 2-flop synchronizer (2-cycle
+  latency), and bits `[15:8]` are `POUT[15:8]` (own driven value, no delay).
+  All timestamps in TEMPO are measured in this synchronized domain, so
+  they are mutually consistent.
+
+### 1.5 Time
+* `TIME` is a free-running 32-bit counter, common to both threads. It is 0
+  in the first cycle after reset and increments by one every clock.
+* All comparisons "`TIME` has reached `t`" mean `signed(TIME - t) >= 0`,
+  so schedules may be up to 2^31 cycles in the past or future (±43 s at
+  50 MHz). Scheduling a time already in the past is *late*: the action
+  happens as soon as possible and the thread's `LATE` flag is set.
+
+## 2. Encoding
+
+All instructions are 32 bits, little-endian in memory.
+
+```
+ 31      26 25    23 22    20 19    17 16 15                          0
+ ┌─────────┬────────┬────────┬────────┬──┬──────────────────────────────┐
+ │   op    │   rd   │   rs   │   rt   │f │            imm16             │
+ └─────────┴────────┴────────┴────────┴──┴──────────────────────────────┘
+```
+
+* `simm16` = sign-extended `imm16`; `uimm16` = zero-extended.
+* Branch offsets are in words relative to `PC+1` (the following
+  instruction). `J`/`JAL` targets are absolute word addresses (`uimm16`,
+  low 10 bits used).
+* Fields not used by an instruction must be encoded as 0 (the assembler
+  guarantees this; hardware ignores them).
+
+Assembly syntax: `MNEMONIC rd, rs, rt` / `MNEMONIC rd, rs, imm`, comments
+`;` or `#`, labels `name:`, directives `.org N`, `.word v,...`, `.byte`,
+`.equ NAME, value`, `.align`, `.string "..."`. Register aliases `zero`, `lr`.
+Immediates accept decimal, `0x..`, `0b..`, `'c'`, label references and simple
+`+ - * / << >> & | ^ ~ ()` expressions. `%lo(x)`/`%hi(x)` give the low and
+high 16 bits. `li rd, imm32` expands to `LUI`+`ORI` (or a single instruction
+when it fits).
+
+## 3. Opcode map
+
+| op | Mnemonic | Format | Description |
+|---|---|---|---|
+| 0x00 | `NOP` | – | no operation |
+| 0x01 | `ADD rd, rs, rt` | R | rd = rs + rt |
+| 0x02 | `SUB rd, rs, rt` | R | rd = rs − rt |
+| 0x03 | `AND rd, rs, rt` | R | rd = rs & rt |
+| 0x04 | `OR rd, rs, rt` | R | rd = rs \| rt |
+| 0x05 | `XOR rd, rs, rt` | R | rd = rs ^ rt |
+| 0x06 | `SLL rd, rs, rt` | R | rd = rs << rt[4:0] |
+| 0x07 | `SRL rd, rs, rt` | R | rd = rs >> rt[4:0] (logical) |
+| 0x08 | `SRA rd, rs, rt` | R | rd = rs >> rt[4:0] (arithmetic) |
+| 0x09 | `SLT rd, rs, rt` | R | rd = (signed rs < signed rt) ? 1 : 0 |
+| 0x0A | `SLTU rd, rs, rt` | R | rd = (rs < rt unsigned) ? 1 : 0 |
+| 0x0B | `ROR rd, rs, rt` | R | rd = rotate-right(rs, rt[4:0]) |
+| 0x0C | `BREV rd, rs` | R | rd = bit-reverse32(rs) |
+| 0x0D | `SEXT rd, rs, imm` | I | rd = sign-extend rs from bit imm[4:0] (`SEXT rd, rs, 7` = sign-extend byte) |
+| 0x0E | `BFE rd, rs, imm` | I | bit-field extract: rd = (rs >> imm[4:0]) & ((1 << (imm[9:5]+1)) − 1) |
+| 0x0F | `MOV rd, rs` | R | alias for `ADD rd, rs, r0` (assembler only; not a distinct opcode) |
+| 0x10 | `ADDI rd, rs, simm16` | I | rd = rs + simm16 |
+| 0x11 | `ANDI rd, rs, uimm16` | I | rd = rs & uimm16 |
+| 0x12 | `ORI rd, rs, uimm16` | I | rd = rs \| uimm16 |
+| 0x13 | `XORI rd, rs, uimm16` | I | rd = rs ^ uimm16 |
+| 0x14 | `SLLI rd, rs, imm5` | I | rd = rs << imm[4:0] |
+| 0x15 | `SRLI rd, rs, imm5` | I | rd = rs >> imm[4:0] logical |
+| 0x16 | `SRAI rd, rs, imm5` | I | rd = rs >> imm[4:0] arithmetic |
+| 0x17 | `LUI rd, uimm16` | I | rd = uimm16 << 16 |
+| 0x18 | `SLTI rd, rs, simm16` | I | rd = (signed rs < simm16) ? 1 : 0 |
+| 0x19 | `SLTIU rd, rs, simm16` | I | rd = (rs < sext(simm16) unsigned) ? 1 : 0 |
+| 0x1A | `RORI rd, rs, imm5` | I | rd = rotate-right(rs, imm[4:0]) |
+| 0x20 | `BEQ rs, rt, off` | B | if rs == rt: PC = PC+1+off |
+| 0x21 | `BNE rs, rt, off` | B | if rs != rt |
+| 0x22 | `BLT rs, rt, off` | B | if signed rs < rt |
+| 0x23 | `BGE rs, rt, off` | B | if signed rs >= rt |
+| 0x24 | `BLTU rs, rt, off` | B | if rs < rt unsigned |
+| 0x25 | `BGEU rs, rt, off` | B | if rs >= rt unsigned |
+| 0x26 | `J target` | J | PC = target (uimm16) |
+| 0x27 | `JAL rd, target` | J | rd = PC+1; PC = target. `JAL target` ⇒ rd = r7 |
+| 0x28 | `JR rs` | R | PC = rs[9:0] |
+| 0x29 | `JALR rd, rs` | R | rd = PC+1; PC = rs[9:0]. `RET` ⇒ `JR r7` |
+| 0x2A | `DJNZ rd, off` | B | rd = rd − 1; if rd != 0 (after decrement): PC = PC+1+off |
+| 0x2B | `BTO off` / `BNTO off` (f=1) | B | branch if `TO` flag set / clear |
+| 0x2C | `BBS rs, bit, off11` | B | branch if rs[bit] == 1; `imm16 = {off11[10:0], bit[4:0]}`, off11 signed |
+| 0x2D | `BBC rs, bit, off11` | B | branch if rs[bit] == 0 |
+| 0x2E | `HALT imm8` | I | thread stops; `imm[7:0]` visible to host as `HALTCODE` |
+| 0x30 | `LW rd, [rs + simm16]` | I | rd = mem32[(rs+simm16) & ~3] (2 slots) |
+| 0x31 | `SW rt, [rs + simm16]` | I | mem32[(rs+simm16) & ~3] = rt (2 slots) |
+| 0x32 | `LB rd, [rs + simm16]` | I | rd = zero-extended byte (2 slots) |
+| 0x33 | `SB rt, [rs + simm16]` | I | byte store of rt[7:0] (2 slots) |
+| 0x34 | `INP rd` | R | rd = PINS[23:0] (immediate sample) |
+| 0x35 | `INT rd, rs` | R | rd = PINS sampled at TIME == rs (blocking, ≥2 slots) |
+| 0x36 | `OUTP rs, mask16` | P | POUT = (POUT & ~mask) \| (rs[15:0] & mask), immediate |
+| 0x37 | `OUTT rs, rt, mask16` | P | same, applied at TIME == rt (timed; blocks while the thread's 2 timed-output slots are full) |
+| 0x38 | `SETP mask16` / `SETPT rt, mask16` (f=1) | P | POUT \|= mask, immediate / at TIME == rt |
+| 0x39 | `CLRP mask16` / `CLRPT rt, mask16` (f=1) | P | POUT &= ~mask, immediate / at TIME == rt |
+| 0x3A | `PINCFG rs` | R | {OD[7:0], DIR[7:0]} = rs[15:0] |
+| 0x3B | `RDTIME rd` | R | rd = TIME |
+| 0x3C | `WAITT rs, simm16` | I | block until TIME has reached rs + simm16 |
+| 0x3D | `WATCH imm` | I | configure watcher: pin = imm[4:0], cond = imm[6:5], enable = imm[7]; clears pending event |
+| 0x3E | `WAITE rd, rs` | R | block for watcher event; rd = event timestamp. If rs != r0 and TIME reaches rs first: rd = TIME, TO = 1 |
+| 0x3F | `WAITP rd, rs, imm` | I | one-shot: arm watcher (pin imm[4:0], cond imm[6:5]), then as `WAITE`, then disable watcher |
+| 0x40 | `SCFG u, rs` | R | serializer u (= f) config = rs |
+| 0x41 | `SPER u, rs` | R | serializer period = rs (24.8 fixed point cycles/bit) |
+| 0x42 | `SSTART u, rs` | R | anchor timeline at t0 = rs and start (timeline mode) / enable (clocked mode) |
+| 0x43 | `SOUT u, rs, nbits` | I | queue nbits (imm[4:0]+1) of rs for transmission (blocks while the holding register is full) |
+| 0x44 | `SIN rd, u, nbits` | I | receive: arm RX word length nbits (imm[4:0]+1) on first use; block until a word is available; rd = word |
+| 0x45 | `SSTAT rd, u` | R | rd = serializer status (see 4.7) |
+| 0x46 | `SSTOP u` | R | stop serializer u, flush buffers, release its pins to POUT |
+| 0x48 | `CRCCFG rs` | R | CRC config: width−1 = rs[4:0], refin = rs[8] |
+| 0x49 | `CRCINIT rs` | R | CRC value = rs (right-aligned, width bits) |
+| 0x4A | `CRCPOLY rs` | R | CRC polynomial = rs (right-aligned, width bits, implicit top bit omitted) |
+| 0x4B | `CRCFEED rs, n` | I | feed n = imm[3:0] (1..8) bits of rs; MSB-first from bit n−1 (refin=0) or LSB-first from bit 0 (refin=1) |
+| 0x4C | `CRCRD rd` | R | rd = current CRC value (right-aligned) |
+| 0x50 | `PUSH rs` / `PUSHNB rs` (f=1) | R | push rs to C2H FIFO; blocking / non-blocking (TO = 1 if full, nothing pushed) |
+| 0x51 | `POP rd` / `POPNB rd` (f=1) | R | pop from H2C FIFO into rd; blocking / non-blocking (TO = 1 if empty, rd = 0) |
+| 0x52 | `SIGSET mask8` | I | set inter-thread signal flags imm[7:0] |
+| 0x53 | `SIGCLR mask8` | I | clear signal flags imm[7:0] |
+| 0x54 | `WAITSIG mask8` / `WAITSIGC mask8` (f=1) | I | block until any flag in imm[7:0] is set; f=1 also clears those flags atomically on completion |
+| 0x55 | `IRQ mask8` | I | set host flags imm[7:0] (visible in `FLAGS` CSR, may drive the IRQ pin) |
+| 0x56 | `RDSTAT rd` / `RDSTATC rd` (f=1) | R | rd = thread status word (4.8); f=1 also clears the sticky LATE bit |
+
+Undefined opcodes execute as `NOP` (and set `STATUS.illegal` for the host).
+
+## 4. Semantics in detail
+
+### 4.1 Arithmetic and logic
+All ALU results are 32-bit, wrap on overflow, no flags. Shift amounts use the
+low 5 bits. `SEXT rd, rs, b` copies bit `b` of `rs` into bits `31..b+1`.
+`BFE` with `imm[9:5] = 31` and `imm[4:0] = 0` is identity.
+
+### 4.2 Control flow
+Branches resolve in the same slot; there is no delay slot and no penalty.
+`DJNZ` decrements first, then tests. `JAL rd` with rd = r0 discards the link.
+`HALT` stops the thread in this slot; `PC` points at the instruction after
+`HALT`, so a host `run` restarts after it.
+
+### 4.3 Memory
+Loads and stores cost 2 slots. There is no misalignment trap. Memory is
+shared; both threads and the host see a single coherent copy (one port,
+sequentially consistent, one access per cycle).
+
+### 4.4 Immediate pin operations
+`OUTP`, `SETP`, `CLRP` update `POUT` at the end of the execute cycle; the
+pad changes at the next clock edge. `PINCFG` likewise. Bits 8 and 9 of any
+mask are ignored (host-owned pins).
+
+### 4.5 Timed pin operations (the contract)
+Each thread owns a FIFO of `TOQ_DEPTH = 2` timed-output entries
+`{t, val[15:0], mask[15:0]}`. `OUTT`, `SETPT`, `CLRPT` append an entry
+(blocking while the FIFO is full). The head entry **fires** in the first
+cycle `c` in which `signed(TIME − t) >= 0`; in that cycle
+`POUT <= (POUT & ~mask) | (val & mask)` takes effect at the end of cycle `c`,
+i.e. the pad shows the new value from the clock edge that ends cycle `c`
+(when `TIME` becomes `t+1`). If `TIME` had already passed `t` when the entry
+was appended, it fires in the append cycle's successor and sets `LATE`.
+
+Entries fire strictly in FIFO order per thread; an entry whose time is
+earlier than the head's waits for the head. If both threads' heads fire in
+the same cycle, both apply and thread 1's bits win where masks overlap. An
+immediate pin write in the same cycle as a timed firing loses to the timed
+write.
+
+`INT rd, rs` arms a per-thread sample at `t = rs`. The sample is captured at
+the end of the first cycle `c ≥` (arming cycle + 1) in which `TIME` has
+reached `t` (late ⇒ `LATE`). The instruction completes in the next execute
+cycle after capture; `rd` receives the 24-bit `PINS` value that was current
+in cycle `c`. Cost ≥ 2 slots.
+
+### 4.6 Watcher (edge/level capture with timestamp)
+Each thread has one watcher: `{en, pin[4:0], cond[1:0]}` with state
+`{pending, evt_time[31:0], overrun}`. Conditions: 0 = level low,
+1 = level high, 2 = rising edge, 3 = falling edge (edges compare `PINS` in
+consecutive cycles). While enabled, in each cycle where the condition holds:
+if `pending` is clear, set `pending` and `evt_time = TIME`; else (edges
+only) set `overrun`.
+
+`WATCH imm` writes the config, clears `pending` and `overrun`, and completes
+in one slot. `WAITE rd, rs` completes when `pending` is set (rd = `evt_time`,
+`pending` cleared, `TO = 0`) or, if `rs` is not `r0` and `TIME` has reached
+`rs` (rd = `TIME`, `TO = 1`). Events take priority over timeouts. `WAITP` is
+`WATCH` + `WAITE` + disable, in one instruction; it re-arms on its first
+attempt only. Level conditions re-trigger every cycle the level holds
+(useful as "wait for pin high with timeout"); edge conditions are never
+missed while the watcher is enabled (they are latched), which is why
+`WATCH` is separate from `WAITE`.
+
+`TO` is written by `WAITE`, `WAITP`, `PUSHNB`, `POPNB`, `SIN` (0 always),
+and is read by `BTO/BNTO`.
+
+### 4.7 Serializers (SER0, SER1)
+Configuration word (`SCFG`):
+
+| Bits | Field | Meaning |
+|---|---|---|
+| `[4:0]` | `out_pin` | pin-space index of TX data (0..15) |
+| `[9:5]` | `in_pin` | pin-space index of RX data (0..23) |
+| `[14:10]` | `clk_pin` | clock pin: output if `clk_gen`, input if `clk_src=1` |
+| `[15]` | `tx_en` | enable transmitter (SER drives `out_pin`, overriding `POUT`) |
+| `[16]` | `rx_en` | enable receiver |
+| `[17]` | `clk_src` | 0 = internal timeline (period-based), 1 = external clock on `clk_pin` |
+| `[18]` | `clk_gen` | drive `clk_pin` with the generated bit clock (SPI master) |
+| `[19]` | `cpol` | idle clock level |
+| `[20]` | `cpha` | 0: sample on leading edge, drive on trailing; 1: drive on leading, sample on trailing |
+| `[21]` | `msb_first` | bit order within a word |
+| `[23:22]` | `linecode` | 0 NRZ, 1 NRZI (0 ⇒ transition, 1 ⇒ hold; USB), 2 Manchester (IEEE 802.3: 0 = high→low, 1 = low→high), 3 Manchester inverted |
+| `[24]` | `diff` | also drive pin `out_pin+1` with the complement of `out_pin` |
+| `[25]` | `idle` | level driven on `out_pin` when the transmitter is idle |
+| `[31:26]` | – | reserved, write 0 |
+
+Period (`SPER`): 24.8 fixed-point cycles per bit; must be ≥ 2.0 for TX,
+≥ 2.0 for RX (≥ 4.0 for Manchester). Timeline: after `SSTART u, t0`, bit
+boundary `k` is at `T_k = t0 + floor(k * period)` (fraction accumulated).
+Mid-bit for Manchester is `T_k + floor(period/2)`.
+
+Transmit (timeline): at `T_k` the output takes bit `k` (NRZ), toggles if bit
+`k` is 0 (NRZI), or takes `~bit` with `bit` at mid-bit (Manchester). When no
+word is loaded at a boundary, the output goes to `idle` (NRZ/Manchester) or
+holds (NRZI) and `underrun` is set if a word had been sent since start.
+Transmit (clocked / master): SPI semantics per `cpol`/`cpha`; with `cpha=0`
+the first bit is driven as soon as the word is loaded.
+
+Receive: `SIN` on an idle receiver latches `nbits` and arms it. Samples are
+taken at `T_k` (timeline) or at the sampling clock edge (clocked). Words are
+assembled back-to-back until `SSTOP`; each completed word is moved to the
+result register if it is free, else dropped and `overrun` set. Manchester RX
+samples at `T_k + period/4` and `T_k + 3·period/4`; the bit is the second
+sample; `viol` is set if both samples are equal.
+
+Double buffering: `SOUT` writes a holding register; the shifter loads it
+when the previous word ends, giving gapless streams if software keeps up.
+
+Status word (`SSTAT`):
+
+| Bits | Field |
+|---|---|
+| `[0]` | `rx_valid` (a word is waiting) |
+| `[1]` | `rx_overrun` (sticky, cleared by `SSTOP`) |
+| `[2]` | `tx_busy` (bits still shifting) |
+| `[3]` | `hold_full` |
+| `[4]` | `running` (started) |
+| `[5]` | `tx_underrun` (sticky) |
+| `[6]` | `manch_viol` (sticky) |
+| `[15:8]` | `tx_bits_left` |
+| `[23:16]` | `rx_bits_left` |
+
+### 4.8 CRC (per thread)
+State: `crc` (32, left-aligned internally), `poly`, `width`, `refin`. One
+bit step: `fb = crc_msb ^ bit; crc = (crc << 1) ^ (fb ? poly : 0)`.
+`CRCFEED rs, n` performs `n` steps in one slot. `CRCRD` returns the
+right-aligned `width`-bit value; apply `BREV`/`SRLI` and XOR-out in
+software for reflected-output CRCs. Reset: width 32, poly 0, value 0, refin 0.
+
+### 4.9 Host FIFOs, signals, flags
+* `C2H` (core→host) and `H2C` (host→core) FIFOs: 4 entries x 32 bits each,
+  shared by both threads. Blocking `PUSH`/`POP` stall while full/empty.
+* 8 inter-thread signal flags (`SIGSET/SIGCLR/WAITSIG`). `WAITSIGC` clears
+  exactly the flags it waited on, atomically with completion.
+* 8 host flags set by `IRQ`, cleared by the host (write-1-to-clear); the
+  IRQ pad is the OR of (host flags & IRQ_MASK[7:0]) | (C2H non-empty &
+  IRQ_MASK[8]) | (any halted & IRQ_MASK[9]).
+
+### 4.10 Thread status word (`RDSTAT`)
+| Bits | Field |
+|---|---|
+| `[0]` | thread id |
+| `[1]` | `TO` |
+| `[2]` | `LATE` (sticky) |
+| `[3]` | watcher `pending` |
+| `[4]` | watcher `overrun` |
+| `[7:5]` | C2H fill level (0..4) |
+| `[10:8]` | H2C fill level (0..4) |
+| `[11]` | other thread running |
+| `[19:12]` | signal flags |
+| `[21:20]` | timed-output FIFO fill level (0..2) |
+| `[31:22]` | 0 |
+
+## 5. Timing of a program (worked example: UART TX, 8N1)
+
+```
+; r1 = byte, r2 = period (cycles per bit), r3 = time cursor, TX on pin 10
+        ori     r4, r1, 0x100        ; frame = {stop=1, data, start=0}
+        slli    r4, r4, 1            ; start bit is 0 at LSB
+        rdtime  r3
+        addi    r3, r3, 16           ; first edge a little in the future
+        li      r5, 10               ; 10 bits
+loop:   outt    r4, r3, 0x0400       ; pin 10 <- bit 0 of r4 at TIME == r3
+        srli    r4, r4, 1
+        add     r3, r3, r2           ; next edge time
+        djnz    r5, loop
+        waitt   r3, 0                ; wait for the stop bit to complete
+```
+Each `OUTT` lands on the exact cycle in `r3`; the loop's 4 instructions
+(8 clocks) are far shorter than any bit period, so the timed-output FIFO
+never fills. The same byte with the serializer is one `SOUT`.
+
+## 6. Assembler pseudo-instructions
+| Pseudo | Expansion |
+|---|---|
+| `li rd, imm32` | `LUI`+`ORI` or `ADDI rd, r0, imm` / `ORI rd, r0, imm` |
+| `mov rd, rs` | `ADD rd, rs, r0` |
+| `not rd, rs` | `XORI rd, rs, 0xFFFF` then `LUI`... — implemented as `SUB rd, r0, rs` + `ADDI rd, rd, -1` |
+| `neg rd, rs` | `SUB rd, r0, rs` |
+| `inc/dec rd` | `ADDI rd, rd, ±1` |
+| `b label` | `BEQ r0, r0, label` |
+| `bz rs, label` / `bnz rs, label` | `BEQ/BNE rs, r0, label` |
+| `call label` | `JAL r7, label` |
+| `ret` | `JR r7` |
+| `wait imm` | `RDTIME r7`? — no: `WAITT` needs a register; the assembler rejects this; use `rdtime rX; waitt rX, imm` |
+| `halt` | `HALT 0` |

@@ -1,0 +1,75 @@
+# TEMPO Verification Plan — v0.1
+
+Verification is a judged deliverable. Every claim in the PRD maps to an
+artifact below. Tools: cocotb 2.0.1 + Icarus 13 (RTL and gate level),
+Verilator 5 (lint, fast random co-sim later), SymbiYosys (formal), Python
+reference models.
+
+## 1. Layers
+
+| Layer | What | How | Location |
+|---|---|---|---|
+| L0 Lint | every RTL file | `verilator --lint-only -Wall`, yosys `read_verilog` | `make lint` |
+| L1 Unit | each module in isolation | cocotb directed + constrained-random | `test/unit/<module>/` |
+| L2 Core co-sim | `tempo_core` + generic memory vs. Python ISS | random instruction streams (ALU/branch/memory subset), lock-step compare of PC, regs, memory after each retired instruction; thread-isolation check by running the same program on thread 0 with thread 1 idle vs. busy | `test/cosim/` |
+| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, I2C slave (with clock stretching), later USB-LS host, 10BASE-T MAC receiver | `test/system/` |
+| L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
+| L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile) |
+| L6 Silicon | after tape-out | MicroPython host driver on TT demo board runs the same test vectors | `tools/tempo/host_rp2040.py` |
+
+## 2. Formal properties (priority order)
+
+1. **Timed output exactness** (`tempo_tio`): assume an `OUTT` with time `t`
+   is accepted when `signed(TIME - t) < 0`; assert `POUT` bits under mask
+   equal `val` in the cycle after `TIME == t` and are unchanged by that
+   entry before. Unbounded via k-induction with a free `t` and an
+   auxiliary counter.
+2. **Thread isolation** (`tempo_core`): two copies of the core with thread
+   1 running arbitrary instructions vs. `NOP`s; thread 0's PC/regs
+   sequence identical cycle by cycle (memory port granted identically).
+   Bounded (k = 40) initially.
+3. **FIFO** (`tempo_fifo`): no overflow/underflow, ordering, level
+   correctness (unbounded).
+4. **Arbiter**: host never waits more than STEAL+1 cycles; core never loses
+   a granted request; mutual exclusion (unbounded).
+5. **SPI slave**: given a byte-level SPI protocol assumption, the parser
+   never issues a memory write with a partial word; `WRITE_MEM` writes
+   the exact bytes in order (bounded).
+6. **Watcher**: an edge while enabled always results in `pending` with
+   `evt_time` equal to the cycle of the edge (unbounded).
+
+## 3. Random co-simulation (L2)
+
+`tools/tempo/iss.py` is the golden model: architecturally exact, and
+cycle-exact for TIME-related behaviour under the fixed cost model
+(1 slot per instruction, 2 for memory ops, NT=2). The generator
+`test/cosim/gen.py` emits programs from a weighted opcode mix with
+constraints (valid addresses, terminating loops, `HALT` at the end).
+Scoreboard compares after every retired instruction. Seeds are logged;
+failures are minimized by re-running with shorter programs.
+
+## 4. Protocol peer models (L3)
+
+Independent implementations in Python, written from the protocol
+standards, not from the firmware: `test/models/uart.py` (arbitrary baud,
+±3% tolerance checks, framing errors), `spi.py` (all four modes, master
+and slave), `i2c.py` (slave device with registers, clock stretching,
+NACK injection), later `usb_ls.py`, `eth10.py` (Manchester decode,
+preamble/SFD, CRC-32 check). Each model records a timeline that the
+tests turn into ASCII waveforms (`test/tempo_tb/ascii_wave.py`) and diff
+against golden files (`test/system/expect/*.txt`) — "expect tests" in the
+Hardcaml spirit.
+
+## 5. Coverage
+
+Functional coverage collected in cocotb (Python) for: opcode executed per
+thread, stall reasons, timed-output late events, FIFO full/empty,
+serializer modes, CRC widths, host command sequences. Report in CI.
+
+## 6. AI-assisted methodology (to be documented in the write-up)
+
+Spec-first: the ISA/arch documents were written before any RTL; each
+agent implemented one block from the contract with its own tests; the
+integrator wrote the co-sim harness from the ISS, so the RTL author and
+the golden model author are different agents. Formal properties were
+derived from the contract sentences in `ARCH.md` §6.
