@@ -3,7 +3,6 @@ bits, (k) SSTOP, (l) ovr_mask contents / unit-1-wins merge -- plus a basic
 smoke test exercising the SCFG/SPER/SSTART/SOUT/SSTAT/SSTOP sequence.
 """
 import cocotb
-from cocotb.triggers import ReadOnly
 
 from ser_util import (
     LC_MANCH,
@@ -12,8 +11,6 @@ from ser_util import (
     ST_HOLD_FULL,
     ST_MANCH_VIOL,
     ST_RUNNING,
-    ST_RX_OVERRUN,
-    ST_RX_VALID,
     ST_TX_BUSY,
     ST_TX_UNDERRUN,
     bit_order,
@@ -23,6 +20,7 @@ from ser_util import (
     make_period,
     observed,
     period_words,
+    read_word,
     rx_arm_only,
     scfg,
     setup,
@@ -92,7 +90,7 @@ async def test_i_diff_output(dut):
     await scfg(dut, unit, cfg)
     await sper(dut, unit, make_period(period_int, period_frac))
 
-    mask = int(dut.ovr_mask.value)
+    mask = await read_word(dut, "ovr_mask")
     assert (mask >> out_pin) & 1 == 1
     assert (mask >> (out_pin + 1)) & 1 == 1
 
@@ -122,7 +120,7 @@ async def test_i_diff_output_out_of_range(dut):
     await scfg(dut, unit, cfg)
     await sper(dut, unit, make_period(4, 0))
 
-    mask = int(dut.ovr_mask.value)
+    mask = await read_word(dut, "ovr_mask")
     assert mask == (1 << out_pin), f"expected only bit {out_pin} set, got {mask:#06x}"
 
     t0 = (int(dut.time_q.value) + 20) & MASK32
@@ -130,7 +128,7 @@ async def test_i_diff_output_out_of_range(dut):
     await sstart(dut, unit, t0)
     await wait_cycles(dut, 60)
 
-    mask = int(dut.ovr_mask.value)
+    mask = await read_word(dut, "ovr_mask")
     assert mask == (1 << out_pin), f"expected only bit {out_pin} set, got {mask:#06x}"
 
     await sstop(dut, unit)
@@ -223,14 +221,15 @@ async def test_k_sstop_clears_everything(dut):
 
     status = await sstat(dut, unit)
     assert status != 0, "expected some sticky/live status before SSTOP"
-    assert int(dut.ovr_mask.value) != 0, "expected a pin claim before SSTOP"
+    assert stbit(status, ST_MANCH_VIOL) == 1, "in_pin floats at a constant level: expected manch_viol"
+    assert await read_word(dut, "ovr_mask") != 0, "expected a pin claim before SSTOP"
 
     await sstop(dut, unit)
 
     status = await sstat(dut, unit)
     assert status == 0, f"status after SSTOP should be exactly 0, got {status:#010x}"
-    assert int(dut.ovr_mask.value) == 0, "ovr_mask should be released after SSTOP"
-    assert int(dut.ovr_val.value) == 0
+    assert await read_word(dut, "ovr_mask") == 0, "ovr_mask should be released after SSTOP"
+    assert await read_word(dut, "ovr_val") == 0
 
     # A fresh SCFG/SPER/SSTART/SIN session afterward re-arms and receives
     # cleanly (SSTOP does not brick the unit): confirms the sticky flags
@@ -270,10 +269,10 @@ async def test_l_ovr_mask_contents_no_overlap(dut):
     await sstart(dut, 1, t0)
     await rx_arm_only(dut, 1, 7)
 
-    mask = int(dut.ovr_mask.value)
+    mask = await read_word(dut, "ovr_mask")
     assert mask == (1 << 3) | (1 << 4) | (1 << 7), f"mask={mask:#06x}"
 
-    val = int(dut.ovr_val.value)
+    val = await read_word(dut, "ovr_val")
     assert (val >> 3) & 1 == 0        # unit0 idle=0
     assert (val >> 4) & 1 == 1        # diff complement
     assert (val >> 7) & 1 == 1        # unit1's generated clock parks at cpol=1
@@ -299,10 +298,10 @@ async def test_l_unit1_wins_on_overlap(dut):
     await sstart(dut, 0, t0)
     await sstart(dut, 1, t0)
 
-    mask = int(dut.ovr_mask.value)
+    mask = await read_word(dut, "ovr_mask")
     assert mask == (1 << pin), f"mask={mask:#06x}"
 
-    val = int(dut.ovr_val.value)
+    val = await read_word(dut, "ovr_val")
     assert (val >> pin) & 1 == 1, "unit 1 (idle=1) should win over unit 0 (idle=0)"
 
     # Confirm unit 0 alone (mask_1 no longer covering the pin) is visible
@@ -315,9 +314,7 @@ async def test_l_unit1_wins_on_overlap(dut):
     # commit edge) avoids sampling a stale pre-SSTOP value. See
     # NOTES-ser.md S13.
     await sstop(dut, 1)
-    await ReadOnly()
-    val = int(dut.ovr_val.value)
+    val = await read_word(dut, "ovr_val")
     assert (val >> pin) & 1 == 0, "with unit 1 stopped, unit 0's level should show"
-    await wait_cycles(dut, 1)  # step out of the ReadOnly phase before the next write
 
     await sstop(dut, 0)

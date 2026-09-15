@@ -474,12 +474,12 @@ module tempo_ser (
   assign status[31:24] = 8'b0;
 
   // ------------------------------------------------------------ pin override
-  // out_lvl_q/clk_lvl_q only get pulled to idle_lvl/cpol by an explicit
-  // SSTOP; before the very first SSTART they still hold their power-on
-  // reset value (0), which need not equal idle_lvl/cpol. "idle when not
-  // running" (ARCH.md sec 7) is therefore applied here, at the point
-  // ovr_val is shown, rather than by trying to keep the registers
-  // themselves pinned to idle the whole time they are inactive.
+  // out_lvl_q/clk_lvl_q are pulled to idle_lvl/cpol at SSTOP and at
+  // SSTART, but before the very first SSTART ever issued they still hold
+  // their power-on reset value (0), which need not equal idle_lvl/cpol.
+  // "idle when not running" (ARCH.md sec 7) is therefore applied here too,
+  // at the point ovr_val is shown, rather than relying solely on the
+  // registers themselves always being pinned to idle while inactive.
   wire [4:0] out_pin2      = out_pin + 5'd1;
   wire       out2_in_range = diff_en && (out_pin2 <= 5'd15);
   wire       out_shown     = running_q ? out_lvl_q : idle_lvl;

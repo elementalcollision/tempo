@@ -152,11 +152,9 @@ class PinBus:
                 )
             idx = pin_index - UI_RANGE.start
             self._ui_drive[idx] = value
-            word = 0
-            for i, v in enumerate(self._ui_drive):
-                if v:
-                    word |= 1 << i
-            self.dut.ui_user.value = word   # shadow-derived, never read-modify-write
+            # Applied by run() in the writable phase of the next timestep (callers
+            # such as protocol drivers often call this from a ReadOnly phase).
+            self._ui_dirty = True
             return
         raise ValueError(
             f"set_input: pin {pin_index} is not externally drivable "
@@ -246,6 +244,13 @@ class PinBus:
 
     def _apply_uio_in(self, resolved_uio: int) -> None:
         self.dut.uio_in.value = resolved_uio
+        if getattr(self, "_ui_dirty", False):
+            word = 0
+            for i, v in enumerate(self._ui_drive):
+                if v:
+                    word |= 1 << i
+            self.dut.ui_user.value = word
+            self._ui_dirty = False
 
     def _record_watched(self) -> None:
         if not self._watched:

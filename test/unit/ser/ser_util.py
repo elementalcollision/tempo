@@ -330,6 +330,15 @@ async def wait_cycles(dut, n):
         await RisingEdge(dut.clk)
 
 
+async def read_word(dut, signal_name):
+    """Like read_bit, but returns the signal's full integer value instead
+    of a single bit -- for comparisons against a multi-bit constant."""
+    await ReadOnly()
+    v = int(getattr(dut, signal_name).value)
+    await wait_cycles(dut, 1)
+    return v
+
+
 async def read_bit(dut, signal_name, pin):
     """Safely read bit `pin` of dut.<signal_name> (e.g. "ovr_val"): syncs
     to ReadOnly first so a value that changed on the most recent edge is

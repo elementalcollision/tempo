@@ -23,9 +23,9 @@
 .equ DESC, 0x0FF4
 .equ W_SCL_HIGH, W_EN|(W_HIGH<<5)|SCL
 
+        setp    SCL_M|SDA_M            ; value high BEFORE enabling open drain: no glitch
         li      r1, (SCL_M|SDA_M) << 8 ; open-drain on SCL/SDA (OD bits [15:8])
-        pincfg  r1
-        setp    SCL_M|SDA_M            ; both released (idle high)
+        pincfg  r1                     ; both lines now released (pulled up)
         rdtime  r3
         addi    r3, r3, 100
 main:   pop     r1
@@ -34,8 +34,9 @@ main:   pop     r1
         sw      r1, [r0 + DESC]
         bfe     r2, r1, 8, 8           ; n
         sw      r2, [r0 + NREM]
-        rdtime  r3                     ; re-sync the cursor: the bus may have idled
-        addi    r3, r3, 100
+        waitt   r3, 0                  ; let the previous STOP + bus-free time complete
+        rdtime  r3                     ; then re-sync the cursor (never move it backwards
+        addi    r3, r3, 100            ; past queued timed writes: FIFO order would delay them)
         call    i2c_start
         lw      r1, [r0 + DESC]
         andi    r1, r1, 0xFF
@@ -67,6 +68,15 @@ finish_ok:
         b       main
 nack_addr:
         call    i2c_stop
+        lw      r1, [r0 + DESC]
+        bbs     r1, 16, na_done        ; read descriptor: nothing queued to drain
+        lw      r5, [r0 + NREM]        ; write descriptor: discard its n data words
+na_drain:
+        bz      r5, na_done
+        pop     r1
+        dec     r5
+        b       na_drain
+na_done:
         li      r1, 0x100
         push    r1
         b       main

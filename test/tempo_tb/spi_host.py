@@ -22,7 +22,7 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import ClockCycles, NextTimeStep
 
 __all__ = ["SpiHost", "CSR", "HCMD"]
 
@@ -134,6 +134,9 @@ class SpiHost:
         return (_safe_int(self.dut.uo_out) >> 1) & 1
 
     async def _cs_assert(self) -> None:
+        # Callers may arrive from a ReadOnly phase (after a model's wait_cycle);
+        # move to the next timestep before writing.
+        await NextTimeStep()
         self._set_bit(1, 0)
         await ClockCycles(self.dut.clk, self.half)
 

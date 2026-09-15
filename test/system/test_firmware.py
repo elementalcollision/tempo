@@ -56,8 +56,10 @@ async def test_fw_blink(dut):
     assert await host.haltcode(0) == 0
     ev = [(c, l) for c, p, l in pins.events if p == PIN_TX]
     assert len(ev) >= 20, ev
-    gaps = [b[0] - a[0] for a, b in zip(ev, ev[1:])][:19]
+    ev = ev[-20:]                       # the last 20 edges: 10 periods
+    gaps = [b[0] - a[0] for a, b in zip(ev, ev[1:])]
     assert all(g == 1000 for g in gaps), gaps
+    assert ev[0][1] == 1 and ev[-1][1] == 0
 
 
 @cocotb.test(**TIMEOUT)
@@ -83,10 +85,11 @@ async def test_fw_fifo_echo(dut):
 async def test_fw_uart_tx_bitbang(dut):
     """uart_tx_bitbang.s: bytes from the H2C FIFO appear on pin 10 at 115200."""
     pins, host = await boot(dut)
-    mon = UartMonitor(pins, PIN_TX, BAUD)
-    mon.start()
     await host.load_program(fw("uart_tx_bitbang"))
     await host.run((0,))
+    await ClockCycles(dut.clk, 300)     # program has set the line idle-high by now
+    mon = UartMonitor(pins, PIN_TX, BAUD)
+    mon.start()
     data = [0x55, 0xA3, 0x00, 0xFF, 0x7E]
     await host.push(data[:4])
     await ClockCycles(dut.clk, 4 * 10 * BAUD)
@@ -102,10 +105,11 @@ async def test_fw_uart_tx_bitbang(dut):
 async def test_fw_uart_tx_ser(dut):
     """uart_tx_ser.s: same bytes through serializer 0 (fractional period 434.03)."""
     pins, host = await boot(dut)
-    mon = UartMonitor(pins, PIN_TX, 50_000_000 / 115200)
-    mon.start()
     await host.load_program(fw("uart_tx_ser"))
     await host.run((0,))
+    await ClockCycles(dut.clk, 300)
+    mon = UartMonitor(pins, PIN_TX, 50_000_000 / 115200)
+    mon.start()
     data = [0x55, 0xA3, 0x00, 0xFF, 0x7E, 0x81]
     await host.push(data[:4])
     await ClockCycles(dut.clk, 3 * 10 * BAUD)
@@ -146,13 +150,13 @@ async def test_fw_uart_rx(dut):
 async def test_fw_uart_echo(dut):
     """uart_echo.s: two threads; bytes sent on pin 19 come back on pin 10."""
     pins, host = await boot(dut)
-    mon = UartMonitor(pins, PIN_TX, 50_000_000 / 115200)
-    mon.start()
     drv = UartDriver(pins, PIN_RX, BAUD)
     await host.load_program(fw("uart_echo"))
     await host.set_pc1(0x200)
     await host.run((0, 1))
     await ClockCycles(dut.clk, 300)
+    mon = UartMonitor(pins, PIN_TX, 50_000_000 / 115200)
+    mon.start()
     data = [0x48, 0x69, 0x21, 0x0A]
     await drv.send(data, gap_cycles=50)
     await ClockCycles(dut.clk, 6 * 10 * BAUD)

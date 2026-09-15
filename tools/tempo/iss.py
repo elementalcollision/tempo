@@ -583,10 +583,11 @@ class Machine:
         return v
 
     def _log_output_changes(self) -> None:
+        # uio pins: log the resolved PAD level (so open-drain pins, which
+        # alternate between driven-low and released/pulled-up, are visible);
+        # uo pins: log the driven value.
         for i in list(range(8)) + list(range(10, 16)):
-            if i < 8 and not self._uio_driving(i):
-                continue  # not currently driving; no output event to log
-            v = self._pin_drive(i)
+            v = self._uio_pad_value(i) if i < 8 else self._pin_drive(i)
             if v != self._prev_drive[i]:
                 self._prev_drive[i] = v
                 self.pin_log.append((self.time, i, v))
