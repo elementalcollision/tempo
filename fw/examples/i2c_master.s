@@ -94,7 +94,8 @@ i2c_stop:
         clrpt   r3, SDA_M              ; SDA low while SCL low
         addi    r3, r3, H-Q
         setpt   r3, SCL_M              ; release SCL
-        addi    r4, r3, TMO
+        li      r4, TMO
+        add     r4, r4, r3             ; timeout = cursor + TMO
         waitp   r4, r4, W_SCL_HIGH     ; r4 = time SCL observed high
         bto     stretch_err
         addi    r3, r4, H
@@ -113,7 +114,8 @@ wb_bit: addi    r3, r3, Q
 wb_one: setpt   r3, SDA_M
 wb_clk: addi    r3, r3, H-Q
         setpt   r3, SCL_M              ; release SCL at r3
-        addi    r4, r3, TMO
+        li      r4, TMO
+        add     r4, r4, r3             ; timeout = cursor + TMO
         waitp   r4, r4, W_SCL_HIGH     ; wait for the (possibly stretched) high
         bto     stretch_err
         addi    r3, r4, H
@@ -125,7 +127,8 @@ wb_clk: addi    r3, r3, H-Q
         setpt   r3, SDA_M
         addi    r3, r3, H-Q
         setpt   r3, SCL_M
-        addi    r4, r3, TMO
+        li      r4, TMO
+        add     r4, r4, r3             ; timeout = cursor + TMO
         waitp   r4, r4, W_SCL_HIGH
         bto     stretch_err
         addi    r3, r4, Q
@@ -146,7 +149,8 @@ i2c_rbyte:
         setpt   r3, SDA_M              ; release SDA so the slave can drive it
         addi    r3, r3, H-Q
 rb_bit: setpt   r3, SCL_M
-        addi    r4, r3, TMO
+        li      r4, TMO
+        add     r4, r4, r3             ; timeout = cursor + TMO
         waitp   r4, r4, W_SCL_HIGH
         bto     stretch_err
         addi    r3, r4, Q
@@ -170,7 +174,8 @@ rb_nack:
 rb_ack_clk:
         addi    r3, r3, H-Q
         setpt   r3, SCL_M
-        addi    r4, r3, TMO
+        li      r4, TMO
+        add     r4, r4, r3             ; timeout = cursor + TMO
         waitp   r4, r4, W_SCL_HIGH
         bto     stretch_err
         addi    r3, r4, H

@@ -3,6 +3,7 @@ bits, (k) SSTOP, (l) ovr_mask contents / unit-1-wins merge -- plus a basic
 smoke test exercising the SCFG/SPER/SSTART/SOUT/SSTAT/SSTOP sequence.
 """
 import cocotb
+from cocotb.triggers import ReadOnly
 
 from ser_util import (
     LC_MANCH,
@@ -160,24 +161,31 @@ async def test_j_status_fields(dut):
 
     status = await sstat(dut, unit)
     assert stbit(status, ST_RUNNING) == 1
-    assert stbit(status, ST_HOLD_FULL) == 0   # word already moved out of holding
-    assert stbit(status, ST_TX_BUSY) == 0     # ...and not yet loaded into the shifter either
+    # t0 is still ~20 cycles away: the word is queued but pure-timeline
+    # mode only moves holding -> shifter exactly at t0 (unlike clocked
+    # mode's cpha=0 bypass), so it is still sitting in holding here.
+    assert stbit(status, ST_HOLD_FULL) == 1
+    assert stbit(status, ST_TX_BUSY) == 0
     assert st_tx_bits_left(status) == 0
 
     boundaries = gen_boundaries(t0, period_int, period_frac, nbits)
 
-    # Right after bit 0 loads (t0): 9 of 10 bits remain.
+    # Right after t0 (T_0): TX has loaded bit 0 (bypass, no bnd_ev needed
+    # to "consume" it) and RX has -- unlike TX -- no such bypass, so its
+    # very first sample IS taken at this same T_0 boundary. Both leave 9
+    # of 10 bits remaining.
     await wait_until_time(dut, observed(boundaries[0]))
     status = await sstat(dut, unit)
     assert stbit(status, ST_TX_BUSY) == 1
     assert st_tx_bits_left(status) == nbits - 1, f"status={status:#x}"
-    assert st_rx_bits_left(status) == nbits, f"status={status:#x}"  # nothing sampled yet
+    assert st_rx_bits_left(status) == nbits - 1, f"status={status:#x}"
 
-    # After bit 4 (boundary index 4) becomes visible: 5 bits remain.
+    # At boundary index 4 (5th boundary, k=0..4): both TX and RX have each
+    # consumed 5 bits.
     await wait_until_time(dut, observed(boundaries[4]))
     status = await sstat(dut, unit)
     assert st_tx_bits_left(status) == nbits - 5, f"status={status:#x}"
-    assert st_rx_bits_left(status) == nbits - 4, f"status={status:#x}"
+    assert st_rx_bits_left(status) == nbits - 5, f"status={status:#x}"
 
     # After the whole word ships, tx_busy clears and hold stays empty.
     await wait_cycles(dut, nbits * (period_int + 1) + 10)
@@ -237,7 +245,6 @@ async def test_k_sstop_clears_everything(dut):
     word = 0b11000011
     bits = bit_order(word, 8, msb_first=0)
     boundaries2 = gen_boundaries(t1, period_int, period_frac, 8)
-    from ser_util import drive_rx_bit_pattern
     await drive_rx_bit_pattern(dut, 9, bits, boundaries2)
     rd = await sin(dut, unit, 7)
     assert rd == word, f"post-SSTOP session: got {rd:#x} expected {word:#x}"
@@ -298,10 +305,19 @@ async def test_l_unit1_wins_on_overlap(dut):
     val = int(dut.ovr_val.value)
     assert (val >> pin) & 1 == 1, "unit 1 (idle=1) should win over unit 0 (idle=0)"
 
-    # Confirm unit 0 alone (mask_1 not covering the pin) is visible when
-    # unit 1 releases it.
+    # Confirm unit 0 alone (mask_1 no longer covering the pin) is visible
+    # once unit 1 releases it. A registered signal (out_lvl_q / cfg_q's
+    # enable bits, feeding ovr_val/ovr_mask combinationally) that changes
+    # on SSTOP's own commit edge is not guaranteed settled to a plain
+    # Normal-phase VPI read immediately following that edge (the same
+    # reason Monitor/wait_until_time always re-sync with ReadOnly()); an
+    # explicit ReadOnly() here (sstop() already leaves us just past the
+    # commit edge) avoids sampling a stale pre-SSTOP value. See
+    # NOTES-ser.md S13.
     await sstop(dut, 1)
+    await ReadOnly()
     val = int(dut.ovr_val.value)
     assert (val >> pin) & 1 == 0, "with unit 1 stopped, unit 0's level should show"
+    await wait_cycles(dut, 1)  # step out of the ReadOnly phase before the next write
 
     await sstop(dut, 0)

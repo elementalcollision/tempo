@@ -17,6 +17,7 @@ from ser_util import (
     observed,
     ovr_val_bit_getter,
     period_words,
+    read_bit,
     scfg,
     setup,
     sout,
@@ -147,8 +148,8 @@ async def test_a_nrz_tx_underrun_then_idle(dut):
     status = await sstat(dut, unit)
     assert stbit(status, ST_TX_UNDERRUN) == 1, f"underrun not set, status={status:#x}"
 
-    idle_bit_getter = ovr_val_bit_getter(dut, OUT_PIN)
-    assert idle_bit_getter() == idle_lvl, "pin should show idle level during the gap"
+    idle_seen = await read_bit(dut, "ovr_val", OUT_PIN)
+    assert idle_seen == idle_lvl, "pin should show idle level during the gap"
 
     await sout(dut, unit, w2, NBITS - 1)
     await wait_cycles(dut, (NBITS + 4) * (period_int + 1) + 20)

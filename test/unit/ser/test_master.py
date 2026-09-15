@@ -19,6 +19,7 @@ from ser_util import (
     observed,
     ovr_val_bit_getter,
     period_words,
+    read_bit,
     rx_arm_only,
     scfg,
     setup,
@@ -69,7 +70,8 @@ async def _master_tx_probe(dut, cpol, cpha, unit=0):
         # directly, before any clock activity); bit(k+1) becomes visible
         # at boundaries[k]+half_off (the trailing/drive edge for cell k).
         await wait_until_time(dut, t0 - 5)
-        assert (int(dut.ovr_val.value) >> OUT_PIN) & 1 == bits[0], "bit0 not pre-loaded for cpha=0"
+        bit0_seen = await read_bit(dut, "ovr_val", OUT_PIN)
+        assert bit0_seen == bits[0], "bit0 not pre-loaded for cpha=0"
         tail_times = [boundaries[k] + half_off for k in range(NBITS - 1)]
         expected_tail = compress(
             expected_nrz_nrzi(bits[1:], tail_times, idle=0, linecode=LC_NRZ, start_level=bits[0]),

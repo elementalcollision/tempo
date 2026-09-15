@@ -330,6 +330,20 @@ async def wait_cycles(dut, n):
         await RisingEdge(dut.clk)
 
 
+async def read_bit(dut, signal_name, pin):
+    """Safely read bit `pin` of dut.<signal_name> (e.g. "ovr_val"): syncs
+    to ReadOnly first so a value that changed on the most recent edge is
+    never sampled stale (Icarus does not guarantee a bare post-RisingEdge
+    Normal-phase read already reflects that edge's NBA updates -- the same
+    reason Monitor/wait_until_time always resync this way), then steps
+    forward one cycle so the caller can safely write again afterward
+    (writing is forbidden while still in the ReadOnly phase)."""
+    await ReadOnly()
+    v = (int(getattr(dut, signal_name).value) >> pin) & 1
+    await wait_cycles(dut, 1)
+    return v
+
+
 async def wait_until_time(dut, target_time, limit=2_000_000):
     """Advance the clock until dut.time_q >= target_time (plain 32-bit
     compare; fine for the small deltas these tests use, no wraparound
@@ -401,7 +415,7 @@ async def spi_master_exchange(dut, clk_pin, in_pin, out_pin, cpol, cpha,
         # bit0 is already on out_pin the moment SOUT loads it (no edge
         # needed); later bits are captured just after each trailing edge,
         # below.
-        got_tx_bits.append((int(dut.ovr_val.value) >> out_pin) & 1)
+        got_tx_bits.append(await read_bit(dut, "ovr_val", out_pin))
 
     for i, bit_in in enumerate(bits_to_rx):
         if cpha == 0:
@@ -412,9 +426,9 @@ async def spi_master_exchange(dut, clk_pin, in_pin, out_pin, cpol, cpha,
         await wait_cycles(dut, settle)
 
         if cpha == 1:
-            got_tx_bits.append((int(dut.ovr_val.value) >> out_pin) & 1)
+            got_tx_bits.append(await read_bit(dut, "ovr_val", out_pin))
             shadow = await drive_pin(dut, in_pin, bit_in, shadow)
-            await wait_cycles(dut, max(half_period - settle, settle))
+            await wait_cycles(dut, max(half_period - settle - 1, settle))
         else:
             await wait_cycles(dut, max(half_period - settle, 0))
 
@@ -422,9 +436,10 @@ async def spi_master_exchange(dut, clk_pin, in_pin, out_pin, cpol, cpha,
         await wait_cycles(dut, settle)
 
         if cpha == 0 and i != len(bits_to_rx) - 1:
-            got_tx_bits.append((int(dut.ovr_val.value) >> out_pin) & 1)
-
-        await wait_cycles(dut, max(half_period - settle, 0))
+            got_tx_bits.append(await read_bit(dut, "ovr_val", out_pin))
+            await wait_cycles(dut, max(half_period - settle - 1, 0))
+        else:
+            await wait_cycles(dut, max(half_period - settle, 0))
 
     return got_tx_bits, shadow
 

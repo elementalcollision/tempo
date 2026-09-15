@@ -374,10 +374,14 @@ class Machine:
             return _StepOutcome(True)
         t["BFE"] = h_bfe
 
-        def ri(fn):
+        def ri(fn, key="imm"):
+            # NOTE: isa.py names the immediate operand 'imm' for ADDI/ANDI/
+            # ORI/XORI/SLTI/SLTIU but 'shamt' for SLLI/SRLI/SRAI/RORI (see
+            # isa.py's OPCODE_TABLE) -- `key` must match, or this raises
+            # KeyError (caught by test_iss_alu.py's immediate-shift tests).
             def h(m, tid, d, first):
                 th = m.threads[tid]
-                th.write(d.operands["rd"], fn(th.read(d.operands["rs"]), d.operands["imm"]))
+                th.write(d.operands["rd"], fn(th.read(d.operands["rs"]), d.operands[key]))
                 return _StepOutcome(True)
             return h
 
@@ -385,13 +389,13 @@ class Machine:
         t["ANDI"] = ri(lambda a, imm: a & imm)
         t["ORI"] = ri(lambda a, imm: a | imm)
         t["XORI"] = ri(lambda a, imm: a ^ imm)
-        t["SLLI"] = ri(lambda a, imm: _mask32(a << (imm & 0x1F)))
-        t["SRLI"] = ri(lambda a, imm: a >> (imm & 0x1F))
-        t["SRAI"] = ri(lambda a, imm: _mask32(Machine._s32(a) >> (imm & 0x1F)))
+        t["SLLI"] = ri(lambda a, sh: _mask32(a << (sh & 0x1F)), key="shamt")
+        t["SRLI"] = ri(lambda a, sh: a >> (sh & 0x1F), key="shamt")
+        t["SRAI"] = ri(lambda a, sh: _mask32(Machine._s32(a) >> (sh & 0x1F)), key="shamt")
         t["SLTI"] = ri(lambda a, imm: 1 if Machine._s32(a) < imm else 0)
         # SLTIU: sign-extend the 16-bit immediate, then compare UNSIGNED (ISA.md 3).
         t["SLTIU"] = ri(lambda a, imm: 1 if a < _mask32(imm) else 0)
-        t["RORI"] = ri(lambda a, imm: _mask32((a >> (imm & 0x1F)) | (a << (32 - (imm & 0x1F)))))
+        t["RORI"] = ri(lambda a, sh: _mask32((a >> (sh & 0x1F)) | (a << (32 - (sh & 0x1F)))), key="shamt")
 
         def h_lui(m, tid, d, first):
             m.threads[tid].write(d.operands["rd"], _mask32(d.operands["imm"] << 16))
@@ -526,17 +530,24 @@ class Machine:
                 continue
             m = 0
             v = 0
+            # out_pin/clk_pin are 5-bit config fields (0..31, ARCH.md sec 7)
+            # but only indices 0..15 are actually drivable (ISA.md 1.4's
+            # pin-drive range); DO NOT mask with e.g. `& 0xF` here -- that
+            # would silently wrap an out-of-range index onto an unrelated
+            # low bit instead of harmlessly doing nothing. Indices >= 16
+            # naturally drop out via the final `& 0xFFFF` below (and are
+            # never visited by _raw_pad_vector's 0-7/10-15 iteration).
             if s.tx_en:
-                m |= 1 << (s.out_pin & 0xF)
-                v |= s.tx_line_level << (s.out_pin & 0xF)
+                m |= 1 << s.out_pin
+                v |= s.tx_line_level << s.out_pin
                 if s.diff and s.out_pin < 15:
-                    m |= 1 << ((s.out_pin + 1) & 0xF)
-                    v |= (1 - s.tx_line_level) << ((s.out_pin + 1) & 0xF)
+                    m |= 1 << (s.out_pin + 1)
+                    v |= (1 - s.tx_line_level) << (s.out_pin + 1)
             if s.clk_gen:
                 # A master clock can run standalone (RX-only) -- not gated
                 # on tx_en.
-                m |= 1 << (s.clk_pin & 0xF)
-                v |= s.clk_level << (s.clk_pin & 0xF)
+                m |= 1 << s.clk_pin
+                v |= s.clk_level << s.clk_pin
             if m == 0:
                 continue
             val = (val & ~m) | (v & m)
