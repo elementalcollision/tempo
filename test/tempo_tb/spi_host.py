@@ -100,9 +100,8 @@ def _read_words_file(path) -> list[int]:
 class SpiHost:
     """SPI master for TEMPO's host port.
 
-    Construct *after* a PinBus for the same dut has already zeroed
-    ui_in/uio_in (SpiHost only ever touches ui_in[2:0] via a defensive
-    read-modify-write, so it never clobbers user pins driven elsewhere).
+    Drives the dedicated tb.v registers host_sck/host_cs_n/host_mosi
+    (ui_in[2:0]); user pins ui_in[7:3] live in tb.ui_user and belong to PinBus.
     """
 
     def __init__(self, dut, sck_period_cycles: int = 8):
@@ -120,9 +119,10 @@ class SpiHost:
     # bit/byte-level SPI primitives
     # ------------------------------------------------------------------
     def _set_bit(self, bit: int, value: int) -> None:
-        cur = _safe_int(self.dut.ui_in)
-        cur = (cur | (1 << bit)) if value else (cur & ~(1 << bit) & 0xFF)
-        self.dut.ui_in.value = cur
+        # tb.v splits ui_in: bit 0 = host_sck, 1 = host_cs_n, 2 = host_mosi are
+        # dedicated registers owned by this driver (no read-modify-write).
+        sig = (self.dut.host_sck, self.dut.host_cs_n, self.dut.host_mosi)[bit]
+        sig.value = 1 if value else 0
 
     def _get_miso(self) -> int:
         return _safe_int(self.dut.uo_out) & 1

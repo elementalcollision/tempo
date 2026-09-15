@@ -63,7 +63,10 @@ async def run_rtl(dut, words):
 
 async def reset(dut):
     dut.ena.value = 1
-    dut.ui_in.value = 0b010   # CS_n high, SCK low, MOSI low
+    dut.ui_user.value = 0
+    dut.host_sck.value = 0
+    dut.host_cs_n.value = 1
+    dut.host_mosi.value = 0
     dut.uio_in.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 5)

@@ -1,0 +1,37 @@
+# Area tracking
+
+Budget: 6x4 tiles = 916,238 um^2 die; SRAM macro 140,183 um^2 (15.3%);
+standard-cell placement target 55-60% of the remaining 776,055 um^2, i.e.
+~427-466K um^2 of cell area. Numbers below are Yosys + ABC mapped to the
+CMOS5L typical liberty (`syn/synth_cmos5l.sh`), before CTS/hold buffers and
+fill, so the LibreLane result will be ~10-15% larger.
+
+## 2026-09-15 — first full synthesis (v0.1.1 RTL, `TEMPO_MEM_IHP=1`)
+
+| Module | Cells | Area um^2 | Flops | % of 427K budget |
+|---|---:|---:|---:|---:|
+| tempo_core (incl. ALU 17.3K) | 6,486 | 94,114 | 672 | 22.1 |
+| tempo_ser x2 | 5,072 | 70,509 | 532 | 16.5 |
+| tempo_tio | 3,378 | 55,894 | 558 | 13.1 |
+| tempo_crc_block (2 engines) | 2,859 | 38,755 | 140 | 9.1 |
+| tempo_host | 1,747 | 28,515 | 296 | 6.7 |
+| tempo_sys (2 FIFOs 22.4K) | 994 | 24,698 | 291 | 5.8 |
+| tempo_arb + glue | ~200 | ~2,500 | 6 | 0.6 |
+| **Total logic** | **20,964** | **317,452** | **2,497** | **74.4** |
+
+Die utilisation including the macro: (317K + 140K) / 916K = 50%.
+Flops are 59% of the logic area (2,497 x ~49 um^2 = 122K); mux2 cells 22%.
+
+## Reduction plan (target: <= 260K um^2 logic, ~60% of budget)
+
+| # | Change | Est. saving | Cost | Status |
+|---|---|---:|---|---|
+| 1 | Share one CRC datapath between the two threads (threads execute in different cycles, so a single 8-step network with per-thread state registers muxed by `u_tid` is exact) | ~18K | small RTL change in `tempo_crc_block` | planned |
+| 2 | Host debug register read through the core's existing read port A in idle slots instead of a dedicated 32-bit 16:1 mux | ~7K | small core change; host samples one cycle later | planned |
+| 3 | Serializer: drop the second (half-period) accumulator in favour of a combinational `t_next + period/2` compare; narrow `period` to 16.8; share the pin-index decoders | ~10-15K | `tempo_ser` | planned |
+| 4 | TIO: `TOQ_DEPTH` 2 -> 1 if the depth-2 FIFO proves unnecessary in firmware (saves 128 flops + 2 comparators) | ~9K | parameter | keep 2 unless needed |
+| 5 | Core: review the register-file read/write mux structure (4,955 own cells for a 2-stage core is high; suspects: 64-bit funnel shifter built from two 32-bit shifts, DJNZ port mux, per-thread state replicated as 16 small arrays) | ~10-20K | core refactor | after co-sim is green |
+| 6 | FIFO depth 4 -> 2 for H2C/C2H | ~11K | parameter | last resort |
+
+Rule: no area change lands without the unit tests, the co-sim and the system
+tests staying green.

@@ -166,6 +166,11 @@ class SerState:
     t_next: int = 0
     frac: int = 0
     running: bool = False
+    cur_bit_start: int = 0   # t_next as of the start of the CURRENT bit period
+                             # (t_next itself advances to the NEXT boundary the
+                             # instant the current one fires, so quarter/mid/
+                             # three-quarter sub-events must be computed from
+                             # this frozen snapshot, not from live t_next)
     mid_done: bool = False
     rx_q1_done: bool = False
     rx_q3_done: bool = False
@@ -752,6 +757,7 @@ class Machine:
             s = m.ser[d.operands["u"]]
             s.t0 = th.read(d.operands["rs"]) & 0xFFFFFFFF
             s.t_next = s.t0
+            s.cur_bit_start = s.t0
             s.frac = 0
             s.running = True
             s.mid_done = s.rx_q1_done = s.rx_q3_done = False
@@ -898,20 +904,21 @@ class Machine:
         three_q = (3 * s.period) >> 10
 
         if manchester and s.rx_en and not s.rx_q1_done:
-            if isa.sign_extend(self.time - (s.t_next + quarter), 32) >= 0:
+            if isa.sign_extend(self.time - (s.cur_bit_start + quarter), 32) >= 0:
                 s.rx_sample1 = (self.pins_q >> s.in_pin) & 1
                 s.rx_q1_done = True
         if manchester and s.tx_en and not s.mid_done:
-            if isa.sign_extend(self.time - (s.t_next + half), 32) >= 0:
+            if isa.sign_extend(self.time - (s.cur_bit_start + half), 32) >= 0:
                 self._ser_mid_tx(s)
                 s.mid_done = True
         if manchester and s.rx_en and not s.rx_q3_done:
-            if isa.sign_extend(self.time - (s.t_next + three_q), 32) >= 0:
+            if isa.sign_extend(self.time - (s.cur_bit_start + three_q), 32) >= 0:
                 s.rx_sample2 = (self.pins_q >> s.in_pin) & 1
                 s.rx_q3_done = True
                 self._ser_rx_manchester_finish(s)
 
         if isa.sign_extend(self.time - s.t_next, 32) >= 0:
+            s.cur_bit_start = s.t_next
             if s.tx_en:
                 self._ser_boundary_tx(s)
             if s.rx_en and not manchester:

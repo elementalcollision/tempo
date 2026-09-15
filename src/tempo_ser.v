@@ -58,6 +58,14 @@ module tempo_ser (
   reg         running_q;
   reg  [31:0] t_next_q;
   reg  [7:0]  frac_q;
+  // Latched (not recomputed combinationally from t_next_q) because
+  // t_next_q itself advances to the *next* boundary at the very same edge
+  // a bnd_ev fires; a plain "t_next_q + half_off" wire would therefore
+  // reference next bit's half-point instead of the current bit's the
+  // moment that edge passes. See NOTES-ser.md S11.
+  reg  [31:0] t_half_q;
+  reg  [31:0] t_q1_q;
+  reg  [31:0] t_q3_q;
 
   reg         clkpin_prev_q;
 
@@ -129,15 +137,11 @@ module tempo_ser (
   wire [33:0] period_x3 = {2'b00, period_q} + {1'b0, period_q, 1'b0}; // 3*period
   wire [31:0] q3_off    = {8'b0, period_x3[33:10]};  // floor(3*period/4)
 
-  wire [31:0] t_half = t_next_q + half_off;
-  wire [31:0] t_q1   = t_next_q + q1_off;
-  wire [31:0] t_q3   = t_next_q + q3_off;
-
   // signed(time_q - target) >= 0  <=>  MSB of the plain subtract is 0
   wire [31:0] bnd_diff  = time_q - t_next_q;
-  wire [31:0] half_diff = time_q - t_half;
-  wire [31:0] q1_diff   = time_q - t_q1;
-  wire [31:0] q3_diff   = time_q - t_q3;
+  wire [31:0] half_diff = time_q - t_half_q;
+  wire [31:0] q1_diff   = time_q - t_q1_q;
+  wire [31:0] q3_diff   = time_q - t_q3_q;
   /* verilator lint_on UNUSEDSIGNAL */
 
   wire tl_gate = running_q && !clk_src;
@@ -253,6 +257,9 @@ module tempo_ser (
       running_q <= 1'b0;
       t_next_q  <= 32'd0;
       frac_q    <= 8'd0;
+      t_half_q  <= 32'd0;
+      t_q1_q    <= 32'd0;
+      t_q3_q    <= 32'd0;
     end else begin
       if (cfg_we) begin
         cfg_q <= wdata[25:0];
@@ -267,14 +274,26 @@ module tempo_ser (
       if (per_we) period_q <= wdata;
 
       if (start_we) begin
+        // wdata (t0) is bit 0's boundary; half/q1/q3 offsets for it are
+        // derived from period_q here directly (SPER must precede SSTART).
         t_next_q  <= wdata;
         frac_q    <= 8'd0;
         running_q <= 1'b1;
+        t_half_q  <= wdata + half_off;
+        t_q1_q    <= wdata + q1_off;
+        t_q3_q    <= wdata + q3_off;
       end else if (stop) begin
         running_q <= 1'b0;
       end else if (bnd_ev) begin
+        // t_next_q on the right-hand side here is still THIS boundary's
+        // value (T_k); the half/q1/q3 offsets must be added to that, not
+        // to t_next_new (T_k+1), which is what t_next_q becomes after
+        // this same edge.
         t_next_q <= t_next_new;
         frac_q   <= frac_sum[7:0];
+        t_half_q <= t_next_q + half_off;
+        t_q1_q   <= t_next_q + q1_off;
+        t_q3_q   <= t_next_q + q3_off;
       end
     end
   end

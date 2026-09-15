@@ -185,6 +185,16 @@ async def issue(sim, op, tid, a=0, b=0, imm=0, f=0, rs_zero=False):
         if done:
             await tick(sim)
             dut.u_req.value = 0
+            # Land at a ReadOnly-synced point, not just past the commit
+            # edge: a bare post-RisingEdge read of a just-updated
+            # registered signal can observe a stale (pre-edge) value on
+            # this toolchain (VPI value queries are only guaranteed
+            # settled once the ReadOnly/postponed region is reached).
+            # Since reading dut state right after issue() returns is the
+            # overwhelmingly common pattern in this suite, make that safe
+            # by construction here; callers that need to WRITE immediately
+            # after must first do an extra tick()/RisingEdge of their own.
+            await ReadOnly()
             return rd, flag, attempts, t_now
 
         assert attempts < MAX_ATTEMPTS, (
@@ -201,22 +211,26 @@ async def force_time(sim, value):
 
 
 async def pulse_treset(sim, tid):
-    """One-cycle treset[tid] pulse."""
+    """One-cycle treset[tid] pulse. Assumes treset is 0 on entry (true of
+    every call in this suite: it is idle except during the pulse itself),
+    so this never needs to read back a signal it just wrote -- a
+    just-written value is not reliably readable until a later sync point
+    on this toolchain (see the note in issue())."""
     dut = sim.dut
     await tick(sim)
-    cur = int(dut.treset.value)
-    dut.treset.value = cur | (1 << tid)
+    dut.treset.value = 1 << tid
     await tick(sim)
-    dut.treset.value = int(dut.treset.value) & ~(1 << tid)
+    dut.treset.value = 0
 
 
 async def pulse_late_clr(sim, tid):
+    """One-cycle late_clr[tid] pulse; see pulse_treset()'s note on why this
+    does not read back the signal it just wrote."""
     dut = sim.dut
     await tick(sim)
-    cur = int(dut.late_clr.value)
-    dut.late_clr.value = cur | (1 << tid)
+    dut.late_clr.value = 1 << tid
     await tick(sim)
-    dut.late_clr.value = int(dut.late_clr.value) & ~(1 << tid)
+    dut.late_clr.value = 0
 
 
 def start_pout_monitor(sim):

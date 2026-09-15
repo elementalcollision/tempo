@@ -26,7 +26,7 @@ absent both, a weak pull-up gives 1 (open-drain idle level).
 ui_in[7:3] is a pure input to the chip: "driving" it just means the
 testbench decides what value the pad sees, so there's never contention
 there -- but the byte is shared with the host SPI driver (which owns
-ui_in[2:0]), so writes are done as read-modify-write on the full byte.
+ui_in[2:0]); tb.v exposes ui_in[7:3] as the separate register ``ui_user``.
 """
 
 from __future__ import annotations
@@ -89,8 +89,13 @@ class PinBus:
 
         self._task = None
 
-        # Defined baseline; other drivers (SpiHost) read-modify-write from here.
-        self.dut.ui_in.value = 0
+        # Defined baseline. tb.v splits ui_in into host_sck/host_cs_n/host_mosi
+        # (owned by SpiHost) and ui_user[4:0] (owned here), so no driver ever
+        # read-modify-writes a signal another driver also writes.
+        self.dut.ui_user.value = 0
+        self.dut.host_sck.value = 0
+        self.dut.host_cs_n.value = 1
+        self.dut.host_mosi.value = 0
         self.dut.uio_in.value = 0
 
     # ------------------------------------------------------------------
@@ -147,10 +152,11 @@ class PinBus:
                 )
             idx = pin_index - UI_RANGE.start
             self._ui_drive[idx] = value
-            cur = _safe_int(self.dut.ui_in)
-            bit = idx + 3
-            cur = (cur | (1 << bit)) if value else (cur & ~(1 << bit) & 0xFF)
-            self.dut.ui_in.value = cur
+            word = 0
+            for i, v in enumerate(self._ui_drive):
+                if v:
+                    word |= 1 << i
+            self.dut.ui_user.value = word   # shadow-derived, never read-modify-write
             return
         raise ValueError(
             f"set_input: pin {pin_index} is not externally drivable "

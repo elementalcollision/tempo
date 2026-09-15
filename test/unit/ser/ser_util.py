@@ -342,3 +342,40 @@ async def drive_pin(dut, pin, value, cur=0):
     new = (cur & ~(1 << pin)) | ((value & 1) << pin)
     dut.pins_q.value = new
     return new
+
+
+async def rx_arm_only(dut, unit, nbits_m1, tid=0):
+    """Fire a single-cycle SIN request (u_first=1) and drop u_req again
+    immediately, WITHOUT waiting for rx_valid -- arms the receiver but
+    never pops. A real re-issued SIN (sin() above) always pops the instant
+    rx_valid goes high, so it can never observe an overrun that completes
+    within its ~2-cycle re-issue latency; this lets a test hold off popping
+    for as long as it likes, e.g. to let a second word land on top of an
+    unpopped first one and prove the overrun/drop-new rule."""
+    dut.u_req.value   = 1
+    dut.u_first.value = 1
+    dut.u_op.value    = OP_SER
+    dut.u_sub.value   = SUB_SIN
+    dut.u_f.value     = unit
+    dut.u_tid.value   = tid
+    dut.u_imm.value   = nbits_m1
+    dut.u_a.value     = 0
+    dut.u_b.value     = 0
+    await RisingEdge(dut.clk)
+    dut.u_req.value   = 0
+    await RisingEdge(dut.clk)
+
+
+async def drive_rx_bit_pattern(dut, in_pin, bits, boundaries, shadow=0):
+    """Drive pins_q[in_pin] to bits[0] immediately, then to each later
+    bits[k] roughly midway between boundaries[k-1] and boundaries[k] --
+    "changes mid-way between sample points" so the value is unambiguously
+    settled at every actual sample instant regardless of the +1 observed()
+    latency of anything reacting to it. Returns the updated pins_q shadow.
+    """
+    shadow = await drive_pin(dut, in_pin, bits[0], shadow)
+    for k in range(1, len(bits)):
+        mid = (boundaries[k - 1] + boundaries[k]) // 2
+        await wait_until_time(dut, mid)
+        shadow = await drive_pin(dut, in_pin, bits[k], shadow)
+    return shadow

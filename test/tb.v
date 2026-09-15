@@ -23,7 +23,14 @@ module tb ();
   reg        clk;
   reg        rst_n;
   reg        ena;
-  reg  [7:0] ui_in;
+  // ui_in is split so that the SPI host driver (bits 2:0) and the user-pin
+  // model (bits 7:3) own separate registers: two cocotb read-modify-writes
+  // of one signal in the same timestep would clobber each other.
+  reg        host_sck;
+  reg        host_cs_n;
+  reg        host_mosi;
+  reg  [4:0] ui_user;
+  wire [7:0] ui_in = {ui_user, host_mosi, host_cs_n, host_sck};
   reg  [7:0] uio_in;
   wire [7:0] uo_out;
   wire [7:0] uio_out;
