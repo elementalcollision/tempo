@@ -232,12 +232,23 @@ class Machine:
         # ---- serializers (ISA.md 4.7) ----
         self.ser: List[SerState] = [SerState(0), SerState(1)]
 
+        # ---- host FIFOs, signals, flags (ISA.md 4.9) ----
+        self.c2h: List[int] = []     # core -> host
+        self.h2c: List[int] = []     # host -> core
+        self.signals = 0             # 8 inter-thread signal flags (shared)
+        self.host_flags = 0          # 8 flags set by IRQ, W1C by host
+        self.irq_mask = 0            # 10 bits (HOST.md CSR 0x0C)
+        self.scratch = 0
+        self._h2c_ovf = False        # sticky STATUS.h2c_ovf
+
         self._exec_table: Dict[str, Callable[["Machine", int, isa.Decoded, bool], _StepOutcome]] = {}
         self._register_alu_handlers()
         self._register_branch_handlers()
         self._register_mem_handlers()
         self._register_misc_handlers()
         self._register_ser_handlers()
+        self._register_crc_handlers()
+        self._register_sys_handlers()
 
         self._trace_enabled = False
         self.trace_lines: List[str] = []
@@ -739,6 +750,281 @@ class Machine:
     # Serializers (ISA.md 4.7, ARCH.md sec 7)
     # ---------------------------------------------------------------
 
+    # ---------------------------------------------------------------
+    # CRC (ISA.md 4.8): one engine per thread, state left-aligned internally.
+    # ---------------------------------------------------------------
+
+    def _crc_poly_aligned(self, th: "ThreadState") -> int:
+        width = th.crc_width
+        if width >= 32:
+            return th.crc_poly & 0xFFFFFFFF
+        return (th.crc_poly & ((1 << width) - 1)) << (32 - width)
+
+    def _register_crc_handlers(self) -> None:
+        t = self._exec_table
+
+        def h_crccfg(m, tid, d, first):
+            th = m.threads[tid]
+            v = th.read(d.operands["rs"])
+            th.crc_width = (v & 0x1F) + 1
+            th.crc_refin = bool((v >> 8) & 1)
+            return _StepOutcome(True)
+        t["CRCCFG"] = h_crccfg
+
+        def h_crcinit(m, tid, d, first):
+            th = m.threads[tid]
+            v = th.read(d.operands["rs"])
+            width = th.crc_width
+            th.crc_l = v & 0xFFFFFFFF if width >= 32 else (v & ((1 << width) - 1)) << (32 - width)
+            return _StepOutcome(True)
+        t["CRCINIT"] = h_crcinit
+
+        def h_crcpoly(m, tid, d, first):
+            m.threads[tid].crc_poly = m.threads[tid].read(d.operands["rs"]) & 0xFFFFFFFF
+            return _StepOutcome(True)
+        t["CRCPOLY"] = h_crcpoly
+
+        def h_crcfeed(m, tid, d, first):
+            th = m.threads[tid]
+            rs_val = th.read(d.operands["rs"])
+            n = d.operands["n"]
+            poly_l = m._crc_poly_aligned(th)
+            order = range(0, n) if th.crc_refin else range(n - 1, -1, -1)
+            for i in order:
+                bit = (rs_val >> i) & 1
+                msb = (th.crc_l >> 31) & 1
+                fb = msb ^ bit
+                th.crc_l = (th.crc_l << 1) & 0xFFFFFFFF
+                if fb:
+                    th.crc_l ^= poly_l
+            return _StepOutcome(True)
+        t["CRCFEED"] = h_crcfeed
+
+        def h_crcrd(m, tid, d, first):
+            th = m.threads[tid]
+            width = th.crc_width
+            val = th.crc_l if width >= 32 else (th.crc_l >> (32 - width))
+            th.write(d.operands["rd"], val & 0xFFFFFFFF)
+            return _StepOutcome(True)
+        t["CRCRD"] = h_crcrd
+
+    # ---------------------------------------------------------------
+    # Host FIFOs, signals, flags (ISA.md 4.9 / 4.10)
+    # ---------------------------------------------------------------
+
+    def _register_sys_handlers(self) -> None:
+        t = self._exec_table
+
+        def h_push(nb):
+            def h(m, tid, d, first):
+                th = m.threads[tid]
+                if len(m.c2h) >= HOST_FIFO_DEPTH:
+                    if nb:
+                        th.to_flag = 1
+                        return _StepOutcome(True)
+                    return _StepOutcome(False)
+                m.c2h.append(_mask32(th.read(d.operands["rs"])))
+                if nb:
+                    th.to_flag = 0
+                return _StepOutcome(True)
+            return h
+        t["PUSH"] = h_push(False)
+        t["PUSHNB"] = h_push(True)
+
+        def h_pop(nb):
+            def h(m, tid, d, first):
+                th = m.threads[tid]
+                if not m.h2c:
+                    if nb:
+                        th.to_flag = 1
+                        th.write(d.operands["rd"], 0)
+                        return _StepOutcome(True)
+                    return _StepOutcome(False)
+                val = m.h2c.pop(0)
+                th.write(d.operands["rd"], val)
+                if nb:
+                    th.to_flag = 0
+                return _StepOutcome(True)
+            return h
+        t["POP"] = h_pop(False)
+        t["POPNB"] = h_pop(True)
+
+        def h_sigset(m, tid, d, first):
+            m.signals = (m.signals | d.operands["mask"]) & 0xFF
+            return _StepOutcome(True)
+        t["SIGSET"] = h_sigset
+
+        def h_sigclr(m, tid, d, first):
+            m.signals = (m.signals & ~d.operands["mask"]) & 0xFF
+            return _StepOutcome(True)
+        t["SIGCLR"] = h_sigclr
+
+        def h_waitsig(clear):
+            def h(m, tid, d, first):
+                mask = d.operands["mask"] & 0xFF
+                if m.signals & mask:
+                    if clear:
+                        m.signals &= ~mask & 0xFF
+                    return _StepOutcome(True)
+                return _StepOutcome(False)
+            return h
+        t["WAITSIG"] = h_waitsig(False)
+        t["WAITSIGC"] = h_waitsig(True)
+
+        def h_irq(m, tid, d, first):
+            m.host_flags = (m.host_flags | d.operands["mask"]) & 0xFF
+            return _StepOutcome(True)
+        t["IRQ"] = h_irq
+
+        def h_rdstat(clear_late):
+            def h(m, tid, d, first):
+                th = m.threads[tid]
+                other = m.threads[1 - tid]
+                val = (
+                    (tid & 1)
+                    | (th.to_flag << 1)
+                    | ((1 if th.late else 0) << 2)
+                    | ((1 if th.w_pending else 0) << 3)
+                    | ((1 if th.w_overrun else 0) << 4)
+                    | ((min(len(m.c2h), 4) & 0x7) << 5)
+                    | ((min(len(m.h2c), 4) & 0x7) << 8)
+                    | ((1 if other.run else 0) << 11)
+                    | ((m.signals & 0xFF) << 12)
+                    | ((min(len(th.toq), 2) & 0x3) << 20)
+                )
+                th.write(d.operands["rd"], val & 0xFFFFFFFF)
+                if clear_late:
+                    th.late = False
+                return _StepOutcome(True)
+            return h
+        t["RDSTAT"] = h_rdstat(False)
+        t["RDSTATC"] = h_rdstat(True)
+
+    def push(self, word: int) -> bool:
+        """Host pushes a word into H2C for the core's POP/POPNB to read
+        (HOST.md PUSH command). Returns False (word dropped, STATUS.h2c_ovf
+        set) if H2C is already full."""
+        if len(self.h2c) >= HOST_FIFO_DEPTH:
+            self._h2c_ovf = True
+            return False
+        self.h2c.append(_mask32(word))
+        return True
+
+    def pop(self) -> Optional[int]:
+        """Host pops one word from C2H (filled by the core's PUSH/PUSHNB),
+        or None if empty (HOST.md POP command)."""
+        if not self.c2h:
+            return None
+        return self.c2h.pop(0)
+
+    # ---------------------------------------------------------------
+    # Host CSR interface (HOST.md section 2)
+    # ---------------------------------------------------------------
+
+    def irq_line(self) -> bool:
+        return bool(
+            (self.host_flags & self.irq_mask & 0xFF)
+            or (((self.irq_mask >> 8) & 1) and self.c2h)
+            or (((self.irq_mask >> 9) & 1) and any(t.halted for t in self.threads))
+        )
+
+    def _thread_reset(self, tid: int) -> None:
+        old = self.threads[tid]
+        new_th = ThreadState(tid)
+        new_th.pc = 0 if tid == 0 else self.pc_init_1
+        # ARCH.md sec 5: a thread reset clears per-thread pending state
+        # (armed samples, watcher, timed-output FIFO) but CRC is unaffected.
+        new_th.crc_l, new_th.crc_width = old.crc_l, old.crc_width
+        new_th.crc_poly, new_th.crc_refin = old.crc_poly, old.crc_refin
+        self.threads[tid] = new_th
+        self.illegal = False  # sticky until treset of ANY thread (ARCH.md sec 3)
+
+    def read_csr(self, idx: int) -> int:
+        if idx == 0x00:
+            return 0x504D4554
+        if idx == 0x01:
+            return 0x00000001
+        if idx == 0x02:
+            return (1 if self.threads[0].run else 0) | ((1 if self.threads[1].run else 0) << 1)
+        if idx == 0x03:
+            v = (
+                (1 if self.threads[0].halted else 0)
+                | ((1 if self.threads[1].halted else 0) << 1)
+                | ((1 if self.threads[0].run else 0) << 2)
+                | ((1 if self.threads[1].run else 0) << 3)
+                | ((min(len(self.h2c), 4) & 0x7) << 4)
+                | ((min(len(self.c2h), 4) & 0x7) << 8)
+                | ((1 if self._h2c_ovf else 0) << 11)
+                | ((1 if self.illegal else 0) << 12)
+                | ((1 if self.threads[0].late else 0) << 13)
+                | ((1 if self.threads[1].late else 0) << 14)
+                | ((1 if self.irq_line() else 0) << 15)
+                | ((self.host_flags & 0xFF) << 16)
+                | ((self.signals & 0xFF) << 24)
+            )
+            self._h2c_ovf = False  # cleared by reading STATUS
+            return v & 0xFFFFFFFF
+        if idx == 0x04:
+            return self.threads[0].pc & 0x3FF
+        if idx == 0x05:
+            return self.threads[1].pc & 0x3FF
+        if idx == 0x06:
+            return (self.threads[0].haltcode & 0xFF) | ((self.threads[1].haltcode & 0xFF) << 8)
+        if idx == 0x07:
+            return self.time & 0xFFFFFFFF
+        if idx == 0x08:
+            return self.pins_q & 0xFFFFFF
+        if idx == 0x09:
+            return self.pout & 0xFFFF
+        if idx == 0x0A:
+            return (self.dir & 0xFF) | ((self.od & 0xFF) << 8)
+        if idx == 0x0B:
+            return self.host_flags & 0xFF
+        if idx == 0x0C:
+            return self.irq_mask & 0x3FF
+        if idx == 0x0D:
+            return self.signals & 0xFF
+        if idx == 0x0E:
+            return self.scratch & 0xFFFFFFFF
+        if idx == 0x0F:
+            return HOST_FIFO_DEPTH - len(self.h2c)
+        if 0x10 <= idx <= 0x17:
+            r = idx - 0x10
+            return self.threads[0].regs[r] if r else 0
+        if 0x18 <= idx <= 0x1F:
+            r = idx - 0x18
+            return self.threads[1].regs[r] if r else 0
+        return 0
+
+    def write_csr(self, idx: int, value: int) -> None:
+        value &= 0xFFFFFFFF
+        if idx == 0x02:
+            for tid in (0, 1):
+                run_bit = (value >> tid) & 1
+                self.threads[tid].run = bool(run_bit)
+                if run_bit:
+                    self.threads[tid].halted = False   # "writing 1 also pulses resume"
+                if (value >> (4 + tid)) & 1:
+                    self.threads[tid].step_arm = True  # step pulse
+                if (value >> (8 + tid)) & 1:
+                    self._thread_reset(tid)            # rst pulse (also clears run, done in _thread_reset via fresh ThreadState)
+            if (value >> 16) & 1:
+                self.time = 0                          # time_rst pulse
+            if (value >> 17) & 1:
+                self.illegal = False                   # clr_illegal pulse
+        elif idx == 0x04:
+            if not self.threads[0].run:
+                self.threads[0].pc = value & 0x3FF
+        elif idx == 0x05:
+            self.threads[1].pc = value & 0x3FF
+            self.pc_init_1 = value & 0x3FF
+        elif idx == 0x0B:
+            self.host_flags &= ~(value & 0xFF)         # W1C
+        elif idx == 0x0C:
+            self.irq_mask = value & 0x3FF
+        elif idx == 0x0E:
+            self.scratch = value
+
     def _register_ser_handlers(self) -> None:
         t = self._exec_table
 
@@ -1052,7 +1338,7 @@ class Machine:
             else:
                 outcome = handler(self, tid, dec, is_first)
 
-        if self._trace_enabled and (outcome.done or is_first):
+        if self._trace_enabled and outcome.done:
             self._emit_trace(tid, th.pc, dec)
 
         if outcome.done:
@@ -1068,7 +1354,13 @@ class Machine:
     def _emit_trace(self, tid: int, pc: int, dec: isa.Decoded) -> None:
         from . import disasm
         text = disasm.disassemble_word(dec.word, pc)
-        self.trace_lines.append(f"c={self.time} t{tid} pc=0x{pc:03X} {text}")
+        th = self.threads[tid]
+        suffix = ""
+        if "rd" in dec.operands:
+            r = dec.operands["rd"]
+            if r != 0:
+                suffix = f" -> r{r}={th.regs[r]}"
+        self.trace_lines.append(f"c={self.time} t{tid} pc=0x{pc:03X} {text}{suffix}")
 
     def step_cycle(self) -> None:
         """Advance the machine by exactly one clock cycle."""
@@ -1151,6 +1443,31 @@ class Machine:
             self.step_cycle()
         return self._all_started_halted()
 
-    # ---------------------------------------------------------------
-    # Host CSR / control interface -- filled in below (layer 6)
-    # ---------------------------------------------------------------
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m tools.tempo.iss", description="TEMPO instruction-set simulator")
+    ap.add_argument("input", help="binary image (.bin)")
+    ap.add_argument("--cycles", type=int, default=1_000_000, help="max cycles to simulate (default 1000000)")
+    ap.add_argument("--trace", action="store_true", help="print a per-instruction trace")
+    ap.add_argument("--pin-log", action="store_true", help="print the pad output-change log")
+    args = ap.parse_args(argv)
+
+    m = Machine()
+    m.load_bin(args.input)
+    m.threads[0].run = True
+    m._trace_enabled = args.trace
+
+    m.run_until_halted(args.cycles)
+
+    if args.trace:
+        for line in m.trace_lines:
+            print(line)
+    if args.pin_log:
+        for t, pin, val in m.pin_log:
+            print(f"t={t} pin={pin} val={val}")
+
+    return m.haltcode(0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

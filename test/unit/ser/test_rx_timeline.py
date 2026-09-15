@@ -146,14 +146,20 @@ async def test_f_manchester_rx(dut):
     for w in words:
         all_bits += bit_order(w, nbits, msb_first=0)
 
+    # Drive concurrently with popping (not drive-then-pop): SIN pops word0
+    # as soon as it is ready while the driver is still shifting out word1,
+    # exactly like test_e's back-to-back case. Driving the whole pattern
+    # to completion before the first SIN would let word1 land on top of
+    # an unpopped word0 and manufacture a spurious overrun.
     driver = cocotb.start_soon(
         _drive_manchester(dut, IN_PIN, all_bits, boundaries, half_off, inverted=False)
     )
-    await driver
 
     for w in words:
         rd = await sin(dut, unit, nbits - 1)
         assert rd == w, f"got {rd:#x} expected {w:#x}"
+
+    await driver
 
     status = await sstat(dut, unit)
     assert stbit(status, ST_MANCH_VIOL) == 0, f"unexpected viol, status={status:#x}"
@@ -186,14 +192,18 @@ async def test_f_manchester_rx_viol(dut):
     # Corrupt bit index 3 of word0: no mid-cell transition -> both
     # Manchester sub-samples equal -> manch_viol. word1 follows normally,
     # to confirm reception continues back-to-back after the violation
-    # rather than stalling.
-    shadow = await _drive_manchester(dut, IN_PIN, bits0, boundaries[:nbits], half_off,
-                                      inverted=False, corrupt_bit=corrupt_bit)
-    await _drive_manchester(dut, IN_PIN, bits1, boundaries[nbits:], half_off,
-                             inverted=False, shadow=shadow)
+    # rather than stalling. Drive both words as one continuous background
+    # task and pop word0 via SIN while word1 is still arriving (not after
+    # both finish), exactly as test_f_manchester_rx does -- otherwise
+    # word1 lands on an unpopped word0 and manufactures a spurious
+    # overrun/drop instead of exercising continuation.
+    async def _drive_both():
+        shadow = await _drive_manchester(dut, IN_PIN, bits0, boundaries[:nbits], half_off,
+                                          inverted=False, corrupt_bit=corrupt_bit)
+        await _drive_manchester(dut, IN_PIN, bits1, boundaries[nbits:], half_off,
+                                 inverted=False, shadow=shadow)
 
-    status = await sstat(dut, unit)
-    assert stbit(status, ST_MANCH_VIOL) == 1, f"expected manch_viol, status={status:#x}"
+    driver = cocotb.start_soon(_drive_both())
 
     # word0 is still received (only bit 3, whatever the corrupted cell
     # happened to sample as, is don't-care); word1 confirms continuation.
@@ -201,7 +211,12 @@ async def test_f_manchester_rx_viol(dut):
     mask = ~(1 << corrupt_bit) & 0xFF
     assert (rd0 & mask) == (word0 & mask), f"got {rd0:#x} expected ~{word0:#x} (bit {corrupt_bit} don't-care)"
 
+    status = await sstat(dut, unit)
+    assert stbit(status, ST_MANCH_VIOL) == 1, f"expected manch_viol, status={status:#x}"
+
     rd1 = await sin(dut, unit, nbits - 1)
     assert rd1 == word1, f"got {rd1:#x} expected {word1:#x}"
+
+    await driver
 
     await sstop(dut, unit)

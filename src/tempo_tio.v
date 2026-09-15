@@ -175,7 +175,14 @@ module tempo_tio #(
     wire imm_active = u_req && ( (u_op == `OP_OUTP) ||
                                   (u_op == `OP_SETP && !u_f) ||
                                   (u_op == `OP_CLRP && !u_f) );
-    wire [15:0] imm_val  = (u_op == `OP_OUTP) ? u_a[15:0] :
+
+    // OUTP/OUTT broadcast forms (ISA v0.1.2): f=1 -> OUTPB/OUTTB, value =
+    // {16{rs[0]}} (bit 0 of rs copied to every masked pin) instead of
+    // rs[15:0]. Timing/FIFO/LATE/done semantics are unchanged either way.
+    wire [15:0] bcast_val = {16{u_a[0]}};
+    wire [15:0] outp_val  = u_f ? bcast_val : u_a[15:0];
+
+    wire [15:0] imm_val  = (u_op == `OP_OUTP) ? outp_val :
                             (u_op == `OP_SETP) ? 16'hFFFF  : 16'h0000;
     wire [15:0] imm_mask = u_imm;
 
@@ -218,7 +225,8 @@ module tempo_tio #(
             reg [TCW-1:0] toq_cnt_q;
 
             wire toq_push_req  = is_outt || (is_setp && u_f) || (is_clrp && u_f);
-            wire [15:0] toq_push_val  = is_outt ? u_a[15:0] :
+            // OUTTB (is_outt && u_f): broadcast bit 0 of rs, same as OUTPB.
+            wire [15:0] toq_push_val  = is_outt ? outp_val :
                                          is_setp ? 16'hFFFF  : 16'h0000;
             wire [15:0] toq_push_mask = u_imm;
             wire [31:0] toq_push_time = u_b;

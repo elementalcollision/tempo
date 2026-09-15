@@ -49,6 +49,7 @@ async def test_treset_clears_thread_state_only(dut):
 
     # --- thread 1: independent state that must survive treset[0] ---
     uio_val |= 1 << 1
+    await tick(sim)  # advance out of the ReadOnly phase left by the asserts above before writing
     dut.uio_in.value = uio_val
     for _ in range(5):
         await tick(sim)
@@ -109,6 +110,7 @@ async def test_ser_override_merging(dut):
     sim = await setup(dut)
     await issue(sim, OP_OUTP, 0, a=0x00F0, imm=0x00FF)  # pout[7:0] = 0xF0
 
+    await tick(sim)  # advance out of issue()'s ReadOnly-ending phase before writing
     dut.ser_ovr_mask.value = 0x000F
     dut.ser_ovr_val.value = 0x0005
     await tick(sim)
@@ -120,6 +122,7 @@ async def test_ser_override_merging(dut):
     await issue(sim, OP_PINCFG, 1, a=0x00FF)  # dir=0xFF push-pull, od=0
     assert int(dut.uio_out_q.value) == 0xF5, "uio_out_q must follow the overridden pin_drive"
 
+    await tick(sim)  # advance out of issue()'s ReadOnly-ending phase before writing
     dut.ser_ovr_mask.value = 0x0000
     dut.ser_ovr_val.value = 0x0000
     await tick(sim)

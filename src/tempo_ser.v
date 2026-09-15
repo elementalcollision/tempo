@@ -137,27 +137,34 @@ module tempo_ser (
   wire [33:0] period_x3 = {2'b00, period_q} + {1'b0, period_q, 1'b0}; // 3*period
   wire [31:0] q3_off    = {8'b0, period_x3[33:10]};  // floor(3*period/4)
 
-  // signed(time_q - target) >= 0  <=>  MSB of the plain subtract is 0
+  // signed(time_q - t_next_q) >= 0  <=>  MSB of the plain subtract is 0.
+  // bnd_ev uses ">=", not "==", because it must also catch a late SSTART
+  // (t0 already behind time_q the instant it is issued -- ISA.md sec
+  // 1.5's general late-scheduling rule) and, having done so, it always
+  // self-corrects: t_next_q is bumped strictly past time_q again in the
+  // very same edge (see the always block below), so the ">=" condition
+  // is only ever true for exactly one cycle at a time.
   wire [31:0] bnd_diff  = time_q - t_next_q;
-  wire [31:0] half_diff = time_q - t_half_q;
-  wire [31:0] q1_diff   = time_q - t_q1_q;
-  wire [31:0] q3_diff   = time_q - t_q3_q;
   /* verilator lint_on UNUSEDSIGNAL */
 
-  // t_half_q/t_q1_q/t_q3_q are only re-latched to this cell's targets AT
-  // a bnd_ev (see the always block below), using the pre-edge t_next_q;
-  // on that same cycle, before the edge, they still hold the PREVIOUS
-  // cell's (already-passed) targets, which a plain time_q compare would
-  // read as "reached" (period > half/q1/q3 offset always) -- a spurious
-  // one-cycle-early fire. Excluding bnd_ev's own cycle is safe because
-  // every legitimate half/q1/q3 offset is >=1 (period>=2, or >=4 for
-  // Manchester), so the real event never coincides with a boundary.
-  // See NOTES-ser.md S11.
   wire tl_gate = running_q && !clk_src;
   wire bnd_ev  = tl_gate && !bnd_diff[31];
-  wire half_ev = tl_gate && !half_diff[31] && !bnd_ev;
-  wire q1_ev   = tl_gate && !q1_diff[31]   && !bnd_ev;
-  wire q3_ev   = tl_gate && !q3_diff[31]   && !bnd_ev;
+
+  // t_half_q/t_q1_q/t_q3_q, by contrast, are latched ONCE per bit cell
+  // (at start_we / the previous bnd_ev) and then left alone for the rest
+  // of the period -- an ">=" compare against them would stay true for
+  // every remaining cycle of the cell (period-offset of them), not just
+  // one, since nothing keeps bumping the target forward the way bnd_ev's
+  // does. Exact equality is correct and sufficient here instead: time_q
+  // advances by exactly 1 every cycle and these targets are always
+  // computed slightly ahead of an already-reached boundary, so the target
+  // cycle is never skipped and a stale target (still holding the
+  // previous, already-passed cell's value on the very cycle a new
+  // boundary lands) can never spuriously compare equal to the new,
+  // larger time_q. See NOTES-ser.md S11.
+  wire half_ev = tl_gate && (time_q == t_half_q);
+  wire q1_ev   = tl_gate && (time_q == t_q1_q);
+  wire q3_ev   = tl_gate && (time_q == t_q3_q);
 
   // ------------------------------------------------------------- mode mux
   wire pure_timeline = running_q && !clk_src && !clk_gen;

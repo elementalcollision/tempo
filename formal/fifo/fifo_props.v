@@ -41,20 +41,27 @@ module fifo_props (input wire clk);
     assert(level <= DEPTH);
   end
 
-  // ordering scoreboard: two arbitrary consecutive-ish tokens A then B
+  // Ordering scoreboard (two-token method). The environment pushes the
+  // symbolic value tokA at most once, tokB at most once and only after tokA,
+  // and tokA != tokB. Then: tokB may never be popped before tokA has been,
+  // and tokA is never popped twice.
   (* anyconst *) reg [WIDTH-1:0] tokA, tokB;
-  reg seenA, seenB, outA, outB;
+  reg seenA, seenB, outA;
+  always @(*) assume(tokA != tokB);
+  always @(*) if (!init) begin
+    if (eff_push && pdata == tokA) assume(!seenA);
+    if (eff_push && pdata == tokB) assume(seenA && !seenB);
+  end
   always @(posedge clk) begin
-    if (rst) begin seenA <= 0; seenB <= 0; outA <= 0; outB <= 0; end
+    if (rst) begin seenA <= 0; seenB <= 0; outA <= 0; end
     else begin
-      if (eff_push && !seenA && pdata == tokA) seenA <= 1;
-      else if (eff_push && seenA && !seenB && pdata == tokB) seenB <= 1;
-      if (eff_pop && seenA && !outA && qdata == tokA) outA <= 1;
-      else if (eff_pop && seenB && outA && !outB && qdata == tokB) outB <= 1;
+      if (eff_push && pdata == tokA) seenA <= 1;
+      if (eff_push && pdata == tokB) seenB <= 1;
+      if (eff_pop && qdata == tokA) outA <= 1;
     end
   end
-  // B (pushed after A) can never be popped before A
-  always @(*) if (!init) begin
-    if (eff_pop && seenB && !outA) assert(qdata != tokB || tokA == tokB);
+  always @(*) if (!init && eff_pop) begin
+    if (qdata == tokB) assert(seenB && outA);   // B leaves only after A left
+    if (qdata == tokA) assert(seenA && !outA);  // A leaves exactly once
   end
 endmodule

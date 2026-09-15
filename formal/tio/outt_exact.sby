@@ -6,8 +6,8 @@ depth 20
 smtbmc yices
 
 [script]
-read_verilog -formal outt_props.v
-read_verilog -formal -I../../src ../../src/tempo_tio.v
+read_verilog -formal -I. outt_props.v
+read_verilog -formal -I. tempo_tio.v
 prep -top outt_props
 
 [files]

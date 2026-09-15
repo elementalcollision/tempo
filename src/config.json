@@ -17,7 +17,7 @@
   "MACROS": {
     "RM_IHPSG13_1P_1024x32_c2_bm_bist": {
       "instances": {
-        "u_top.u_mem.u_sram": {
+        "u_top.u_mem.g_ihp.u_sram": {
           "location": [820, 300],
           "orientation": "N"
         }
@@ -35,8 +35,8 @@
     }
   },
   "PDN_MACRO_CONNECTIONS": [
-    "u_top.u_mem.u_sram VPWR VGND VDD! VSS!",
-    "u_top.u_mem.u_sram VPWR VGND VDDARRAY! VSS!"
+    "u_top.u_mem.g_ihp.u_sram VPWR VGND VDD! VSS!",
+    "u_top.u_mem.g_ihp.u_sram VPWR VGND VDDARRAY! VSS!"
   ],
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "MAGIC_MACRO_STD_CELL_SOURCE": "PDK",

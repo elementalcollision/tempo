@@ -366,6 +366,56 @@ async def rx_arm_only(dut, unit, nbits_m1, tid=0):
     await RisingEdge(dut.clk)
 
 
+async def spi_master_exchange(dut, clk_pin, in_pin, out_pin, cpol, cpha,
+                               bits_to_rx, half_period=8, settle=3, shadow=0):
+    """Drive `len(bits_to_rx)` SPI clock cycles as an external master
+    against a tempo_ser instance configured as a clocked slave
+    (clk_src=1), presenting bits_to_rx[k] on in_pin for the DUT to sample
+    as RX bit k, and sampling ovr_val[out_pin] for the DUT's TX bit k.
+
+    cpha=0: DUT samples on the leading edge (so the RX bit must already be
+    on in_pin before it), drives on the trailing edge, and (per ARCH.md
+    sec 7) shows its first TX bit as soon as SOUT loads it, before any
+    edge at all -- so the very first bit is captured before pulsing
+    anything. cpha=1: DUT drives on the leading edge (captured right
+    after it) and samples on the trailing edge (bit presented before it).
+
+    Assumes pins_q[clk_pin] is already idle at cpol. Returns
+    (got_tx_bits, updated pins_q shadow).
+    """
+    got_tx_bits = []
+    if cpha == 0:
+        # bit0 is already on out_pin the moment SOUT loads it (no edge
+        # needed); later bits are captured just after each trailing edge,
+        # below.
+        got_tx_bits.append((int(dut.ovr_val.value) >> out_pin) & 1)
+
+    for i, bit_in in enumerate(bits_to_rx):
+        if cpha == 0:
+            shadow = await drive_pin(dut, in_pin, bit_in, shadow)
+            await wait_cycles(dut, settle)
+
+        shadow = await drive_pin(dut, clk_pin, 1 - cpol, shadow)  # leading edge
+        await wait_cycles(dut, settle)
+
+        if cpha == 1:
+            got_tx_bits.append((int(dut.ovr_val.value) >> out_pin) & 1)
+            shadow = await drive_pin(dut, in_pin, bit_in, shadow)
+            await wait_cycles(dut, max(half_period - settle, settle))
+        else:
+            await wait_cycles(dut, max(half_period - settle, 0))
+
+        shadow = await drive_pin(dut, clk_pin, cpol, shadow)      # trailing edge
+        await wait_cycles(dut, settle)
+
+        if cpha == 0 and i != len(bits_to_rx) - 1:
+            got_tx_bits.append((int(dut.ovr_val.value) >> out_pin) & 1)
+
+        await wait_cycles(dut, max(half_period - settle, 0))
+
+    return got_tx_bits, shadow
+
+
 async def drive_rx_bit_pattern(dut, in_pin, bits, boundaries, shadow=0):
     """Drive pins_q[in_pin] to bits[0] immediately, then to each later
     bits[k] roughly midway between boundaries[k-1] and boundaries[k] --

@@ -14,7 +14,7 @@ bmc: smtbmc boolector
 
 [script]
 read_verilog -formal fifo_props.v
-read_verilog -I../../src ../../src/tempo_fifo.v
+read_verilog -formal tempo_fifo.v
 prep -top fifo_props
 
 [files]

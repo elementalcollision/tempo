@@ -16,3 +16,14 @@ statements inside `ifdef FORMAL` (Verilog-2005 + Yosys formal extensions read wi
 | `tio/watcher.sby` | an enabled edge is always latched with the exact timestamp | prove |
 
 Run: `cd formal/fifo && sby -f fifo.sby`.
+
+## Status (2026-09-15)
+
+| Job | Result |
+|---|---|
+| `arb/arb.sby` | **PASS — unbounded (k-induction, depth 24)**: mutual exclusion, m_* follow the granted master, core loses only to a steal, host wait ≤ STEAL+1, free slot always goes to the host |
+| `fifo/fifo.sby` | **PASS — bounded (BMC depth 20, boolector)** for level/full/empty tracking and the two-token ordering property; the k-induction step (depth 12) finds an unreachable start state (a token in storage without its `seen` flag) — needs strengthening invariants relating the scoreboard to the occupied slots. Open. |
+| `tio/outt_exact.sby` | not yet run (waits for the final `tempo_tio`) |
+
+Run notes: sby copies `[files]` into the work directory, so `[script]` must
+reference them by basename; `-I.` for the include.

@@ -7,7 +7,7 @@ VERILOG_SOURCES += $(PWD)/tb_ser.v
 COMPILE_ARGS += -I$(PWD)/../../../src
 
 TOPLEVEL = tb_ser
-MODULE   = test_tx_nrz,test_tx_manchester,test_rx_timeline
+MODULE   = test_tx_nrz,test_tx_manchester,test_rx_timeline,test_clocked
 
 export PYTHONPATH := $(PWD):$(PYTHONPATH)
 

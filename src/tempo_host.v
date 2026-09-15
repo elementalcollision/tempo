@@ -103,7 +103,17 @@ module tempo_host #(
   reg mosi_meta, mosi_s;
 
   wire sck_rise = sck_s & ~sck_p;
-  wire sck_fall = ~sck_s & sck_p;
+  // MISO is paced off sck_rise too (see "MISO bit shifter" below) rather than
+  // a separately-detected falling edge: with a true 2-flop synchronizer plus
+  // a 3rd flop for edge detection, the pad-to-register latency is close to
+  // half an SCK period at the fastest allowed rate (SCK = clk/6, i.e. a
+  // 3-clock half-period) and a falling-edge-triggered update does not
+  // reliably beat the master's next rising-edge sample. Pacing off sck_rise
+  // instead gives a full SCK period (6 clocks) of margin: at each detected
+  // rising edge (other than the byte-completing one, which the byte FSM
+  // below loads directly) the bit *for the following sample* is prepared,
+  // which only has to be ready before the *next* rising edge is detected --
+  // comfortably inside a full period. See docs/spec/NOTES-host.md.
 
   // =========================================================================
   // bit / byte framing
@@ -136,7 +146,11 @@ module tempo_host #(
   reg [7:0] idx_r;       // CSR index
   reg [1:0] bw;          // byte-in-word position for 4-byte transfers (0..3)
   reg [2:0] pop_rem;     // POP words remaining to send
-  reg       pop_wait;    // waiting one cycle for h_pop_data to reflect the last h_pop
+  // h_pop_data (the FIFO head) only reflects a pop the cycle *after* h_pop
+  // is seen asserted by the FIFO. pop_wait tracks h_pop delayed by exactly
+  // 1 cycle, so "if (pop_wait) dreg <= h_pop_data" below captures on the
+  // first cycle the new head is valid. See docs/spec/NOTES-host.md.
+  reg       pop_wait;
 
   // shared 32-bit holding/shift register for every 4-byte (or 2-byte address)
   // field -- the only wide register duplicated per logical use is pf_buf,
@@ -301,17 +315,21 @@ module tempo_host #(
         pf_valid <= 1'b1;
       end
 
-      // ---- deferred POP data capture (1-cycle after h_pop, see NOTES) ----
-      if (pop_wait) begin
-        dreg     <= h_pop_data;
-        pop_wait <= 1'b0;
-      end
+      // ---- deferred POP data capture: h_pop_data (the FIFO head) only
+      // reflects a pop the cycle after h_pop is seen asserted, so pop_wait
+      // (= h_pop delayed by 1 cycle) captures it on the first valid cycle.
+      // See docs/spec/NOTES-host.md.
+      pop_wait <= h_pop;
+      if (pop_wait) dreg <= h_pop_data;
 
-      // ---- MISO bit shifter ----
+      // ---- MISO bit shifter: advances once per bit on the (full-margin)
+      // detected rising edge, except the byte-completing edge, where the
+      // byte-level FSM below loads the next byte's value (and its MSB)
+      // directly.
       if (cs_s) begin
         miso_o   <= 1'b0;
         tx_shift <= 8'h00;
-      end else if (sck_fall) begin
+      end else if (sck_rise && !byte_done) begin
         miso_o   <= tx_shift[7];
         tx_shift <= {tx_shift[6:0], 1'b0};
       end
@@ -340,6 +358,7 @@ module tempo_host #(
                 st          <= ST_RDATA;
                 bw          <= 2'd1;
                 dreg        <= status_value;
+                miso_o      <= status_value[7]; // MSB of byte0 (status_value[7:0])
                 tx_shift    <= status_value[7:0];
                 h2c_ovf_clr <= 1'b1;
               end
@@ -347,6 +366,7 @@ module tempo_host #(
                 st       <= ST_RDATA;
                 bw       <= 2'd1;
                 dreg     <= ID_WORD;
+                miso_o   <= ID_WORD[7];
                 tx_shift <= ID_WORD[7:0];
               end
               default: st <= ST_DONE; // NOP and unknown commands
@@ -392,9 +412,11 @@ module tempo_host #(
               `HCMD_READ_MEM: begin
                 if (pf_ready) begin
                   dreg     <= pf_data;
+                  miso_o   <= pf_data[7];
                   tx_shift <= pf_data[7:0];
                 end else begin
                   dreg        <= 32'h0;
+                  miso_o      <= 1'b0;
                   tx_shift    <= 8'h00;
                   rd_underrun <= 1'b1;
                 end
@@ -410,6 +432,7 @@ module tempo_host #(
               end
               `HCMD_READ_CSR: begin
                 dreg     <= csr_rd;
+                miso_o   <= csr_rd[7];
                 tx_shift <= csr_rd[7:0];
                 bw       <= 2'd1;
                 st       <= ST_RDATA;
@@ -417,6 +440,7 @@ module tempo_host #(
               end
               `HCMD_POP: begin
                 pop_rem  <= c2h_level;
+                miso_o   <= 1'b0;             // level byte's bit7 is always 0 (3-bit level)
                 tx_shift <= {5'b0, c2h_level};
                 st       <= ST_POPLV;
               end
@@ -489,9 +513,11 @@ module tempo_host #(
           // -------------------------------------------------- ST_RDATA
           ST_RDATA: begin
             if (bw != 2'd3) begin
+              miso_o   <= dreg[8*bw+7];
               tx_shift <= dreg[8*bw +: 8];
               bw       <= bw + 2'd1;
             end else begin
+              miso_o   <= dreg[31];
               tx_shift <= dreg[31:24];
               bw       <= 2'd0;
               if (cmd_r == `HCMD_READ_MEM) begin
@@ -520,6 +546,7 @@ module tempo_host #(
               st <= ST_DONE;
             end else begin
               dreg     <= h_pop_data;
+              miso_o   <= h_pop_data[7];
               tx_shift <= h_pop_data[7:0];
               bw       <= 2'd1;
               st       <= ST_POPDT;
@@ -529,24 +556,25 @@ module tempo_host #(
           // -------------------------------------------------- ST_POPDT
           ST_POPDT: begin
             if (bw != 2'd3) begin
+              miso_o   <= dreg[8*bw+7];
               tx_shift <= dreg[8*bw +: 8];
               bw       <= bw + 2'd1;
             end else begin
+              miso_o   <= dreg[31];
               tx_shift <= dreg[31:24];
               bw       <= 2'd0;
               h_pop    <= 1'b1;         // word fully shifted out -> pop it now
               pop_rem  <= pop_rem - 3'd1;
-              if (pop_rem == 3'd1) begin
-                st <= ST_DONE;          // that was the last word
-              end else begin
-                pop_wait <= 1'b1;       // fetch next h_pop_data next cycle
-                st       <= ST_POPDT;
-              end
+              // pop_wait (derived from h_pop above) captures the next
+              // h_pop_data automatically once it becomes valid; nothing
+              // needed here beyond the h_pop pulse itself.
+              st <= (pop_rem == 3'd1) ? ST_DONE : ST_POPDT;
             end
           end
 
           // -------------------------------------------------- ST_DONE
           ST_DONE: begin
+            miso_o   <= 1'b0;
             tx_shift <= 8'h00; // further bytes (if any) output 0
           end
 

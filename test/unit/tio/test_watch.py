@@ -42,8 +42,7 @@ async def test_watch_rising_edge_timestamp(dut):
 
     for _ in range(5):
         await tick(sim)  # comfortably past "arming takes effect next cycle"
-    await ReadOnly()
-    c = int(dut.time_q.value)
+    c = sim.n  # == time_q: only tick() has advanced the clock so far
     dut.uio_in.value = 1 << pin
 
     # 2-flop sync: pins_q[pin] (and hence the edge) is visible starting c+2
@@ -71,8 +70,7 @@ async def test_watch_falling_edge_timestamp(dut):
     await issue(sim, OP_WATCH, tid, imm=watch_imm(1, COND_FALLING, pin))
     for _ in range(5):
         await tick(sim)
-    await ReadOnly()
-    c = int(dut.time_q.value)
+    c = sim.n  # == time_q: only tick() has advanced the clock so far
     dut.uio_in.value = 0x00
 
     while int(dut.time_q.value) < c + 2:
@@ -134,9 +132,8 @@ async def test_watch_overrun_on_second_edge_before_consumption(dut):
     await issue(sim, OP_WATCH, tid, imm=imm)
     for _ in range(3):
         await tick(sim)
-    await ReadOnly()
 
-    c1 = int(dut.time_q.value)
+    c1 = sim.n  # == time_q: only tick() has advanced the clock so far
     dut.uio_in.value = 1 << pin
     while int(dut.time_q.value) < c1 + 2:
         await tick(sim)
@@ -146,6 +143,7 @@ async def test_watch_overrun_on_second_edge_before_consumption(dut):
     assert (int(dut.w_overrun_q.value) >> tid) & 1 == 0
 
     # a second edge (fall, then rise again) before edge 1 is consumed
+    await tick(sim)  # advance out of the ReadOnly phase left by the asserts above before writing
     dut.uio_in.value = 0x00
     for _ in range(5):
         await tick(sim)
@@ -242,6 +240,7 @@ async def test_waitp_one_shot_event_then_disabled(dut):
     assert flag == 0, "must complete via the rising edge"
 
     # the watcher must now be disabled: further edges must not set pending
+    await tick(sim)  # advance out of the ReadOnly phase left by `await task` before writing
     dut.uio_in.value = 0x00
     for _ in range(5):
         await tick(sim)
@@ -268,6 +267,7 @@ async def test_waitp_timeout_then_disabled(dut):
 
     assert (int(dut.w_pending_q.value) >> tid) & 1 == 0
 
+    await tick(sim)  # advance out of the ReadOnly phase left by issue() before writing
     dut.uio_in.value = 1 << pin
     for _ in range(10):
         await tick(sim)

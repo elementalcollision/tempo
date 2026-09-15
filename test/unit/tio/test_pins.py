@@ -49,7 +49,7 @@ async def test_setp_clrp_masks(dut):
     sim = await setup(dut)
 
     await issue(sim, OP_SETP, 0, imm=0x0F0F)
-    assert int(dut.pout_q.value) == 0x0F0F
+    assert int(dut.pout_q.value) == 0x0C0F, "bits 8,9 of the mask (part of 0x0F0F) must be dropped"
 
     await issue(sim, OP_SETP, 1, imm=0xF0F0)
     assert int(dut.pout_q.value) == 0xFCFF, "bits 8,9 of the new mask must be dropped"
@@ -117,10 +117,12 @@ async def test_pincfg_all_input_and_all_output(dut):
 @cocotb.test()
 async def test_inp_pout_loopback_no_delay(dut):
     sim = await setup(dut)
-    await issue(sim, OP_OUTP, 0, a=0x00A5, imm=0x00FF)  # pout[7:0]
+    # 0xA4 (bit0=0) placed at bits [15:8] so it doesn't touch host-owned
+    # bit 8; pins_q[15:8] mirrors POUT[15:8] directly (ARCH 6), no sync delay.
+    await issue(sim, OP_OUTP, 0, a=0xA400, imm=0xFF00)
     rd, _, _, _ = await issue(sim, OP_INP, 1)
     pins = rd & 0xFFFFFF
-    assert (pins >> 8) & 0xFF == 0x00A5, "pins_q[15:8] must mirror POUT[15:8] with no delay"
+    assert (pins >> 8) & 0xFF == 0xA4, "pins_q[15:8] must mirror POUT[15:8] with no delay"
 
 
 @cocotb.test()

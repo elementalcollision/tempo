@@ -48,14 +48,15 @@ async def test_int_capture_exact_cycle(dut):
     task = cocotb.start_soon(issue(sim, OP_INT, tid, a=target))
 
     # NOTE: the background task above owns sim.n (via its internal tick()
-    # calls) while it runs; this loop must not call tick()/touch sim.n
-    # itself, or the two would race incrementing it. Reading a registered
-    # dut signal (time_q) directly is always race-free regardless of which
-    # coroutine reads it, so plain RisingEdge + ReadOnly is safe here.
-    while int(dut.time_q.value) < target - 1:
+    # calls) while it runs, so this coroutine must not call tick() itself.
+    # It also must not settle at ReadOnly and then write (illegal: writes
+    # need a normal/writable phase, and once ReadOnly is reached for a
+    # time step the only way onward is the next time step). So advance a
+    # deterministic, precomputed number of raw RisingEdges -- no read of
+    # dut state needed -- landing exactly in cycle target-1 in a
+    # write-safe (just-past-RisingEdge) instant, then write immediately.
+    for _ in range(target - 1 - now):
         await RisingEdge(dut.clk)
-        await ReadOnly()
-    assert int(dut.time_q.value) == target - 1
     dut.uio_in.value = 0x55  # 2-cycle sync -> pins_q shows 0x55 starting target+1
 
     rd, flag, attempts, t_done = await task

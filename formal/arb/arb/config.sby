@@ -1,0 +1,15 @@
+[options]
+mode prove
+depth 24
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -formal arb_props.v
+read_verilog -formal tempo_arb.v
+prep -top arb_props
+
+[files]
+arb_props.v
+../../src/tempo_arb.v
