@@ -50,3 +50,20 @@ Metal1-4, so the macro's vertical Metal4 straps are extended 19 um past its
 top/bottom edges (`macro/*/extend_pdn.py`) and tied to a Metal2/Metal3 ring
 (`src/pdn_cfg.tcl`, from Liamolucko/ttihp0p4-sram-test); PDN generation,
 placement and CTS pass with this.
+
+## 2026-09-16 — final sprint-0 RTL (`syn/out/area_final.md`)
+
+| Module | Cells | Area um^2 | Flops | % of 427K budget |
+|---|---:|---:|---:|---:|
+| tempo_core (incl. ALU) | 6,459 | 93,642 | 672 | 21.9 |
+| tempo_ser x2 (+block) | 6,151 | 89,093 | 726 | 20.9 |
+| tempo_tio | 3,416 | 56,169 | 558 | 13.2 |
+| tempo_crc_block | 2,857 | 38,792 | 140 | 9.1 |
+| tempo_host | 1,737 | 28,314 | 295 | 6.6 |
+| tempo_sys | 994 | 24,698 | 291 | 5.8 |
+| **Total logic** | **21,813** | **333,292** | **2,690** | **78.1** |
+
+The serializer grew by ~19K um^2 (363 flops/unit) with the bug fixes for
+Manchester/master-mode timing; it is now the first target of the diet
+(quarter-bit timestamp registers, per-unit 32-bit comparators, duplicated
+holding/shift registers).
