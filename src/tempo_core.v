@@ -60,6 +60,7 @@ module tempo_core #(
     output reg  [31:0]  u_a,
     output reg  [31:0]  u_b,
     output reg  [15:0]  u_imm,
+    output reg  [2:0]   u_sub,
     output reg          u_rs_zero,
     input  wire          u_done,
     input  wire [31:0]   u_rd,
@@ -101,6 +102,12 @@ module tempo_core #(
   reg [7:0]    haltcode_r     [0:NT-1];
   reg          to_flag_r      [0:NT-1];
   reg          step_arm_r     [0:NT-1];
+
+  // Register file (ARCH.md §3): declared here (rather than next to the read/
+  // write logic below, where it reads more naturally) because Icarus
+  // Verilog requires a memory array's declaration to textually precede
+  // every reference to it within the module.
+  reg [31:0] rf [0:NT*8-1];
 
   assign halted   = {halted_r[1],   halted_r[0]};   // NT==2: thread0 in low bits
   assign haltcode = {haltcode_r[1], haltcode_r[0]};
@@ -207,6 +214,12 @@ module tempo_core #(
   wire [31:0]   off_sext = is_bbx ? {{21{imm16[15]}}, imm16[15:5]} : {{16{imm16[15]}}, imm16};
   wire [31:0]   branch_target32 = {{(32-AW){1'b0}}, pc_plus1} + off_sext;
   wire [AW-1:0] branch_target   = branch_target32[AW-1:0];
+  // verilator lint_off UNUSEDSIGNAL
+  // Only the low AW bits of the 32-bit add are kept: this is the PC wrap
+  // (mod 2**AW), computed by widening then truncating rather than with
+  // explicit modulo arithmetic (see NOTES-core.md "branch target adder").
+  wire _unused_branch_target32_hi = |branch_target32[31:AW];
+  // verilator lint_on UNUSEDSIGNAL
   wire [AW-1:0] jump_target     = instr[AW-1:0];
   wire [AW-1:0] reg_target      = a_val[AW-1:0];
   wire [31:0]   link_val        = {{(32-AW){1'b0}}, pc_plus1};
@@ -236,9 +249,13 @@ module tempo_core #(
                            is_jr                          ? reg_target    :
                                                              pc_plus1;
 
-  // ---- unit bus (ARCH.md §5): ALL of 0x34-0x56 routes through it, incl.
-  // the always-complete ones (their owning unit must return u_done=1). ---
-  wire is_unit_op = (op >= 6'h34) && (op <= 6'h56);
+  // ---- unit bus (ARCH.md §5, v0.1.1 encoding fix): unit ops are 0x34-0x3F
+  // (TIO; op is only 6 bits wide so this range needs no upper bound, see
+  // NOTES-core.md "opcode field overflow") plus the three group opcodes
+  // OP_SER/OP_CRC/OP_SYS (0x1D/0x1E/0x1F), whose `rt` field is a sub-opcode
+  // exported as u_sub. The always-complete ops (their owning unit must
+  // return u_done=1) are still routed through here uniformly. ---------
+  wire is_unit_op = (op >= 6'h34) || (op == `OP_SER) || (op == `OP_CRC) || (op == `OP_SYS);
 
   always @(*) begin
     u_req     = decode_active && is_unit_op;
@@ -249,6 +266,7 @@ module tempo_core #(
     u_a       = a_val;
     u_b       = b_val;
     u_imm     = imm16;
+    u_sub     = rt_f;
     u_rs_zero = (rs_f == 3'b0);
   end
 
@@ -260,26 +278,39 @@ module tempo_core #(
   wire is_byte   = (op==`OP_LB)||(op==`OP_SB);
   wire [31:0]   eff_addr32     = alu_y; // default ALU case: a+b = rs+simm16
   wire [AW-1:0] eff_word_addr  = eff_addr32[AW+1:2];
+  // verilator lint_off UNUSEDSIGNAL
+  // ISA.md §1.3: "addresses are taken modulo 4096" (2**(AW+2) bytes) -- only
+  // the low AW+2 bits of the computed byte address are architecturally
+  // meaningful; the rest is deliberately dropped, not an oversight.
+  wire _unused_eff_addr32_hi = |eff_addr32[31:AW+2];
+  // verilator lint_on UNUSEDSIGNAL
   wire [3:0]    mem_be_sel     = is_byte ? (4'b0001 << eff_addr32[1:0]) : 4'hF;
   wire [31:0]   mem_wdata_sel  = is_byte ? {4{b_val[7:0]}} : b_val;
   wire          is_halt        = (op == `OP_HALT);
 
   // ---- rd write-back (non-load case; loads are handled in the register-
-  // file section below, completing later at the data_pending cycle) ------
+  // file section below, completing later at the data_pending cycle).
+  // v0.1.1 simplification (ARCH.md §3 execute rule 5): every unit op
+  // writes u_rd to rd unconditionally -- instructions without a
+  // destination encode rd=r0, which the write-enable guard drops -- so no
+  // per-unit-opcode list is needed here any more.
+  // ----------------------------------------------------------------------
   reg rd_we_op;
   always @(*) begin
-    case (op)
-      `OP_ADD,`OP_SUB,`OP_AND,`OP_OR,`OP_XOR,`OP_SLL,`OP_SRL,`OP_SRA,
-      `OP_SLT,`OP_SLTU,`OP_ROR,`OP_BREV,`OP_SEXT,`OP_BFE,
-      `OP_ADDI,`OP_ANDI,`OP_ORI,`OP_XORI,`OP_SLLI,`OP_SRLI,`OP_SRAI,
-      `OP_LUI,`OP_SLTI,`OP_SLTIU,`OP_RORI,
-      `OP_DJNZ, `OP_JAL, `OP_JALR,
-      `OP_INP, `OP_INT, `OP_RDTIME, `OP_WAITE, `OP_WAITP, `OP_SIN,
-      `OP_SSTAT, `OP_CRCRD, `OP_POP, `OP_RDSTAT:
-        rd_we_op = 1'b1;
-      default:
-        rd_we_op = 1'b0;
-    endcase
+    if (is_unit_op) begin
+      rd_we_op = 1'b1;
+    end else begin
+      case (op)
+        `OP_ADD,`OP_SUB,`OP_AND,`OP_OR,`OP_XOR,`OP_SLL,`OP_SRL,`OP_SRA,
+        `OP_SLT,`OP_SLTU,`OP_ROR,`OP_BREV,`OP_SEXT,`OP_BFE,
+        `OP_ADDI,`OP_ANDI,`OP_ORI,`OP_XORI,`OP_SLLI,`OP_SRLI,`OP_SRAI,
+        `OP_LUI,`OP_SLTI,`OP_SLTIU,`OP_RORI,
+        `OP_DJNZ, `OP_JAL, `OP_JALR:
+          rd_we_op = 1'b1;
+        default:
+          rd_we_op = 1'b0;
+      endcase
+    end
   end
   wire is_link = (op == `OP_JAL) || (op == `OP_JALR);
   wire [31:0] reg_wdata = is_unit_op ? u_rd : (is_link ? link_val : alu_y);
@@ -320,14 +351,14 @@ module tempo_core #(
   // ---------------------------------------------------------------------
   // Register file (ARCH.md §3): 7x32 flops per thread (r0 hardwired 0 via
   // the read muxes above/below and a write-enable guard), NT*8 entries
-  // indexed {tid, regnum} (NT==2 => tid is 1 bit). One write port, shared
-  // by the ordinary rd write-back above and load completion below (they
-  // are mutually exclusive per cycle: data_pending_cur gates §3 execute
-  // rule 1 vs rule 2-5, so `done` is never simultaneously true for the
-  // same thread). No forwarding needed: a thread's next read is >= NT-1
-  // cycles after its write.
+  // indexed {tid, regnum} (NT==2 => tid is 1 bit; `rf` itself is declared
+  // near the top of the module, see the comment there). One write port,
+  // shared by the ordinary rd write-back above and load completion below
+  // (they are mutually exclusive per cycle: data_pending_cur gates §3
+  // execute rule 1 vs rule 2-5, so `done` is never simultaneously true
+  // for the same thread). No forwarding needed: a thread's next read is
+  // >= NT-1 cycles after its write.
   // ---------------------------------------------------------------------
-  reg [31:0] rf [0:NT*8-1];
 
   wire [7:0] byte_lane_sel = (mem_lo_r[exe_t]==2'b00) ? mem_rdata[7:0]   :
                               (mem_lo_r[exe_t]==2'b01) ? mem_rdata[15:8]  :
@@ -417,7 +448,7 @@ module tempo_core #(
           end
 
           // ---- execute-cycle commit ------------------------------------
-          if (exe_t == gt[0]) begin
+          if (exe_t == gt) begin
             if (data_pending_r[gt]) begin
               data_pending_r[gt] <= 1'b0; // register writeback done above
             end else if (done) begin

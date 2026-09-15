@@ -1,12 +1,16 @@
 /*
  * tempo_crc_block — one tempo_crc per thread (NT=2 fixed, matching u_tid
- * being a single bit per tempo_core's contract), decoding opcodes 0x48-0x4C
- * from the shared unit bus. See docs/spec/ARCH.md §5, §8 and
- * docs/spec/ISA.md §3, §4.8. Copyright (c) 2026 Dave Graham.
- * SPDX-License-Identifier: Apache-2.0
+ * being a single bit per tempo_core's contract), decoding the CRC group
+ * opcode (u_op == OP_CRC = 6'h1E) with sub-opcode u_sub[2:0] from the
+ * shared unit bus. See docs/spec/ARCH.md §5, §8, docs/spec/ISA.md §3,
+ * §4.8, and the v0.1.1 encoding-fix note in docs/spec/CHANGELOG.md (the
+ * original 0x48-0x4C opcode range didn't fit the 6-bit op field and was
+ * replaced by this group-opcode + sub-opcode scheme).
+ * Copyright (c) 2026 Dave Graham. SPDX-License-Identifier: Apache-2.0
  *
  * All CRC ops complete in the same cycle they are requested (u_done=1
- * whenever u_req is high and u_op is in range) -- there is no per-attempt
+ * whenever u_req is high and u_op==OP_CRC, for every u_sub value including
+ * the undefined 5..7, which are harmless no-ops) -- there is no per-attempt
  * arming state, so u_first is not needed. A thread reset does not affect
  * CRC state (ARCH.md §5: "CRC unaffected"), so this block has no treset
  * input.
@@ -25,6 +29,7 @@ module tempo_crc_block (
   input  wire [31:0] u_a,
   input  wire [31:0] u_b,
   input  wire [15:0] u_imm,
+  input  wire [2:0]  u_sub,
   output wire        u_done,
   output wire [31:0] u_rd,
   output wire        u_flag,
@@ -35,13 +40,12 @@ module tempo_crc_block (
   wire _unused_ports = &{u_first, u_f, u_b, u_imm[15:4], 1'b0};
   /* verilator lint_on UNUSEDSIGNAL */
 
-  wire in_range = (u_op >= `OP_CRCCFG) && (u_op <= `OP_CRCRD);
-  wire active   = u_req && in_range;
+  wire active   = u_req && (u_op == `OP_CRC);
 
-  wire is_cfg  = active && (u_op == `OP_CRCCFG);
-  wire is_init = active && (u_op == `OP_CRCINIT);
-  wire is_poly = active && (u_op == `OP_CRCPOLY);
-  wire is_feed = active && (u_op == `OP_CRCFEED);
+  wire is_cfg  = active && (u_sub == `SUB_CRCCFG);
+  wire is_init = active && (u_sub == `SUB_CRCINIT);
+  wire is_poly = active && (u_sub == `SUB_CRCPOLY);
+  wire is_feed = active && (u_sub == `SUB_CRCFEED);
 
   // Per-thread reflect-in config. tempo_crc itself is width-only; bit-order
   // reflection is entirely this block's job, so refin is stored here.

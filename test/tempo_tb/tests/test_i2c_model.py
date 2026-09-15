@@ -5,18 +5,21 @@ between two independent peers) -- no cocotb involved.
 
 import asyncio
 
-from fake_pins import FakePinBus
+from fake_pins import FakePinBus, run_with_clock
 from tempo_tb.models.i2c import I2cProtocolError, I2cSlaveModel
 
 SCL, SDA = 0, 1
 ADDRESS = 0x50
 HALF_PERIOD = 6
+CLOCK_BUDGET = 6000  # generous; the clock task is cancelled once the sequence completes
 
 
 class I2cMasterStub:
     """Just enough I2C master, written independently of I2cSlaveModel, to
     exercise it: start/repeated-start/stop, byte write with ACK readback,
-    byte read with ACK/NACK, and clock-stretch-aware SCL release."""
+    byte read with ACK/NACK, and clock-stretch-aware SCL release. Only
+    ever a *passive* participant in time (wait_cycle()) -- the test drives
+    the shared clock via run_with_clock()."""
 
     def __init__(self, pins, scl=SCL, sda=SDA, half_period=HALF_PERIOD, stretch_timeout=500):
         self.pins = pins
@@ -109,21 +112,28 @@ def _make_pair(registers=None, stretch_cycles=0):
 
 
 def test_i2c_register_write():
+    async def sequence(master):
+        await master.start_cond()
+        acks = [
+            await master.write_byte((ADDRESS << 1) | 0),  # write
+            await master.write_byte(0x03),                # register index
+            await master.write_byte(0xAB),                # data
+        ]
+        await master.stop_cond()
+        return acks
+
     async def main():
         master, slave, pins = _make_pair(registers=bytearray(16))
         task = asyncio.create_task(slave.run())
         try:
-            await master.start_cond()
-            assert await master.write_byte((ADDRESS << 1) | 0)  # write
-            assert await master.write_byte(0x03)                # register index
-            assert await master.write_byte(0xAB)                # data
-            await master.stop_cond()
+            acks = await run_with_clock(pins, sequence(master), CLOCK_BUDGET)
             await pins.run_cycles(4)
         finally:
             task.cancel()
-        return slave
+        return slave, acks
 
-    slave = asyncio.run(main())
+    slave, acks = asyncio.run(main())
+    assert acks == [True, True, True]
     assert slave.registers[3] == 0xAB
     assert slave.errors == []
     events = [e["event"] for e in slave.log]
@@ -131,42 +141,51 @@ def test_i2c_register_write():
 
 
 def test_i2c_register_read_with_repeated_start():
+    async def sequence(master):
+        await master.start_cond()
+        ok_w = await master.write_byte((ADDRESS << 1) | 0)
+        ok_idx = await master.write_byte(0x05)  # start reading at reg 5
+        await master.repeated_start()
+        ok_r = await master.write_byte((ADDRESS << 1) | 1)  # read
+        b0 = await master.read_byte(ack=True)
+        b1 = await master.read_byte(ack=False)  # NACK: stop after this byte
+        await master.stop_cond()
+        return ok_w, ok_idx, ok_r, b0, b1
+
     async def main():
         regs = bytearray(range(16))
         master, slave, pins = _make_pair(registers=regs)
         task = asyncio.create_task(slave.run())
         try:
-            await master.start_cond()
-            assert await master.write_byte((ADDRESS << 1) | 0)
-            assert await master.write_byte(0x05)  # start reading at reg 5
-            await master.repeated_start()
-            assert await master.write_byte((ADDRESS << 1) | 1)  # read
-            b0 = await master.read_byte(ack=True)
-            b1 = await master.read_byte(ack=False)  # NACK: stop after this byte
-            await master.stop_cond()
+            result = await run_with_clock(pins, sequence(master), CLOCK_BUDGET)
             await pins.run_cycles(4)
-            return slave, b0, b1
         finally:
             task.cancel()
+        return slave, result
 
-    slave, b0, b1 = asyncio.run(main())
+    slave, (ok_w, ok_idx, ok_r, b0, b1) = asyncio.run(main())
+    assert (ok_w, ok_idx, ok_r) == (True, True, True)
     assert (b0, b1) == (5, 6)
     assert slave.errors == []
 
 
 def test_i2c_foreign_address_not_acked():
+    async def sequence(master):
+        await master.start_cond()
+        other_address = (ADDRESS + 1) & 0x7F
+        ack = await master.write_byte((other_address << 1) | 0)
+        await master.stop_cond()
+        return ack
+
     async def main():
         master, slave, pins = _make_pair(registers=bytearray(4))
         task = asyncio.create_task(slave.run())
         try:
-            await master.start_cond()
-            other_address = (ADDRESS + 1) & 0x7F
-            ack = await master.write_byte((other_address << 1) | 0)
-            await master.stop_cond()
+            ack = await run_with_clock(pins, sequence(master), CLOCK_BUDGET)
             await pins.run_cycles(4)
-            return ack, slave
         finally:
             task.cancel()
+        return ack, slave
 
     ack, slave = asyncio.run(main())
     assert ack is False
@@ -174,22 +193,29 @@ def test_i2c_foreign_address_not_acked():
 
 
 def test_i2c_clock_stretching_completes_correctly():
+    async def sequence(master):
+        await master.start_cond()
+        acks = [
+            await master.write_byte((ADDRESS << 1) | 0),
+            await master.write_byte(0x00),
+            await master.write_byte(0x77),
+        ]
+        await master.stop_cond()
+        return acks
+
     async def main():
         master, slave, pins = _make_pair(registers=bytearray(4), stretch_cycles=25)
         task = asyncio.create_task(slave.run())
         try:
             start = pins.cycle
-            await master.start_cond()
-            assert await master.write_byte((ADDRESS << 1) | 0)
-            assert await master.write_byte(0x00)
-            assert await master.write_byte(0x77)
-            await master.stop_cond()
+            acks = await run_with_clock(pins, sequence(master), CLOCK_BUDGET)
             elapsed = pins.cycle - start
-            return slave, elapsed
         finally:
             task.cancel()
+        return slave, acks, elapsed
 
-    slave, elapsed = asyncio.run(main())
+    slave, acks, elapsed = asyncio.run(main())
+    assert acks == [True, True, True]
     assert slave.registers[0] == 0x77
     assert slave.errors == []
     # three stretch events (ACK_ADDR_W, ACK_DATA_W x2) of 25 cycles each
@@ -203,7 +229,9 @@ def test_i2c_protocol_violation_simultaneous_change_flagged():
         slave = I2cSlaveModel(slave_view, SCL, SDA, ADDRESS)
         task = asyncio.create_task(slave.run())
         try:
-            await bus.wait_cycle()
+            # This test is its own (sole) clock driver throughout -- no
+            # run_with_clock needed, since nothing else actively ticks.
+            await bus.tick()
             # force both signals to change in the same tick -- something no
             # honest peer (start/stop included) ever does.
             bus.set_input(SCL, 0, "glitch")

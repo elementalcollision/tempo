@@ -181,7 +181,9 @@ class SpiMasterModel:
     async def transact(self, tx_bytes: bytes) -> bytes:
         self.pinbus.set_input(self.cs, 0)
         await self._settle()
-        rx = bytearray(await self._xfer_byte(b) for b in tx_bytes)
+        rx = bytearray()
+        for b in tx_bytes:
+            rx.append(await self._xfer_byte(b))
         await self._settle()
         self.pinbus.set_input(self.cs, 1)
         await self._settle()
@@ -194,22 +196,35 @@ class SpiMasterModel:
         idle = self.cpol
         active = 1 - self.cpol
 
+        async def edge(to_level: int, is_leading: bool) -> bool:
+            self.pinbus.set_input(self.sck, to_level)
+            await self._settle()
+            return is_leading == (self.cpha == 0)  # True => this was a sample edge
+
+        # cpha=0: data must already be valid going into the very first
+        # (leading/sample) edge, since there is no earlier drive edge to
+        # set it up. cpha=1 drives for the first time on the first leading
+        # edge itself (handled inside the loop below), matching HOST.md /
+        # ISA.md 4.7 ("with cpha=0 the first bit is driven as soon as the
+        # word is loaded").
         if self.cpha == 0:
             self.pinbus.set_input(self.mosi, out_bits[0])
 
         for i in range(8):
-            if self.cpha == 1:
-                self.pinbus.set_input(self.mosi, out_bits[i])
-            await self._settle()
-            self.pinbus.set_input(self.sck, active)  # leading edge
-            await self._settle()
-            if self.cpha == 0:
+            # Driving and sampling are never bundled into the same
+            # synchronous burst as each other's edge: each is separated by
+            # a full _settle() from the *other* side's reaction to that
+            # edge, exactly as cpol/cpha naturally guarantees on a real
+            # bus. Doing otherwise (e.g. driving bit i+1 in the same burst
+            # as sampling bit i) races the slave's own read of the still-
+            # settling old value.
+            if await edge(active, True):  # leading edge
                 in_bits[i] = self.pinbus.resolved(self.miso)
-            self.pinbus.set_input(self.sck, idle)  # trailing edge
-            if self.cpha == 0:
-                if i + 1 < 8:
-                    self.pinbus.set_input(self.mosi, out_bits[i + 1])
             else:
+                self.pinbus.set_input(self.mosi, out_bits[i])
+            if await edge(idle, False):  # trailing edge
                 in_bits[i] = self.pinbus.resolved(self.miso)
+            elif i + 1 < 8:
+                self.pinbus.set_input(self.mosi, out_bits[i + 1])
 
         return _byte_of(in_bits, self.msb_first)

@@ -10,20 +10,31 @@ PIN = 7
 BAUD = 20  # cycles/bit -- small so tests run fast
 
 
-def _margin_cycles(n_bytes, baud=BAUD, bits_per_frame=10, extra=40):
-    return n_bytes * bits_per_frame * baud + extra
+def _margin_cycles(n_bytes, baud=BAUD, bits_per_frame=10, jitter=0, extra=100):
+    """Cycles to keep FakePinBus's clock ticking for: generous on purpose --
+    running the clock a bit too long is harmless (nothing is waiting once
+    the coroutine under test completes), but running it even one cycle too
+    short hangs everything downstream forever waiting for a tick that will
+    never come."""
+    return n_bytes * bits_per_frame * (baud + jitter) + extra
 
 
 async def _round_trip(data, baud=BAUD, parity=None, jitter=0):
     pins = FakePinBus()
     monitor = UartMonitor(pins, PIN, baud, parity=parity)
     driver = UartDriver(pins, PIN, baud, parity=parity)
+    bits_per_frame = 1 + 8 + (1 if parity else 0) + 1  # start + data + parity? + stop
     mon_task = asyncio.create_task(monitor.run())
+    # Let the monitor observe a clean idle period before anything is sent
+    # (mirrors a real testbench, where lines idle through reset before the
+    # test starts driving) -- otherwise it cannot tell "already idle" from
+    # "started mid transmission" and may misdetect the first start bit.
+    await pins.run_cycles(baud)
     try:
         await run_with_clock(
             pins,
             driver.send(data, jitter_cycles=jitter),
-            _margin_cycles(len(data), baud),
+            _margin_cycles(len(data), baud, bits_per_frame=bits_per_frame, jitter=jitter),
         )
         # let the monitor finish decoding the last frame's stop bit(s)
         await pins.run_cycles(baud * 2)
@@ -66,20 +77,27 @@ def test_uart_bad_stop_bit_is_framing_error():
         pins.set_input(PIN, 1)
         mon_task = asyncio.create_task(monitor.run())
 
+        async def _hold(level, cycles):
+            # NOTE: uses the passive pins.wait_cycle(), never pins.run_cycles()
+            # -- this coroutine runs concurrently with run_with_clock()'s own
+            # clock_task below, which is the sole active driver of time; two
+            # concurrent active drivers would race each other's tick() calls.
+            pins.set_input(PIN, level)
+            for _ in range(cycles):
+                await pins.wait_cycle()
+
         async def bad_frame():
-            await pins.run_cycles(BAUD)
-            pins.set_input(PIN, 0)          # start bit
-            await pins.run_cycles(BAUD)
-            for i in range(8):              # data 0xFF, LSB first
-                pins.set_input(PIN, 1)
-                await pins.run_cycles(BAUD)
-            pins.set_input(PIN, 0)          # stop bit driven low: violation
-            await pins.run_cycles(BAUD)
-            pins.set_input(PIN, 1)
-            await pins.run_cycles(BAUD)
+            await _hold(1, BAUD)
+            await _hold(0, BAUD)             # start bit
+            for i in range(8):               # data 0xFF, LSB first
+                await _hold(1, BAUD)
+            await _hold(0, BAUD)              # stop bit driven low: violation
+            await _hold(1, BAUD)
 
         try:
-            await run_with_clock(pins, bad_frame(), _margin_cycles(1))
+            # bad_frame() itself burns 12*BAUD cycles (leading idle wait +
+            # 10 bit-periods + trailing idle release); budget generously.
+            await run_with_clock(pins, bad_frame(), 20 * BAUD)
             await pins.run_cycles(BAUD * 2)
         finally:
             mon_task.cancel()

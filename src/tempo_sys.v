@@ -1,8 +1,12 @@
 /*
  * tempo_sys — host FIFOs (C2H/H2C), inter-thread signals, host flags/IRQ,
- * and thread status (RDSTAT). Decodes opcodes 0x50-0x56 from the shared
- * unit bus. See docs/spec/ARCH.md §5, §9 and docs/spec/ISA.md §3, §4.9,
- * §4.10. Copyright (c) 2026 Dave Graham. SPDX-License-Identifier: Apache-2.0
+ * and thread status (RDSTAT). Decodes the SYS group opcode (u_op == OP_SYS
+ * = 6'h1F) with sub-opcode u_sub[2:0] from the shared unit bus. See
+ * docs/spec/ARCH.md §5, §9, docs/spec/ISA.md §3, §4.9, §4.10, and the
+ * v0.1.1 encoding-fix note in docs/spec/CHANGELOG.md (the original
+ * 0x50-0x56 opcode range didn't fit the 6-bit op field and was replaced by
+ * this group-opcode + sub-opcode scheme). Copyright (c) 2026 Dave Graham.
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Port list follows the exact names/widths used by tempo_top.v's
  * instantiation of u_sys. NT is a parameter (array port widths scale with
@@ -42,6 +46,7 @@ module tempo_sys #(
   input  wire [31:0]  u_a,
   input  wire [31:0]  u_b,        // unused: no sys op reads rt
   input  wire [15:0]  u_imm,
+  input  wire [2:0]   u_sub,      // sub-opcode (v0.1.1 group-opcode scheme)
   input  wire         u_rs_zero,  // unused: only WAITE (tempo_tio) needs it
   output reg           u_done,
   output reg  [31:0]   u_rd,
@@ -88,13 +93,21 @@ module tempo_sys #(
   /* verilator lint_on UNUSEDSIGNAL */
 
   // ================================================================
+  // Group-opcode gate: every sys op requires u_op==OP_SYS; the specific
+  // operation is then u_sub. Sub-opcode 7 is undefined (no SUB_* macro
+  // claims it): per docs/spec/CHANGELOG.md v0.1.1 it's a harmless no-op,
+  // u_done=1, handled by the `default` case further below.
+  // ================================================================
+  wire sys_active = u_req && (u_op == `OP_SYS);
+
+  // ================================================================
   // C2H / H2C FIFOs
   // ================================================================
   wire c2h_full, h2c_empty;
   wire [31:0] h2c_qdata;
 
-  wire push_attempt = u_req && (u_op == `OP_PUSH);
-  wire pop_attempt  = u_req && (u_op == `OP_POP);
+  wire push_attempt = sys_active && (u_sub == `SUB_PUSH);
+  wire pop_attempt  = sys_active && (u_sub == `SUB_POP);
 
   // "Room" for a push on each direction. A push into a full fifo is still
   // accepted by tempo_fifo when a simultaneous pop is asserted on the same
@@ -135,7 +148,7 @@ module tempo_sys #(
   // ================================================================
   // Host flags (set by IRQ, W1C by host)
   // ================================================================
-  wire irq_set_now = u_req && (u_op == `OP_IRQ);
+  wire irq_set_now = sys_active && (u_sub == `SUB_IRQ);
 
   always @(posedge clk) begin
     if (rst) flags_q <= 8'b0;
@@ -148,14 +161,14 @@ module tempo_sys #(
   // Inter-thread signal flags
   // ================================================================
   wire wsig_hit      = |(sig_q & u_imm[7:0]);
-  wire waitsigc_fire  = u_req && (u_op == `OP_WAITSIG) && u_f && wsig_hit;
+  wire waitsigc_fire  = sys_active && (u_sub == `SUB_WAITSIG) && u_f && wsig_hit;
 
   always @(posedge clk) begin
     if (rst) begin
       sig_q <= 8'b0;
-    end else if (u_req && u_op == `OP_SIGSET) begin
+    end else if (sys_active && u_sub == `SUB_SIGSET) begin
       sig_q <= sig_q | u_imm[7:0];
-    end else if ((u_req && u_op == `OP_SIGCLR) || waitsigc_fire) begin
+    end else if ((sys_active && u_sub == `SUB_SIGCLR) || waitsigc_fire) begin
       sig_q <= sig_q & ~u_imm[7:0]; // SIGCLR, and WAITSIGC's atomic clear (== sig_q & mask cleared)
     end
   end
@@ -180,7 +193,7 @@ module tempo_sys #(
     u_tid                       // [0]
   };
 
-  wire rdstatc_fire = u_req && (u_op == `OP_RDSTAT) && u_f;
+  wire rdstatc_fire = sys_active && (u_sub == `SUB_RDSTAT) && u_f;
   assign late_clr = rdstatc_fire ? (u_tid ? 2'b10 : 2'b01) : 2'b00;
 
   // ================================================================
@@ -193,9 +206,9 @@ module tempo_sys #(
     u_flag    = 1'b0;
     u_flag_we = 1'b0;
 
-    if (u_req) begin
-      case (u_op)
-        `OP_PUSH: begin
+    if (sys_active) begin
+      case (u_sub)
+        `SUB_PUSH: begin
           if (u_f) begin // PUSHNB
             u_done    = 1'b1;
             u_flag    = !c2h_room;
@@ -205,7 +218,7 @@ module tempo_sys #(
           end
         end
 
-        `OP_POP: begin
+        `SUB_POP: begin
           u_rd = h2c_empty ? 32'd0 : h2c_qdata;
           if (u_f) begin // POPNB
             u_done    = 1'b1;
@@ -216,17 +229,17 @@ module tempo_sys #(
           end
         end
 
-        `OP_SIGSET:  u_done = 1'b1;
-        `OP_SIGCLR:  u_done = 1'b1;
-        `OP_WAITSIG: u_done = wsig_hit;   // f=0 WAITSIG, f=1 WAITSIGC (clear handled above)
-        `OP_IRQ:     u_done = 1'b1;
+        `SUB_SIGSET:  u_done = 1'b1;
+        `SUB_SIGCLR:  u_done = 1'b1;
+        `SUB_WAITSIG: u_done = wsig_hit;   // f=0 WAITSIG, f=1 WAITSIGC (clear handled above)
+        `SUB_IRQ:     u_done = 1'b1;
 
-        `OP_RDSTAT: begin
+        `SUB_RDSTAT: begin
           u_done = 1'b1;
           u_rd   = rdstat_word;
         end
 
-        default: ; // outside 0x50..0x56: u_done stays 0
+        default: u_done = 1'b1; // u_sub==7: undefined, harmless no-op (CHANGELOG v0.1.1)
       endcase
     end
   end

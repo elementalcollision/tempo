@@ -11,8 +11,9 @@ the assembler (`tools/tempo/asm.py`), the instruction-set simulator
 ### 1.1 Threads
 * `NUM_THREADS = 2` hardware threads, ids 0 and 1. Each thread has its own
   program counter and register file. Threads issue strictly alternately, one
-  instruction per **slot**; a slot is `NUM_THREADS` clock cycles. Thread 0
-  executes in even cycles' execute phase, thread 1 in odd.
+  instruction per **slot**; a slot is `NUM_THREADS` clock cycles. Thread T
+  issues its memory request in cycles where `cycle mod NUM_THREADS == T`
+  and executes in the following cycle (see `ARCH.md` §2).
 * Instruction cost is fixed and independent of the other thread:
   * ordinary instruction: 1 slot (2 clocks at NUM_THREADS=2)
   * `LW/LB/SW/SB`: 2 slots

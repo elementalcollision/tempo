@@ -80,8 +80,9 @@ class I2cSlaveModel:
         last_scl = 1
         last_sda = 1
         bitbuf: list[int] = []
-        state = "IDLE"          # IDLE, ADDR, ACK_ADDR_W, ACK_ADDR_R, NACK_FOREIGN,
-                                 # DATA_W, ACK_DATA_W, DATA_R_LOAD, DATA_R, ACK_DATA_R
+        state = "IDLE"          # IDLE, ADDR, ACK_ADDR_W, ACK_ADDR_W_HOLD, ACK_ADDR_R,
+                                 # NACK_FOREIGN, IDLE_FOREIGN, DATA_W, ACK_DATA_W,
+                                 # ACK_DATA_W_HOLD, DATA_R_LOAD, DATA_R, ACK_DATA_R
         reg_idx = None
         out_bits: list[int] = []
         out_pos = 0
@@ -100,16 +101,33 @@ class I2cSlaveModel:
 
             # SCL held stably high while SDA moves: START or STOP.
             if scl == 1 and last_scl == 1 and sda != last_sda:
+                # A START/STOP can only be detected here immediately after a
+                # rising edge with no intervening falling edge (a confirmed
+                # bit's own falling edge would have made last_scl 0). That
+                # rising edge's bitbuf.append() was therefore always
+                # speculative -- generating STOP (or a repeated START)
+                # requires SDA low then SCL high before the final SDA
+                # transition, which looks exactly like "bit=0" until this
+                # moment reveals it wasn't. Undo it.
+                if state in ("ADDR", "DATA_W") and bitbuf:
+                    bitbuf.pop()
                 if sda == 0:
                     state = "ADDR"
                     bitbuf = []
                     self.log.append({"event": "start", "cycle": self.pinbus.cycle})
                 else:
-                    if state not in ("IDLE", "IDLE_FOREIGN"):
+                    # A master may legally STOP right after ACKing any
+                    # completed byte -- from the slave's side that is just
+                    # "parked in DATA_W with an empty bitbuf, ready for a
+                    # byte that never comes" or plain IDLE, not an error.
+                    # Only a STOP that lands mid-byte (bits already
+                    # collected) or mid-ACK-handshake is anomalous.
+                    clean = state in ("IDLE", "IDLE_FOREIGN") or (state == "DATA_W" and not bitbuf)
+                    if clean:
+                        self.log.append({"event": "stop", "cycle": self.pinbus.cycle})
+                    else:
                         self.log.append({"event": "stop_mid_transaction",
                                           "cycle": self.pinbus.cycle, "state": state})
-                    else:
-                        self.log.append({"event": "stop", "cycle": self.pinbus.cycle})
                     state = "IDLE"
                     # reg_idx intentionally persists across stop (common EEPROM convention)
                     self.pinbus.set_input(self.sda, None)
@@ -154,13 +172,45 @@ class I2cSlaveModel:
 
             if scl == 0 and last_scl == 1:
                 # falling edge: drive the next ack/bit, or release
+                #
+                # Record scl/sda as "seen" *before* dispatching: a handler
+                # below may await self._maybe_stretch(), which blocks this
+                # whole loop (no top-of-loop iterations happen) for many
+                # ticks. If last_scl/last_sda stayed stale until after that
+                # await, the next real iteration would compare fresh
+                # values against a pre-stretch snapshot and could see both
+                # signals having "changed" -- a false glitch report. A
+                # handler that also drives sda to a new value right before
+                # stretching (the ack-then-maybe-stretch branches below)
+                # additionally overwrites last_sda with that new value
+                # immediately after -- otherwise this line would still
+                # capture sda's *pre-drive* level, causing the same false
+                # positive once the loop resumes.
+                last_scl, last_sda = scl, sda
+                #
+                # ACK_ADDR_W/ACK_DATA_W cannot jump straight to DATA_W here:
+                # DATA_W is one of the rising-edge bit-sampling states, and
+                # the very next rising edge is the *ack bit's own* sample
+                # edge (the master reading the ack we just drove), not the
+                # first bit of the next byte. Route through a "_HOLD" state
+                # for one extra edge pair so that rising edge is correctly
+                # ignored (matches real I2C's 9th clock pulse per byte).
+                # ACK_ADDR_R doesn't need this: it leads to DATA_R_LOAD,
+                # which isn't a sampling state and only acts on the
+                # following falling edge, so the ack's rising edge is
+                # already safely ignored.
                 if state == "ACK_ADDR_W":
                     self.pinbus.set_input(self.sda, 0)
+                    last_sda = 0  # matches what set_input just committed (see note above)
                     reg_idx = None
                     await self._maybe_stretch()
+                    state = "ACK_ADDR_W_HOLD"
+                elif state == "ACK_ADDR_W_HOLD":
+                    self.pinbus.set_input(self.sda, None)
                     state = "DATA_W"
                 elif state == "ACK_ADDR_R":
                     self.pinbus.set_input(self.sda, 0)
+                    last_sda = 0
                     await self._maybe_stretch()
                     state = "DATA_R_LOAD"
                 elif state == "NACK_FOREIGN":
@@ -168,7 +218,11 @@ class I2cSlaveModel:
                     state = "IDLE_FOREIGN"
                 elif state == "ACK_DATA_W":
                     self.pinbus.set_input(self.sda, 0)
+                    last_sda = 0
                     await self._maybe_stretch()
+                    state = "ACK_DATA_W_HOLD"
+                elif state == "ACK_DATA_W_HOLD":
+                    self.pinbus.set_input(self.sda, None)
                     state = "DATA_W"
                 elif state == "DATA_R_LOAD":
                     value = self._read_reg(reg_idx if reg_idx is not None else 0)
@@ -187,7 +241,6 @@ class I2cSlaveModel:
                         state = "ACK_DATA_R"
                 elif state in ("DATA_W", "ADDR"):
                     self.pinbus.set_input(self.sda, None)  # keep released while receiving
-                last_scl, last_sda = scl, sda
                 continue
 
             last_scl, last_sda = scl, sda

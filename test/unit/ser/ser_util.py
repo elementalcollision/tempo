@@ -1,0 +1,318 @@
+"""Shared helpers for tempo_ser_block cocotb unit tests (test/unit/ser).
+
+Reuses test/unit/tempo_bus.py (OP_SER, unit_op, start_clock, reset_dut,
+idle_unit_bus, make_rng) for the group-opcode unit-bus protocol, and adds
+everything specific to the serializers: SER sub-opcode constants (not in
+tempo_bus.py, which only has CRC/SYS's), the SCFG bit-field builder, a
+Python mirror of the hardware's fixed-point timeline accumulator (used to
+compute expected transition times bit-for-bit, not via floating point), TX
+bit-order/line-coding reference functions, and a change-triggered
+(time_q, value) monitor.
+
+Timing convention (verified against the RTL and cross-checked against
+ARCH.md sec 4.5's OUTT description, which documents the same rule for
+POUT): every registered action in tempo_ser gated by
+`signed(time_q - target) >= 0` becomes OBSERVABLE (readable from outside,
+in lock-step with time_q) starting at time_q == target + 1, not at
+time_q == target. `observed()` below applies that +1. See NOTES-ser.md S7.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tempo_bus import (  # noqa: E402
+    OP_SER,
+    idle_unit_bus,
+    make_rng,
+    reset_dut,
+    start_clock,
+    unit_op,
+)
+
+import cocotb  # noqa: E402
+from cocotb.triggers import ReadOnly, RisingEdge  # noqa: E402
+
+MASK32 = 0xFFFFFFFF
+BIG_ATTEMPTS = 200_000  # blocking SOUT/SIN can legitimately wait ~1 word * period
+
+# ------------------------------------------------------------- sub-opcodes
+# Mirrors src/tempo_defs.vh SUB_S*; not in tempo_bus.py (SER-only).
+SUB_SCFG   = 0
+SUB_SPER   = 1
+SUB_SSTART = 2
+SUB_SOUT   = 3
+SUB_SIN    = 4
+SUB_SSTAT  = 5
+SUB_SSTOP  = 6
+SUB_UNDEF  = 7
+
+# ------------------------------------------------------------ linecode enum
+LC_NRZ       = 0
+LC_NRZI      = 1
+LC_MANCH     = 2
+LC_MANCH_INV = 3
+
+# --------------------------------------------------------- status word bits
+ST_RX_VALID    = 0
+ST_RX_OVERRUN  = 1
+ST_TX_BUSY     = 2
+ST_HOLD_FULL   = 3
+ST_RUNNING     = 4
+ST_TX_UNDERRUN = 5
+ST_MANCH_VIOL  = 6
+
+
+def stbit(status, bit):
+    return (status >> bit) & 1
+
+
+def st_tx_bits_left(status):
+    return (status >> 8) & 0xFF
+
+
+def st_rx_bits_left(status):
+    return (status >> 16) & 0xFF
+
+
+# ------------------------------------------------------------- cfg builder
+def make_cfg(out_pin=0, in_pin=0, clk_pin=0, tx_en=0, rx_en=0, clk_src=0,
+             clk_gen=0, cpol=0, cpha=0, msb_first=0, linecode=0, diff=0,
+             idle=0):
+    """SCFG word per ISA.md sec 4.7's bit table."""
+    v = 0
+    v |= (out_pin & 0x1F) << 0
+    v |= (in_pin & 0x1F) << 5
+    v |= (clk_pin & 0x1F) << 10
+    v |= (tx_en & 1) << 15
+    v |= (rx_en & 1) << 16
+    v |= (clk_src & 1) << 17
+    v |= (clk_gen & 1) << 18
+    v |= (cpol & 1) << 19
+    v |= (cpha & 1) << 20
+    v |= (msb_first & 1) << 21
+    v |= (linecode & 0x3) << 22
+    v |= (diff & 1) << 24
+    v |= (idle & 1) << 25
+    return v
+
+
+def make_period(period_int, period_frac):
+    return ((period_int & 0xFFFFFF) << 8) | (period_frac & 0xFF)
+
+
+def period_words(period_float):
+    """Split a float cycles/bit value into (integer, frac_256) for
+    make_period. Asserts the fraction is exactly representable in 1/256ths
+    (true of every period used in this test suite: .0/.25/.5/.75 etc)."""
+    integer = int(period_float)
+    frac = period_float - integer
+    frac_256 = round(frac * 256)
+    assert abs(frac_256 - frac * 256) < 1e-9, f"{period_float} not exact in 24.8"
+    return integer, frac_256
+
+
+# ------------------------------------------------------- op-level wrappers
+async def scfg(dut, unit, cfg_word):
+    return await unit_op(dut, OP_SER, sub=SUB_SCFG, f=unit, a=cfg_word)
+
+
+async def sper(dut, unit, period_word):
+    return await unit_op(dut, OP_SER, sub=SUB_SPER, f=unit, a=period_word)
+
+
+async def sstart(dut, unit, t0):
+    return await unit_op(dut, OP_SER, sub=SUB_SSTART, f=unit, a=t0)
+
+
+async def sstop(dut, unit):
+    return await unit_op(dut, OP_SER, sub=SUB_SSTOP, f=unit)
+
+
+async def sout(dut, unit, data, nbits_m1, max_attempts=BIG_ATTEMPTS):
+    return await unit_op(dut, OP_SER, sub=SUB_SOUT, f=unit, a=data, imm=nbits_m1,
+                          max_attempts=max_attempts)
+
+
+async def sin(dut, unit, nbits_m1, max_attempts=BIG_ATTEMPTS):
+    rd, _flag, _flag_we = await unit_op(dut, OP_SER, sub=SUB_SIN, f=unit,
+                                         imm=nbits_m1, max_attempts=max_attempts)
+    return rd
+
+
+async def sstat(dut, unit):
+    rd, _flag, _flag_we = await unit_op(dut, OP_SER, sub=SUB_SSTAT, f=unit)
+    return rd
+
+
+async def setup(dut, seed=None):
+    """Start the clock, reset, and idle both the unit bus and pins_q."""
+    rng = make_rng(seed) if seed is not None else None
+    await start_clock(dut)
+    idle_unit_bus(dut)
+    dut.pins_q.value = 0
+    await reset_dut(dut)
+    return rng
+
+
+# --------------------------------------------------- timeline accumulator
+# Bit-exact mirror of tempo_ser.v's {t_next,frac} += period accumulator and
+# its half/quarter/three-quarter offsets (adder + shifts only, no
+# multiply/divide -- see src/tempo_ser.v comments).
+def gen_boundaries(t0, period_int, period_frac, n):
+    """T_k for k = 0..n-1 (ISA.md sec 4.7: T_k = t0 + floor(k*period))."""
+    out = []
+    t = t0 & MASK32
+    frac = 0
+    for _ in range(n):
+        out.append(t)
+        s = frac + period_frac
+        carry = 1 if s > 0xFF else 0
+        frac = s & 0xFF
+        t = (t + period_int + carry) & MASK32
+    return out
+
+
+def half_offset(period_int, period_frac):
+    reg = (period_int << 8) | period_frac
+    return reg >> 9
+
+
+def quarter_offset(period_int, period_frac):
+    reg = (period_int << 8) | period_frac
+    return reg >> 10
+
+
+def three_quarter_offset(period_int, period_frac):
+    reg = (period_int << 8) | period_frac
+    return (3 * reg) >> 10
+
+
+def observed(target_time):
+    """A registered action gated on signed(time_q - target) >= 0 becomes
+    visible to an outside observer at time_q == target + 1 (see module
+    docstring / NOTES-ser.md S7)."""
+    return (target_time + 1) & MASK32
+
+
+# --------------------------------------------------------- bit order / lines
+def bit_order(data, nbits, msb_first):
+    """List of `nbits` bit values (0/1), in transmission/reception order."""
+    if msb_first:
+        return [(data >> (nbits - 1 - i)) & 1 for i in range(nbits)]
+    return [(data >> i) & 1 for i in range(nbits)]
+
+
+def assemble(bits, msb_first):
+    """Inverse of bit_order: right-aligned word from bits in arrival order."""
+    nbits = len(bits)
+    v = 0
+    for i, b in enumerate(bits):
+        pos = (nbits - 1 - i) if msb_first else i
+        v |= (b & 1) << pos
+    return v
+
+
+def nrzi_levels(bits, start_level=0):
+    levels = []
+    lvl = start_level
+    for b in bits:
+        if b == 0:
+            lvl ^= 1
+        levels.append(lvl)
+    return levels
+
+
+def compress(pairs):
+    """Drop consecutive duplicate values from a (time, value) list -- what
+    a change-triggered monitor would show for the same underlying signal."""
+    out = []
+    last = None
+    for t, v in pairs:
+        if v != last:
+            out.append((t, v))
+            last = v
+    return out
+
+
+def expected_nrz_nrzi(words_bits, boundaries, idle, linecode, start_level=0):
+    """Full (observed_time, level) list, one entry per boundary. linecode
+    0=NRZ (level==bit), 1=NRZI (0 toggles, 1 holds)."""
+    out = []
+    lvl = start_level if linecode == LC_NRZI else idle
+    for bit, tk in zip(words_bits, boundaries):
+        if linecode == LC_NRZ:
+            lvl = bit
+        else:
+            if bit == 0:
+                lvl ^= 1
+        out.append((observed(tk), lvl))
+    return out
+
+
+def expected_manchester(words_bits, boundaries, half_off, inverted):
+    """Full (observed_time, level) list, two entries per bit (boundary
+    phase then mid-bit phase)."""
+    out = []
+    for bit, tk in zip(words_bits, boundaries):
+        b_lvl = bit if inverted else (1 - bit)
+        m_lvl = (1 - bit) if inverted else bit
+        out.append((observed(tk), b_lvl))
+        out.append((observed(tk + half_off), m_lvl))
+    return out
+
+
+# ---------------------------------------------------------------- monitor
+class Monitor:
+    """Samples getter() every RisingEdge (at ReadOnly) and records
+    (time_q, value) whenever the value changes -- a change-triggered
+    compression of a full per-cycle sample stream, directly comparable
+    against compress()-ed expected lists."""
+
+    def __init__(self, dut, getter):
+        self.dut = dut
+        self.getter = getter
+        self.events = []
+        self._last = None
+        self._task = None
+
+    async def _run(self):
+        while True:
+            await RisingEdge(self.dut.clk)
+            await ReadOnly()
+            v = self.getter()
+            if v != self._last:
+                self.events.append((int(self.dut.time_q.value), v))
+                self._last = v
+
+    def start(self):
+        self._task = cocotb.start_soon(self._run())
+        return self
+
+    def stop(self):
+        if self._task is not None:
+            self._task.kill()
+            self._task = None
+
+    def since(self, t0):
+        return [(t, v) for (t, v) in self.events if t >= t0]
+
+
+def ovr_val_bit_getter(dut, pin):
+    return lambda: (int(dut.ovr_val.value) >> pin) & 1
+
+
+def ovr_mask_bit_getter(dut, pin):
+    return lambda: (int(dut.ovr_mask.value) >> pin) & 1
+
+
+async def wait_cycles(dut, n):
+    for _ in range(n):
+        await RisingEdge(dut.clk)
+
+
+async def drive_pin(dut, pin, value, cur=0):
+    """Set bit `pin` of pins_q to `value`, preserving other bits of `cur`
+    (the caller's tracked pins_q shadow). Returns the new shadow value."""
+    new = (cur & ~(1 << pin)) | ((value & 1) << pin)
+    dut.pins_q.value = new
+    return new

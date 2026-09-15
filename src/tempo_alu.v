@@ -55,16 +55,20 @@ module tempo_alu (
   // low-N-bits masks are also built from it (shifting an all-ones word).
   // This is the "ONE funnel shifter" shared by SLL/SRL/SRA/ROR/BFE.
   // ---------------------------------------------------------------------
+  // Built from two 32-bit shifts instead of a 64-bit concat-then-slice so
+  // that no intermediate bits go uncomputed-for-a-reason (a 64-bit temp
+  // would need its upper half only to discard it, an UNUSEDSIGNAL lint
+  // finding that is not "genuinely unused" so much as "avoidable"):
+  // amt==0 must return `lo` untouched (hi contributes nothing); otherwise
+  // the low (32-amt) bits come from lo>>amt (zero-filled from the top by
+  // `>>` itself) and the top amt bits come from hi<<(32-amt) (zero-filled
+  // from the bottom), and the two zero-filled halves don't overlap.
   function [31:0] rshift64;
     input [31:0] hi;
     input [31:0] lo;
     input [4:0]  amt;
-    reg   [63:0] wide;
-    reg   [63:0] shifted;
     begin
-      wide      = {hi, lo};
-      shifted   = wide >> amt;
-      rshift64  = shifted[31:0];
+      rshift64 = (amt == 5'd0) ? lo : ((lo >> amt) | (hi << (6'd32 - amt)));
     end
   endfunction
 
@@ -79,12 +83,19 @@ module tempo_alu (
 
   // Low `width` bits set (width in 1..32), via the same funnel: shift an
   // all-ones word right by (32-width).
+  // verilator lint_off UNUSEDSIGNAL
+  // amt6 always holds 0..31 for width in 1..32 (checked at every call site:
+  // BFE's width is imm[9:5]+1, SEXT's is bit+1), so amt6[5] is always 0 --
+  // genuinely unused, not truncated data.
   function [31:0] lowmask;
     input [5:0] width;
+    reg   [5:0] amt6;
     begin
-      lowmask = rshift64(32'h0000_0000, 32'hFFFF_FFFF, (6'd32 - width));
+      amt6    = 6'd32 - width;
+      lowmask = rshift64(32'h0000_0000, 32'hFFFF_FFFF, amt6[4:0]);
     end
   endfunction
+  // verilator lint_on UNUSEDSIGNAL
 
   wire [4:0] shamt     = b[4:0];   // R-form: rt[4:0]; I-form: core zero-extends imm5 into b
   wire [4:0] bfe_shamt = imm[4:0]; // BFE shift amount
