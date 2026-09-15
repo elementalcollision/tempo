@@ -1,0 +1,113 @@
+initial
+assume (= [before] #b1111100010101110)
+assume (= [dut.dir_q] #b00000000)
+assume (= [dut.od_q] #b00000000)
+assume (= [dut.pins_prev] #b000000000000000000000000)
+assume (= [dut.pout_r] #b1100000001110001)
+assume (= [dut.thr[0].int_armed_q] false)
+assume (= [dut.thr[0].int_ready_q] false)
+assume (= [dut.thr[0].int_t_q] #b10000000000000000000000000000000)
+assume (= [dut.thr[0].int_val_q] #b000000000000000000000000)
+assume (= [dut.thr[0].late_r] false)
+assume (= [dut.thr[0].toq_cnt_q] #b11)
+assume (= [dut.thr[0].w_cond_q] #b00)
+assume (= [dut.thr[0].w_en_q] false)
+assume (= [dut.thr[0].w_evt_r] #b00000000000000000000000000000000)
+assume (= [dut.thr[0].w_overrun_r] false)
+assume (= [dut.thr[0].w_pending_r] false)
+assume (= [dut.thr[0].w_pin_q] #b00000)
+assume (= [dut.thr[1].int_armed_q] false)
+assume (= [dut.thr[1].int_ready_q] false)
+assume (= [dut.thr[1].int_t_q] #b10000000000000000000000000000000)
+assume (= [dut.thr[1].int_val_q] #b000000000000000000000000)
+assume (= [dut.thr[1].late_r] false)
+assume (= [dut.thr[1].toq_cnt_q] #b11)
+assume (= [dut.thr[1].w_cond_q] #b00)
+assume (= [dut.thr[1].w_en_q] false)
+assume (= [dut.thr[1].w_evt_r] #b00000000000000000000000000000000)
+assume (= [dut.thr[1].w_overrun_r] false)
+assume (= [dut.thr[1].w_pending_r] false)
+assume (= [dut.thr[1].w_pin_q] #b00000)
+assume (= [dut.time_q] #b10110001111111111111111111101100)
+assume (= [dut.ui_sync0] #b00000000)
+assume (= [dut.ui_sync1] #b00000000)
+assume (= [dut.uio_sync0] #b00000000)
+assume (= [dut.uio_sync1] #b00000000)
+assume (= [expect_val] #b1101001100100001)
+assume (= [init] false)
+assume (= [tracked] true)
+assume (= (select [dut.thr[0].toq_mask_q] #b1) #b0100101100000001)
+assume (= (select [dut.thr[0].toq_mask_q] #b0) #b1001010011111111)
+assume (= (select [dut.thr[0].toq_t_q] #b0) #b10110001111111111111111111111110)
+assume (= (select [dut.thr[0].toq_t_q] #b1) #b00110100000000000001000010100011)
+assume (= (select [dut.thr[0].toq_val_q] #b1) #b1100010001110000)
+assume (= (select [dut.thr[0].toq_val_q] #b0) #b1100010001110001)
+assume (= (select [dut.thr[1].toq_mask_q] #b1) #b0010011110000100)
+assume (= (select [dut.thr[1].toq_mask_q] #b0) #b0010011110000100)
+assume (= (select [dut.thr[1].toq_t_q] #b0) #b10110001111111111111111111111100)
+assume (= (select [dut.thr[1].toq_t_q] #b1) #b10010001111111111111111111111111)
+assume (= (select [dut.thr[1].toq_val_q] #b1) #b1000110001011011)
+assume (= (select [dut.thr[1].toq_val_q] #b0) #b1000110001011011)
+
+state 0
+assume (= [clk] false)
+
+state 1
+assume (= [clk] false)
+
+state 2
+assume (= [clk] false)
+
+state 3
+assume (= [clk] false)
+
+state 4
+assume (= [clk] false)
+
+state 5
+assume (= [clk] false)
+
+state 6
+assume (= [clk] false)
+
+state 7
+assume (= [clk] false)
+
+state 8
+assume (= [clk] false)
+
+state 9
+assume (= [clk] false)
+
+state 10
+assume (= [clk] false)
+
+state 11
+assume (= [clk] false)
+
+state 12
+assume (= [clk] false)
+
+state 13
+assume (= [clk] false)
+
+state 14
+assume (= [clk] false)
+
+state 15
+assume (= [clk] false)
+
+state 16
+assume (= [clk] false)
+
+state 17
+assume (= [clk] false)
+
+state 18
+assume (= [clk] false)
+
+state 19
+assume (= [clk] false)
+
+state 20
+assume (= [clk] false)

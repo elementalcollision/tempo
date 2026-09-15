@@ -35,3 +35,18 @@ Flops are 59% of the logic area (2,497 x ~49 um^2 = 122K); mux2 cells 22%.
 
 Rule: no area change lands without the unit tests, the co-sim and the system
 tests staying green.
+
+## 2026-09-15 — first LibreLane run (6x4, SRAM macro at [832,187], PL_TARGET_DENSITY 60)
+
+| Metric (floorplan/global placement) | Value |
+|---|---:|
+| core area | 902,417 um^2 |
+| std-cell instance area (LibreLane synthesis) | 337,433 um^2 |
+| macro area | 140,183 um^2 |
+| instance utilisation | 52.9% (global placement reports 51.0%) |
+
+SRAM power: TopMetal1 is reserved by TT on cmos5l and the macro occupies
+Metal1-4, so the macro's vertical Metal4 straps are extended 19 um past its
+top/bottom edges (`macro/*/extend_pdn.py`) and tied to a Metal2/Metal3 ring
+(`src/pdn_cfg.tcl`, from Liamolucko/ttihp0p4-sram-test); PDN generation,
+placement and CTS pass with this.

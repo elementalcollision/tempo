@@ -3,26 +3,38 @@ bits, (k) SSTOP, (l) ovr_mask contents / unit-1-wins merge -- plus a basic
 smoke test exercising the SCFG/SPER/SSTART/SOUT/SSTAT/SSTOP sequence.
 """
 import cocotb
-from cocotb.triggers import ReadOnly, RisingEdge
 
 from ser_util import (
+    LC_MANCH,
     LC_NRZ,
+    MASK32,
     ST_HOLD_FULL,
+    ST_MANCH_VIOL,
     ST_RUNNING,
+    ST_RX_OVERRUN,
+    ST_RX_VALID,
     ST_TX_BUSY,
     ST_TX_UNDERRUN,
+    bit_order,
+    gen_boundaries,
     make_cfg,
     make_period,
+    observed,
+    period_words,
+    rx_arm_only,
     scfg,
     setup,
+    sin,
     sout,
     sper,
     sstart,
     sstat,
     sstop,
+    st_rx_bits_left,
     st_tx_bits_left,
     stbit,
     wait_cycles,
+    wait_until_time,
 )
 
 
@@ -62,3 +74,216 @@ async def test_smoke_basic_sequence(dut):
     await sstop(dut, 0)
     status = await sstat(dut, 0)
     assert status == 0, f"status after SSTOP should be all-clear, got {status:#010x}"
+
+
+# --------------------------------------------------------------- (i) diff
+@cocotb.test()
+async def test_i_diff_output(dut):
+    """diff=1: out_pin+1 always shows the complement of out_pin, and both
+    pins appear in ovr_mask, throughout a whole transmission (idle
+    stretches included, not just while actively shifting)."""
+    await setup(dut)
+    unit, out_pin = 0, 5
+    period_int, period_frac = period_words(4.0)
+
+    cfg = make_cfg(out_pin=out_pin, tx_en=1, diff=1, idle=1, linecode=LC_NRZ)
+    await scfg(dut, unit, cfg)
+    await sper(dut, unit, make_period(period_int, period_frac))
+
+    mask = int(dut.ovr_mask.value)
+    assert (mask >> out_pin) & 1 == 1
+    assert (mask >> (out_pin + 1)) & 1 == 1
+
+    word = 0b10110101
+    t0 = (int(dut.time_q.value) + 20) & MASK32
+    await sout(dut, unit, word, 7)
+    await sstart(dut, unit, t0)
+
+    for _ in range(70):  # spans idle-before-t0, all 8 bits, and idle-after
+        await wait_cycles(dut, 1)
+        val = int(dut.ovr_val.value)
+        b0 = (val >> out_pin) & 1
+        b1 = (val >> (out_pin + 1)) & 1
+        assert b1 == (1 - b0), f"diff pin not complementary: out={b0} out+1={b1}"
+
+    await sstop(dut, unit)
+
+
+@cocotb.test()
+async def test_i_diff_output_out_of_range(dut):
+    """diff=1 with out_pin=15 (out_pin+1=16): pin 16 never appears in the
+    16-bit ovr_mask/ovr_val (ARCH.md sec 7: "indexes >=16 are ignored")."""
+    await setup(dut)
+    unit, out_pin = 0, 15
+
+    cfg = make_cfg(out_pin=out_pin, tx_en=1, diff=1, linecode=LC_NRZ)
+    await scfg(dut, unit, cfg)
+    await sper(dut, unit, make_period(4, 0))
+
+    mask = int(dut.ovr_mask.value)
+    assert mask == (1 << out_pin), f"expected only bit {out_pin} set, got {mask:#06x}"
+
+    t0 = (int(dut.time_q.value) + 20) & MASK32
+    await sout(dut, unit, 0xFF, 7)
+    await sstart(dut, unit, t0)
+    await wait_cycles(dut, 60)
+
+    mask = int(dut.ovr_mask.value)
+    assert mask == (1 << out_pin), f"expected only bit {out_pin} set, got {mask:#06x}"
+
+    await sstop(dut, unit)
+
+
+# ------------------------------------------------------------- (j) status
+@cocotb.test()
+async def test_j_status_fields(dut):
+    """Exact tx_bits_left/rx_bits_left values at known points, and that
+    every documented status bit position (ISA.md sec 4.7) reflects the
+    right condition, not just "some" bit changing."""
+    await setup(dut)
+    unit = 0
+    nbits = 10
+    period_int, period_frac = period_words(10.0)
+
+    cfg = make_cfg(out_pin=2, in_pin=8, tx_en=1, rx_en=1, linecode=LC_NRZ)
+    await scfg(dut, unit, cfg)
+    await sper(dut, unit, make_period(period_int, period_frac))
+
+    status = await sstat(dut, unit)
+    assert status == 0, f"status before SSTART should be all-clear, got {status:#x}"
+
+    t0 = (int(dut.time_q.value) + 20) & MASK32
+    await sout(dut, unit, 0x155, nbits - 1)
+    await sstart(dut, unit, t0)
+    await rx_arm_only(dut, unit, nbits - 1)
+
+    status = await sstat(dut, unit)
+    assert stbit(status, ST_RUNNING) == 1
+    assert stbit(status, ST_HOLD_FULL) == 0   # word already moved out of holding
+    assert stbit(status, ST_TX_BUSY) == 0     # ...and not yet loaded into the shifter either
+    assert st_tx_bits_left(status) == 0
+
+    boundaries = gen_boundaries(t0, period_int, period_frac, nbits)
+
+    # Right after bit 0 loads (t0): 9 of 10 bits remain.
+    await wait_until_time(dut, observed(boundaries[0]))
+    status = await sstat(dut, unit)
+    assert stbit(status, ST_TX_BUSY) == 1
+    assert st_tx_bits_left(status) == nbits - 1, f"status={status:#x}"
+    assert st_rx_bits_left(status) == nbits, f"status={status:#x}"  # nothing sampled yet
+
+    # After bit 4 (boundary index 4) becomes visible: 5 bits remain.
+    await wait_until_time(dut, observed(boundaries[4]))
+    status = await sstat(dut, unit)
+    assert st_tx_bits_left(status) == nbits - 5, f"status={status:#x}"
+    assert st_rx_bits_left(status) == nbits - 4, f"status={status:#x}"
+
+    # After the whole word ships, tx_busy clears and hold stays empty.
+    await wait_cycles(dut, nbits * (period_int + 1) + 10)
+    status = await sstat(dut, unit)
+    assert stbit(status, ST_TX_BUSY) == 0
+    assert stbit(status, ST_HOLD_FULL) == 0
+    assert stbit(status, ST_TX_UNDERRUN) == 1  # nothing was queued to follow
+
+    await sstop(dut, unit)
+
+
+# --------------------------------------------------------------- (k) SSTOP
+@cocotb.test()
+async def test_k_sstop_clears_everything(dut):
+    """SSTOP mid-word, mid-reception, with every sticky flag set: status
+    goes to exactly 0 and ovr_mask goes to 0."""
+    await setup(dut)
+    unit = 0
+    period_int, period_frac = period_words(8.0)
+
+    cfg = make_cfg(out_pin=6, in_pin=9, tx_en=1, rx_en=1, linecode=LC_MANCH, diff=1)
+    await scfg(dut, unit, cfg)
+    await sper(dut, unit, make_period(period_int, period_frac))
+
+    t0 = (int(dut.time_q.value) + 20) & MASK32
+    await sout(dut, unit, 0b10101010, 7)
+    await sstart(dut, unit, t0)
+    await rx_arm_only(dut, unit, 7)
+
+    # Let the TX word ship (setting tx_underrun once it runs out) while RX
+    # sits armed but unfed (pin floats at 0, which will not decode a clean
+    # Manchester pattern -- fine, we only need manch_viol to latch, not a
+    # correct word).
+    await wait_cycles(dut, 30 * (period_int + 1))
+
+    status = await sstat(dut, unit)
+    assert status != 0, "expected some sticky/live status before SSTOP"
+    assert int(dut.ovr_mask.value) != 0, "expected a pin claim before SSTOP"
+
+    await sstop(dut, unit)
+
+    status = await sstat(dut, unit)
+    assert status == 0, f"status after SSTOP should be exactly 0, got {status:#010x}"
+    assert int(dut.ovr_mask.value) == 0, "ovr_mask should be released after SSTOP"
+    assert int(dut.ovr_val.value) == 0
+
+    rd = await sin(dut, unit, 7)
+    assert rd == 0, "SIN after SSTOP should re-arm cleanly and eventually just block/return fresh"
+
+
+# --------------------------------------------------------- (l) ovr merge
+@cocotb.test()
+async def test_l_ovr_mask_contents_no_overlap(dut):
+    """Two units claiming disjoint pins: ovr_mask is the plain union, each
+    with its own level."""
+    await setup(dut)
+    cfg0 = make_cfg(out_pin=3, diff=1, tx_en=1, idle=0, linecode=LC_NRZ)
+    cfg1 = make_cfg(clk_pin=7, clk_src=0, clk_gen=1, cpol=1, tx_en=0, rx_en=1)
+    await scfg(dut, 0, cfg0)
+    await scfg(dut, 1, cfg1)
+    await sper(dut, 0, make_period(*period_words(10.0)))
+    await sper(dut, 1, make_period(*period_words(10.0)))
+
+    t0 = (int(dut.time_q.value) + 20) & MASK32
+    await sstart(dut, 0, t0)
+    await sstart(dut, 1, t0)
+    await rx_arm_only(dut, 1, 7)
+
+    mask = int(dut.ovr_mask.value)
+    assert mask == (1 << 3) | (1 << 4) | (1 << 7), f"mask={mask:#06x}"
+
+    val = int(dut.ovr_val.value)
+    assert (val >> 3) & 1 == 0        # unit0 idle=0
+    assert (val >> 4) & 1 == 1        # diff complement
+    assert (val >> 7) & 1 == 1        # unit1's generated clock parks at cpol=1
+
+    await sstop(dut, 0)
+    await sstop(dut, 1)
+
+
+@cocotb.test()
+async def test_l_unit1_wins_on_overlap(dut):
+    """Both units claim the same out_pin: ovr_mask is still the union (one
+    bit), but unit 1's level wins over unit 0's."""
+    await setup(dut)
+    pin = 6
+    cfg0 = make_cfg(out_pin=pin, tx_en=1, idle=0, linecode=LC_NRZ)
+    cfg1 = make_cfg(out_pin=pin, tx_en=1, idle=1, linecode=LC_NRZ)
+    await scfg(dut, 0, cfg0)
+    await scfg(dut, 1, cfg1)
+    await sper(dut, 0, make_period(*period_words(20.0)))
+    await sper(dut, 1, make_period(*period_words(20.0)))
+
+    t0 = (int(dut.time_q.value) + 20) & MASK32
+    await sstart(dut, 0, t0)
+    await sstart(dut, 1, t0)
+
+    mask = int(dut.ovr_mask.value)
+    assert mask == (1 << pin), f"mask={mask:#06x}"
+
+    val = int(dut.ovr_val.value)
+    assert (val >> pin) & 1 == 1, "unit 1 (idle=1) should win over unit 0 (idle=0)"
+
+    # Confirm unit 0 alone (mask_1 not covering the pin) is visible when
+    # unit 1 releases it.
+    await sstop(dut, 1)
+    val = int(dut.ovr_val.value)
+    assert (val >> pin) & 1 == 0, "with unit 1 stopped, unit 0's level should show"
+
+    await sstop(dut, 0)

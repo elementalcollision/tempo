@@ -4,3 +4,29 @@
 ##   0:00:00  Trying induction in step 18..
 ##   0:00:00  Trying induction in step 17..
 ##   0:00:00  Trying induction in step 16..
+##   0:00:00  Trying induction in step 15..
+##   0:00:00  Trying induction in step 14..
+##   0:00:01  Trying induction in step 13..
+##   0:00:01  Trying induction in step 12..
+##   0:00:01  Trying induction in step 11..
+##   0:00:01  Trying induction in step 10..
+##   0:00:01  Trying induction in step 9..
+##   0:00:01  Trying induction in step 8..
+##   0:00:01  Trying induction in step 7..
+##   0:00:01  Trying induction in step 6..
+##   0:00:01  Trying induction in step 5..
+##   0:00:01  Trying induction in step 4..
+##   0:00:02  Trying induction in step 3..
+##   0:00:02  Trying induction in step 2..
+##   0:00:02  Trying induction in step 1..
+##   0:00:02  Trying induction in step 0..
+##   0:00:02  Temporal induction failed!
+##   0:00:02  Value for anyconst outt_props.MASK (outt_props.v:33.63-33.67): 49185
+##   0:00:02  Value for anyconst outt_props.T (outt_props.v:33.29-33.30): 1443175424
+##   0:00:02  Value for anyconst outt_props.VAL (outt_props.v:33.58-33.61): 4896
+##   0:00:02  Assert failed in outt_props: outt_props.v:59.36-59.82 (_witness_.check_assert_outt_props_v_59_66)
+##   0:00:02  Writing trace to VCD file: engine_0/trace_induct.vcd
+##   0:00:02  Writing trace to Verilog testbench: engine_0/trace_induct_tb.v
+##   0:00:02  Writing trace to constraints file: engine_0/trace_induct.smtc
+##   0:00:02  Writing trace to Yosys witness file: engine_0/trace_induct.yw
+##   0:00:02  Status: failed

@@ -1,9 +1,16 @@
+[tasks]
+prove
+bmc
+
 [options]
-mode prove
-depth 20
+prove: mode prove
+prove: depth 20
+bmc: mode bmc
+bmc: depth 40
 
 [engines]
-smtbmc yices
+prove: smtbmc yices
+bmc: smtbmc boolector
 
 [script]
 read_verilog -formal -I. outt_props.v

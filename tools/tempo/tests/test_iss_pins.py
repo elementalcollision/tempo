@@ -72,17 +72,19 @@ def test_late_flag_not_set_for_future_target():
 
 
 def test_timed_output_fifo_order_preserved():
-    # Two OUTT entries queued out of chronological order must still fire
-    # in FIFO order (an earlier-queued-but-later entry blocks behind head).
+    # Two OUTT entries queued out of chronological order must still fire in
+    # FIFO order (an earlier-queued-but-later entry blocks behind head).
+    # Uses two disjoint uo_out-range masks (bit 10 and bit 15) since those
+    # pins are always driven (no DIR/OD gating needed, unlike uio 0-7).
     m = iss.Machine()
     src = """
         rdtime r3
         addi   r5, r3, 200
         addi   r6, r3, 100      ; earlier target, queued SECOND
         li     r4, 0xFFFF
-        outt   r4, r5, 0x00FF   ; queued first: fires at r5 (200)
+        outt   r4, r5, 0x0400   ; queued first (bit 10): fires at r5 (200)
         li     r7, 0xFFFF
-        outt   r7, r6, 0xFF00   ; queued second: fires at r6 (100), but FIFO order means it waits behind head
+        outt   r7, r6, 0x8000   ; queued second (bit 15): fires at r6 (100), but FIFO order means it waits behind head
         halt   0
     """
     m.load_words(asm.assemble(src))
@@ -91,11 +93,12 @@ def test_timed_output_fifo_order_preserved():
                  # targets, so keep stepping well past it rather than
                  # stopping at run_until_halted's first HALT.
     assert m.halted(0)
-    times = [t for (t, pin, val) in m.pin_log if pin < 8]
-    times_high = [t for (t, pin, val) in m.pin_log if 10 <= pin <= 15]
-    # low-byte change (from the first-queued entry) must occur at/​before
-    # the high-byte change (second-queued), since entries fire in order.
-    assert min(times) <= min(times_high)
+    times_bit10 = [t for (t, pin, val) in m.pin_log if pin == 10]
+    times_bit15 = [t for (t, pin, val) in m.pin_log if pin == 15]
+    assert times_bit10 and times_bit15
+    # the first-queued entry (bit 10, target 200) must fire at/before the
+    # second-queued one (bit 15, target 100 -- but stuck behind head)
+    assert min(times_bit10) <= min(times_bit15)
 
 
 def test_timed_output_fifo_blocks_when_full():

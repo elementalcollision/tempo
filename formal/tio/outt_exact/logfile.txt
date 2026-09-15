@@ -1,47 +1,98 @@
-SBY 23:30:31 [outt_exact] Removing directory '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/outt_exact'.
-SBY 23:30:31 [outt_exact] Copy '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/outt_props.v' to '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/outt_exact/src/outt_props.v'.
-SBY 23:30:31 [outt_exact] Copy '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/../../src/tempo_tio.v' to '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/outt_exact/src/tempo_tio.v'.
-SBY 23:30:31 [outt_exact] Copy '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/../../src/tempo_defs.vh' to '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/outt_exact/src/tempo_defs.vh'.
-SBY 23:30:31 [outt_exact] engine_0: smtbmc yices
-SBY 23:30:31 [outt_exact] base: starting process "cd outt_exact/src; yosys -ql ../model/design.log ../model/design.ys"
-SBY 23:30:31 [outt_exact] base: finished (returncode=0)
-SBY 23:30:31 [outt_exact] prep: starting process "cd outt_exact/model; yosys -ql design_prep.log design_prep.ys"
-SBY 23:30:31 [outt_exact] prep: finished (returncode=0)
-SBY 23:30:31 [outt_exact] smt2: starting process "cd outt_exact/model; yosys -ql design_smt2.log design_smt2.ys"
-SBY 23:30:31 [outt_exact] smt2: finished (returncode=0)
-SBY 23:30:31 [outt_exact] engine_0.basecase: starting process "cd outt_exact; yosys-smtbmc -s yices --presat --unroll --noprogress -t 20  --append 0 --dump-vcd engine_0/trace.vcd --dump-yw engine_0/trace.yw --dump-vlogtb engine_0/trace_tb.v --dump-smtc engine_0/trace.smtc model/design_smt2.smt2"
-SBY 23:30:31 [outt_exact] engine_0.induction: starting process "cd outt_exact; yosys-smtbmc -s yices --presat --unroll -i --noprogress -t 20  --append 0 --dump-vcd engine_0/trace_induct.vcd --dump-yw engine_0/trace_induct.yw --dump-vlogtb engine_0/trace_induct_tb.v --dump-smtc engine_0/trace_induct.smtc model/design_smt2.smt2"
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Solver: yices
-SBY 23:30:31 [outt_exact] engine_0.induction: ##   0:00:00  Solver: yices
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 0..
-SBY 23:30:31 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 20..
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 0..
-SBY 23:30:31 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 19..
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 1..
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 1..
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 2..
-SBY 23:30:31 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 18..
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 2..
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 3..
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 3..
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  BMC failed!
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Value for anyconst outt_props.MASK (outt_props.v:33.63-33.67): 32768
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Value for anyconst outt_props.T (outt_props.v:33.29-33.30): 1
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Value for anyconst outt_props.VAL (outt_props.v:33.58-33.61): 16385
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Assert failed in outt_props: outt_props.v:58.36-58.75 (_witness_.check_assert_outt_props_v_58_65)
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Writing trace to VCD file: engine_0/trace.vcd
-SBY 23:30:31 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 17..
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Writing trace to Verilog testbench: engine_0/trace_tb.v
-SBY 23:30:31 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 16..
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Writing trace to constraints file: engine_0/trace.smtc
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Writing trace to Yosys witness file: engine_0/trace.yw
-SBY 23:30:31 [outt_exact] engine_0.basecase: ##   0:00:00  Status: failed
-SBY 23:30:31 [outt_exact] engine_0.basecase: finished (returncode=1)
-SBY 23:30:31 [outt_exact] engine_0.basecase: Status returned by engine for basecase: FAIL
-SBY 23:30:31 [outt_exact] engine_0.induction: terminating process
-SBY 23:30:31 [outt_exact] summary: Elapsed clock time [H:MM:SS (secs)]: 0:00:00 (0)
-SBY 23:30:31 [outt_exact] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:00 (0)
-SBY 23:30:31 [outt_exact] summary: engine_0 (smtbmc yices) returned FAIL for basecase
-SBY 23:30:31 [outt_exact] summary: counterexample trace [basecase]: outt_exact/engine_0/trace.vcd
-SBY 23:30:31 [outt_exact] summary:   failed assertion outt_props._witness_.check_assert_outt_props_v_58_65 at outt_props.v:58.36-58.75 step 3
-SBY 23:30:31 [outt_exact] DONE (FAIL, rc=2)
+SBY 23:31:36 [outt_exact] Removing directory '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/outt_exact'.
+SBY 23:31:36 [outt_exact] Copy '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/outt_props.v' to '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/outt_exact/src/outt_props.v'.
+SBY 23:31:36 [outt_exact] Copy '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/../../src/tempo_tio.v' to '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/outt_exact/src/tempo_tio.v'.
+SBY 23:31:36 [outt_exact] Copy '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/../../src/tempo_defs.vh' to '/Users/dave/Claude_Primary/Jane_Street_ASIC/formal/tio/outt_exact/src/tempo_defs.vh'.
+SBY 23:31:36 [outt_exact] engine_0: smtbmc yices
+SBY 23:31:36 [outt_exact] base: starting process "cd outt_exact/src; yosys -ql ../model/design.log ../model/design.ys"
+SBY 23:31:37 [outt_exact] base: finished (returncode=0)
+SBY 23:31:37 [outt_exact] prep: starting process "cd outt_exact/model; yosys -ql design_prep.log design_prep.ys"
+SBY 23:31:37 [outt_exact] prep: finished (returncode=0)
+SBY 23:31:37 [outt_exact] smt2: starting process "cd outt_exact/model; yosys -ql design_smt2.log design_smt2.ys"
+SBY 23:31:37 [outt_exact] smt2: finished (returncode=0)
+SBY 23:31:37 [outt_exact] engine_0.basecase: starting process "cd outt_exact; yosys-smtbmc -s yices --presat --unroll --noprogress -t 20  --append 0 --dump-vcd engine_0/trace.vcd --dump-yw engine_0/trace.yw --dump-vlogtb engine_0/trace_tb.v --dump-smtc engine_0/trace.smtc model/design_smt2.smt2"
+SBY 23:31:37 [outt_exact] engine_0.induction: starting process "cd outt_exact; yosys-smtbmc -s yices --presat --unroll -i --noprogress -t 20  --append 0 --dump-vcd engine_0/trace_induct.vcd --dump-yw engine_0/trace_induct.yw --dump-vlogtb engine_0/trace_induct_tb.v --dump-smtc engine_0/trace_induct.smtc model/design_smt2.smt2"
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Solver: yices
+SBY 23:31:37 [outt_exact] engine_0.induction: ##   0:00:00  Solver: yices
+SBY 23:31:37 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 20..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 0..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 0..
+SBY 23:31:37 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 19..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 1..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 1..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 2..
+SBY 23:31:37 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 18..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 2..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 3..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 3..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 4..
+SBY 23:31:37 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 17..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 4..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 5..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 5..
+SBY 23:31:37 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 16..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 6..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 6..
+SBY 23:31:37 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 15..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 7..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 7..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 8..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 8..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 9..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 9..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 10..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 10..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 11..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 11..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 12..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 12..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 13..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 13..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 14..
+SBY 23:31:37 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assertions in step 14..
+SBY 23:31:38 [outt_exact] engine_0.basecase: ##   0:00:00  Checking assumptions in step 15..
+SBY 23:31:38 [outt_exact] engine_0.induction: ##   0:00:00  Trying induction in step 14..
+SBY 23:31:38 [outt_exact] engine_0.basecase: ##   0:00:01  Checking assertions in step 15..
+SBY 23:31:38 [outt_exact] engine_0.induction: ##   0:00:01  Trying induction in step 13..
+SBY 23:31:38 [outt_exact] engine_0.induction: ##   0:00:01  Trying induction in step 12..
+SBY 23:31:38 [outt_exact] engine_0.basecase: ##   0:00:01  Checking assumptions in step 16..
+SBY 23:31:38 [outt_exact] engine_0.induction: ##   0:00:01  Trying induction in step 11..
+SBY 23:31:38 [outt_exact] engine_0.basecase: ##   0:00:01  Checking assertions in step 16..
+SBY 23:31:38 [outt_exact] engine_0.induction: ##   0:00:01  Trying induction in step 10..
+SBY 23:31:38 [outt_exact] engine_0.induction: ##   0:00:01  Trying induction in step 9..
+SBY 23:31:38 [outt_exact] engine_0.basecase: ##   0:00:01  Checking assumptions in step 17..
+SBY 23:31:38 [outt_exact] engine_0.basecase: ##   0:00:01  Checking assertions in step 17..
+SBY 23:31:38 [outt_exact] engine_0.induction: ##   0:00:01  Trying induction in step 8..
+SBY 23:31:38 [outt_exact] engine_0.basecase: ##   0:00:01  Checking assumptions in step 18..
+SBY 23:31:38 [outt_exact] engine_0.induction: ##   0:00:01  Trying induction in step 7..
+SBY 23:31:38 [outt_exact] engine_0.basecase: ##   0:00:01  Checking assertions in step 18..
+SBY 23:31:38 [outt_exact] engine_0.induction: ##   0:00:01  Trying induction in step 6..
+SBY 23:31:38 [outt_exact] engine_0.basecase: ##   0:00:01  Checking assumptions in step 19..
+SBY 23:31:38 [outt_exact] engine_0.induction: ##   0:00:01  Trying induction in step 5..
+SBY 23:31:39 [outt_exact] engine_0.basecase: ##   0:00:01  Checking assertions in step 19..
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:01  Trying induction in step 4..
+SBY 23:31:39 [outt_exact] engine_0.basecase: ##   0:00:02  Status: passed
+SBY 23:31:39 [outt_exact] engine_0.basecase: finished (returncode=0)
+SBY 23:31:39 [outt_exact] engine_0.basecase: Status returned by engine for basecase: pass
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Trying induction in step 3..
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Trying induction in step 2..
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Trying induction in step 1..
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Trying induction in step 0..
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Temporal induction failed!
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Value for anyconst outt_props.MASK (outt_props.v:33.63-33.67): 49185
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Value for anyconst outt_props.T (outt_props.v:33.29-33.30): 1443175424
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Value for anyconst outt_props.VAL (outt_props.v:33.58-33.61): 4896
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Assert failed in outt_props: outt_props.v:59.36-59.82 (_witness_.check_assert_outt_props_v_59_66)
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Writing trace to VCD file: engine_0/trace_induct.vcd
+SBY 23:31:39 [outt_exact] engine_0.induction: ##   0:00:02  Writing trace to Verilog testbench: engine_0/trace_induct_tb.v
+SBY 23:31:40 [outt_exact] engine_0.induction: ##   0:00:02  Writing trace to constraints file: engine_0/trace_induct.smtc
+SBY 23:31:40 [outt_exact] engine_0.induction: ##   0:00:02  Writing trace to Yosys witness file: engine_0/trace_induct.yw
+SBY 23:31:40 [outt_exact] engine_0.induction: ##   0:00:02  Status: failed
+SBY 23:31:40 [outt_exact] engine_0.induction: finished (returncode=1)
+SBY 23:31:40 [outt_exact] engine_0.induction: Status returned by engine for induction: FAIL
+SBY 23:31:40 [outt_exact] summary: Elapsed clock time [H:MM:SS (secs)]: 0:00:03 (3)
+SBY 23:31:40 [outt_exact] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:05 (5)
+SBY 23:31:40 [outt_exact] summary: engine_0 (smtbmc yices) returned pass for basecase
+SBY 23:31:40 [outt_exact] summary: engine_0 (smtbmc yices) returned FAIL for induction
+SBY 23:31:40 [outt_exact] summary: counterexample trace [induction]: outt_exact/engine_0/trace_induct.vcd
+SBY 23:31:40 [outt_exact] summary:   failed assertion outt_props._witness_.check_assert_outt_props_v_59_66 at outt_props.v:59.36-59.82
+SBY 23:31:40 [outt_exact] DONE (UNKNOWN, rc=4)

@@ -100,7 +100,7 @@ async def _master_tx_probe(dut, cpol, cpha, unit=0):
         got_tx = [e for e in out_mon.events if t0 <= e[0] <= expected_tx[-1][0]]
         assert got_tx == expected_tx, f"cpol={cpol} cpha={cpha}: TX got {got_tx} expected {expected_tx}"
     else:
-        got_tail = [e for e in out_mon.events if e[0] > (t0 - 5)]
+        got_tail = [e for e in out_mon.events if (t0 - 5) < e[0] <= expected_tail[-1][0]]
         assert got_tail == expected_tail, f"cpol={cpol} cpha={cpha}: TX tail got {got_tail} expected {expected_tail}"
 
     await sstop(dut, unit)

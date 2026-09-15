@@ -31,7 +31,9 @@ module outt_props (input wire clk);
   // Restrict the environment: only thread 0 issues, only OUTT, one accepted write
   // ever (a "tracked" write); all other requests are non-pin ops.
   (* anyconst *) reg [31:0] T; (* anyconst *) reg [15:0] VAL, MASK;
-  reg tracked; reg [15:0] before;
+  reg tracked; reg [15:0] before; reg [15:0] expect_val;
+  // OUTT (f=0) writes rs bits in place; OUTTB (f=1) broadcasts rs[0] (ISA v0.1.2)
+  wire [15:0] issued_val = u_f ? {16{u_a[0]}} : u_a[15:0];
   wire accept = u_req && u_done && (u_op == `OP_OUTT) && (u_tid == 1'b0);
   always @(*) begin
     if (!init) begin
@@ -44,10 +46,9 @@ module outt_props (input wire clk);
     end
   end
   always @(posedge clk) begin
-    if (rst) begin tracked <= 0; before <= 0; end
+    if (rst) begin tracked <= 0; before <= 0; expect_val <= 0; end
     else if (accept && !tracked) begin
-      tracked <= 1; before <= pout_q;
-      // must be scheduled in the future
+      tracked <= 1; before <= pout_q; expect_val <= issued_val;
     end
   end
   always @(*) if (!init && accept && !tracked) assume($signed(time_q - T) < 0);
@@ -55,6 +56,6 @@ module outt_props (input wire clk);
   // exactness
   always @(*) if (!init && tracked) begin
     if ($signed(time_q - T) <= 0)  assert((pout_q & MASK) == (before & MASK));   // unchanged up to and including cycle T
-    if ($signed(time_q - T) > 0)   assert((pout_q & MASK) == (VAL & MASK));      // holds from cycle T+1 on
+    if ($signed(time_q - T) > 0)   assert((pout_q & MASK) == (expect_val & MASK)); // holds from cycle T+1 on
   end
 endmodule
