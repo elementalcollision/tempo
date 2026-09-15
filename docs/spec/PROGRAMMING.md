@@ -10,10 +10,14 @@ edge you produce is `SETPT/CLRPT/OUTT` at the cursor, and you advance the
 cursor by the bit period. The CPU runs ahead of the wire; the timed-output
 FIFO (2 entries per thread) absorbs the difference. Rules:
 
-* Re-sync the cursor with `rdtime r3; addi r3, r3, margin` after any wait
-  whose length you do not control (e.g. a blocking `pop`). Otherwise the
-  cursor is stale, writes fire "late" (immediately) and the `LATE` flag is
-  set — visible in `RDSTAT` and in the `STATUS` CSR.
+* Re-sync the cursor after any wait whose length you do not control (e.g. a
+  blocking `pop`): `rdtime r2; sub r2, r2, r3; blt r2, r0, ok; rdtime r3;
+  addi r3, r3, margin`. Otherwise the cursor is stale, the first write fires
+  "late" (immediately) while later ones keep their old schedule, and the
+  `LATE` flag is set — visible in `RDSTAT` and in the `STATUS` CSR. Never
+  move the cursor *backwards* past writes already queued: the timed-output
+  FIFO fires in order, so an earlier time behind a later head waits
+  (`i2c_master.s` waits for the STOP to complete before re-syncing).
 * Never queue more than two timed writes before something that blocks
   until they fire (`WAITT`, `WAITP`, `INT`), or the third write blocks the
   thread — harmless, but it makes the program's own timing depend on the
@@ -34,9 +38,11 @@ the thread was busy. Anchor everything that follows on that timestamp:
         sin     r3, 0, 10
 ```
 
-Because the watcher is persistent, an edge arriving while you are still
-processing the previous byte is latched (with `overrun` if a second one
-arrives). Use `WAITP` for one-shot waits with a timeout (`BTO` afterwards).
+Because the watcher is persistent, *every* matching edge is latched — including
+the data-bit edges inside the frame you are receiving. Either re-arm with
+`WATCH` after the last data bit (clears `pending`), or use the one-shot
+`WAITP` (arm + wait in one instruction) at the top of the per-frame loop, as
+`uart_rx.s` does. `WAITP` also takes a timeout (`BTO` afterwards).
 
 ## 3. Serializers: when to use them
 

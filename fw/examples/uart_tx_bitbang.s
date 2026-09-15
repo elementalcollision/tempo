@@ -10,6 +10,12 @@
 next:   pop     r1
         srli    r2, r1, 8
         bnz     r2, done                ; >= 0x100 terminates
+        rdtime  r2                      ; if the byte arrived after the cursor passed
+        sub     r2, r2, r3              ; (line idle meanwhile), restart from now:
+        blt     r2, r0, aligned         ; a stale cursor would make the start bit late
+        rdtime  r3
+        addi    r3, r3, 32
+aligned:
         ori     r4, r1, 0x100           ; stop bit above the data
         slli    r4, r4, 1+PIN_UO2       ; start bit (0) at the pin position (OUTT takes value bits at the mask position)
         li      r5, 10

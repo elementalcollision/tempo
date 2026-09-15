@@ -15,8 +15,7 @@
         scfg    0, r1
         li      r1, UART_115200
         sper    0, r1
-        watch   W_EN | (W_FALL << 5) | PIN_UI3
-rx:     waite   r2, r0
+rx:     waitp   r2, r0, PIN_UI3, W_FALL  ; one-shot arm + wait for the start bit
         addi    r2, r2, HALF_BIT
         sstart  0, r2
         sin     r3, 0, 10

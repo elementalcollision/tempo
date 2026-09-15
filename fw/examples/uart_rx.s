@@ -9,8 +9,8 @@
         li      r1, UART_115200
         sper    0, r1
         li      r6, 4                    ; EOT
-        watch   W_EN | (W_FALL << 5) | PIN_UI3
-byte:   waite   r2, r0                   ; r2 = cycle of the start-bit falling edge
+byte:   waitp   r2, r0, PIN_UI3, W_FALL  ; one-shot: arm now, r2 = cycle of the start-bit edge
+                                         ; (a persistent watcher would latch data-bit edges)
         addi    r2, r2, HALF_BIT         ; centre of the start bit
         sstart  0, r2
         sin     r3, 0, 10                ; start + 8 data + stop, LSB first
