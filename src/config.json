@@ -3,8 +3,9 @@
   "//": "Based on the TT cmos5l template and the ttihp-sram-test SRAM macro example.",
 
   "PL_TARGET_DENSITY_PCT": 60,
-  "//": "Keep standard cells out of the SRAM pin channel (all 716 signal pins are on the macro's bottom edge); the macro power ring bottom offset in pdn_cfg.tcl is 19 um to match.",
-  "FP_MACRO_VERTICAL_HALO": 19,
+  "//": "Keep standard cells out of the SRAM pin channel on the macro's west (pin) side; the macro power ring's west offset in pdn_cfg.tcl is 19 um to match.",
+  "FP_MACRO_HORIZONTAL_HALO": 19,
+  "FP_MACRO_VERTICAL_HALO": 10,
   "//": "Repair design/timing again after global routing so the resizer sees routed (detoured) wire loads.",
   "RUN_POST_GRT_DESIGN_REPAIR": true,
   "RUN_POST_GRT_RESIZER_TIMING": true,
@@ -29,13 +30,13 @@
   "//": "Memory implementation selection: the top level instantiates the IHP macro when MEM_IMPL is ihp",
   "VERILOG_DEFINES": ["TEMPO_MEM_IHP"],
 
-  "//": "SRAM macro integration (1024x32 single port). Die is 1289.28 x 710.64 um.",
+  "//": "SRAM macro integration (1024x32 single port). Die is 1289.28 x 710.64 um. The macro is rotated 90 degrees clockwise (DEF 'E' = R270) so that its pin edge (all 716 signal pins are on the macro's bottom edge) faces west, towards the logic and the chip I/O (top-left): global routing overflow 47 vs 1161 with the pin edge facing south (docs/spec/AREA.md).",
   "MACROS": {
     "RM_IHPSG13_1P_1024x32_c2_bm_bist": {
       "instances": {
         "u_top.u_mem.g_ihp.u_sram": {
-          "location": [832, 187],
-          "orientation": "N"
+          "location": [912.18, 147.0],
+          "orientation": "E"
         }
       },
       "gds": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/RM_IHPSG13_1P_1024x32_c2_bm_bist.gds"],

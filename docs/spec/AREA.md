@@ -161,3 +161,19 @@ the floorplan, not the channel: rotate the macro 90 degrees (LEF allows
 R90) so its pin edge faces west, directly at the logic, and put the pin
 channel on that side (`-core_offsets {19 11 11 11}`, the same extended
 strap views). Evaluated with a run to global routing before committing.
+
+#### Floorplan experiments (runs to global routing, same flow settings as run 2)
+
+| Floorplan | GRT overflow (Metal2 / Metal3 / Metal4 / total) | usage |
+|---|---:|---:|
+| run 2: macro N at [832,187], pins facing south, 19 um channel | 74 / 1083 / 4 / **1161** | 62.7% |
+| macro rotated W (R90) at [912,147]: pins ended up facing the east die edge | 79 / 1484 / 25 / 1588 | 57.1% |
+| **macro rotated E (R270) at [912,147]: pins facing west, 19 um channel** | 9 / 38 / 0 / **47** | 53.7% |
+
+DEF orientation `W` is R90 and maps the macro's bottom edge to the east; `E`
+(R270) maps it to the west. With the pin edge facing the logic the funnel
+disappears (overflow 47, and the total routing demand drops 15%). Adopted in
+`src/config.json` (`location [912.18, 147.0]`, `orientation E`, horizontal
+halo 19 um) and `src/pdn_cfg.tcl` (`-core_offsets {19 11 11 11}`); the same
+extended-strap macro views apply (their 27 um side is now the west side).
+Sprint-2 (core v0.2, control) and sprint-3 (core v0.3) full runs use it.
