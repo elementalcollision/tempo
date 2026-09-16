@@ -192,7 +192,9 @@ module tempo_tio #(
     // pout_stage[0] = after the immediate write; pout_stage[g+1] = after
     // thread g's timed FIFO fires (if it does). thread (NT-1) is applied
     // last and wins on overlapping mask bits (ISA 4.5 / ARCH 6).
-    wire [15:0] pout_stage [0:NT];
+    // split_var: the per-thread chain stage[g] -> stage[g+1] is not a loop,
+    // but Verilator < 5.03 treats the unpacked array as one signal (UNOPTFLAT).
+    wire [15:0] pout_stage [0:NT] /* verilator split_var */;
     assign pout_stage[0] = pout_after_imm;
 
     // ------------------------------------------------------------------

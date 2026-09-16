@@ -1,7 +1,10 @@
 name: gds
 
 on:
+  # The GDS build takes hours on a GitHub runner and is run locally in Docker
+  # during development; trigger it by hand or by pushing a v* tag.
   push:
+    tags: ['v*']
   workflow_dispatch:
 
 jobs:

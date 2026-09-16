@@ -14,9 +14,9 @@
 | Co-simulation | independent cycle-accurate ISS vs RTL on constrained-random programs: **24/24 seeds match**; per-instruction trace tool for triage |
 | Formal (SymbiYosys) | arbiter: **proven** (k-induction); FIFO: BMC-20 pass; timed-output exactness: BMC-40 pass (induction steps need invariants) |
 | Synthesis (Yosys, CMOS5L typ lib) | 333,292 um^2 std cells, 2,690 flops, + 140,183 um^2 SRAM macro; ~52% die utilisation on 6x4 tiles |
-| Physical (LibreLane 3.1.0.dev3, local Docker) | **full flow complete, GDS produced** (tag `v0.1-sprint0`): 0 routing DRC / 0 antenna violations, 62.6% utilisation incl. the SRAM macro (extended power straps + Metal2/3 ring), setup slack +0.12 ns @ 20 ns typical, -8.8 ns at the slow corner (SRAM clk-to-Q in the execute path; IR-stage fix in progress), TT submission artifact generated |
+| Physical (LibreLane 3.1.0.dev3, local Docker) | sprint 0: **full flow complete, GDS produced** (tag `v0.1-sprint0`): 0 routing DRC / 0 antenna violations, 62.6% utilisation incl. the SRAM macro (extended power straps + Metal2/3 ring), setup slack +0.12 ns @ 20 ns typical, -8.8 ns slow corner. Sprint-1 run 1 (core v0.2): 1 routing short in the SRAM pin channel and signoff -3.3 ns typ / -16.9 ns slow (detours + 2x optimistic in-flow wire RC, see AREA.md). Sprint-1 run 2 in flight with a 19 um pin channel, RCX-calibrated `LAYERS_RC` and post-global-route repair |
 | Gate-level simulation | the routed netlist (with the SRAM behavioural model) passes all 6 system tests |
-| Repo | local git, 20+ commits, Apache-2.0, TT cmos5l template layout, CI workflow drafted; not yet pushed |
+| Repo | private GitHub repo `elementalcollision/tempo` (main + tag `v0.1-sprint0` pushed 2026-09-16), Apache-2.0, TT cmos5l template layout, CI workflow drafted |
 
 ## Key design decisions (see PRD §3)
 
@@ -28,7 +28,7 @@
 
 1. ISS-vs-RTL co-simulation: **24/24 random seeds match** (registers, POUT, PINCFG, HALTCODE, 256 data words; ~2000 instructions). Next: add serializer/CRC/FIFO ops to the generator and make the ISS phase-exact relative to host writes.
 3. Area diet to ~260K um^2 logic (docs/spec/AREA.md plan): shared CRC datapath, debug read port via the existing register-file port, serializer trims.
-4. LibreLane signoff: timing at slow corner, DRC/antenna via KLayout, TT precheck, gate-level simulation.
+4. LibreLane signoff: sprint-1 run 2 (pin channel + calibrated RC + post-GRT repair) then core v0.3 (slot operand capture) for the slow corner; KLayout DRC, LVS, TT precheck, gate-level simulation of the final netlist.
 5. FIFO/TIO induction invariants for unbounded proofs; thread-isolation formal property.
 6. Stretch protocols: USB low-speed, 10BASE-T; JTAG/SWD/PS2 examples.
-7. Push to GitHub (public, build in public), fill in the Jane Street sign-up form, datasheet images.
+7. Make the repo public when ready (build in public), fill in the Jane Street sign-up form, datasheet images.

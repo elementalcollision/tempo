@@ -103,3 +103,47 @@ instructions per slot — plus tighter synthesis/resizer constraints for the
 weak buffering visible on the slow corner (0.9 ns slews on fanout nets).
 Fallback: the design is clean at ~33 MHz across corners; firmware timing
 constants are clock-parameterised.
+
+### Sprint-1 run 1 — core v0.2 (IR stage), same flow settings (2026-09-16, ~5.5 h)
+
+| Metric | Value |
+|---|---:|
+| std-cell instances (pre-fill) | 31,022 (2,734 flops; 6,476 timing-repair buffers) |
+| utilisation (std cells / incl. macro) | 55.5% / 62.4% |
+| detailed routing | **1 short left after 2 x 64 iterations** (`u_top.m_addr[3]` x a hold-buffer net, Metal4, at the SRAM's bottom-left corner) |
+| post-CTS / post-global-route setup slack (typ, flow estimate) | +7.34 / +3.52 ns |
+| **signoff** setup slack @ 20 ns: fast / typ / slow | +4.64 / **-3.28** / **-16.91 ns** (slow TNS -6393 ns, 853 paths) |
+| hold slack: fast / typ / slow | +0.09 / +0.29 / +0.61 ns |
+| max slew / cap / fanout violations (typ) | 76 / 46 / 223 |
+
+The IR stage did what it was meant to do inside the flow's own estimate
+(post-CTS +7.3 ns vs +3.9 ns for sprint 0) and the SRAM clk-to-Q is gone from
+the execute path. Signoff nevertheless got worse, for two reasons that the
+run made measurable:
+
+1. **Pin-channel congestion.** All 716 signal pins of the IHP SRAM sit on its
+   bottom edge, and the Metal3 tracks between the macro and its Metal2/3
+   power ring (11 um) are the only horizontal resource for the pin fan-in.
+   That channel carried ~8.4 mm of Metal3 (about 20 of its ~23 tracks on
+   average; sprint 0 was equally full and routed clean by luck). The global
+   router (`GRT_ALLOW_CONGESTION`) answered with detours: two-pin nets to the
+   SRAM address pins routed at 2.2 mm, the phase (`exe_t`) net at 1.0 mm, and
+   the worst path's nets at 0.8-1.6 mm each. Fix: ring bottom offset 11 -> 19
+   um and macro straps extended 27 um below the macro (`pdn_cfg.tcl`,
+   `macro/.../extend_pdn.py`), placement halo 19 um, verified with a
+   PDN-only LibreLane run (ring moves, stripes stay clear, 72 strap vias).
+2. **Optimistic in-flow parasitics.** OpenRCX (`IHP_rcx_patterns.rules`)
+   extracts 0.17-0.22 fF/um and 1.0-1.5 ohm/um on Metal2-4 for these nets;
+   the tech-LEF constants the resizer/CTS use give 0.093 fF/um and 0.52
+   ohm/um. Every repair step therefore under-buffered by ~2x, and the SRAM
+   `A_DOUT` pins (max cap 0.064 pF) ended up driving up to 0.30 pF. Fix:
+   `LAYERS_RC` calibrated to the extraction (`src/config.json`) plus
+   post-global-route design repair and timing repair
+   (`RUN_POST_GRT_DESIGN_REPAIR`, `RUN_POST_GRT_RESIZER_TIMING`).
+
+Worst signoff path (typ): `phase` flop -> buffer tree (3 ns) -> IR
+thread-select mux -> decode -> register-file read -> address adder ->
+`m_addr[6]` (2.2 mm) -> SRAM address pin. Core v0.3 (slot operand capture:
+instruction word and both operands registered at the edge before the slot)
+removes the mux and the register-file read from this path; it is being
+verified in parallel with sprint-1 run 2.

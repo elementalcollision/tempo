@@ -252,6 +252,13 @@ module tempo_core #(
 
   wire is_mem_op = (op==`OP_LW)||(op==`OP_SW)||(op==`OP_LB)||(op==`OP_SB);
   wire done = decode_active && (is_unit_op ? u_done : (is_mem_op ? mem_grant : 1'b1));
+  // Grant-free completion of a non-memory instruction, used only by the fetch
+  // decision below. Logically identical there (the fetch branch is already
+  // excluded when is_mem_op), but it keeps mem_req independent of mem_grant so
+  // the netlist has no mem_req -> arbiter -> mem_grant -> done -> mem_req
+  // combinational cycle (Yosys/OpenSTA reported it as a logic loop; STA breaks
+  // such loops by disabling an arc, which can hide a real path).
+  wire done_nomem = decode_active && (is_unit_op ? u_done : 1'b1);
 
   // ---- memory op (LW/SW/LB/SB) address/data staging --------------------
   wire is_store  = (op==`OP_SW)||(op==`OP_SB);
@@ -375,10 +382,10 @@ module tempo_core #(
   //     completing the instruction in its IR), it fetches next_pc;
   //   * a stalled instruction issues nothing (the slot is free for the host).
   // ---------------------------------------------------------------------
-  wire want_fetch = active_cur && !wb_pending_cur && (!ir_valid_cur || (done && !is_halt)) &&
+  wire want_fetch = active_cur && !wb_pending_cur && (!ir_valid_cur || (done_nomem && !is_halt)) &&
                     !(decode_active && is_mem_op);
   wire want_fetch_wb = active_cur && wb_pending_cur;   // write-back slot: fetch the next instruction
-  wire [AW-1:0] fetch_addr = (ir_valid_cur && done) ? next_pc : pc_r[exe_t];
+  wire [AW-1:0] fetch_addr = (ir_valid_cur && done_nomem) ? next_pc : pc_r[exe_t];
   always @(*) begin
     mem_req   = 1'b0;
     mem_we    = 1'b0;
