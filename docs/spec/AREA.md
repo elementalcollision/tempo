@@ -260,3 +260,27 @@ shows -23 ps on four fast-corner endpoints: the estimate-to-extraction gap
 on clock nets is larger than the 0.10 ns post-GRT margin. Sprint-6h (same
 settings, margins 0.30 / 0.25, running on the Mac mini) is the fix under
 test; the fallback is 0.40 / 0.35.
+
+### Sprint-6h signoff — core v0.3, rotated, halo 80, multi-corner resizer, hold margins 0.30 / 0.25 (2026-09-16, Mac mini, 4 h 10 min)
+
+| Metric | Value |
+|---|---:|
+| detailed routing | clean, 0 DRC, 0 antenna violations |
+| LVS (Netgen) | clean |
+| setup slack @ 20 ns: fast / typ / slow | +9.86 / +6.71 / **+0.95 ns** (TNS 0) |
+| hold slack: fast / typ / slow | **+0.16 / +0.35 / +0.71 ns** (0 violations, TNS 0) |
+| max slew / cap violations (slow / typ) | 16 / 3 (SRAM output nets, as in every run) |
+| utilisation | 71.2% (10,658 timing-repair buffers; 2,832 flops) |
+| IR drop worst / power | 0.35 mV / 11.7 mW |
+
+**First run to close every signoff timing check at every corner.** Raising
+the hold margins from 0.15 / 0.10 to 0.30 / 0.25 (placement / post-GRT)
+turned the four -23 ps fast-corner endpoints of sprint-5c into +162 ps of
+margin, at the cost of ~2,700 more buffers (utilisation 65% → 71%) and
+0.47 ns of slow-corner setup slack (+1.42 → +0.95 ns; still 50 MHz with
+margin, and the 0.25 ns clock uncertainty plus 5% derate remain on top).
+This is the submission candidate: `src/config.json` now carries these
+margins, `runs/wokwi` is this run, and the Tiny Tapeout submission and
+precheck below are built from it. Sprint-6i (margins 0.40 / 0.35, local)
+continues as the fallback measurement.
+
