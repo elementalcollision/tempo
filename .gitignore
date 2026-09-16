@@ -21,3 +21,4 @@ build/
 *.log
 formal/isa/isa_*/
 formal/isa/_try*
+formal/isa/isa/
