@@ -61,8 +61,13 @@ precheck passes is under `/Users/dave`).
   is the fallback floorplan to evaluate in that case.
 * **Drop the stripes that would cross the macro** (large vertical PDN halo)
   so no half-stripes exist; cells above/below the macro are then fed by the
-  Metal1 rails from the neighbouring stripes. Needs the ring to pick up a
-  stripe on each side; IR drop to be checked.
+  Metal1 rails from the neighbouring stripes. Tried as an experiment
+  (`PDN_VERTICAL_HALO` 400, rows cleared 150 um above/below the macro):
+  pdngen stops with `PDN-0179 Unable to repair all channels`, because the
+  short row remnants east of the macro keep rails that no stripe reaches.
+  It would need the rows east of the macro removed as well (horizontal halo
+  to the tile edge on that side) and an IR-drop check; parked until TT
+  answers on the rule.
 
 Everything else the precheck verifies (foundry DRC, boundary, layers other
 than the two markers, pin geometry of the 43 I/O ports) passes on the
