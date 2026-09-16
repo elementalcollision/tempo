@@ -3,6 +3,7 @@
 #
 #   scripts/remote_harden.sh sync                      # rsync PDK + working tree to the mini
 #   scripts/remote_harden.sh run <tag> <config.json>   # launch runs/<tag> there (config with local absolute paths)
+#       LIBRELANE_ARGS='--to OpenROAD.GlobalRouting' scripts/remote_harden.sh run smoke runs/sprint5c/config.json
 #   scripts/remote_harden.sh status <tag>              # last step + router violation count + exit line
 #   scripts/remote_harden.sh fetch <tag>               # pull runs/<tag>/{final,*-stapostpnr,resolved.json} back
 #
@@ -32,7 +33,7 @@ case "$cmd" in
     $SSH "mkdir -p $REMOTE_REPO/runs/$tag"
     scp -q -o BatchMode=yes "$tmp" "$HOST:$REMOTE_REPO/runs/$tag/config.json"; rm -f "$tmp"
     $SSH "cd $REMOTE_REPO && nohup $DOCKER run --rm --name $tag -v /Users/davidgraham:/Users/davidgraham -e PDK_ROOT=$REMOTE_PDK -w $REMOTE_REPO $IMAGE \
-      python3 -m librelane --pdk-root $REMOTE_PDK --pdk ihp-sg13cmos5l --manual-pdk --run-tag $tag --force-run-dir runs/$tag runs/$tag/config.json \
+      python3 -m librelane --pdk-root $REMOTE_PDK --pdk ihp-sg13cmos5l --manual-pdk --run-tag $tag --force-run-dir runs/$tag ${LIBRELANE_ARGS:-} runs/$tag/config.json \
       > ~/runs-logs/$tag.log 2>&1 < /dev/null & echo \"launched $tag (pid \$!)\""
     ;;
   status)
