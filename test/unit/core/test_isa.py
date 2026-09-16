@@ -441,7 +441,7 @@ async def test_load_store_cost_4_cycles(dut):
     gaps = []
     last = None
     n = 0
-    while len(gaps) < 3:
+    while len(gaps) < 4:
         await RisingEdge(dut.clk)
         n += 1
         if (int(dut.commit_dbg.value) >> 0) & 1:
@@ -454,5 +454,9 @@ async def test_load_store_cost_4_cycles(dut):
     # write-back slot. LI->SW = 2, SW->LW(commit) = 2 (rest of SW) + 4 (LW) =
     # 6, LW->HALT = 2. The invariant is the total: LI->HALT = 2 + 4 + 4 = 10
     # cycles, i.e. LW and SW each cost exactly 2 slots (ISA.md 1.1/4.3).
-    assert gaps == [2, 6, 2], "expected [2, 6, 2] gaps (LI,SW,LW,HALT), got %r" % gaps
-    assert sum(gaps) == 10
+    # The program is LI (2 words), SW, LW, HALT: commits at +2, +2 (LI), +2
+    # (SW, in its execute slot), +6 (LW write-back: SW's second slot + LW's
+    # two slots), +2 (HALT). Total from the first commit to HALT = 12 =
+    # 2 + 2 + 4 + 4 cycles, i.e. SW and LW each cost exactly 2 slots.
+    assert gaps == [2, 2, 6, 2], "expected [2, 2, 6, 2] gaps, got %r" % gaps
+    assert sum(gaps) == 12
