@@ -237,7 +237,8 @@ v0.3) is routing with the same settings and will show the same hold issue.
 Compared with sprint-2 (core v0.2, same floorplan): slow-corner setup +1.69
 vs +1.31 ns, hold effectively clean without special measures (the two runs
 have different clock trees; sprint-5c adds multi-corner hold repair to make
-this robust). This run still used the typical SRAM model at the slow corner
-(the library-key bug above); because its worst slow path ends at the macro,
-the number is re-checked with the slow-corner SRAM library once the flow
-releases the run directory.
+this robust). Re-checked with the per-corner SRAM libraries (run step 75): slow-corner
+setup **+1.73 ns** (worst path flop-to-flop), fast +10.69, typ +7.82, hold
+unchanged; routing DRC 0, antenna 0, LVS clean, utilisation 64.2%. The flow's
+own verdict was "failed" only because of the 7 ps fast-corner hold
+violation on one endpoint.
