@@ -27,26 +27,30 @@ with the defaults.
 | `tempo_fifo.v` | `tempo_fifo` | generic synchronous FIFO (`DEPTH`, `WIDTH`) with level output |
 | `tempo_defs.vh` | – | opcode and CSR constants (`localparam`s via `include`) |
 
-## 2. Global timing scheme
+## 2. Global timing scheme (v0.2)
 
 * `NT = 2` threads. A free-running 1-bit `phase` toggles every cycle
   (general form: a mod-NT counter).
-* **Issue cycle** of thread T: `phase == T`. In it, T may make one memory
-  request (fetch or data).
-* **Execute cycle** of thread T: the cycle after its issue cycle
-  (`phase != T` for NT=2). In it, the SRAM output register holds T's
-  fetched instruction or load data, and T decodes/executes/commits.
-* Thread T therefore commits at most one instruction every NT cycles.
-  Execute cycles of different threads never coincide, so all shared units
-  see at most one request per cycle (`u_req`).
+* **Slot cycle** of thread T: `phase == T`. In it, T *executes* the
+  instruction held in its instruction register (IR) and, in the same cycle,
+  *issues* its next memory request: the fetch of `next_pc` (branch already
+  resolved) or, for `LW/LB/SW/SB`, the data access itself.
+* The cycle after a granted request (any phase) only **latches** the SRAM
+  output: into `IR` for a fetch, into a write-back register for a load. The
+  SRAM's clock-to-output therefore never sits in the execute path (it was
+  the slow-corner critical path in v0.1).
+* Costs are unchanged: one instruction per slot; a load or store takes two
+  slots (execute + data access, then a write-back/fetch slot). A stalled
+  instruction stays in the IR and re-executes in the next slot; its slot
+  issues nothing (free for the host).
 
 ```
-cycle:      0        1        2        3        4        5
-phase:      0        1        0        1        0        1
-T0:      issue    exec     issue    exec     issue    exec
-T1:      exec     issue    exec     issue    exec     issue
-SRAM:   T0 fetch  T1 fetch T0 fetch  T1 ...
+cycle:      0          1          2          3          4
+phase:      0          1          0          1          0
+T0:      X(I0)+fetch  IR<=I1     X(I1)+fetch  IR<=I2     X(I2)...
+T1:      IR<=J0      X(J0)+fetch IR<=J1      X(J1)+fetch ...
 ```
+(the fetch of I0/J0 was issued in the preceding slot)
 
 ## 3. `tempo_core`
 
@@ -90,27 +94,29 @@ module tempo_core #(parameter NT = 2, parameter AW = 10) (
 ```
 
 Per-thread state (`NT` copies): `pc[AW-1:0]`, `ir[31:0]`, `ir_valid`,
-`fetch_pending` (a fetch was issued last issue cycle), `mem_pending`
-(LD/ST data access requested for the next issue cycle), `mem_is_load`,
-`mem_rd[2:0]`, `mem_byte`, `mem_lo[1:0]`, `data_pending` (data access was
-issued), `halted`, `haltcode[7:0]`, `to_flag`, `step_arm`,
-`regs[1..7][31:0]`.
+`ir_fresh`, `fetch_pending` (a fetch was granted last cycle),
+`data_pending` (a load's data access was granted last cycle),
+`wb_pending`/`wb_data[31:0]` (load data awaiting write-back),
+`mem_rd[2:0]`, `mem_byte`, `mem_lo[1:0]`, `halted`, `haltcode[7:0]`,
+`to_flag`, `step_arm`, `regs[1..7][31:0]`.
 
-Issue-cycle rules for thread T (in priority order):
-1. `mem_pending` ⇒ request data access (`we = !mem_is_load`,
-   `be` = 4'hF for words or the one lane for bytes, `wdata` replicated
-   into all four lanes for `SB`). On grant: `data_pending <= 1`,
-   `mem_pending <= 0`.
-2. else if active (`run | step_arm`) and `!halted` and `!ir_valid`:
-   request fetch of `pc`. On grant: `fetch_pending <= 1`.
-3. else: `mem_req = 0` (slot is free).
+Slot-cycle rules for thread T (v0.2; `active = (run | step_arm) & !halted`):
+1. If `wb_pending`: write `rd` from the latched load data (word, or byte
+   lane `mem_lo` zero-extended), clear it, and issue a fetch of `pc`.
+2. Else if `ir_valid && active`: execute `instr = ir` (`u_first =
+   ir_fresh`). For `LW/LB/SW/SB` the data access is issued now
+   (`we = is_store`, byte enables per lane, `SB` data replicated into all
+   lanes) and the instruction completes iff it is granted. Otherwise, when
+   the instruction completes, the fetch of `next_pc` is issued (except after
+   `HALT`).
+3. Else if `active && !ir_valid`: issue a fetch of `pc`.
+4. Else: `mem_req = 0` (slot is free).
 
-Execute-cycle rules for thread T:
-1. If `data_pending`: for loads write `rd` (word, or byte lane
-   `mem_lo` zero-extended); clear `data_pending`. No instruction executes.
-2. Else if `fetch_pending`: `instr = mem_rdata`, clear `fetch_pending`;
-   else if `ir_valid`: `instr = ir` (re-issue, `u_first = 0`);
-   else: idle.
+In the cycle after a granted fetch: `ir <= mem_rdata`, `ir_valid <= 1`,
+`ir_fresh <= 1`. After a granted load: `wb_data <= mem_rdata`,
+`wb_pending <= 1`. A host `pc_we` while the thread is stopped discards a
+prefetched IR.
+Execute details:
 3. Decode `instr`, read `rs`, `rt` (from the register file; r0 = 0),
    compute ALU result / branch target / memory address.
 4. Determine `done`: 1 for non-unit ops; `u_done` for unit ops. Unit ops
@@ -123,7 +129,7 @@ Execute-cycle rules for thread T:
    (`pc+1`, branch target, jump target), `ir_valid <= 0`, `to_flag` per
    `u_flag_we`; for `LW/LB/SW/SB` set `mem_pending` and friends; for
    `HALT` set `halted`, `haltcode`; if `step_arm` clear it.
-   If `!done`: `ir <= instr`, `ir_valid <= 1`, `pc` unchanged.
+   If `!done`: the IR is kept, `ir_fresh <= 0`, `pc` unchanged.
 6. Unknown opcode: treated as `NOP`, `illegal <= 1`.
 
 `treset[T]`: clears all per-thread state, `pc <= (T==0) ? 0 : pc_init_1`,
