@@ -12,6 +12,12 @@
   "RUN_POST_GRT_RESIZER_TIMING": true,
   "PL_RESIZER_SETUP_SLACK_MARGIN": 0.2,
   "GRT_RESIZER_SETUP_SLACK_MARGIN": 0.3,
+  "//": "Repair timing at all three corners (hold is worst at the fast corner, setup at the slow one); sprint-2 signoff with typ-only repair left -0.20 ns hold at the fast corner on clock-skew paths.",
+  "RSZ_CORNERS": ["nom_fast_1p32V_m40C", "nom_typ_1p20V_25C", "nom_slow_1p08V_125C"],
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.15,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.1,
+  "//": "Break long clock nets (a level-6 clock net reached 0.4 pF / 0.9 ns skew to its leaves).",
+  "CTS_CLK_MAX_WIRE_LENGTH": 300,
   "//": "Wire RC for in-flow parasitic estimation, calibrated to OpenRCX (IHP_rcx_patterns.rules) on the sprint-1 routed design: ~1.1 ohm/um and ~0.19 fF/um on Metal2-4 versus 0.52 ohm/um and 0.093 fF/um from the tech LEF. Units: kOhm/um and pF/um (liberty units). See docs/spec/AREA.md.",
   "LAYERS_RC": {
     "nom_*": {
@@ -22,8 +28,6 @@
     }
   },
   "CLOCK_PERIOD": 20,
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
   "RUN_LINTER": 1,
   "LINTER_INCLUDE_PDK_MODELS": 1,
   "CLOCK_PORT": "clk",

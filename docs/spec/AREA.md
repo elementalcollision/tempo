@@ -193,3 +193,21 @@ With the v0.3 core the strips north and south of the rotated macro fill with
 cells whose nets wrap around the macro's west corners (hotspots at both
 corners); cutting the rows there (vertical halo 80 um) removes the problem
 at ~1.2% utilisation cost. Sprint-4 = v0.3, E, halo 19/80, full run.
+
+### Sprint-2 signoff — core v0.2 on the rotated floorplan (calibrated RC, post-GRT repair; 2026-09-16)
+
+| Metric | Value |
+|---|---:|
+| detailed routing DRC / antenna violations | **0 / 0** (three router passes, all clean) |
+| setup slack @ 20 ns: fast / typ / slow | +11.50 / +8.17 / **+1.31 ns** (TNS 0 at every corner) |
+| hold slack: fast / typ / slow | **-0.20** (16 endpoints, TNS -1.44 ns) / -0.01 (1) / +0.32 ns |
+| max slew / cap violations (typ) | 0 / 0 (31 slew at slow) |
+
+Same core as run 1 (-16.9 ns at slow): the floorplan, the realistic wire
+RC and the post-route repair account for the whole 18 ns. The only remaining
+signoff defect is hold at the fast corner on the clock-skew paths noted
+after global routing (a level-6 clock net at 0.4 pF, 0.9 ns skew to its
+leaves); the resizer repairs hold at the typical corner only, with a 0.1 ns
+margin. Fix for the next run: multi-corner resizer (`RSZ_CORNERS`) and/or a
+larger hold margin plus a clock-tree wire-length limit. Sprint-4 (core
+v0.3) is routing with the same settings and will show the same hold issue.
