@@ -40,5 +40,16 @@ module arb_props (input wire clk);
     if (c_req && !h_grant) assert(c_grant);        // core loses only to a steal
     assert(wait_cnt <= STEAL + 1);                 // bounded host wait
     if (h_req && !c_req) assert(h_grant);          // free slot goes to the host
+    // ... and not before: the core keeps the port until the host has waited
+    // STEAL cycles (ISA 1.3 "if none appears within 16 cycles, steals one slot";
+    // mutation campaign arb_steal_early passed the bounds above alone)
+    if (c_req && wait_cnt < STEAL) assert(c_grant);
   end
+  // h_rvalid is exactly "a host read was granted last cycle" (arb_rvalid_on_write)
+  reg past_valid, past_h_read;
+  always @(posedge clk) begin
+    past_valid  <= !rst;
+    past_h_read <= h_grant & !h_we;
+  end
+  always @(*) if (!init && past_valid) assert(h_rvalid == past_h_read);
 endmodule

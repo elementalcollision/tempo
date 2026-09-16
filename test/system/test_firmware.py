@@ -300,9 +300,13 @@ async def test_fw_trigger(dut):
         t_rise, stat = await _pop_n(host, 2)
         assert stat & 4 == 0, f"trial {i}: LATE"
         reported.add(rise - t_rise)
-    assert len(placement) == 1, placement           # one constant: synchronizer + output register
+    # one constant, and the constant itself: the 2-cycle input synchroniser (the timed
+    # write takes effect at the end of its cycle). A uniformly late timed write would
+    # keep the widths and the constancy and only show up here (mutation campaign,
+    # tio_reached_late).
+    assert placement == {2}, placement
     assert len(reported) == 1, reported             # the reported TIME matches the pad
-    dut._log.info(f"trigger: pad-to-pad placement = FRAME + OFFSET + {placement.pop()} cycles; "
+    dut._log.info(f"trigger: pad-to-pad placement = FRAME + OFFSET + 2 cycles; "
                   f"pad rise - reported TIME = {reported.pop()}")
     await host.wait_halted(0, timeout_cycles=5_000)
     assert await host.haltcode(0) == 0

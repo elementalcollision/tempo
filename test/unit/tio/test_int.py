@@ -109,3 +109,29 @@ async def test_int_two_threads_independent(dut):
     assert (rd1 & 0xFFFFFF) == exp
     assert attempts0 >= 2 and attempts1 >= 2
     assert reached(td0, t0) and reached(td1, t1)
+
+
+@cocotb.test()
+async def test_int_capture_not_stale(dut):
+    """The complement of test_int_capture_exact_cycle: pins_q flips to 0x55
+    starting exactly at cycle `target`, so a capture that reads the previous
+    cycle's pins (mutation campaign survivor tio_int_stale) returns 0xAA
+    while a correct one returns 0x55."""
+    sim = await setup(dut)
+    tid = 0
+    dut.uio_in.value = 0xAA
+    for _ in range(5):
+        await tick(sim)
+    await ReadOnly()
+    now = int(dut.time_q.value)
+    target = u32(now + 20)
+
+    task = cocotb.start_soon(issue(sim, OP_INT, tid, a=target))
+    for _ in range(target - 2 - now):
+        await RisingEdge(dut.clk)
+    dut.uio_in.value = 0x55  # 2-cycle sync -> pins_q shows 0x55 starting at target
+
+    rd, flag, attempts, t_done = await task
+    assert attempts >= 2
+    got = rd & 0xFF
+    assert got == 0x55, f"INT must capture PINS as of cycle target (0x55), got {got:#x}"

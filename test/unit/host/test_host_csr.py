@@ -242,3 +242,18 @@ async def test_unlisted_csr_reads_zero_and_ignores_write(dut):
     await spi.transfer(write_csr_payload(unlisted, 0xFFFFFFFF))
     got = await read_csr(spi, unlisted)
     assert got == 0, f"unlisted CSR {unlisted:#x} should read 0, got {got:#010x}"
+
+
+@cocotb.test()
+async def test_ctrl_readback_bit_positions(dut):
+    """CTRL reads back run0 in bit 0 and run1 in bit 1 (HOST.md CSR map);
+    mutation campaign survivor host_ctrl_swap: nothing else reads CTRL back."""
+    spi = await setup(dut)
+    await spi.transfer(write_csr_payload(CSR_CTRL, (1 << CTRL_RUN0)))
+    assert (await read_csr(spi, CSR_CTRL)) == 0b01
+    await spi.transfer(write_csr_payload(CSR_CTRL, (1 << CTRL_RUN1)))
+    assert (await read_csr(spi, CSR_CTRL)) == 0b10
+    await spi.transfer(write_csr_payload(CSR_CTRL, (1 << CTRL_RUN0) | (1 << CTRL_RUN1)))
+    assert (await read_csr(spi, CSR_CTRL)) == 0b11
+    await spi.transfer(write_csr_payload(CSR_CTRL, 0))
+    assert (await read_csr(spi, CSR_CTRL)) == 0

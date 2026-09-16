@@ -1,0 +1,876 @@
+[
+ {
+  "name": "core_sra_as_srl",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 145.0
+ },
+ {
+  "name": "core_sltu_signed",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "killed",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 145.0
+ },
+ {
+  "name": "core_branch_base",
+  "results": {
+   "unit": "killed",
+   "system": "killed",
+   "firmware": "killed",
+   "cosim": "killed",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 773.0
+ },
+ {
+  "name": "core_djnz_inverted",
+  "results": {
+   "unit": "killed",
+   "system": "killed",
+   "firmware": "killed",
+   "cosim": "killed",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 139.0
+ },
+ {
+  "name": "core_lb_lane_swap",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "killed",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 148.0
+ },
+ {
+  "name": "core_sb_full_mask",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "killed",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 146.0
+ },
+ {
+  "name": "core_to_on_all",
+  "results": {
+   "unit": "survived",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 147.0
+ },
+ {
+  "name": "core_link_off",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "killed",
+   "cosim": "killed",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 662.0
+ },
+ {
+  "name": "core_r0_written",
+  "results": {
+   "unit": "survived",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 151.0
+ },
+ {
+  "name": "core_halt_no_code",
+  "results": {
+   "unit": "killed",
+   "system": "killed",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 152.0
+ },
+ {
+  "name": "tio_reached_late",
+  "results": {
+   "unit": "killed",
+   "system": "killed",
+   "firmware": "killed",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "1/11 failed after asserting the absolute trigger placement",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 139.0
+ },
+ {
+  "name": "tio_fall_as_rise",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "killed",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 124.0
+ },
+ {
+  "name": "tio_level_low_inv",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "killed",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 216.0
+ },
+ {
+  "name": "tio_overrun_on_level",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "1/46 failed after adding test_watch_level_never_sets_overrun",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 144.0
+ },
+ {
+  "name": "tio_int_stale",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "1/46 failed after adding test_int_capture_not_stale",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 140.0
+ },
+ {
+  "name": "tio_fire_empty",
+  "results": {
+   "unit": "killed",
+   "system": "killed",
+   "firmware": "killed",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 140.0
+ },
+ {
+  "name": "tio_late_never",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 134.0
+ },
+ {
+  "name": "tio_sync_short",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 138.0
+ },
+ {
+  "name": "ser_frac_dropped",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 136.0
+ },
+ {
+  "name": "ser_cpha_drive_swap",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "killed",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 134.0
+ },
+ {
+  "name": "ser_nrzi_inverted",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 136.0
+ },
+ {
+  "name": "ser_msb_ignored",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "killed",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 134.0
+ },
+ {
+  "name": "ser_half_quarter",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 139.0
+ },
+ {
+  "name": "ser_lead_polarity",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 139.0
+ },
+ {
+  "name": "ser_rx_never_done",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "killed",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 175.0
+ },
+ {
+  "name": "serblk_unit1_lost",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 147.0
+ },
+ {
+  "name": "crc_fb_no_input",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 155.0
+ },
+ {
+  "name": "crc_shift_right",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 155.0
+ },
+ {
+  "name": "crc_width_off",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 155.0
+ },
+ {
+  "name": "crcblk_refin_t0",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 154.0
+ },
+ {
+  "name": "fifo_full_early",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 151.0
+ },
+ {
+  "name": "fifo_tail_nowrap",
+  "results": {
+   "unit": "survived",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "survived"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": true,
+  "seconds": 394.0
+ },
+ {
+  "name": "fifo_pop_empty",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 149.0
+ },
+ {
+  "name": "fifo_no_rescue",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 151.0
+ },
+ {
+  "name": "arb_steal_never",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 153.0
+ },
+ {
+  "name": "arb_steal_early",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "assertion arb_props.v (core keeps the port until STEAL cycles of host wait)"
+  },
+  "equivalent": false,
+  "seconds": 155.0
+ },
+ {
+  "name": "arb_rvalid_on_write",
+  "results": {
+   "unit": "survived",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "killed"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "assertion arb_props.v (h_rvalid == past h_grant & !h_we)"
+  },
+  "equivalent": false,
+  "seconds": 155.0
+ },
+ {
+  "name": "sys_popnb_flag_inv",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 153.0
+ },
+ {
+  "name": "sys_waitsigc_noclear",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 157.0
+ },
+ {
+  "name": "sys_irq_no_c2h",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 158.0
+ },
+ {
+  "name": "sys_h2c_ovf_never",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 158.0
+ },
+ {
+  "name": "host_7bit_bytes",
+  "results": {
+   "unit": "killed",
+   "system": "killed",
+   "firmware": "killed",
+   "cosim": "killed",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 435.0
+ },
+ {
+  "name": "host_pc1_default",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 153.0
+ },
+ {
+  "name": "host_ctrl_swap",
+  "results": {
+   "unit": "killed",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "1/33 failed after adding test_ctrl_readback_bit_positions",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 155.0
+ },
+ {
+  "name": "mem_lane1_src",
+  "results": {
+   "unit": "killed",
+   "system": "killed",
+   "firmware": "killed",
+   "cosim": "killed",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "4/23 failed (1s)",
+   "system": "5/6 failed (49s)",
+   "firmware": "11/11 failed (147s)",
+   "cosim": "1/1 failed (214s)",
+   "formal": "no formal job for this module (0s)"
+  },
+  "equivalent": null,
+  "seconds": 411.67733907699585
+ },
+ {
+  "name": "top_rst_unsynced",
+  "results": {
+   "unit": "skipped",
+   "system": "survived",
+   "firmware": "survived",
+   "cosim": "survived",
+   "formal": "skipped"
+  },
+  "detail": {
+   "unit": "(from the campaign log)",
+   "system": "(from the campaign log)",
+   "firmware": "(from the campaign log)",
+   "cosim": "(from the campaign log)",
+   "formal": "(from the campaign log)"
+  },
+  "equivalent": false,
+  "seconds": 143.0
+ }
+]

@@ -86,7 +86,7 @@ Effort is in agent-hours on the current infrastructure; area is against the
    per-instruction expectations. Effort: 2-3 agent days; the payoff is a
    custom-ISA core with machine-checked instruction semantics, which is rare
    in this space.
-2. **Mutation testing of the regression.** Inject representative RTL faults
+2. **Mutation testing of the regression.** *Done 2026-09-16: `test/mutation/campaign.py`, `docs/MUTATION.md` (46 faults, 98% killed, 5 gaps closed).* Inject representative RTL faults
    (off-by-one in a timestamp compare, swapped thread select, stuck FIFO
    pointer) and record the kill rate of unit, system, firmware and co-sim
    suites; publish the catalogue (as in
@@ -152,9 +152,8 @@ puts its weight.
 1. Trigger/glitch scheduler demo and logic-analyser capture (firmware, this
    week; both are unique-functionality items). **Done.**
 2. riscv-formal-style ISA checks plus the with/without-trace equivalence
-   proof; mutation campaign. **ISA checks and equivalence done; mutation
-   campaign started for the formal checks (`formal/isa/mutants.py`), the
-   simulation suites remain.**
+   proof; mutation campaign. **Done: ISA checks, equivalence, and the mutation campaign over all
+   suites (`docs/MUTATION.md`).**
 3. Hardcaml port of one block with equivalence proof.
 4. CAN and USB-LS firmware; DDR output stage and timestamp FIFO in RTL,
    then re-run the physical flow.

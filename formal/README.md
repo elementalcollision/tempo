@@ -13,7 +13,7 @@ statements inside `ifdef FORMAL` (Verilog-2005 + Yosys formal extensions read wi
 | `fifo/fifo.sby` | no overflow/underflow, ordering (two-token scoreboard), level | prove (k-induction) |
 | `arb/arb.sby` | mutual exclusion, core never loses a granted request, host bounded wait ≤ STEAL+1 | prove |
 | `tio/outt_exact.sby` | a timed write accepted before its deadline updates exactly the masked bits exactly at the deadline | prove (k-induction with auxiliary registers) |
-| `tio/watcher.sby` | an enabled edge is always latched with the exact timestamp | prove |
+| `tio/watcher.sby` (planned, not written yet) | an enabled edge is always latched with the exact timestamp | prove |
 | `isa/isa.sby` (`bmc`) | **ISA checks, riscv-formal style**: every retired instruction's operands, result, next PC, memory address/mask/data, HALT and `illegal` equal `tempo_isa_spec.v` (the ISA.md semantics, written from the text), plus PC-forward chaining per thread, register-read consistency (shadow of a solver-chosen register/thread), r0 = 0, consecutive retirement order; over the core's TFI trace with free SRAM data, free grants, free unit completions | bmc |
 | `isa/isa.sby` (`cover`) | non-vacuity: 21 covers, one per instruction class (taken branch, DJNZ loop, LB lane 3, SB lane 2, HALT halts, unit op with TO write, illegal opcode, thread 1 retiring ...) | cover |
 | `isa/isa.sby` (`cost`) | **fixed cost and thread isolation**: with the port always granted and units never stalling, a thread's next instruction executes exactly 1 slot after the previous one (2 slots after LW/LB/SW/SB), whatever the other thread runs | bmc |

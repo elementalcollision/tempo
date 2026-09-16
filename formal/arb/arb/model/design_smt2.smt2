@@ -14,14 +14,14 @@
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_n c_be| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 4) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#1| state))
 (declare-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#2| (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|) (_ BitVec 1)) ; \c_req
 (declare-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#3| (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|) (_ BitVec 1)) ; \h_req
-(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#4| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (not (or  (= ((_ extract 0 0) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#2| state)) #b1) false))) ; $logic_not$tempo_arb.v:54$76_Y
+(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#4| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (not (or  (= ((_ extract 0 0) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#2| state)) #b1) false))) ; $logic_not$tempo_arb.v:54$88_Y
 ; yosys-smt2-anyinit $paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#5 5 tempo_arb.v:57.3-61.6
 ; yosys-smt2-witness {"offset": 0, "path": ["\\steal_cnt"], "smtname": 5, "smtoffset": 0, "type": "init", "width": 5}
 (declare-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#5| (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|) (_ BitVec 5)) ; \steal_cnt
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#6| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (bvuge (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#5| state) #b10000)) ; \steal
-(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#7| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 1) (bvor (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#4| state) #b1 #b0) (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#6| state) #b1 #b0))) ; $or$tempo_arb.v:54$77_Y
+(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#7| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 1) (bvor (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#4| state) #b1 #b0) (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#6| state) #b1 #b0))) ; $or$tempo_arb.v:54$89_Y
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#8| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 1) (bvand (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#3| state) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#7| state))) ; \h_grant
-(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#9| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (not (or  (= ((_ extract 0 0) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#8| state)) #b1) false))) ; $logic_not$tempo_arb.v:55$79_Y
+(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#9| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (not (or  (= ((_ extract 0 0) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#8| state)) #b1) false))) ; $logic_not$tempo_arb.v:55$91_Y
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#10| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 1) (bvand (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#2| state) (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#9| state) #b1 #b0))) ; \c_grant
 ; yosys-smt2-output c_grant 1
 ; yosys-smt2-wire c_grant 1
@@ -111,15 +111,15 @@
 ; yosys-smt2-register steal_cnt 5
 ; yosys-smt2-wire steal_cnt 5
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_n steal_cnt| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 5) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#5| state))
-(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#25| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 1) (bvnot (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#13| state) #b1 #b0))) ; $auto$rtlil.cc:3234:Not$251
-; yosys-smt2-assume 0 $auto$formalff.cc:987:execute$252
-(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_u 0| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (or (= ((_ extract 0 0) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#25| state)) #b1) (not true))) ; $auto$formalff.cc:987:execute$252
-(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#26| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (not (or  (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#18| state) false))) ; $logic_not$tempo_arb.v:65$86_Y
-(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#27| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 1) (bvand (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#8| state) (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#26| state) #b1 #b0))) ; $and$tempo_arb.v:65$87_Y
+(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#25| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 1) (bvnot (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#13| state) #b1 #b0))) ; $auto$rtlil.cc:3234:Not$281
+; yosys-smt2-assume 0 $auto$formalff.cc:987:execute$282
+(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_u 0| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (or (= ((_ extract 0 0) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#25| state)) #b1) (not true))) ; $auto$formalff.cc:987:execute$282
+(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#26| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (not (or  (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#18| state) false))) ; $logic_not$tempo_arb.v:65$98_Y
+(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#27| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 1) (bvand (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#8| state) (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#26| state) #b1 #b0))) ; $and$tempo_arb.v:65$99_Y
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#28| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 1) (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#24| state) #b0 (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#27| state))) ; $0\h_rvalid[0:0]
-(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#29| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 5) (bvadd (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#5| state) #b00001)) ; $add$tempo_arb.v:59$84_Y
-(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#30| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (and (or  (= ((_ extract 0 0) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#3| state)) #b1) false) (or  (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#9| state) false))) ; $logic_and$tempo_arb.v:59$83_Y
-(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#31| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 5) (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#30| state) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#29| state) #b00000)) ; $procmux$97_Y
+(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#29| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 5) (bvadd (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#5| state) #b00001)) ; $add$tempo_arb.v:59$96_Y
+(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#30| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (and (or  (= ((_ extract 0 0) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#3| state)) #b1) false) (or  (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#9| state) false))) ; $logic_and$tempo_arb.v:59$95_Y
+(define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#31| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 5) (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#30| state) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#29| state) #b00000)) ; $procmux$109_Y
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#32| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) (_ BitVec 5) (ite (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#24| state) #b00000 (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#31| state))) ; $0\steal_cnt[4:0]
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_a| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool true)
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_u| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool 
@@ -128,8 +128,8 @@
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_i| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool true)
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_h| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool true)
 (define-fun |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_t| ((state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|) (next_state |$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_s|)) Bool (and
-  (= (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#28| state) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#16| next_state)) ; $procdff$164 \h_rvalid
-  (= (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#32| state) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#5| next_state)) ; $procdff$165 \steal_cnt
+  (= (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#28| state) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#16| next_state)) ; $procdff$182 \h_rvalid
+  (= (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#32| state) (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb#5| next_state)) ; $procdff$183 \steal_cnt
 )) ; end of module $paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb
 ; yosys-smt2-module arb_props
 (declare-sort |arb_props_s| 0)
@@ -229,83 +229,108 @@
 (define-fun |arb_props_n m_wdata| ((state |arb_props_s|)) (_ BitVec 32) (|arb_props#8| state))
 ; yosys-smt2-wire m_we 1
 (define-fun |arb_props_n m_we| ((state |arb_props_s|)) Bool (|arb_props#9| state))
+; yosys-smt2-anyinit arb_props#21 1 arb_props.v:50.3-53.6
+; yosys-smt2-witness {"offset": 0, "path": ["\\past_h_read"], "smtname": 21, "smtoffset": 0, "type": "init", "width": 1}
+(declare-fun |arb_props#21| (|arb_props_s|) (_ BitVec 1)) ; \past_h_read
+; yosys-smt2-register past_h_read 1
+; yosys-smt2-wire past_h_read 1
+(define-fun |arb_props_n past_h_read| ((state |arb_props_s|)) Bool (= ((_ extract 0 0) (|arb_props#21| state)) #b1))
+; yosys-smt2-anyinit arb_props#22 1 arb_props.v:50.3-53.6
+; yosys-smt2-witness {"offset": 0, "path": ["\\past_valid"], "smtname": 22, "smtoffset": 0, "type": "init", "width": 1}
+(declare-fun |arb_props#22| (|arb_props_s|) (_ BitVec 1)) ; \past_valid
+; yosys-smt2-register past_valid 1
+; yosys-smt2-wire past_valid 1
+(define-fun |arb_props_n past_valid| ((state |arb_props_s|)) Bool (= ((_ extract 0 0) (|arb_props#22| state)) #b1))
 ; yosys-smt2-wire rst 1
 (define-fun |arb_props_n rst| ((state |arb_props_s|)) Bool (= ((_ extract 0 0) (|arb_props#20| state)) #b1))
-; yosys-smt2-anyinit arb_props#21 6 arb_props.v:26.3-32.6
-; yosys-smt2-witness {"offset": 0, "path": ["\\wait_cnt"], "smtname": 21, "smtoffset": 0, "type": "init", "width": 6}
-(declare-fun |arb_props#21| (|arb_props_s|) (_ BitVec 6)) ; \wait_cnt
+; yosys-smt2-anyinit arb_props#23 6 arb_props.v:26.3-32.6
+; yosys-smt2-witness {"offset": 0, "path": ["\\wait_cnt"], "smtname": 23, "smtoffset": 0, "type": "init", "width": 6}
+(declare-fun |arb_props#23| (|arb_props_s|) (_ BitVec 6)) ; \wait_cnt
 ; yosys-smt2-register wait_cnt 6
 ; yosys-smt2-wire wait_cnt 6
-(define-fun |arb_props_n wait_cnt| ((state |arb_props_s|)) (_ BitVec 6) (|arb_props#21| state))
-(define-fun |arb_props#22| ((state |arb_props_s|)) (_ BitVec 1) (bvnot (ite (|arb_props#13| state) #b1 #b0))) ; $auto$rtlil.cc:3234:Not$254
-; yosys-smt2-assume 0 $auto$formalff.cc:987:execute$255
-(define-fun |arb_props_u 0| ((state |arb_props_s|)) Bool (or (= ((_ extract 0 0) (|arb_props#22| state)) #b1) (not true))) ; $auto$formalff.cc:987:execute$255
-(define-fun |arb_props#23| ((state |arb_props_s|)) Bool (and (or  (|arb_props#2| state) false) (or  (|arb_props#3| state) false))) ; $logic_and$arb_props.v:36$26_Y
-(define-fun |arb_props#24| ((state |arb_props_s|)) Bool (not (or  (|arb_props#23| state) false))) ; $logic_not$arb_props.v:36$27_Y
-(define-fun |arb_props#25| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 #b1)) ; $assert$arb_props.v:36$25_EN
+(define-fun |arb_props_n wait_cnt| ((state |arb_props_s|)) (_ BitVec 6) (|arb_props#23| state))
+(define-fun |arb_props#24| ((state |arb_props_s|)) (_ BitVec 1) (bvnot (ite (|arb_props#13| state) #b1 #b0))) ; $auto$rtlil.cc:3234:Not$284
+; yosys-smt2-assume 0 $auto$formalff.cc:987:execute$285
+(define-fun |arb_props_u 0| ((state |arb_props_s|)) Bool (or (= ((_ extract 0 0) (|arb_props#24| state)) #b1) (not true))) ; $auto$formalff.cc:987:execute$285
+(define-fun |arb_props#25| ((state |arb_props_s|)) Bool (and (or  (|arb_props#2| state) false) (or  (|arb_props#3| state) false))) ; $logic_and$arb_props.v:36$26_Y
+(define-fun |arb_props#26| ((state |arb_props_s|)) Bool (not (or  (|arb_props#25| state) false))) ; $logic_not$arb_props.v:36$27_Y
+(define-fun |arb_props#27| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 #b1)) ; $assert$arb_props.v:36$25_EN
 ; yosys-smt2-assert 0 _witness_.check_assert_arb_props_v_36_25 arb_props.v:36.5-36.34
-(define-fun |arb_props_a 0| ((state |arb_props_s|)) Bool (or (|arb_props#24| state) (not (= ((_ extract 0 0) (|arb_props#25| state)) #b1)))) ; _witness_.check_assert_arb_props_v_36_25
-(define-fun |arb_props#26| ((state |arb_props_s|)) (_ BitVec 1) (bvor (ite (|arb_props#2| state) #b1 #b0) (ite (|arb_props#3| state) #b1 #b0))) ; $or$arb_props.v:37$29_Y
-(define-fun |arb_props#27| ((state |arb_props_s|)) Bool (= (ite (|arb_props#7| state) #b1 #b0) (|arb_props#26| state))) ; $eq$arb_props.v:37$30_Y
+(define-fun |arb_props_a 0| ((state |arb_props_s|)) Bool (or (|arb_props#26| state) (not (= ((_ extract 0 0) (|arb_props#27| state)) #b1)))) ; _witness_.check_assert_arb_props_v_36_25
+(define-fun |arb_props#28| ((state |arb_props_s|)) (_ BitVec 1) (bvor (ite (|arb_props#2| state) #b1 #b0) (ite (|arb_props#3| state) #b1 #b0))) ; $or$arb_props.v:37$29_Y
+(define-fun |arb_props#29| ((state |arb_props_s|)) Bool (= (ite (|arb_props#7| state) #b1 #b0) (|arb_props#28| state))) ; $eq$arb_props.v:37$30_Y
 ; yosys-smt2-assert 1 _witness_.check_assert_arb_props_v_37_28 arb_props.v:37.5-37.40
-(define-fun |arb_props_a 1| ((state |arb_props_s|)) Bool (or (|arb_props#27| state) (not (= ((_ extract 0 0) (|arb_props#25| state)) #b1)))) ; _witness_.check_assert_arb_props_v_37_28
-(define-fun |arb_props#28| ((state |arb_props_s|)) Bool (= (|arb_props#5| state) (|arb_props#0| state))) ; $eq$arb_props.v:38$32_Y
-(define-fun |arb_props#29| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#2| state) #b1 #b0)) ; $procmux$128_Y
-(define-fun |arb_props#30| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#29| state))) ; $assert$arb_props.v:38$31_EN
+(define-fun |arb_props_a 1| ((state |arb_props_s|)) Bool (or (|arb_props#29| state) (not (= ((_ extract 0 0) (|arb_props#27| state)) #b1)))) ; _witness_.check_assert_arb_props_v_37_28
+(define-fun |arb_props#30| ((state |arb_props_s|)) Bool (= (|arb_props#5| state) (|arb_props#0| state))) ; $eq$arb_props.v:38$32_Y
+(define-fun |arb_props#31| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#2| state) #b1 #b0)) ; $procmux$146_Y
+(define-fun |arb_props#32| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#31| state))) ; $assert$arb_props.v:38$31_EN
 ; yosys-smt2-assert 2 _witness_.check_assert_arb_props_v_38_31 arb_props.v:38.24-38.48
-(define-fun |arb_props_a 2| ((state |arb_props_s|)) Bool (or (|arb_props#28| state) (not (= ((_ extract 0 0) (|arb_props#30| state)) #b1)))) ; _witness_.check_assert_arb_props_v_38_31
-(define-fun |arb_props#31| ((state |arb_props_s|)) Bool (= (ite (|arb_props#9| state) #b1 #b0) (|arb_props#12| state))) ; $eq$arb_props.v:38$34_Y
+(define-fun |arb_props_a 2| ((state |arb_props_s|)) Bool (or (|arb_props#30| state) (not (= ((_ extract 0 0) (|arb_props#32| state)) #b1)))) ; _witness_.check_assert_arb_props_v_38_31
+(define-fun |arb_props#33| ((state |arb_props_s|)) Bool (= (ite (|arb_props#9| state) #b1 #b0) (|arb_props#12| state))) ; $eq$arb_props.v:38$34_Y
 ; yosys-smt2-assert 3 _witness_.check_assert_arb_props_v_38_33 arb_props.v:38.50-38.70
-(define-fun |arb_props_a 3| ((state |arb_props_s|)) Bool (or (|arb_props#31| state) (not (= ((_ extract 0 0) (|arb_props#30| state)) #b1)))) ; _witness_.check_assert_arb_props_v_38_33
-(define-fun |arb_props#32| ((state |arb_props_s|)) Bool (= (|arb_props#8| state) (|arb_props#11| state))) ; $eq$arb_props.v:38$36_Y
+(define-fun |arb_props_a 3| ((state |arb_props_s|)) Bool (or (|arb_props#33| state) (not (= ((_ extract 0 0) (|arb_props#32| state)) #b1)))) ; _witness_.check_assert_arb_props_v_38_33
+(define-fun |arb_props#34| ((state |arb_props_s|)) Bool (= (|arb_props#8| state) (|arb_props#11| state))) ; $eq$arb_props.v:38$36_Y
 ; yosys-smt2-assert 4 _witness_.check_assert_arb_props_v_38_35 arb_props.v:38.72-38.98
-(define-fun |arb_props_a 4| ((state |arb_props_s|)) Bool (or (|arb_props#32| state) (not (= ((_ extract 0 0) (|arb_props#30| state)) #b1)))) ; _witness_.check_assert_arb_props_v_38_35
-(define-fun |arb_props#33| ((state |arb_props_s|)) Bool (= (|arb_props#6| state) (|arb_props#1| state))) ; $eq$arb_props.v:38$38_Y
+(define-fun |arb_props_a 4| ((state |arb_props_s|)) Bool (or (|arb_props#34| state) (not (= ((_ extract 0 0) (|arb_props#32| state)) #b1)))) ; _witness_.check_assert_arb_props_v_38_35
+(define-fun |arb_props#35| ((state |arb_props_s|)) Bool (= (|arb_props#6| state) (|arb_props#1| state))) ; $eq$arb_props.v:38$38_Y
 ; yosys-smt2-assert 5 _witness_.check_assert_arb_props_v_38_37 arb_props.v:38.100-38.120
-(define-fun |arb_props_a 5| ((state |arb_props_s|)) Bool (or (|arb_props#33| state) (not (= ((_ extract 0 0) (|arb_props#30| state)) #b1)))) ; _witness_.check_assert_arb_props_v_38_37
-(define-fun |arb_props#34| ((state |arb_props_s|)) Bool (= (|arb_props#5| state) (|arb_props#14| state))) ; $eq$arb_props.v:39$40_Y
-(define-fun |arb_props#35| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#3| state) #b1 #b0)) ; $procmux$112_Y
-(define-fun |arb_props#36| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#35| state))) ; $assert$arb_props.v:39$39_EN
+(define-fun |arb_props_a 5| ((state |arb_props_s|)) Bool (or (|arb_props#35| state) (not (= ((_ extract 0 0) (|arb_props#32| state)) #b1)))) ; _witness_.check_assert_arb_props_v_38_37
+(define-fun |arb_props#36| ((state |arb_props_s|)) Bool (= (|arb_props#5| state) (|arb_props#14| state))) ; $eq$arb_props.v:39$40_Y
+(define-fun |arb_props#37| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#3| state) #b1 #b0)) ; $procmux$130_Y
+(define-fun |arb_props#38| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#37| state))) ; $assert$arb_props.v:39$39_EN
 ; yosys-smt2-assert 6 _witness_.check_assert_arb_props_v_39_39 arb_props.v:39.24-39.48
-(define-fun |arb_props_a 6| ((state |arb_props_s|)) Bool (or (|arb_props#34| state) (not (= ((_ extract 0 0) (|arb_props#36| state)) #b1)))) ; _witness_.check_assert_arb_props_v_39_39
-(define-fun |arb_props#37| ((state |arb_props_s|)) Bool (= (ite (|arb_props#9| state) #b1 #b0) (|arb_props#19| state))) ; $eq$arb_props.v:39$42_Y
+(define-fun |arb_props_a 6| ((state |arb_props_s|)) Bool (or (|arb_props#36| state) (not (= ((_ extract 0 0) (|arb_props#38| state)) #b1)))) ; _witness_.check_assert_arb_props_v_39_39
+(define-fun |arb_props#39| ((state |arb_props_s|)) Bool (= (ite (|arb_props#9| state) #b1 #b0) (|arb_props#19| state))) ; $eq$arb_props.v:39$42_Y
 ; yosys-smt2-assert 7 _witness_.check_assert_arb_props_v_39_41 arb_props.v:39.50-39.70
-(define-fun |arb_props_a 7| ((state |arb_props_s|)) Bool (or (|arb_props#37| state) (not (= ((_ extract 0 0) (|arb_props#36| state)) #b1)))) ; _witness_.check_assert_arb_props_v_39_41
-(define-fun |arb_props#38| ((state |arb_props_s|)) Bool (= (|arb_props#8| state) (|arb_props#18| state))) ; $eq$arb_props.v:39$44_Y
+(define-fun |arb_props_a 7| ((state |arb_props_s|)) Bool (or (|arb_props#39| state) (not (= ((_ extract 0 0) (|arb_props#38| state)) #b1)))) ; _witness_.check_assert_arb_props_v_39_41
+(define-fun |arb_props#40| ((state |arb_props_s|)) Bool (= (|arb_props#8| state) (|arb_props#18| state))) ; $eq$arb_props.v:39$44_Y
 ; yosys-smt2-assert 8 _witness_.check_assert_arb_props_v_39_43 arb_props.v:39.72-39.98
-(define-fun |arb_props_a 8| ((state |arb_props_s|)) Bool (or (|arb_props#38| state) (not (= ((_ extract 0 0) (|arb_props#36| state)) #b1)))) ; _witness_.check_assert_arb_props_v_39_43
-(define-fun |arb_props#39| ((state |arb_props_s|)) Bool (= (|arb_props#6| state) (|arb_props#15| state))) ; $eq$arb_props.v:39$46_Y
+(define-fun |arb_props_a 8| ((state |arb_props_s|)) Bool (or (|arb_props#40| state) (not (= ((_ extract 0 0) (|arb_props#38| state)) #b1)))) ; _witness_.check_assert_arb_props_v_39_43
+(define-fun |arb_props#41| ((state |arb_props_s|)) Bool (= (|arb_props#6| state) (|arb_props#15| state))) ; $eq$arb_props.v:39$46_Y
 ; yosys-smt2-assert 9 _witness_.check_assert_arb_props_v_39_45 arb_props.v:39.100-39.120
-(define-fun |arb_props_a 9| ((state |arb_props_s|)) Bool (or (|arb_props#39| state) (not (= ((_ extract 0 0) (|arb_props#36| state)) #b1)))) ; _witness_.check_assert_arb_props_v_39_45
-(define-fun |arb_props#40| ((state |arb_props_s|)) Bool (not (or  (|arb_props#3| state) false))) ; $logic_not$arb_props.v:29$16_Y
-(define-fun |arb_props#41| ((state |arb_props_s|)) Bool (and (or  (= ((_ extract 0 0) (|arb_props#10| state)) #b1) false) (or  (|arb_props#40| state) false))) ; $logic_and$arb_props.v:40$48_Y
-(define-fun |arb_props#42| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#41| state) #b1 #b0)) ; $procmux$108_Y
-(define-fun |arb_props#43| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#42| state))) ; $assert$arb_props.v:40$49_EN
+(define-fun |arb_props_a 9| ((state |arb_props_s|)) Bool (or (|arb_props#41| state) (not (= ((_ extract 0 0) (|arb_props#38| state)) #b1)))) ; _witness_.check_assert_arb_props_v_39_45
+(define-fun |arb_props#42| ((state |arb_props_s|)) Bool (not (or  (|arb_props#3| state) false))) ; $logic_not$arb_props.v:29$16_Y
+(define-fun |arb_props#43| ((state |arb_props_s|)) Bool (and (or  (= ((_ extract 0 0) (|arb_props#10| state)) #b1) false) (or  (|arb_props#42| state) false))) ; $logic_and$arb_props.v:40$48_Y
+(define-fun |arb_props#44| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#43| state) #b1 #b0)) ; $procmux$126_Y
+(define-fun |arb_props#45| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#44| state))) ; $assert$arb_props.v:40$49_EN
 ; yosys-smt2-assert 10 _witness_.check_assert_arb_props_v_40_49 arb_props.v:40.28-40.43
-(define-fun |arb_props_a 10| ((state |arb_props_s|)) Bool (or (|arb_props#2| state) (not (= ((_ extract 0 0) (|arb_props#43| state)) #b1)))) ; _witness_.check_assert_arb_props_v_40_49
-(define-fun |arb_props#44| ((state |arb_props_s|)) Bool (bvule (|arb_props#21| state) #b010001)) ; $le$arb_props.v:41$51_Y
+(define-fun |arb_props_a 10| ((state |arb_props_s|)) Bool (or (|arb_props#2| state) (not (= ((_ extract 0 0) (|arb_props#45| state)) #b1)))) ; _witness_.check_assert_arb_props_v_40_49
+(define-fun |arb_props#46| ((state |arb_props_s|)) Bool (bvule (|arb_props#23| state) #b010001)) ; $le$arb_props.v:41$51_Y
 ; yosys-smt2-assert 11 _witness_.check_assert_arb_props_v_41_50 arb_props.v:41.5-41.34
-(define-fun |arb_props_a 11| ((state |arb_props_s|)) Bool (or (|arb_props#44| state) (not (= ((_ extract 0 0) (|arb_props#25| state)) #b1)))) ; _witness_.check_assert_arb_props_v_41_50
-(define-fun |arb_props#45| ((state |arb_props_s|)) Bool (not (or  (= ((_ extract 0 0) (|arb_props#10| state)) #b1) false))) ; $logic_not$arb_props.v:42$52_Y
-(define-fun |arb_props#46| ((state |arb_props_s|)) Bool (and (or  (= ((_ extract 0 0) (|arb_props#16| state)) #b1) false) (or  (|arb_props#45| state) false))) ; $logic_and$arb_props.v:42$53_Y
-(define-fun |arb_props#47| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#46| state) #b1 #b0)) ; $procmux$102_Y
-(define-fun |arb_props#48| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#47| state))) ; $assert$arb_props.v:42$54_EN
+(define-fun |arb_props_a 11| ((state |arb_props_s|)) Bool (or (|arb_props#46| state) (not (= ((_ extract 0 0) (|arb_props#27| state)) #b1)))) ; _witness_.check_assert_arb_props_v_41_50
+(define-fun |arb_props#47| ((state |arb_props_s|)) Bool (not (or  (= ((_ extract 0 0) (|arb_props#10| state)) #b1) false))) ; $logic_not$arb_props.v:42$52_Y
+(define-fun |arb_props#48| ((state |arb_props_s|)) Bool (and (or  (= ((_ extract 0 0) (|arb_props#16| state)) #b1) false) (or  (|arb_props#47| state) false))) ; $logic_and$arb_props.v:42$53_Y
+(define-fun |arb_props#49| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#48| state) #b1 #b0)) ; $procmux$120_Y
+(define-fun |arb_props#50| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#49| state))) ; $assert$arb_props.v:42$54_EN
 ; yosys-smt2-assert 12 _witness_.check_assert_arb_props_v_42_54 arb_props.v:42.26-42.41
-(define-fun |arb_props_a 12| ((state |arb_props_s|)) Bool (or (|arb_props#3| state) (not (= ((_ extract 0 0) (|arb_props#48| state)) #b1)))) ; _witness_.check_assert_arb_props_v_42_54
-(define-fun |arb_props#49| ((state |arb_props_s|)) Bool (not (or  (= ((_ extract 0 0) (|arb_props#20| state)) #b1) false))) ; $logic_not$arb_props.v:33$20_Y
-(define-fun |arb_props#50| ((state |arb_props_s|)) Bool (and (or  (|arb_props#49| state) false) (or  (= ((_ extract 0 0) (|arb_props#17| state)) #b1) false))) ; $logic_and$arb_props.v:33$21_Y
-(define-fun |arb_props#51| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#50| state) #b1 #b0)) ; $assume$arb_props.v:33$22_EN
+(define-fun |arb_props_a 12| ((state |arb_props_s|)) Bool (or (|arb_props#3| state) (not (= ((_ extract 0 0) (|arb_props#50| state)) #b1)))) ; _witness_.check_assert_arb_props_v_42_54
+(define-fun |arb_props#51| ((state |arb_props_s|)) Bool (bvult (|arb_props#23| state) #b010000)) ; $lt$arb_props.v:46$55_Y
+(define-fun |arb_props#52| ((state |arb_props_s|)) Bool (and (or  (= ((_ extract 0 0) (|arb_props#10| state)) #b1) false) (or  (|arb_props#51| state) false))) ; $logic_and$arb_props.v:46$56_Y
+(define-fun |arb_props#53| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#52| state) #b1 #b0)) ; $procmux$116_Y
+(define-fun |arb_props#54| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#53| state))) ; $assert$arb_props.v:46$57_EN
+; yosys-smt2-assert 13 _witness_.check_assert_arb_props_v_46_57 arb_props.v:46.36-46.51
+(define-fun |arb_props_a 13| ((state |arb_props_s|)) Bool (or (|arb_props#2| state) (not (= ((_ extract 0 0) (|arb_props#54| state)) #b1)))) ; _witness_.check_assert_arb_props_v_46_57
+(define-fun |arb_props#55| ((state |arb_props_s|)) Bool (= (ite (|arb_props#4| state) #b1 #b0) (|arb_props#21| state))) ; $eq$arb_props.v:54$66_Y
+(define-fun |arb_props#56| ((state |arb_props_s|)) Bool (not (or  (= ((_ extract 0 0) (|arb_props#20| state)) #b1) false))) ; $0\past_valid[0:0]
+(define-fun |arb_props#57| ((state |arb_props_s|)) Bool (and (or  (|arb_props#56| state) false) (or  (= ((_ extract 0 0) (|arb_props#22| state)) #b1) false))) ; $logic_and$arb_props.v:54$64_Y
+(define-fun |arb_props#58| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#57| state) #b1 #b0)) ; $assert$arb_props.v:54$65_EN
+; yosys-smt2-assert 14 _witness_.check_assert_arb_props_v_54_65 arb_props.v:54.40-54.71
+(define-fun |arb_props_a 14| ((state |arb_props_s|)) Bool (or (|arb_props#55| state) (not (= ((_ extract 0 0) (|arb_props#58| state)) #b1)))) ; _witness_.check_assert_arb_props_v_54_65
+(define-fun |arb_props#59| ((state |arb_props_s|)) Bool (and (or  (|arb_props#56| state) false) (or  (= ((_ extract 0 0) (|arb_props#17| state)) #b1) false))) ; $logic_and$arb_props.v:33$21_Y
+(define-fun |arb_props#60| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#59| state) #b1 #b0)) ; $assume$arb_props.v:33$22_EN
 ; yosys-smt2-assume 1 _witness_.check_assume_arb_props_v_33_22 arb_props.v:33.39-33.52
-(define-fun |arb_props_u 1| ((state |arb_props_s|)) Bool (or (= ((_ extract 0 0) (|arb_props#16| state)) #b1) (not (= ((_ extract 0 0) (|arb_props#51| state)) #b1)))) ; _witness_.check_assume_arb_props_v_33_22
-(define-fun |arb_props#52| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b1 #b0)) ; $assume$arb_props.v:9$3_EN
+(define-fun |arb_props_u 1| ((state |arb_props_s|)) Bool (or (= ((_ extract 0 0) (|arb_props#16| state)) #b1) (not (= ((_ extract 0 0) (|arb_props#60| state)) #b1)))) ; _witness_.check_assume_arb_props_v_33_22
+(define-fun |arb_props#61| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b1 #b0)) ; $assume$arb_props.v:9$3_EN
 ; yosys-smt2-assume 2 _witness_.check_assume_arb_props_v_9_3 arb_props.v:9.25-9.36
-(define-fun |arb_props_u 2| ((state |arb_props_s|)) Bool (or (= ((_ extract 0 0) (|arb_props#20| state)) #b1) (not (= ((_ extract 0 0) (|arb_props#52| state)) #b1)))) ; _witness_.check_assume_arb_props_v_9_3
-(define-fun |arb_props#53| ((state |arb_props_s|)) (_ BitVec 6) (bvadd (|arb_props#21| state) #b000001)) ; $add$arb_props.v:29$18_Y
-(define-fun |arb_props#54| ((state |arb_props_s|)) Bool (and (or  (= ((_ extract 0 0) (|arb_props#16| state)) #b1) false) (or  (|arb_props#40| state) false))) ; $logic_and$arb_props.v:29$17_Y
-(define-fun |arb_props#55| ((state |arb_props_s|)) (_ BitVec 6) (ite (|arb_props#54| state) (|arb_props#53| state) #b000000)) ; $procmux$151_Y
-(define-fun |arb_props#56| ((state |arb_props_s|)) (_ BitVec 6) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b000000 (|arb_props#55| state))) ; $0\wait_cnt[5:0]
-(define-fun |arb_props#57| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#54| state) #b1 #b0)) ; $procmux$157_Y
-(define-fun |arb_props#58| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#57| state))) ; $0\h_waiting[0:0]
+(define-fun |arb_props_u 2| ((state |arb_props_s|)) Bool (or (= ((_ extract 0 0) (|arb_props#20| state)) #b1) (not (= ((_ extract 0 0) (|arb_props#61| state)) #b1)))) ; _witness_.check_assume_arb_props_v_9_3
+(define-fun |arb_props#62| ((state |arb_props_s|)) (_ BitVec 6) (bvadd (|arb_props#23| state) #b000001)) ; $add$arb_props.v:29$18_Y
+(define-fun |arb_props#63| ((state |arb_props_s|)) Bool (and (or  (= ((_ extract 0 0) (|arb_props#16| state)) #b1) false) (or  (|arb_props#42| state) false))) ; $logic_and$arb_props.v:29$17_Y
+(define-fun |arb_props#64| ((state |arb_props_s|)) (_ BitVec 6) (ite (|arb_props#63| state) (|arb_props#62| state) #b000000)) ; $procmux$169_Y
+(define-fun |arb_props#65| ((state |arb_props_s|)) (_ BitVec 6) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b000000 (|arb_props#64| state))) ; $0\wait_cnt[5:0]
+(define-fun |arb_props#66| ((state |arb_props_s|)) Bool (not (or  (= ((_ extract 0 0) (|arb_props#19| state)) #b1) false))) ; $logic_not$arb_props.v:52$60_Y
+(define-fun |arb_props#67| ((state |arb_props_s|)) (_ BitVec 1) (bvand (ite (|arb_props#3| state) #b1 #b0) (ite (|arb_props#66| state) #b1 #b0))) ; $0\past_h_read[0:0]
+(define-fun |arb_props#68| ((state |arb_props_s|)) (_ BitVec 1) (ite (|arb_props#63| state) #b1 #b0)) ; $procmux$175_Y
+(define-fun |arb_props#69| ((state |arb_props_s|)) (_ BitVec 1) (ite (= ((_ extract 0 0) (|arb_props#20| state)) #b1) #b0 (|arb_props#68| state))) ; $0\h_waiting[0:0]
 (define-fun |arb_props_a| ((state |arb_props_s|)) Bool (and
   (|arb_props_a 0| state)
   (|arb_props_a 1| state)
@@ -320,6 +345,8 @@
   (|arb_props_a 10| state)
   (|arb_props_a 11| state)
   (|arb_props_a 12| state)
+  (|arb_props_a 13| state)
+  (|arb_props_a 14| state)
   (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_a| (|arb_props_h dut| state))
 ))
 (define-fun |arb_props_u| ((state |arb_props_s|)) Bool (and
@@ -357,9 +384,11 @@
   (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_h| (|arb_props_h dut| state))
 ))
 (define-fun |arb_props_t| ((state |arb_props_s|) (next_state |arb_props_s|)) Bool (and
-  (= (|arb_props#56| state) (|arb_props#21| next_state)) ; $procdff$167 \wait_cnt
-  (= #b0 (|arb_props#20| next_state)) ; $procdff$168 \init
-  (= (|arb_props#58| state) (|arb_props#17| next_state)) ; $procdff$166 \h_waiting
+  (= (|arb_props#65| state) (|arb_props#23| next_state)) ; $procdff$187 \wait_cnt
+  (= (ite (|arb_props#56| state) #b1 #b0) (|arb_props#22| next_state)) ; $procdff$184 \past_valid
+  (= (|arb_props#67| state) (|arb_props#21| next_state)) ; $procdff$185 \past_h_read
+  (= #b0 (|arb_props#20| next_state)) ; $procdff$188 \init
+  (= (|arb_props#69| state) (|arb_props#17| next_state)) ; $procdff$186 \h_waiting
   (|$paramod$f12cd204f60c01d0d55f67fab18a9d0bc88b384b/tempo_arb_t| (|arb_props_h dut| state) (|arb_props_h dut| next_state))
 )) ; end of module arb_props
 ; yosys-smt2-topmod arb_props

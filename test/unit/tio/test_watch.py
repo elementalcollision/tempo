@@ -314,3 +314,31 @@ async def test_waitp_first_attempt_never_done(dut):
     assert int(dut.u_done.value) == 0, "the u_first (arming) attempt must never complete combinationally"
     await tick(sim)
     dut.u_req.value = 0
+
+
+@cocotb.test()
+async def test_watch_level_never_sets_overrun(dut):
+    """ISA 4.6: `overrun` is an edge-condition flag only. A level condition
+    that keeps holding re-triggers `pending` every cycle but must never set
+    `overrun` (mutation campaign survivor tio_overrun_on_level)."""
+    sim = await setup(dut)
+    tid = 0
+    pin = 4
+    dut.uio_in.value = 1 << pin
+    for _ in range(5):
+        await tick(sim)
+
+    await issue(sim, OP_WATCH, tid, imm=watch_imm(1, COND_HIGH, pin))
+    for _ in range(12):          # the level holds for many cycles with pending already set
+        await tick(sim)
+    await ReadOnly()
+    assert (int(dut.w_pending_q.value) >> tid) & 1 == 1
+    assert (int(dut.w_overrun_q.value) >> tid) & 1 == 0, "a level condition must not set overrun"
+
+    await tick(sim)
+    _, flag, _, _ = await issue(sim, OP_WAITE, tid, a=0, rs_zero=True)
+    assert flag == 0
+    for _ in range(6):
+        await tick(sim)
+    await ReadOnly()
+    assert (int(dut.w_overrun_q.value) >> tid) & 1 == 0, "still no overrun after consuming and re-triggering"

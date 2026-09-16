@@ -48,13 +48,14 @@ direction.
 | `docs/spec/ARCH.md` | microarchitecture and module contracts |
 | `docs/spec/HOST.md` | SPI host protocol and CSR map |
 | `docs/spec/PROGRAMMING.md` | how to write a protocol in an afternoon |
-| `docs/spec/VERIFICATION.md`, `formal/` | verification plan, SymbiYosys properties |
+| `docs/spec/VERIFICATION.md`, `formal/` | verification plan; SymbiYosys properties, riscv-formal-style ISA checks with an equivalence proof, planted-bug checks |
 | `docs/spec/AREA.md`, `syn/` | area tracking, standalone synthesis and FPGA scripts |
-| `docs/STATUS.md` | current status and open items |
+| `docs/STATUS.md`, `docs/RESEARCH.md` | current status and open items; prior art and the ranked list of additions |
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 driver |
 | `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser |
-| `test/` | cocotb: 165 unit tests, system tests through the SPI port, firmware tests against independent UART/SPI/I2C peer models, ISS-vs-RTL co-simulation |
+| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models, ISS-vs-RTL co-simulation |
+| `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
 
 ## Verification, in one paragraph
 
@@ -66,8 +67,31 @@ constrained-random programs. Protocol peer models (UART with ±3 % timing
 checks, SPI in all four modes, I2C with clock stretching and NACK injection)
 were written from the standards, not from the firmware. SymbiYosys proves
 the memory arbiter unboundedly and checks the FIFO ordering and the
-timed-output exactness contract to depth 20–40. The hardening flow is the
-official Tiny Tapeout LibreLane flow, run locally in Docker.
+timed-output exactness contract to depth 20–40. The core carries a
+riscv-formal-style trace interface (`ifdef TEMPO_FORMAL`): every retired
+instruction is checked against a spec model written from ISA.md (operands,
+result, next PC, memory, HALT, illegal; PC chaining; register consistency)
+to depth 30, the ISA cost table is proven cycle-exact whatever the other
+thread runs, the traced core is proven equivalent to the production core,
+and ten planted bugs are all caught. A mutation campaign then planted 46
+representative faults across every module and ran all suites against each:
+44 of the 45 non-equivalent mutants are killed (unit tests alone 93%, the
+formal properties 100% of the modules they cover, firmware 29%, system 16%,
+co-simulation 16%); it found and closed three test gaps and two gaps in the
+arbiter proof, and its one survivor is the reset synchronizer's release
+timing, which only static timing can see. The hardening flow is the official
+Tiny Tapeout LibreLane flow, run locally in Docker.
+
+## Debug-tool demos
+
+`fw/examples/trigger.s` is a protocol-aware trigger and glitch scheduler: it
+matches a byte sequence on a UART line and places a pulse a host-chosen
+number of cycles after the matched frame, jitter-free, because the pulse is
+scheduled from the watcher's timestamp rather than from when the CPU
+noticed. `fw/examples/la.s` is a two-channel logic analyser that records
+every edge with a 20 ns timestamp and a 24-pin snapshot into SRAM rings the
+host streams out over SPI; `tools/tempo/la.py` decodes UART, SPI and pulse
+widths from the records. Both are checked on the RTL in `test/system/test_firmware.py`.
 
 ## Quick start
 
@@ -78,7 +102,10 @@ python -m pytest tools/tempo/tests -q                    # toolchain (1173 tests
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # firmware vs. protocol peer models
-make -C test COCOTB_TEST_MODULES=cosim.test_cosim        # ISS-vs-RTL co-simulation
+make -C test COCOTB_TEST_MODULES=test_cosim              # ISS-vs-RTL co-simulation
+(cd formal/isa && sby -f isa.sby bmc cover cost)         # formal ISA checks (OSS CAD Suite)
+yosys -q formal/isa/equiv.ys && python3 formal/isa/mutants.py   # equivalence proof, planted bugs
+python3 test/mutation/campaign.py                        # mutation campaign (all suites, ~90 min)
 python -m tools.tempo.asm fw/examples/uart_echo.s -o build/uart_echo.bin
 python -m tools.tempo.iss build/blink.bin --pin-log      # exact pad edge log
 ./tt/tt_tool.py --create-user-config --ihp && ./tt/tt_tool.py --harden --ihp   # GDS (Docker)

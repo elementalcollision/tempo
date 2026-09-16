@@ -71,6 +71,22 @@ tests turn into ASCII waveforms (`test/tempo_tb/ascii_wave.py`) and diff
 against golden files (`test/system/expect/*.txt`) — "expect tests" in the
 Hardcaml spirit.
 
+## 4b. Mutation testing
+
+`test/mutation/campaign.py` plants one representative fault at a time in the
+RTL (a catalogue of 46: off-by-one timestamp compares, inverted watcher and
+branch conditions, swapped operands and lanes, dropped guards and flags,
+wrong reset values, a bypassed synchronizer) and runs the unit, system,
+firmware, co-simulation and formal suites against each, in a scratch copy of
+the repo. Mutants no suite kills are checked for equivalence with the
+original module by Yosys, so a survivor is either a redundant expression or
+a hole in the tests. The kill matrix and the survivors are in
+`docs/MUTATION.md`; each survivor that is not equivalent is a test to write.
+First campaign (2026-09-16): 44 of 45 non-equivalent mutants killed; unit
+tests 93%, formal 100% of the modules they cover, firmware 29%, system 16%,
+co-simulation 16%; three unit tests and two arbiter properties were added
+to close the gaps it found; the one survivor is reset-release timing.
+
 ## 5. Coverage
 
 Functional coverage collected in cocotb (Python) for: opcode executed per
