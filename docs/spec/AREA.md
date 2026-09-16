@@ -203,6 +203,16 @@ at ~1.2% utilisation cost. Sprint-4 = v0.3, E, halo 19/80, full run.
 | hold slack: fast / typ / slow | **-0.20** (16 endpoints, TNS -1.44 ns) / -0.01 (1) / +0.32 ns |
 | max slew / cap violations (typ) | 0 / 0 (31 slew at slow) |
 
+Caveat found afterwards: the SRAM liberty mapping in `config.json` used
+sky130-style `min_*`/`max_*` corner keys, which never match IHP's
+`nom_fast_*`/`nom_slow_*` corner names, so every run up to and including
+sprint-4 timed the SRAM with its typical-corner model at all three corners
+(fixed in commit 67cacea; sprint-5b and later use the fast/slow SRAM libs).
+The slow-corner number above is therefore optimistic on paths that end at
+or start from the macro (its slow-corner setup times and 4.6 ns clk-to-Q);
+the signoff STA step is re-run with the corrected libraries on the finished
+designs and the corrected numbers replace these.
+
 Same core as run 1 (-16.9 ns at slow): the floorplan, the realistic wire
 RC and the post-route repair account for the whole 18 ns. The only remaining
 signoff defect is hold at the fast corner on the clock-skew paths noted
