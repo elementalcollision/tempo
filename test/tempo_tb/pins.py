@@ -33,9 +33,15 @@ from __future__ import annotations
 
 import cocotb
 from cocotb.handle import LogicObject
-from cocotb.triggers import NextTimeStep, ReadOnly, RisingEdge
+from cocotb.triggers import NextTimeStep, ReadOnly, RisingEdge, Timer
 
 __all__ = ["PinBus", "PinContention", "UIO_RANGE", "UO_RANGE", "UI_RANGE"]
+
+# Pins are sampled this long after each rising clock edge: in RTL the flop
+# outputs are already settled at the edge's read-only phase, but the
+# gate-level models (test/models/gl/) give every flop a 50 ps clock-to-Q, so
+# sampling exactly at the edge would see every chip output one cycle late.
+SETTLE_NS = 1
 
 UIO_RANGE = range(0, 8)     # uio[7:0]
 UO_HOST = (8, 9)            # uo_out[0], uo_out[1]  (MISO, IRQ)
@@ -46,6 +52,12 @@ UI_RANGE = range(19, 24)    # ui_in[7:3]
 
 class PinContention(Exception):
     """Raised when the chip and an external driver disagree on a uio pin."""
+
+
+def _bit(signal, i: int) -> int:
+    """Bit i of a vector as 0/1, reading only that bit (an X or Z on another
+    bit, as in gate-level simulation before reset, must not read as 0 here)."""
+    return 1 if str(signal.value)[-1 - i] == "1" else 0
 
 
 def _safe_int(signal, default: int = 0) -> int:
@@ -119,6 +131,7 @@ class PinBus:
         while True:
             await RisingEdge(self.dut.clk)
             self.cycle += 1
+            await Timer(SETTLE_NS, unit="ns")   # past the gate-level flop delays (no-op for RTL)
             await ReadOnly()
             resolved_uio = self._resolve_uio()
             self._record_watched()
@@ -168,28 +181,26 @@ class PinBus:
         """(value, oe) as *driven by the chip*, ignoring any external
         driver or pull-up. oe is always 1 for dedicated outputs."""
         if pin_index in UIO_RANGE:
-            oe = (_safe_int(self.dut.uio_oe) >> pin_index) & 1
-            val = (_safe_int(self.dut.uio_out) >> pin_index) & 1
-            return val, oe
+            return _bit(self.dut.uio_out, pin_index), _bit(self.dut.uio_oe, pin_index)
         if pin_index in UO_HOST or pin_index in UO_RANGE:
             bit = 0 if pin_index == 8 else 1 if pin_index == 9 else (pin_index - 10 + 2)
-            return (_safe_int(self.dut.uo_out) >> bit) & 1, 1
+            return _bit(self.dut.uo_out, bit), 1
         raise ValueError(f"get_output: pin {pin_index} is not a chip output")
 
     def resolved(self, pin_index: int) -> int:
         """The bus level as an external observer (a peripheral wired to
         this pin) would see it right now."""
         if pin_index in UIO_RANGE:
-            oe = (_safe_int(self.dut.uio_oe) >> pin_index) & 1
+            oe = _bit(self.dut.uio_oe, pin_index)
             if oe:
-                return (_safe_int(self.dut.uio_out) >> pin_index) & 1
+                return _bit(self.dut.uio_out, pin_index)
             ext = self._uio_drive[pin_index]
             return ext if ext is not None else 1  # weak pull-up
         if pin_index in UO_HOST or pin_index in UO_RANGE:
             val, _ = self.get_output(pin_index)
             return val
         if pin_index in UI_HOST or pin_index in UI_RANGE:
-            return (_safe_int(self.dut.ui_in) >> (pin_index - 16)) & 1
+            return _bit(self.dut.ui_in, pin_index - 16)
         raise ValueError(f"resolved: pin {pin_index} is out of range 0..23")
 
     def watch(self, *pin_indices: int) -> None:
@@ -213,6 +224,7 @@ class PinBus:
         consistent because ReadOnly guarantees full settlement regardless
         of callback ordering."""
         await RisingEdge(self.dut.clk)
+        await Timer(SETTLE_NS, unit="ns")
         await ReadOnly()
         return self.cycle
 

@@ -50,6 +50,7 @@ def render(
     idle_level: int = 0,
     ruler: bool = True,
     gutter_width: int | None = None,
+    ruler_relative: bool = False,
 ) -> str:
     """Render selected pins' transition history as a text waveform.
 
@@ -60,6 +61,8 @@ def render(
         bottom.
     names: optional {pin_key: label} for the left-hand gutter; defaults to
         str(pin_key).
+    ruler_relative: label the ruler from 0 at start_cycle instead of with
+        absolute cycle numbers.
     start_cycle/end_cycle: window to render; default is the full span
         covered by `events`.
     cycles_per_char: downsample factor; each output column covers this many
@@ -86,7 +89,8 @@ def render(
 
     lines = []
     if ruler:
-        ruler_text = _render_ruler(start_cycle, end_cycle, cycles_per_char)
+        ruler_text = _render_ruler(start_cycle, end_cycle, cycles_per_char,
+                                   origin=start_cycle if ruler_relative else 0)
         lines.append(" " * (gutter_width + 2) + ruler_text)
 
     for pin in pins:
@@ -98,11 +102,14 @@ def render(
     return "\n".join(lines) + "\n"
 
 
-def _render_ruler(start: int, end: int, cycles_per_char: int) -> str:
+def _render_ruler(start: int, end: int, cycles_per_char: int, origin: int = 0) -> str:
+    """Cycle labels every 10 cycles; `origin` is subtracted from them, so a
+    golden file can describe a waveform's shape without depending on how
+    many cycles the testbench spent before it (e.g. gate-level X-init)."""
     n_chars = (end - start + cycles_per_char - 1) // cycles_per_char
     chars = [" "] * n_chars
     for i in range(0, n_chars):
-        cyc = start + i * cycles_per_char
+        cyc = start + i * cycles_per_char - origin
         if cyc % 10 == 0:
             label = str(cyc)
             for j, ch in enumerate(label):

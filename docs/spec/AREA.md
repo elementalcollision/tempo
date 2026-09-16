@@ -282,5 +282,8 @@ margin, and the 0.25 ns clock uncertainty plus 5% derate remain on top).
 This is the submission candidate: `src/config.json` now carries these
 margins, `runs/wokwi` is this run, and the Tiny Tapeout submission and
 precheck below are built from it. Sprint-6i (margins 0.40 / 0.35, local)
-continues as the fallback measurement.
+continues as the fallback measurement. Gate-level simulation of this netlist
+passes all 6 system and 11 firmware tests; the Tiny Tapeout precheck on the
+submission GDS passes the foundry DRC with the two known SRAM-macro rule
+failures unchanged (`docs/PRECHECK.md`).
 

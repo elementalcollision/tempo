@@ -80,7 +80,11 @@ formal properties 100% of the modules they cover, firmware 29%, system 16%,
 co-simulation 16%); it found and closed three test gaps and two gaps in the
 arbiter proof, and its one survivor is the reset synchronizer's release
 timing, which only static timing can see. The hardening flow is the official
-Tiny Tapeout LibreLane flow, run locally in Docker.
+Tiny Tapeout LibreLane flow, run locally in Docker; the signoff run
+(`v0.2-signoff`) closes hold and setup at every corner at 50 MHz with routing
+DRC and LVS clean, its routed netlist passes all 17 system and firmware tests
+at gate level, and the Tiny Tapeout precheck passes the foundry DRC with two
+SRAM-macro rule questions open with Tiny Tapeout (`docs/PRECHECK.md`).
 
 ## Debug-tool demos
 

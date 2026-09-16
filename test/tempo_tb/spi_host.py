@@ -27,6 +27,12 @@ from cocotb.triggers import ClockCycles, NextTimeStep
 __all__ = ["SpiHost", "CSR", "HCMD"]
 
 
+def _bit(signal, i: int) -> int:
+    """Bit i of a vector as 0/1, reading only that bit: an X or Z elsewhere in
+    the vector (gate-level simulation) must not turn this bit into 0."""
+    return 1 if str(signal.value)[-1 - i] == "1" else 0
+
+
 def _safe_int(signal, default: int = 0) -> int:
     try:
         return int(signal.value)
@@ -126,12 +132,12 @@ class SpiHost:
         sig.value = 1 if value else 0
 
     def _get_miso(self) -> int:
-        return _safe_int(self.dut.uo_out) & 1
+        return _bit(self.dut.uo_out, 0)
 
     @property
     def irq(self) -> int:
         """Current level of uo_out[1] (IRQ)."""
-        return (_safe_int(self.dut.uo_out) >> 1) & 1
+        return _bit(self.dut.uo_out, 1)
 
     async def _cs_assert(self) -> None:
         # Callers may arrive from a ReadOnly phase (after a model's wait_cycle);

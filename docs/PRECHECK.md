@@ -18,6 +18,32 @@ precheck passes is under `/Users/dave`).
 | Cell name check | pass |
 | Analog pin check | pass |
 
+## 2026-09-16 (evening) — precheck on the submission GDS (sprint-6h)
+
+Re-run on `tt_submission/tt_um_elementalcollision_tempo.gds` built from the
+sprint-6h run (the signoff candidate: hold and setup closed at every corner,
+routing DRC 0, LVS clean; see `docs/spec/AREA.md`). Same tools and commit as
+above; the precheck must be started from `tt/precheck/` (its KLayout scripts
+are referenced relative to that directory) with an absolute GDS path (it
+walks up from the GDS location to find `info.yaml`).
+
+| Check | Result |
+|---|---|
+| KLayout pin label overlapping drawing | pass |
+| KLayout SG13CMOS5L DRC (foundry deck, whole tile) | **pass** |
+| KLayout zero area | pass |
+| KLayout Checks | pass |
+| Pin check | **fail**, unchanged: 36 LEF errors, `Port VDPWR/VGND is too far from bottom/top edge of module: 60.26 > 10 um` |
+| Boundary check | pass |
+| Layer check | **fail**, unchanged: `Invalid layers in GDS: {(25, 0), (16, 0)}` |
+| Cell name check | pass |
+| Analog pin check | pass |
+
+Nothing changed relative to the sprint-0 layout: the ~2,700 additional hold
+buffers and the rotated floorplan do not affect any check, and the two
+failures remain the SRAM-macro rule questions below, still to be settled
+with Tiny Tapeout.
+
 ## Why the two failures happen, and what they mean
 
 1. **Layer check.** GDS 16/0 is `DigiBnd.drawing` and 25/0 is `SRAM.drawing`,

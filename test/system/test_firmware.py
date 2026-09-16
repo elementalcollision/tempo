@@ -6,6 +6,7 @@ Run: make -C test COCOTB_TEST_MODULES=test_firmware
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import random
 import sys
@@ -20,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 from tools.tempo import asm as tasm                       # noqa: E402
 from tools.tempo import la as tla                         # noqa: E402
 from tempo_tb import CSR, PinBus, SpiHost                 # noqa: E402
+from tempo_tb.gl_init import force_flops                  # noqa: E402
 from tempo_tb.models.uart import UartMonitor, UartDriver  # noqa: E402
 from tempo_tb.models.spi import SpiSlaveModel, SpiMasterModel  # noqa: E402
 from tempo_tb.models.i2c import I2cSlaveModel             # noqa: E402
@@ -28,6 +30,7 @@ CLK_NS = 20
 BAUD = 434                       # 115200 at 50 MHz
 PIN_TX, PIN_RX = 10, 19
 TIMEOUT = dict(timeout_time=60, timeout_unit="ms")
+GL_NETLIST = os.environ.get("TEMPO_GL_NETLIST")
 
 
 def fw(name: str) -> list[int]:
@@ -41,6 +44,9 @@ async def boot(dut):
     pins = PinBus(dut)
     pins.start()
     host = SpiHost(dut)
+    if GL_NETLIST:                       # gate level: give every flop a value before reset does
+        await ClockCycles(dut.clk, 2)
+        await force_flops(dut, dut.user_project, dut.clk, pathlib.Path(GL_NETLIST))
     await ClockCycles(dut.clk, 10)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 10)

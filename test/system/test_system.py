@@ -18,6 +18,9 @@ import enc_min as enc
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
 
+import os
+import pathlib
+from tempo_tb.gl_init import force_flops
 from tempo_tb import CSR, PinBus, SpiHost, ascii_wave
 from tempo_tb.models.i2c import I2cSlaveModel
 from tempo_tb.models.uart import UartMonitor
@@ -25,6 +28,9 @@ from tempo_tb.spi_host import CTRL_RST0
 
 CLK_PERIOD_NS = 20  # info.yaml clock_hz: 50_000_000
 TEST_TIMEOUT = dict(timeout_time=20, timeout_unit="ms")
+
+
+GL_NETLIST = os.environ.get("TEMPO_GL_NETLIST")
 
 
 async def boot(dut) -> tuple[PinBus, SpiHost]:
@@ -38,6 +44,9 @@ async def boot(dut) -> tuple[PinBus, SpiHost]:
     pins.start()
     host = SpiHost(dut)
 
+    if GL_NETLIST:                       # gate level: give every flop a value before reset does
+        await ClockCycles(dut.clk, 2)
+        await force_flops(dut, dut.user_project, dut.clk, pathlib.Path(GL_NETLIST))
     await ClockCycles(dut.clk, 10)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 10)
@@ -194,6 +203,7 @@ async def test_uart_tx_bitbang(dut):
     text = ascii_wave.render(
         pins.events, pins=[UART_TX_PIN], names={UART_TX_PIN: "TX10"},
         cycles_per_char=UART_BAUD_115200 // 8 or 1,
+        ruler_relative=True,      # the shape, not the boot length (gate-level boot is longer)
     )
     ascii_wave.expect("uart_tx_0x55_0xa3", text)
 

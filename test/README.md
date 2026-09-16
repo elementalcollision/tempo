@@ -42,7 +42,8 @@ compiled simulation artifacts.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SIM` | `icarus` | cocotb simulator backend |
-| `GATES` | unset | `yes` selects the gate-level flow: `$(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/{sg13cmos5l_io,sg13cmos5l_stdcell}/verilog/*.v` plus `test/gate_level_netlist.v` (produced by the GDS/LibreLane flow, or copied in by hand for a local run), with `-DGL_TEST -DFUNCTIONAL -DUSE_POWER_PINS -DSIM -DUNIT_DELAY=#1` |
+| `GATES` | unset | `yes` selects the gate-level flow: the PDK's `sg13cmos5l_io`/`sg13cmos5l_udp` models, `test/models/gl/sg13cmos5l_stdcell_gl.v` (the PDK's stdcell models with a 50 ps clock-to-Q on every flop, see below) plus `test/gate_level_netlist.v` (the flow's `final/nl/*.nl.v`, copied in by hand or by the GDS action), with `-DGL_TEST -DFUNCTIONAL -DUSE_POWER_PINS -DSIM -DUNIT_DELAY=#1` (the IHP models ignore `UNIT_DELAY`). Exports `TEMPO_GL_NETLIST` so the tests' `boot()` X-initialises the flops (`tempo_tb/gl_init.py`) |
+| `GL_ZERO_DELAY` | unset | `1` uses the unmodified PDK stdcell models (zero delay) instead of `test/models/gl/` |
 | `MEM` | unset | `ihp` (RTL sim only, i.e. not combined with `GATES=yes`) substitutes `test/models/RM_IHPSG13_1P_{core_behavioral,1024x32_c2}_bm_bist.v` for `tempo_mem`'s generic `reg [31:0] mem[]` array, with `-DTEMPO_MEM_IHP -DFUNCTIONAL` |
 | `PDK_ROOT` | unset | required only for `GATES=yes`; the IHP PDK install root |
 | `UPDATE_EXPECT` | unset | `1` creates/overwrites `test/system/expect/*.txt` golden waveform files instead of comparing against them (`tempo_tb.ascii_wave.expect`) |
@@ -64,6 +65,25 @@ UPDATE_EXPECT=1 make -C test COCOTB_TESTCASE=test_uart_tx_bitbang
 
 then re-run without `UPDATE_EXPECT` and inspect `git diff` on the new
 `test/system/expect/*.txt` file before committing it.
+
+### Gate-level simulation: what to know
+
+A flattened netlist starts with every flop at X, and 4-state simulation does
+not always see that synchronous reset logic drives a D input to a constant:
+synthesis can produce D = f(rst, q) that is 0 for every real q but X when q
+is X. The sprint-6h netlist has one such flop (a timed-output queue counter,
+D = ~(q | ~q) during reset) whose X then spreads into POUT and every output,
+while the sprint-2 netlist happened not to. Silicon has no X. `boot()`
+therefore forces every flop output to 0 for the first cycles of reset and
+releases the forces while reset is still asserted (`tempo_tb/gl_init.py`),
+after which the flops capture their real reset values. Two more details: the
+PDK cell models are zero-delay, so `test/models/gl/` gives the flops a 50 ps
+clock-to-Q to keep delta-cycle ordering from acting as hold violations; and
+`SpiHost`/`PinBus` read output bits individually, because an X on any other
+bit of `uo_out` used to make an integer conversion of the whole vector fail
+and MISO read as 0. SDF back-annotation of the flow's `final/sdf/` was tried
+first and would be the better cure, but Icarus 13 aborts in `vpi_scan` on
+this netlist's SDF (even with the interconnect entries removed).
 
 ## Running the unit tests (L1)
 
