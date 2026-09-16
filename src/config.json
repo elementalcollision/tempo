@@ -49,7 +49,7 @@
       "lib": {
         "*fast*": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/RM_IHPSG13_1P_1024x32_c2_bm_bist_fast_1p32V_m55C.lib"],
         "*slow*": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/RM_IHPSG13_1P_1024x32_c2_bm_bist_slow_1p08V_125C.lib"],
-        "*": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/RM_IHPSG13_1P_1024x32_c2_bm_bist_typ_1p20V_25C.lib"]
+        "*typ*": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/RM_IHPSG13_1P_1024x32_c2_bm_bist_typ_1p20V_25C.lib"]
       },
       "nl": ["dir::./RM_IHPSG13_1P_1024x32_c2_bm_bist.v"],
       "spice": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/RM_IHPSG13_1P_1024x32_c2_bm_bist.cdl"]
