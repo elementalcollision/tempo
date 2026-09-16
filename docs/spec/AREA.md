@@ -81,3 +81,25 @@ completes; the first detailed-routing pass reported 18.6K violations, the
 second 15.7K at 40% — convergence to be confirmed. If it does not converge,
 the next levers are lower placement density around the macro, a larger
 macro halo, and the area diet.
+
+### Sprint-0 signoff (LibreLane run completed 2026-09-16 01:45, 3 h 15 min, tag `v0.1-sprint0`)
+
+| Metric | Value |
+|---|---:|
+| detailed routing DRC / antenna violations | 0 / 0 |
+| std-cell instances / area (with fill excluded) | 31,020 / 424,400 um^2 (incl. 78,190 um^2 of timing-repair buffers) |
+| utilisation (std cells / incl. macro) | 55.7% / 62.6% |
+| routed wire length | 1.68 m |
+| setup slack @ 20 ns: fast / typ / slow | +5.23 / **+0.12** / **-8.80 ns** (slow TNS -5057 ns) |
+| hold slack: fast / typ / slow | +0.10 / +0.29 / +0.61 ns |
+| max slew / cap / fanout violations (slow) | 192 / 21 / 218 |
+| estimated power (typ) | 10.3 mW |
+
+Worst slow-corner path: SRAM `A_DOUT` (clk-to-Q 4.63 ns) -> instruction decode
+-> control -> flop, i.e. fetch and execute share one cycle. Fix in progress:
+an instruction register stage (execute from IR, issue the next fetch in the
+same slot) — removes the SRAM access from the execute path at no cost in
+instructions per slot — plus tighter synthesis/resizer constraints for the
+weak buffering visible on the slow corner (0.9 ns slews on fanout nets).
+Fallback: the design is clean at ~33 MHz across corners; firmware timing
+constants are clock-parameterised.
