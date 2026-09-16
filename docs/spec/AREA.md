@@ -353,7 +353,8 @@ foundry DRC is KLayout in the Tiny Tapeout precheck), so it is switched off
 
 GitHub gives private repositories 2-core runners and public ones 4-core.
 Sprint-6k (two threads, this Mac) routed the identical trajectory in
-47.8 min: the router scales 2.1x at two threads and 3.3x at four. At the
+47.8 min and finished in 2 h 36 min with, again, 216 of 217 final metrics
+identical: the router scales 2.1x at two threads and 3.3x at four. At the
 observed 1.9x per-core slowdown the projected CI time is ~3.6 h on a 4-core
 runner and ~4.3 h on a 2-core runner. If a run still does not fit, the
 fallback is a self-hosted Linux runner with Docker (the TT action runs
