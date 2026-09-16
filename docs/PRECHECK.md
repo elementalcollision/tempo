@@ -1,0 +1,69 @@
+# Tiny Tapeout precheck status (ihp-sg13cmos5l)
+
+`tt/precheck/precheck.py` (tt-support-tools branch `ihp-sg13cmos5l`, commit
+da63c99) run on the sprint-0 GDS on 2026-09-16, with KLayout 0.30.9 from the
+LibreLane container (the Mac has only the Python module; a wrapper script
+`klayout` that runs the container's binary is enough because every path the
+precheck passes is under `/Users/dave`).
+
+| Check | Result |
+|---|---|
+| KLayout pin label overlapping drawing | pass |
+| KLayout SG13CMOS5L DRC (foundry deck, whole tile incl. the SRAM and the extended straps / Metal2-3 ring) | **pass** |
+| KLayout zero area | pass |
+| KLayout Checks | pass |
+| Pin check | **fail**: 36 LEF errors, all `Port VGND/VDPWR is too far from bottom/top edge of module` |
+| Boundary check | pass |
+| Layer check | **fail**: `Invalid layers in GDS: {(25, 0), (16, 0)}` |
+| Cell name check | pass |
+| Analog pin check | pass |
+
+## Why the two failures happen, and what they mean
+
+1. **Layer check.** GDS 16/0 is `DigiBnd.drawing` and 25/0 is `SRAM.drawing`,
+   two foundry marker layers that live inside the IHP SRAM macro's own cells
+   (`RM_IHPSG13_1P_BITKIT_*`, `RSC_IHPSG13_*`). They are not manufacturing
+   layers. On the sg13g2 branches of tt-support-tools (`ttihp25b`,
+   `ttihp0p3`) the valid-layer list explicitly includes `DigiBnd.drawing`,
+   `DigiBnd.drawing0` and `SRAM.drawing`; the `ihp-sg13cmos5l` list does
+   not (yet). Proposed resolution: a one-line addition to
+   `precheck/tech_data.py` upstream (the markers should not be stripped from
+   the GDS, the foundry uses them).
+2. **Pin check.** Every VDPWR/VGND port rectangle must lie within 10 um of
+   both the top and the bottom tile edge, i.e. each Metal4 power stripe must
+   span the full tile height. On CMOS5L the tile stripes are on Metal4 and
+   the SRAM occupies Metal1-Metal4, so the stripes that cross the macro's
+   x-range have to be cut around it; each of the resulting half-stripes
+   fails on one end (16 stripes x 2 ends + the ring-connected ones = 36).
+   The fabricated sg13g2 SRAM example Jane Street links
+   (`tt_um_urish_sram_test`, TTIHP0.2) did not have this problem because
+   that shuttle's tile power was above the macro's metals. Both CMOS5L
+   SRAM reference projects (`urish/ttihp-sram-test`,
+   `Liamolucko/ttihp0p4-sram-test`, from which our PDN approach derives)
+   currently show a failing `gds` workflow on GitHub.
+
+## Options (to be settled with Tiny Tapeout before the January deadline)
+
+* **Ask TT** (Discord / asic-competition@janestreet.com) whether the pin
+  check will accept macro-interrupted stripes on CMOS5L (each half-stripe
+  still reaches one tile edge and is crossed by TT's TopMetal1 rails), and
+  to add the SRAM marker layers to the CMOS5L valid-layer list. This is the
+  right fix: the rule was written for tiles without hard macros.
+* **Continuous stripes through the macro (N orientation only).** With the
+  macro unrotated its Metal4 VDD!/VSS! straps are vertical on an 11.24 um
+  pair pitch; a tile stripe pair placed exactly on a strap pair of the same
+  nets merges with it instead of shorting, so with `FP_PDN_VPITCH` = 44.96
+  um (4 strap pairs) and a matching `FP_PDN_VOFFSET` every stripe crossing
+  the macro can be continuous. Costs: departs from the template's "do not
+  change" PDN settings, and gives up the rotated floorplan that removed the
+  routing funnel (global-route overflow 47 vs 1161); a top-of-tile placement
+  in N orientation (pins facing the logic below, no strip above the macro)
+  is the fallback floorplan to evaluate in that case.
+* **Drop the stripes that would cross the macro** (large vertical PDN halo)
+  so no half-stripes exist; cells above/below the macro are then fed by the
+  Metal1 rails from the neighbouring stripes. Needs the ring to pick up a
+  stripe on each side; IR drop to be checked.
+
+Everything else the precheck verifies (foundry DRC, boundary, layers other
+than the two markers, pin geometry of the 43 I/O ports) passes on the
+sprint-0 layout.

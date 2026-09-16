@@ -28,7 +28,7 @@
 
 1. ISS-vs-RTL co-simulation: **24/24 random seeds match** (registers, POUT, PINCFG, HALTCODE, 256 data words; ~2000 instructions). Next: add serializer/CRC/FIFO ops to the generator and make the ISS phase-exact relative to host writes.
 3. Area diet to ~260K um^2 logic (docs/spec/AREA.md plan): shared CRC datapath, debug read port via the existing register-file port, serializer trims.
-4. LibreLane signoff: sprint-1 run 2 (pin channel + calibrated RC + post-GRT repair) then core v0.3 (slot operand capture) for the slow corner; KLayout DRC, LVS, TT precheck, gate-level simulation of the final netlist.
+4. LibreLane signoff: sprint-2/3/4 (rotated SRAM, calibrated RC, post-GRT repair, core v0.3) in flight; LVS and gate-level simulation of the final netlist. **TT precheck run locally (docs/PRECHECK.md): foundry DRC and all geometry checks pass; two checks fail for every SRAM design on CMOS5L (marker layers, macro-interrupted power stripes) and need a decision from Tiny Tapeout.**
 5. FIFO/TIO induction invariants for unbounded proofs; thread-isolation formal property.
 6. Stretch protocols: USB low-speed, 10BASE-T; JTAG/SWD/PS2 examples.
 7. Make the repo public when ready (build in public), fill in the Jane Street sign-up form, datasheet images.
