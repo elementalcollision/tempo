@@ -37,6 +37,17 @@ reference models.
    the exact bytes in order (bounded).
 6. **Watcher**: an edge while enabled always results in `pending` with
    `evt_time` equal to the cycle of the edge (unbounded).
+7. **ISA checks (riscv-formal style)** (`tempo_core`, `formal/isa/`): a
+   trace interface (TFI, `ifdef TEMPO_FORMAL`) reports every retired
+   instruction; `tempo_isa_spec.v` restates ISA.md sections 3-4 for the
+   core instructions and the unit-bus contract; bounded checks assert the
+   trace equals the spec for every retirement, plus PC chaining, register
+   consistency, r0, order, HALT/`illegal`; covers make each instruction
+   class retire. `equiv.ys` proves the traced core equivalent to the
+   production core.
+8. **Fixed cost and isolation** (`formal/isa/cost_props.v`): the ISA.md
+   1.1 cost table holds cycle-exactly for a thread whatever the other
+   thread executes (bounded). Replaces the two-copy formulation of item 2.
 
 ## 3. Random co-simulation (L2)
 

@@ -68,6 +68,37 @@ module tempo_core #(
     input  wire [31:0]   u_rd,
     input  wire          u_flag,
     input  wire          u_flag_we
+`ifdef TEMPO_FORMAL
+    ,
+    // ---- TFI: trace interface for the formal ISA checks (formal/isa/), in
+    // the style of riscv-formal's RVFI. One retirement channel: every
+    // instruction that completes is reported once, one cycle after the
+    // clock edge that committed it, with what it read and what it wrote.
+    // Compiled only with TEMPO_FORMAL; formal/isa/equiv.ys proves the core
+    // with and without this block equivalent on every production output.
+    output reg           tfi_valid,
+    output reg  [31:0]   tfi_order,     // retirement count, both threads
+    output reg           tfi_tid,
+    output reg  [31:0]   tfi_insn,
+    output reg  [AW-1:0] tfi_pc_rdata,  // PC of the instruction
+    output reg  [AW-1:0] tfi_pc_wdata,  // PC after it
+    output reg  [2:0]    tfi_rs_addr,   // first operand register read (rd for DJNZ)
+    output reg  [31:0]   tfi_rs_rdata,
+    output reg  [2:0]    tfi_rt_addr,
+    output reg  [31:0]   tfi_rt_rdata,
+    output reg  [2:0]    tfi_rd_addr,   // 0: no register written
+    output reg  [31:0]   tfi_rd_wdata,
+    output reg  [AW+1:0] tfi_mem_addr,  // byte address of a load/store
+    output reg  [3:0]    tfi_mem_rmask, // byte lanes read (loads)
+    output reg  [3:0]    tfi_mem_wmask, // byte lanes written (stores)
+    output reg  [31:0]   tfi_mem_rdata, // word returned by the SRAM (loads)
+    output reg  [31:0]   tfi_mem_wdata, // word driven to the SRAM (stores)
+    output reg           tfi_to_rdata,  // TO flag before / after
+    output reg           tfi_to_wdata,
+    output reg  [31:0]   tfi_u_rd,      // unit result sampled at completion (unit ops)
+    output reg           tfi_u_flag_we,
+    output reg           tfi_halt       // the instruction was HALT
+`endif
 );
 
   // ---------------------------------------------------------------------
@@ -567,5 +598,93 @@ module tempo_core #(
       end
     end
   endgenerate
+
+`ifdef TEMPO_FORMAL
+  // ---------------------------------------------------------------------
+  // TFI trace (formal builds only; see the port comment). Observation only:
+  // nothing below feeds back into the logic above. A load retires in its
+  // write-back slot, two slots after its execute slot, so what the execute
+  // slot saw is remembered per thread until then.
+  // ---------------------------------------------------------------------
+  reg [31:0]   tfi_ld_insn_r [0:NT-1];
+  reg [AW-1:0] tfi_ld_pc_r   [0:NT-1];
+  reg [2:0]    tfi_ld_rs_r   [0:NT-1];
+  reg [31:0]   tfi_ld_a_r    [0:NT-1];
+  reg [2:0]    tfi_ld_rt_r   [0:NT-1];
+  reg [31:0]   tfi_ld_b_r    [0:NT-1];
+  reg [AW+1:0] tfi_ld_addr_r [0:NT-1];
+  reg [3:0]    tfi_ld_be_r   [0:NT-1];
+  reg          tfi_ld_to_r   [0:NT-1];
+  wire [2:0]   tfi_ra_sel = (op == `OP_DJNZ) ? rd_f : rs_f;   // what x_a holds (ra_sel_n a slot ago)
+  wire         tfi_commit  = commit_now && !treset[exe_t];
+
+  always @(posedge clk) begin
+    if (done && is_mem_op && !is_store) begin
+      tfi_ld_insn_r[exe_t] <= instr;
+      tfi_ld_pc_r[exe_t]   <= pc_r[exe_t];
+      tfi_ld_rs_r[exe_t]   <= tfi_ra_sel;
+      tfi_ld_a_r[exe_t]    <= a_val;
+      tfi_ld_rt_r[exe_t]   <= rt_f;
+      tfi_ld_b_r[exe_t]    <= b_val;
+      tfi_ld_addr_r[exe_t] <= eff_addr32[AW+1:0];
+      tfi_ld_be_r[exe_t]   <= mem_be_sel;
+      tfi_ld_to_r[exe_t]   <= to_flag_r[exe_t];
+    end
+  end
+
+  always @(posedge clk) begin
+    if (rst) begin
+      tfi_valid <= 1'b0;
+      tfi_order <= 32'b0;
+    end else begin
+      tfi_valid <= tfi_commit;
+      if (tfi_commit) begin
+        tfi_order <= tfi_order + 32'd1;
+        tfi_tid   <= exe_t;
+        if (wb_pending_cur) begin                     // a load retiring
+          tfi_insn      <= tfi_ld_insn_r[exe_t];
+          tfi_pc_rdata  <= tfi_ld_pc_r[exe_t];
+          tfi_pc_wdata  <= pc_r[exe_t];               // advanced at its execute slot
+          tfi_rs_addr   <= tfi_ld_rs_r[exe_t];
+          tfi_rs_rdata  <= tfi_ld_a_r[exe_t];
+          tfi_rt_addr   <= tfi_ld_rt_r[exe_t];
+          tfi_rt_rdata  <= tfi_ld_b_r[exe_t];
+          tfi_rd_addr   <= rf_we ? rf_waddr : 3'b0;
+          tfi_rd_wdata  <= rf_we ? rf_wdata : 32'b0;
+          tfi_mem_addr  <= tfi_ld_addr_r[exe_t];
+          tfi_mem_rmask <= tfi_ld_be_r[exe_t];
+          tfi_mem_wmask <= 4'b0;
+          tfi_mem_rdata <= wb_word;
+          tfi_mem_wdata <= 32'b0;
+          tfi_to_rdata  <= tfi_ld_to_r[exe_t];
+          tfi_to_wdata  <= to_flag_r[exe_t];
+          tfi_u_rd      <= 32'b0;
+          tfi_u_flag_we <= 1'b0;
+          tfi_halt      <= 1'b0;
+        end else begin                                // everything else retires at `done`
+          tfi_insn      <= instr;
+          tfi_pc_rdata  <= pc_r[exe_t];
+          tfi_pc_wdata  <= next_pc;
+          tfi_rs_addr   <= tfi_ra_sel;
+          tfi_rs_rdata  <= a_val;
+          tfi_rt_addr   <= rt_f;
+          tfi_rt_rdata  <= b_val;
+          tfi_rd_addr   <= rf_we ? rf_waddr : 3'b0;
+          tfi_rd_wdata  <= rf_we ? rf_wdata : 32'b0;
+          tfi_mem_addr  <= eff_addr32[AW+1:0];
+          tfi_mem_rmask <= 4'b0;
+          tfi_mem_wmask <= (is_mem_op && is_store) ? mem_be_sel : 4'b0;
+          tfi_mem_rdata <= 32'b0;
+          tfi_mem_wdata <= (is_mem_op && is_store) ? mem_wdata_sel : 32'b0;
+          tfi_to_rdata  <= to_flag_r[exe_t];
+          tfi_to_wdata  <= (is_unit_op && u_flag_we) ? u_flag : to_flag_r[exe_t];
+          tfi_u_rd      <= u_rd;
+          tfi_u_flag_we <= is_unit_op && u_flag_we;
+          tfi_halt      <= is_halt;
+        end
+      end
+    end
+  end
+`endif
 
 endmodule

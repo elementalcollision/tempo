@@ -1,0 +1,42 @@
+[tasks]
+bmc
+cover
+cost
+cost_cover
+
+[options]
+bmc: mode bmc
+bmc: depth 30
+cover: mode cover
+cover: depth 22
+cost: mode bmc
+cost: depth 26
+cost_cover: mode cover
+cost_cover: depth 26
+
+[engines]
+bmc: abc bmc3
+cover: smtbmc boolector
+cost: smtbmc boolector
+cost_cover: smtbmc boolector
+
+[script]
+bmc: read_verilog -formal -I. -DTEMPO_FORMAL isa_props.v
+cover: read_verilog -formal -I. -DTEMPO_FORMAL isa_props.v
+cost: read_verilog -formal -I. -DTEMPO_FORMAL cost_props.v
+cost_cover: read_verilog -formal -I. -DTEMPO_FORMAL cost_props.v
+read_verilog -formal -I. -DTEMPO_FORMAL tempo_isa_spec.v
+read_verilog -formal -I. -DTEMPO_FORMAL tempo_core.v
+read_verilog -formal -I. -DTEMPO_FORMAL tempo_alu.v
+bmc: prep -top isa_props
+cover: prep -top isa_props
+cost: prep -top cost_props
+cost_cover: prep -top cost_props
+
+[files]
+isa_props.v
+cost_props.v
+tempo_isa_spec.v
+../../src/tempo_core.v
+../../src/tempo_alu.v
+../../src/tempo_defs.vh

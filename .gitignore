@@ -19,3 +19,5 @@ formal/**/*_run/
 syn/out/
 build/
 *.log
+formal/isa/isa_*/
+formal/isa/_try*

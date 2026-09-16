@@ -1,0 +1,26 @@
+# Equivalence of tempo_core with and without the TFI trace (TEMPO_FORMAL):
+# the traced core, on which formal/isa/isa.sby proves the ISA checks, must
+# behave identically to the production core on every production output, for
+# all inputs and all time. The trace block only adds registers and outputs;
+# this proves it. Run: yosys -q formal/isa/equiv.ys   (from the repo root)
+read_verilog -I src src/tempo_alu.v src/tempo_core.v
+hierarchy -top tempo_core
+proc; flatten; memory; opt_clean
+rename tempo_core gold
+design -stash gold
+
+read_verilog -I src -DTEMPO_FORMAL src/tempo_alu.v src/tempo_core.v
+hierarchy -top tempo_core
+proc; flatten; memory
+delete -output w:tfi_*          # the trace outputs have no gold counterpart; keep them as internal wires
+rename tempo_core gate
+design -stash gate
+
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+equiv_make gold gate equiv
+hierarchy -top equiv
+async2sync
+equiv_simple -seq 4
+equiv_induct -seq 4
+equiv_status -assert

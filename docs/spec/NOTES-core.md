@@ -301,3 +301,13 @@ Like `phase`/`exe_t` (§5 above), `nt` and the slot-operand-capture block are
 NT==2-specific; an NT>2 variant would need `nt` to mean "the thread whose
 slot is `k` cycles from now" for whatever pipeline depth that version's
 capture stage needs, generalizing the single-cycle-ahead capture used here.
+
+## TFI trace (formal builds only)
+
+`ifdef TEMPO_FORMAL` adds the `tfi_*` retirement channel used by
+`formal/isa/` (see `formal/README.md`). It is observation only (registers and
+outputs, no feedback), reports an instruction one cycle after its commit edge
+(loads: their write-back slot, with the execute-slot operands and address kept
+per thread until then), and is proven equivalent to the production core by
+`formal/isa/equiv.ys`. `commit_dbg` remains the simulation-side commit strobe
+used by the co-simulation trace.

@@ -73,7 +73,7 @@ Effort is in agent-hours on the current infrastructure; area is against the
 
 ### 2b. Verification (the judges' stated emphasis)
 
-1. **Formal ISA checking in the riscv-formal style.** Add a trace interface
+1. **Formal ISA checking in the riscv-formal style.** *Done 2026-09-16: `formal/isa/` (TFI trace, spec model, BMC-30 checks, covers, fixed-cost/isolation check, equivalence proof, 10 planted bugs caught).* Add a trace interface
    to the core (one retire channel: order, instruction word, PC before and
    after, rs/rt values read, rd written, memory address/data/mask, TIME),
    write one bounded check per instruction against the ISA.md semantics,
@@ -152,7 +152,9 @@ puts its weight.
 1. Trigger/glitch scheduler demo and logic-analyser capture (firmware, this
    week; both are unique-functionality items). **Done.**
 2. riscv-formal-style ISA checks plus the with/without-trace equivalence
-   proof; mutation campaign.
+   proof; mutation campaign. **ISA checks and equivalence done; mutation
+   campaign started for the formal checks (`formal/isa/mutants.py`), the
+   simulation suites remain.**
 3. Hardcaml port of one block with equivalence proof.
 4. CAN and USB-LS firmware; DDR output stage and timestamp FIFO in RTL,
    then re-run the physical flow.
