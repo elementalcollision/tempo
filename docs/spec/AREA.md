@@ -282,8 +282,56 @@ margin, and the 0.25 ns clock uncertainty plus 5% derate remain on top).
 This is the submission candidate: `src/config.json` now carries these
 margins, `runs/wokwi` is this run, and the Tiny Tapeout submission and
 precheck below are built from it. Sprint-6i (margins 0.40 / 0.35, local)
-continues as the fallback measurement. Gate-level simulation of this netlist
+was the fallback measurement; it did not route (next section). Gate-level simulation of this netlist
 passes all 6 system and 11 firmware tests; the Tiny Tapeout precheck on the
 submission GDS passes the foundry DRC with the two known SRAM-macro rule
 failures unchanged (`docs/PRECHECK.md`).
+
+### Sprint-6i — hold margins 0.40 / 0.35 (2026-09-16, local, stopped at routing iteration 47 of 64)
+
+| Metric | Sprint-6h (0.30 / 0.25) | Sprint-6i (0.40 / 0.35) |
+|---|---:|---:|
+| hold buffers inserted after CTS | 7,192 | 7,987 (+11%) |
+| instances / utilisation at the router input | 35,751 / 71.2% | 36,541 / 72.6% |
+| detailed routing | 0 violations, 10 iterations | 32,940 → 1,008 (iteration 24) → 2,000–6,654 thereafter |
+
+**Negative result: the extra 0.10 ns of hold margin does not have a route to
+a signoff.** The router never converged: after the first 24 iterations the
+violation count settled into an 8-iteration sawtooth (spikes of 3,640 /
+3,854 / 4,440 / 6,654 at iterations 17, 25, 33, 41) whose per-round minima
+rose (1,944 → 1,008 → 1,752 → 2,010 → 2,665), so the run was stopped by hand
+after 5 h at iteration 47 rather than left to hit TritonRoute's 64-iteration
+cap (`DRT_OPT_ITERS`), where LibreLane's routing DRC checker would have
+failed it. The 795 extra hold buffers are the whole difference: 1.4 points of
+utilisation is enough to push this floorplan (SRAM macro plus three routing
+layers, Metal2–4) off its routability cliff. Sprint-6h's 71.2% therefore sits
+close to that cliff, which is the reason to be careful with any further
+buffer-inserting change. The 0.30 / 0.25 margins stay.
+
+### CI hardening runtime and the OpenROAD thread count (2026-09-16)
+
+The CI `gds` workflow run on tag `v0.2-signoff` was cancelled by hand after
+77 min, with LibreLane 45 min into `OpenROAD.RepairDesignPostGRT` (the step
+takes 33 min on the Mac mini). Up to that point the run was on track: the
+same four Verilator lint warnings as every local run (the SRAM stub in
+`src/` duplicates the blackbox LibreLane derives from the macro's lib, and
+`tempo_mem.v`'s unused generic-RAM signals), lint and synthesis checks
+clear, the same step sequence, global routing 22 min against 11.5 min on
+the mini. Projected from those ratios, the full flow (3 h 44 min on the
+mini) needs ~7 h on a GitHub-hosted runner, past the 6-hour job cap, so the
+run would have timed out rather than failed on the design.
+
+The reason both hosts are slow is a LibreLane 3.1.0.dev3 defect: with
+`OPENROAD_THREADS` unset, `steps/openroad.py` builds the command as
+`str(config["OPENROAD_THREADS"]) or <cpu count>`; `str(None)` is the truthy
+string `"None"`, so every OpenROAD step runs `openroad -threads None`,
+which the tool rejects (`[WARNING ORD-0032] Invalid thread number
+specification: None.`) and runs single-threaded. Every run in this file so
+far, local and CI, has therefore used one core for global and detailed
+routing. Setting `OPENROAD_THREADS` explicitly is the fix; sprint-6j (the
+sprint-6h configuration plus `OPENROAD_THREADS = 4`, on the mini) measures
+the speed-up at the CI runner's core count and whether the multi-threaded
+router reproduces the sprint-6h closure. The alternative if it does not fit
+is a self-hosted Linux runner with Docker (the TT action runs LibreLane
+`--dockerized`), e.g. a VM on the mini.
 
