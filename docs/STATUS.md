@@ -16,7 +16,8 @@
 | Synthesis (Yosys, CMOS5L typ lib) | 333,292 um^2 std cells, 2,690 flops, + 140,183 um^2 SRAM macro; ~52% die utilisation on 6x4 tiles |
 | Physical (LibreLane 3.1.0.dev3, local Docker) | sprint 0: **full flow complete, GDS produced** (tag `v0.1-sprint0`): 0 routing DRC / 0 antenna violations, 62.6% utilisation incl. the SRAM macro (extended power straps + Metal2/3 ring), setup slack +0.12 ns @ 20 ns typical, -8.8 ns slow corner. Sprint-1 run 1 (core v0.2): 1 routing short in the SRAM pin channel and signoff -3.3 ns typ / -16.9 ns slow (detours + 2x optimistic in-flow wire RC, see AREA.md). **Sprint-2 (core v0.2, SRAM rotated so its pin edge faces the logic, RCX-calibrated wire RC, post-global-route repair): routing DRC 0 / antenna 0, setup slack +11.5 / +8.2 / +1.3 ns at fast / typ / slow, i.e. 50 MHz closes at every corner; hold -0.20 ns at the fast corner (16 endpoints) is the one open signoff item.** Sprint-4 (core v0.3) and sprint-5 (v0.3 + multi-corner hold/setup repair, clock-net length limit) in flight |
 | Gate-level simulation | the routed netlist (with the SRAM behavioural model) passes all 6 system tests |
-| Repo | private GitHub repo `elementalcollision/tempo` (main + tag `v0.1-sprint0` pushed 2026-09-16), Apache-2.0, TT cmos5l template layout, CI workflow drafted |
+| Repo | private GitHub repo `elementalcollision/tempo` (main + tag `v0.1-sprint0` pushed 2026-09-16), Apache-2.0, TT cmos5l template layout, CI (lint/unit/system/docs on push; GDS on tags or dispatch) |
+| Compute | this Mac (18 cores) runs up to ~4 LibreLane containers; the M4 Mac mini (Tailscale, OrbStack, 12 cores) is a second hardening host driven by `scripts/remote_harden.sh` (sync / run / status / fetch); results are bit-identical to the local flow, synthesis-to-global-routing in ~5 min |
 
 ## Key design decisions (see PRD §3)
 
