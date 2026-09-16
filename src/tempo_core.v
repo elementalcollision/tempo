@@ -1,8 +1,10 @@
 /*
  * tempo_core — barrel-threaded fetch/execute core for TEMPO.
- * See docs/spec/ARCH.md sections 2-3 (normative) and docs/spec/NOTES-core.md
- * for every design decision summarized in the comments below (ambiguity
- * resolutions, the additional host-facing ports, commit_dbg semantics).
+ * Microarchitecture v0.3 ("slot operand capture"): see docs/spec/ARCH.md
+ * sections 2-3 (normative) and docs/spec/NOTES-core.md for every design
+ * decision summarized in the comments below (ambiguity resolutions, the
+ * additional host-facing ports, commit_dbg semantics, and the v0.3 "slot
+ * operand capture" correctness argument).
  *
  * NT==2 ONLY in this version: the phase/issue/execute scheduling below is
  * written directly for two threads (see the "§2 phase" section). Per-thread
@@ -78,13 +80,20 @@ module tempo_core #(
     if (rst) phase <= 1'b0;
     else     phase <= ~phase;
   end
-  // Pipeline (v0.2): F -> SRAM -> IR -> X. Thread T uses its slot cycle
-  // (phase == T) both to execute the instruction held in its IR and to issue
-  // its next memory request (fetch of next_pc, or the data access of a
+  // Pipeline (v0.3): F -> SRAM -> IR -> X-capture -> X. Thread T's slot
+  // cycle (phase == T) executes from the operand/instruction registers
+  // x_ir/x_a/x_b, captured at the clock edge just before the slot (see the
+  // "slot operand capture" block below), and, in the same cycle, issues T's
+  // next memory request (fetch of next_pc, or the data access of a
   // load/store). The SRAM output is only ever latched into a register, so
-  // the SRAM access time is not part of the execute path. Each thread still
-  // executes at most one instruction per NT cycles with the same costs.
+  // neither the SRAM access time nor the register-file read/thread-select
+  // mux sits in the execute path (both were on the v0.2 signoff slow-corner
+  // critical path: phase -> ir_r mux -> decode -> rf read -> ALU ->
+  // mem_addr). Each thread still executes at most one instruction per NT
+  // cycles with the same costs.
   wire exe_t = phase;   // the slot thread: executes and issues in the same cycle
+  wire nt    = ~phase;  // the thread whose slot comes next: after this edge,
+                         // exe_t will equal today's nt (NT==2 only, like phase)
 
   // ---------------------------------------------------------------------
   // Per-thread state (ARCH.md §3 "Per-thread state").
@@ -117,6 +126,60 @@ module tempo_core #(
   assign to_q     = {to_flag_r[1],  to_flag_r[0]};
 
   // ---------------------------------------------------------------------
+  // Slot operand capture (v0.3; see docs/spec/NOTES-core.md "v0.3 slot
+  // operand capture" for the full correctness argument). At every clock
+  // edge, thread nt's instruction word and both register-file read
+  // operands are captured into x_ir/x_a/x_b -- one slot ahead of nt
+  // becoming exe_t -- so the §3 execute logic below reads flops
+  // (x_ir/x_a/x_b) instead of muxing ir_r[] by exe_t and reading the
+  // register file combinationally within the slot cycle itself. This is
+  // what removes the thread-select mux and the register-file read from
+  // the execute path (see the "Pipeline (v0.3)" comment above).
+  //
+  // Invariant: thread nt's register file is never written at this same
+  // edge -- the sole RF write port (below) writes rf[{exe_t,...}], and
+  // exe_t == phase != nt this cycle, except for rst/treset[nt], which also
+  // invalidate nt's IR (ir_valid_r[nt] <= 0) so a captured operand from
+  // that edge is never consumed. nt's own most recent RF write (its
+  // previous instruction, or a load's write-back) committed at an earlier
+  // edge and is therefore already visible to this read. And nt's IR is
+  // either already valid in ir_r[nt] (a stalled/waiting instruction,
+  // unchanged since no write of nt's registers can occur before nt's next
+  // slot) or is arriving from the SRAM on this exact edge
+  // (fetch_pending_r[nt]), in which case mem_rdata *is* that instruction,
+  // since at most one SRAM access is granted per cycle -- ir_next below
+  // resolves the same way g_thread_state latches ir_r[nt], so x_ir always
+  // equals what ir_r[nt] becomes. Holds for both memory models (generic
+  // tempo_mem and the IHP macro): both present read data registered, one
+  // cycle after the granted access.
+  // ---------------------------------------------------------------------
+  wire [31:0] ir_next = fetch_pending_r[nt] ? mem_rdata : ir_r[nt];
+  wire [5:0]  op_n     = `IR_OP(ir_next);
+  wire [2:0]  rd_n     = `IR_RD(ir_next);
+  wire [2:0]  rs_n     = `IR_RS(ir_next);
+  wire [2:0]  rt_n     = `IR_RT(ir_next);
+  // DJNZ reads/writes its "rd" field as the loop register (rs/rt are 0,
+  // unused, per ISA.md §2); every other opcode reads rs normally -- the
+  // same rule the execute-path register-file read applies below.
+  wire [2:0]  ra_sel_n = (op_n == `OP_DJNZ) ? rd_n : rs_n;
+
+  reg [31:0] x_ir, x_a, x_b;
+  always @(posedge clk) begin
+    if (rst) begin
+      x_ir <= 32'b0;
+      x_a  <= 32'b0;
+      x_b  <= 32'b0;
+    end else begin
+      // if the SRAM is returning nt's fetch this cycle, the IR is being
+      // latched from mem_rdata at this same edge (g_thread_state below):
+      // use the same value so x_ir equals what ir_r[nt] becomes.
+      x_ir <= ir_next;
+      x_a  <= (ra_sel_n == 3'b0) ? 32'b0 : rf[{nt, ra_sel_n}];
+      x_b  <= (rt_n     == 3'b0) ? 32'b0 : rf[{nt, rt_n}];
+    end
+  end
+
+  // ---------------------------------------------------------------------
   // §3 execute logic (combinational): decode whatever instruction word is
   // available for the executing thread (exe_t) this cycle, drive the ALU
   // and unit bus, and compute the commit values consumed by the per-thread
@@ -128,7 +191,7 @@ module tempo_core #(
   // execute only from the IR, only while the thread is active, and not in the
   // write-back slot of a load (which has no instruction to execute)
   wire decode_active  = ir_valid_cur && active_cur && !wb_pending_cur;
-  wire [31:0] instr   = ir_r[exe_t];
+  wire [31:0] instr   = x_ir;   // v0.3: captured the edge before this slot (see above), not ir_r[exe_t]
 
   wire [5:0]  op    = `IR_OP(instr);
   wire [2:0]  rd_f  = `IR_RD(instr);
@@ -140,12 +203,12 @@ module tempo_core #(
   wire [31:0] simm32 = {{16{imm16[15]}}, imm16};
   wire [31:0] uimm32 = {16'b0, imm16};
 
-  // ---- register file read ports (§3: two combinational read ports) -----
-  // DJNZ reads/writes its "rd" field as the loop register (rs/rt are 0,
-  // unused, per ISA.md §2); every other opcode reads rs normally.
-  wire [2:0] ra_sel = (op == `OP_DJNZ) ? rd_f : rs_f;
-  wire [31:0] a_val = (ra_sel == 3'b0) ? 32'b0 : rf[{exe_t, ra_sel}];
-  wire [31:0] b_val = (rt_f   == 3'b0) ? 32'b0 : rf[{exe_t, rt_f}];
+  // ---- register file read ports (§3: two combinational read ports;
+  // v0.3: consumed here as x_a/x_b, flops captured a slot ahead by the
+  // "slot operand capture" block above -- ra_sel's DJNZ rule now lives
+  // there as ra_sel_n) -----------------------------------------------
+  wire [31:0] a_val = x_a;
+  wire [31:0] b_val = x_b;
 
   // ---- ALU operand mux: `b` carries the already-extended immediate for
   // I-form ops (tempo_alu.v header / NOTES-core.md "ALU / core division of

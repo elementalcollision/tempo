@@ -238,3 +238,66 @@ a synchronous reset" coding-standard rule:
 inside the `IMPL` `generate` block), so its path is exactly
 `<mem-instance>.mem[i]` regardless of `IMPL` — e.g. `dut.u_mem.mem[i]` in
 test/unit/core's harness, matching the task brief's example literally.
+
+## 7. v0.3 slot operand capture
+
+Signoff STA of the v0.2 layout found the worst setup path running through
+`phase` -> the 32-bit thread-select mux on `ir_r[exe_t]` -> decode -> the
+register-file read mux `rf[{exe_t, ra_sel}]` -> the ALU adder -> `mem_addr`
+-> the SRAM address pin (typical corner -3.3 ns at 20 ns, slow corner
+-16.9 ns). v0.3 removes both muxes from the execute path by adding three
+non-per-thread registers, `x_ir`/`x_a`/`x_b` (declared and driven in their
+own always block right after the per-thread state / register-file
+declarations, next to the `phase`/`exe_t`/`nt` definitions in
+tempo_core.v), that capture a thread's instruction word and both
+register-file read operands at the clock edge just before that thread's
+slot. §3 execute now reads `instr = x_ir`, `a_val = x_a`, `b_val = x_b` --
+already flops -- instead of muxing `ir_r[exe_t]` and
+`rf[{exe_t, ra_sel}]`/`rf[{exe_t, rt_f}]` combinationally within the slot
+cycle itself. Nothing else about the ISA, instruction costs, the unit bus,
+or `commit_dbg` changes; `decode_active` still gates on `ir_valid_r[exe_t]`.
+
+**Correctness argument.** Let `nt = ~phase` be the thread whose slot comes
+next (after the upcoming clock edge, `exe_t` will equal today's `nt`). At
+every clock edge, `x_a`/`x_b` capture `rf[{nt, ra_sel_n}]`/`rf[{nt, rt_n}]`
+and `x_ir` captures `ir_next = fetch_pending_r[nt] ? mem_rdata : ir_r[nt]`
+(`ra_sel_n` applies the same DJNZ rule as the old `ra_sel`: rd instead of
+rs). This is safe -- no forwarding is introduced or required -- because:
+
+1. **Thread `nt`'s register file is never written at this same edge.** The
+   sole RF write port writes `rf[{exe_t, ...}]`, and `exe_t == phase != nt`
+   this cycle (NT==2). The only exceptions are `rst` and `treset[nt]`
+   (which clear all of `rf`, respectively `nt`'s 8 registers); both also
+   clear `ir_valid_r[nt]` at that same edge, so `decode_active` is false
+   the next time `nt` reaches its slot and the captured (now stale)
+   `x_a`/`x_b` are never consumed regardless of what they hold.
+2. **`nt`'s most recent RF write is already visible.** That write -- `nt`'s
+   own previous instruction's write-back, or a load's write-back slot --
+   committed at an earlier edge (at the latest, the edge ending `nt`'s
+   *previous* slot), so it is already reflected in `rf[]` by the time this
+   edge's combinational read of `rf[{nt, ...}]` is evaluated.
+3. **`nt`'s IR is stable and correct going into the capture.** Either (a)
+   `ir_r[nt]` already holds a stalled/waiting instruction (`ir_valid_r[nt]`
+   was set at an earlier edge and hasn't been cleared), unchanged since no
+   write of `nt`'s registers can occur between then and `nt`'s next slot
+   (per point 1); or (b) `fetch_pending_r[nt]` is set and the fetch's
+   result is arriving on this exact edge, in which case `mem_rdata` *is*
+   that instruction, because the arbiter grants at most one memory access
+   per cycle and `ir_next`'s mux picks `mem_rdata` under exactly the same
+   condition (`fetch_pending_r[nt]`) that `g_thread_state`'s per-thread
+   block uses to latch `ir_r[nt] <= mem_rdata` -- so `x_ir` always ends up
+   equal to what `ir_r[nt]` becomes. A host `pc_we[nt]` that discards a
+   prefetched IR clears `ir_valid_r[nt]` (and `fetch_pending_r[nt]`) at the
+   same edge, so a stale `x_ir` captured around a discarded prefetch is
+   likewise never decoded.
+4. **Holds for both memory models.** `tempo_mem`'s `IMPL="generic"` and
+   `IMPL="ihp"` (the IHP SRAM macro) both present read data registered, one
+   cycle after the granted access -- `mem_rdata` is always a same-cycle
+   registered value from the requester's point of view, never a
+   combinational pass-through, so point 3(b) holds regardless of which
+   memory model is in use.
+
+Like `phase`/`exe_t` (§5 above), `nt` and the slot-operand-capture block are
+NT==2-specific; an NT>2 variant would need `nt` to mean "the thread whose
+slot is `k` cycles from now" for whatever pipeline depth that version's
+capture stage needs, generalizing the single-cycle-ahead capture used here.

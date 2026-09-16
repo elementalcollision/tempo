@@ -27,18 +27,27 @@ with the defaults.
 | `tempo_fifo.v` | `tempo_fifo` | generic synchronous FIFO (`DEPTH`, `WIDTH`) with level output |
 | `tempo_defs.vh` | – | opcode and CSR constants (`localparam`s via `include`) |
 
-## 2. Global timing scheme (v0.2)
+## 2. Global timing scheme (v0.3)
 
 * `NT = 2` threads. A free-running 1-bit `phase` toggles every cycle
   (general form: a mod-NT counter).
-* **Slot cycle** of thread T: `phase == T`. In it, T *executes* the
-  instruction held in its instruction register (IR) and, in the same cycle,
-  *issues* its next memory request: the fetch of `next_pc` (branch already
-  resolved) or, for `LW/LB/SW/SB`, the data access itself.
+* **Slot cycle** of thread T: `phase == T`. In it, T *executes* from
+  operand/instruction registers (`x_ir`/`x_a`/`x_b`) captured at the clock
+  edge just before the slot -- one slot ahead, when T is `~phase` -- rather
+  than by reading its instruction register (IR) or the register file
+  directly in the slot cycle itself; and, in the same cycle, T *issues* its
+  next memory request: the fetch of `next_pc` (branch already resolved) or,
+  for `LW/LB/SW/SB`, the data access itself.
 * The cycle after a granted request (any phase) only **latches** the SRAM
-  output: into `IR` for a fetch, into a write-back register for a load. The
-  SRAM's clock-to-output therefore never sits in the execute path (it was
-  the slow-corner critical path in v0.1).
+  output: into `IR` for a fetch, into a write-back register for a load --
+  unchanged from v0.2. Additionally, at the edge just before each thread's
+  slot, that thread's current IR (whichever of `ir_r` or the arriving SRAM
+  output applies, per the rule above) and both register-file read operands
+  are captured into `x_ir`/`x_a`/`x_b`, so the execute path starts entirely
+  from flops: neither the SRAM's clock-to-output (the slow-corner critical
+  path removed in v0.2) nor the thread-select mux on `IR`/the register-file
+  read (the signoff slow-corner critical path of the v0.2 layout) sits in
+  the execute path any more.
 * Costs are unchanged: one instruction per slot; a load or store takes two
   slots (execute + data access, then a write-back/fetch slot). A stalled
   instruction stays in the IR and re-executes in the next slot; its slot

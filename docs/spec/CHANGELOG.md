@@ -25,3 +25,20 @@ ever latched. Removes the SRAM clock-to-output (4.6 ns at the slow corner)
 from the execute path. Instruction costs, the unit bus and all observable
 behaviour are unchanged; `commit_dbg` now pulses for stores in their execute
 slot and for loads in their write-back slot.
+
+## Microarchitecture v0.3 — 2026-09-16 (ISA unchanged)
+Slot operand capture in `tempo_core`: signoff STA of the v0.2 layout found
+the worst setup path running `phase` -> the thread-select mux on `ir_r[]` ->
+decode -> the register-file read mux -> the ALU adder -> `mem_addr` -> the
+SRAM address pin (typical corner -3.3 ns at 20 ns, slow corner -16.9 ns).
+v0.3 adds three non-per-thread registers, `x_ir`/`x_a`/`x_b`, that capture a
+thread's instruction word and both register-file read operands at the clock
+edge just before that thread's slot; execute now reads `instr`/`a_val`/
+`b_val` from these flops instead of muxing `ir_r[exe_t]` and the register
+file by thread ID combinationally within the slot cycle, removing both muxes
+from the execute path. Invariant: the captured thread's register file is
+never written at that same edge (the sole write port targets the other
+thread that cycle, except `rst`/`treset`, which also invalidate the
+captured IR so it is never consumed) — see NOTES-core.md "v0.3 slot operand
+capture" for the full argument. Instruction costs, the unit bus, `commit_dbg`
+and all other observable behaviour are unchanged.
