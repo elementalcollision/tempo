@@ -5,7 +5,7 @@
 | Area | State |
 |---|---|
 | Specs | PRD, ISA v0.1.2, microarchitecture, host protocol, verification plan, programming guide, area tracking, per-block implementation notes (`docs/`) |
-| RTL | 14 Verilog-2005 modules, full-hierarchy Verilator lint clean, Yosys clean; `MEM_IMPL` selects the IHP 1024x32 SRAM macro or a generic RAM. Core v0.2 (IR stage, same instruction costs) re-verified: core 23/23, system 6/6, firmware 8/8 |
+| RTL | 14 Verilog-2005 modules, full-hierarchy Verilator lint clean, Yosys clean; `MEM_IMPL` selects the IHP 1024x32 SRAM macro or a generic RAM. Core v0.2 (IR stage, same instruction costs) re-verified: core 23/23, system 6/6, firmware 8/8, co-sim 24/24 |
 | Unit tests (cocotb + Icarus) | core 23, timed-I/O 44, serializer 27, FIFO 8, CRC 12, sys 19, host 32 — **165/165 pass** |
 | System tests | ID/CSR, memory, run/halt, FIFO echo, timed UART TX, pin modes — **6/6 pass** on the integrated chip through the SPI host port |
 | Firmware tests (RTL vs. independent peer models) | blink, FIFO echo, UART TX bit-bang, UART TX serializer, UART RX (with jitter), 2-thread UART echo, SPI master (all 4 modes), I2C master (write/read/NACK/clock stretching) — **8/8 pass** |
