@@ -177,3 +177,19 @@ disappears (overflow 47, and the total routing demand drops 15%). Adopted in
 halo 19 um) and `src/pdn_cfg.tcl` (`-core_offsets {19 11 11 11}`); the same
 extended-strap macro views apply (their 27 um side is now the west side).
 Sprint-2 (core v0.2, control) and sprint-3 (core v0.3) full runs use it.
+
+#### Sprint-1 iteration: mid-flow numbers (typical corner, flow estimates; calibrated RC from run 2 on)
+
+| Run | Core | Floorplan | GRT overflow | post-CTS setup | post-GRT setup (after post-GRT repair) |
+|---|---|---|---:|---:|---:|
+| run 1 | v0.2 | N, pins south, 11 um channel, LEF RC | 411 | +7.34 | +3.52 (no post-GRT repair); signoff -3.28 |
+| run 2 (sprint-1) | v0.2 | N, pins south, 19 um channel | 1161 | +7.41 | +1.25 |
+| sprint-2 | v0.2 | E, pins west, halo 19/10 | 47 | +7.42 | +6.97 |
+| sprint-3 | v0.3 | E, pins west, halo 19/10 | 1206 | +8.19 | (in flight) |
+| halo 80 exp. | v0.3 | E, pins west, halo 19/80 | 82 | +9.06 | (to GRT only) |
+| halo 150 exp. | v0.3 | E, pins west, halo 19/150 | 107 | +9.25 | (to GRT only) |
+
+With the v0.3 core the strips north and south of the rotated macro fill with
+cells whose nets wrap around the macro's west corners (hotspots at both
+corners); cutting the rows there (vertical halo 80 um) removes the problem
+at ~1.2% utilisation cost. Sprint-4 = v0.3, E, halo 19/80, full run.
