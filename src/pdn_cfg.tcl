@@ -77,12 +77,18 @@ define_pdn_grid \
     -halo "$::env(PDN_HORIZONTAL_HALO) $::env(PDN_VERTICAL_HALO)"
 
 # openroad doesn't like connecting power straps to rings on the same layer, even if the layer on the side the strap is touching is different, so avoid using Metal4.
+# Offsets are {left bottom right top} from the macro boundary. The bottom side
+# is 19 um (others 11 um): every one of the macro's 716 signal pins is on its
+# bottom edge and the Metal3 tracks between the ring and the macro are the pin
+# fan-in channel (an 11 um channel was ~90% full and left a persistent short).
+# The macro's Metal4 straps are extended 27 um below the macro (extend_pdn.py)
+# so they still cross this ring.
 add_pdn_ring \
     -grid macro \
     -layers "Metal2 Metal3" \
     -spacings "$::env(PDN_HSPACING) $::env(PDN_VSPACING)" \
     -widths "$::env(PDN_HWIDTH) $::env(PDN_VWIDTH)" \
-    -core_offsets 11 \
+    -core_offsets {11 19 11 11} \
     -add_connect
 
 add_pdn_connect \

@@ -1,5 +1,5 @@
-# Extend the SRAM macro's vertical Metal4 power straps 19 um beyond the macro's
-# top and bottom edges (GDS pin+drawing shapes and LEF pin RECTs) so that a
+# Extend the SRAM macro's vertical Metal4 power straps beyond the macro's top (19 um)
+# and bottom (27 um) edges (GDS pin+drawing shapes and LEF pin RECTs) so that a
 # Metal2/Metal3 power ring placed around the macro can be via-connected to
 # them. Needed on Tiny Tapeout ihp-sg13cmos5l because TopMetal1 is reserved
 # for the TT multiplexer and the macro occupies Metal1-Metal4 itself.
@@ -16,7 +16,8 @@ except ImportError:  # pip "klayout" package
     import klayout.db as pya
 
 NAME = "RM_IHPSG13_1P_1024x32_c2_bm_bist"
-EXT = 19.0
+EXT_TOP = 19.0
+EXT_BOTTOM = 27.0
 
 
 def extend_pdn(cell, top, metal4_drawing, metal4_pin):
@@ -27,10 +28,10 @@ def extend_pdn(cell, top, metal4_drawing, metal4_pin):
             continue
         changed = False
         if box.top == top:
-            box.top = box.top + EXT
+            box.top = box.top + EXT_TOP
             changed = True
         if box.bottom <= 0:
-            box.bottom = -EXT
+            box.bottom = -EXT_BOTTOM
             changed = True
         if changed:
             shape.dbox = box
@@ -67,8 +68,8 @@ def main():
         if line.strip().startswith("OBS"):
             obs = True
         if metal4 and not obs and bottom_re is not None:
-            line = bottom_re.sub(rf"RECT \1 -{EXT:g} \2 \3", line)
-            line = top_re.sub(rf"RECT \1 \2 \3 {float(height) + EXT:g}", line)
+            line = bottom_re.sub(rf"RECT \1 -{EXT_BOTTOM:g} \2 \3", line)
+            line = top_re.sub(rf"RECT \1 \2 \3 {float(height) + EXT_TOP:g}", line)
         out.append(line)
     open(lef, "w").write("\n".join(out) + "\n")
     print("extended", NAME)

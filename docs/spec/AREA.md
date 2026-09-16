@@ -147,3 +147,17 @@ thread-select mux -> decode -> register-file read -> address adder ->
 instruction word and both operands registered at the edge before the slot)
 removes the mux and the register-file read from this path; it is being
 verified in parallel with sprint-1 run 2.
+
+#### Where the congestion actually is (guide-based demand map, run 1 vs run 2)
+
+Counting global-route guides per GCell shows the same hotspot in both runs:
+the region just south-west of the SRAM's bottom-left corner (x 826-900 um,
+y 50-150 um), not the pin channel itself (whose demand even fell slightly
+with the 19 um channel). All 43 chip I/O pins are on the top-left edge of
+the tile and two thirds of the logic sits west of the macro, so every net
+to the macro's south-facing pin edge funnels around that corner. Run 2's
+global routing overflow was 1161 (Metal3 1083) vs 411 in run 1. The fix is
+the floorplan, not the channel: rotate the macro 90 degrees (LEF allows
+R90) so its pin edge faces west, directly at the logic, and put the pin
+channel on that side (`-core_offsets {19 11 11 11}`, the same extended
+strap views). Evaluated with a run to global routing before committing.

@@ -8,8 +8,8 @@ License: Apache-2.0 (IHP PDK Authors). Physical size 416.64 x 336.46 um.
 Simulation models live in `test/models/`.
 
 **Modified views:** `extend_pdn.py` has been applied to the GDS and LEF: the
-vertical Metal4 power straps (VDD!, VDDARRAY!, VSS!) are extended 19 um beyond
-the macro's top and bottom edges so that the Metal2/Metal3 power ring in
+vertical Metal4 power straps (VDD!, VDDARRAY!, VSS!) are extended 19 um above
+the macro's top edge and 27 um below its bottom edge so that the Metal2/Metal3 power ring in
 `src/pdn_cfg.tcl` can be via-connected to them (Tiny Tapeout reserves
 TopMetal1 on ihp-sg13cmos5l). Re-copy the files from the PDK before re-running
 the script. Approach from Liamolucko/ttihp0p4-sram-test.

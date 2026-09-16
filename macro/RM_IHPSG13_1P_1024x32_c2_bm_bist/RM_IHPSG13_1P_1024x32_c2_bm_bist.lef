@@ -149,147 +149,147 @@ MACRO RM_IHPSG13_1P_1024x32_c2_bm_bist
     NETEXPR "vss VSS!" ;
     PORT
       LAYER Metal4 ;
-        RECT 403.95 -19 406.76 355.46 ;
+        RECT 403.95 -27 406.76 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 392.71 -19 395.52 355.46 ;
+        RECT 392.71 -27 395.52 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 381.47 -19 384.28 355.46 ;
+        RECT 381.47 -27 384.28 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 370.23 -19 373.04 355.46 ;
+        RECT 370.23 -27 373.04 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 358.99 -19 361.8 355.46 ;
+        RECT 358.99 -27 361.8 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 347.75 -19 350.56 355.46 ;
+        RECT 347.75 -27 350.56 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 336.51 -19 339.32 355.46 ;
+        RECT 336.51 -27 339.32 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 325.27 -19 328.08 355.46 ;
+        RECT 325.27 -27 328.08 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 314.03 -19 316.84 355.46 ;
+        RECT 314.03 -27 316.84 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 302.79 -19 305.6 355.46 ;
+        RECT 302.79 -27 305.6 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 291.55 -19 294.36 355.46 ;
+        RECT 291.55 -27 294.36 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 280.31 -19 283.12 355.46 ;
+        RECT 280.31 -27 283.12 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 269.07 -19 271.88 355.46 ;
+        RECT 269.07 -27 271.88 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 257.83 -19 260.64 355.46 ;
+        RECT 257.83 -27 260.64 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 246.59 -19 249.4 355.46 ;
+        RECT 246.59 -27 249.4 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 235.35 -19 238.16 355.46 ;
+        RECT 235.35 -27 238.16 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 224.94 -19 227.75 355.46 ;
+        RECT 224.94 -27 227.75 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 214.64 -19 217.45 355.46 ;
+        RECT 214.64 -27 217.45 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 199.19 -19 202 355.46 ;
+        RECT 199.19 -27 202 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 188.89 -19 191.7 355.46 ;
+        RECT 188.89 -27 191.7 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 178.48 -19 181.29 355.46 ;
+        RECT 178.48 -27 181.29 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 167.24 -19 170.05 355.46 ;
+        RECT 167.24 -27 170.05 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 156 -19 158.81 355.46 ;
+        RECT 156 -27 158.81 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 144.76 -19 147.57 355.46 ;
+        RECT 144.76 -27 147.57 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 133.52 -19 136.33 355.46 ;
+        RECT 133.52 -27 136.33 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 122.28 -19 125.09 355.46 ;
+        RECT 122.28 -27 125.09 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 111.04 -19 113.85 355.46 ;
+        RECT 111.04 -27 113.85 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 99.8 -19 102.61 355.46 ;
+        RECT 99.8 -27 102.61 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 88.56 -19 91.37 355.46 ;
+        RECT 88.56 -27 91.37 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 77.32 -19 80.13 355.46 ;
+        RECT 77.32 -27 80.13 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 66.08 -19 68.89 355.46 ;
+        RECT 66.08 -27 68.89 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 54.84 -19 57.65 355.46 ;
+        RECT 54.84 -27 57.65 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 43.6 -19 46.41 355.46 ;
+        RECT 43.6 -27 46.41 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 32.36 -19 35.17 355.46 ;
+        RECT 32.36 -27 35.17 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 21.12 -19 23.93 355.46 ;
+        RECT 21.12 -27 23.93 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 9.88 -19 12.69 355.46 ;
+        RECT 9.88 -27 12.69 355.46 ;
     END
   END VSS!
   PIN VDD!
@@ -298,147 +298,147 @@ MACRO RM_IHPSG13_1P_1024x32_c2_bm_bist
     NETEXPR "vdd VDD!" ;
     PORT
       LAYER Metal4 ;
-        RECT 409.57 -19 412.38 38.825 ;
+        RECT 409.57 -27 412.38 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 398.33 -19 401.14 38.825 ;
+        RECT 398.33 -27 401.14 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 387.09 -19 389.9 38.825 ;
+        RECT 387.09 -27 389.9 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 375.85 -19 378.66 38.825 ;
+        RECT 375.85 -27 378.66 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 364.61 -19 367.42 38.825 ;
+        RECT 364.61 -27 367.42 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 353.37 -19 356.18 38.825 ;
+        RECT 353.37 -27 356.18 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 342.13 -19 344.94 38.825 ;
+        RECT 342.13 -27 344.94 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 330.89 -19 333.7 38.825 ;
+        RECT 330.89 -27 333.7 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 319.65 -19 322.46 38.825 ;
+        RECT 319.65 -27 322.46 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 308.41 -19 311.22 38.825 ;
+        RECT 308.41 -27 311.22 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 297.17 -19 299.98 38.825 ;
+        RECT 297.17 -27 299.98 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 285.93 -19 288.74 38.825 ;
+        RECT 285.93 -27 288.74 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 274.69 -19 277.5 38.825 ;
+        RECT 274.69 -27 277.5 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 263.45 -19 266.26 38.825 ;
+        RECT 263.45 -27 266.26 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 252.21 -19 255.02 38.825 ;
+        RECT 252.21 -27 255.02 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 240.97 -19 243.78 38.825 ;
+        RECT 240.97 -27 243.78 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 219.79 -19 222.6 355.46 ;
+        RECT 219.79 -27 222.6 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 209.49 -19 212.3 355.46 ;
+        RECT 209.49 -27 212.3 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 204.34 -19 207.15 355.46 ;
+        RECT 204.34 -27 207.15 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 194.04 -19 196.85 355.46 ;
+        RECT 194.04 -27 196.85 355.46 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 172.86 -19 175.67 38.825 ;
+        RECT 172.86 -27 175.67 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 161.62 -19 164.43 38.825 ;
+        RECT 161.62 -27 164.43 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 150.38 -19 153.19 38.825 ;
+        RECT 150.38 -27 153.19 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 139.14 -19 141.95 38.825 ;
+        RECT 139.14 -27 141.95 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 127.9 -19 130.71 38.825 ;
+        RECT 127.9 -27 130.71 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 116.66 -19 119.47 38.825 ;
+        RECT 116.66 -27 119.47 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 105.42 -19 108.23 38.825 ;
+        RECT 105.42 -27 108.23 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 94.18 -19 96.99 38.825 ;
+        RECT 94.18 -27 96.99 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 82.94 -19 85.75 38.825 ;
+        RECT 82.94 -27 85.75 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 71.7 -19 74.51 38.825 ;
+        RECT 71.7 -27 74.51 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 60.46 -19 63.27 38.825 ;
+        RECT 60.46 -27 63.27 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 49.22 -19 52.03 38.825 ;
+        RECT 49.22 -27 52.03 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 37.98 -19 40.79 38.825 ;
+        RECT 37.98 -27 40.79 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 26.74 -19 29.55 38.825 ;
+        RECT 26.74 -27 29.55 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 15.5 -19 18.31 38.825 ;
+        RECT 15.5 -27 18.31 38.825 ;
     END
     PORT
       LAYER Metal4 ;
-        RECT 4.26 -19 7.07 38.825 ;
+        RECT 4.26 -27 7.07 38.825 ;
     END
   END VDD!
   PIN VDDARRAY!
