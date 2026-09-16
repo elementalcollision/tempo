@@ -35,7 +35,7 @@
   "//": "Memory implementation selection: the top level instantiates the IHP macro when MEM_IMPL is ihp",
   "VERILOG_DEFINES": ["TEMPO_MEM_IHP"],
 
-  "//": "SRAM macro integration (1024x32 single port). Die is 1289.28 x 710.64 um. The macro is rotated 90 degrees clockwise (DEF 'E' = R270) so that its pin edge (all 716 signal pins are on the macro's bottom edge) faces west, towards the logic and the chip I/O (top-left): global routing overflow 47 vs 1161 with the pin edge facing south (docs/spec/AREA.md).",
+  "//": "SRAM liberty keys match the PVT part of IHP's corner names (nom_fast_1p32V_m40C / nom_typ_1p20V_25C / nom_slow_1p08V_125C; there are no min_/max_ prefixes). SRAM macro integration (1024x32 single port). Die is 1289.28 x 710.64 um. The macro is rotated 90 degrees clockwise (DEF 'E' = R270) so that its pin edge (all 716 signal pins are on the macro's bottom edge) faces west, towards the logic and the chip I/O (top-left): global routing overflow 47 vs 1161 with the pin edge facing south (docs/spec/AREA.md).",
   "MACROS": {
     "RM_IHPSG13_1P_1024x32_c2_bm_bist": {
       "instances": {
@@ -46,7 +46,6 @@
       },
       "gds": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/RM_IHPSG13_1P_1024x32_c2_bm_bist.gds"],
       "lef": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/RM_IHPSG13_1P_1024x32_c2_bm_bist.lef"],
-      "//": "IHP corner names are nom_fast_1p32V_m40C / nom_typ_1p20V_25C / nom_slow_1p08V_125C (no min_/max_ prefixes), so match on the PVT part of the name.",
       "lib": {
         "*fast*": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/RM_IHPSG13_1P_1024x32_c2_bm_bist_fast_1p32V_m55C.lib"],
         "*slow*": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/RM_IHPSG13_1P_1024x32_c2_bm_bist_slow_1p08V_125C.lib"],
