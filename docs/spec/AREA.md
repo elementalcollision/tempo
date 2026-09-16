@@ -210,8 +210,10 @@ sprint-4 timed the SRAM with its typical-corner model at all three corners
 (fixed in commit 67cacea; sprint-5b and later use the fast/slow SRAM libs).
 The slow-corner number above is therefore optimistic on paths that end at
 or start from the macro (its slow-corner setup times and 4.6 ns clk-to-Q);
-the signoff STA step is re-run with the corrected libraries on the finished
-designs and the corrected numbers replace these.
+the signoff STA step was re-run on the finished sprint-2 design with the
+corrected libraries (run step 75): every number in the table is unchanged,
+the worst paths at all corners are flop-to-flop paths in the core, not
+macro paths.
 
 Same core as run 1 (-16.9 ns at slow): the floorplan, the realistic wire
 RC and the post-route repair account for the whole 18 ns. The only remaining
