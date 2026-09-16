@@ -242,3 +242,21 @@ setup **+1.73 ns** (worst path flop-to-flop), fast +10.69, typ +7.82, hold
 unchanged; routing DRC 0, antenna 0, LVS clean, utilisation 64.2%. The flow's
 own verdict was "failed" only because of the 7 ps fast-corner hold
 violation on one endpoint.
+
+### Sprint-5c signoff — core v0.3, rotated, halo 80, multi-corner resizer, per-corner SRAM libs (2026-09-16)
+
+| Metric | Value |
+|---|---:|
+| detailed routing | clean (two passes) |
+| setup slack @ 20 ns: fast / typ / slow | +10.56 / +7.67 / **+1.42 ns** (TNS 0) |
+| hold slack: fast / typ / slow | **-0.023** (4 endpoints, TNS -0.06) / +0.03 / +0.14 ns |
+| max slew / cap violations (typ) | 4 / 5 |
+
+`RSZ_CORNERS` = all three corners, hold margins 0.15 (placement) / 0.10
+(post-GRT), `CTS_CLK_MAX_WIRE_LENGTH` 300 um. The multi-corner hold repair
+inserted ~3,960 hold buffers after CTS (utilisation 65%) and found 45
+endpoints after global routing, yet the routed, extracted design still
+shows -23 ps on four fast-corner endpoints: the estimate-to-extraction gap
+on clock nets is larger than the 0.10 ns post-GRT margin. Sprint-6h (same
+settings, margins 0.30 / 0.25, running on the Mac mini) is the fix under
+test; the fallback is 0.40 / 0.35.
