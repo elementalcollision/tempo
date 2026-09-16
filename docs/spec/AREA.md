@@ -334,9 +334,12 @@ routing. Setting `OPENROAD_THREADS` explicitly is the fix.
 mini) reproduced sprint-6h bit for bit**: identical per-iteration routing
 violation counts in all three routing passes, identical wire length
 (2,017,172 um), cell counts, per-corner setup and hold slacks to the last
-digit, and power. TritonRoute is deterministic across thread counts.
-Detailed routing took 30.5 min instead of 100 (3.3x); global routing and
-the two resizer steps are serial and unchanged (11 / 30 / 40 min).
+digit, and power; of the 217 final metrics the only one that differs is
+the count of the `ORD-0032` invalid-thread warning, gone in 6j. TritonRoute
+is deterministic across thread counts. Detailed routing took 30.5 min
+instead of 100 (3.3x); global routing and the two resizer steps are serial
+and unchanged (11 / 30 / 40 min); the whole flow took 2 h 26 min against
+3 h 44 min, still with Magic DRC on.
 
 Where a sprint-6h run spends its 3 h 44 min on the mini (steps over two
 minutes): global routing 11.5 min, post-GRT design repair 33 min (139
