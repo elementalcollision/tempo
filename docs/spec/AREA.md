@@ -223,3 +223,21 @@ leaves); the resizer repairs hold at the typical corner only, with a 0.1 ns
 margin. Fix for the next run: multi-corner resizer (`RSZ_CORNERS`) and/or a
 larger hold margin plus a clock-tree wire-length limit. Sprint-4 (core
 v0.3) is routing with the same settings and will show the same hold issue.
+
+### Sprint-4 signoff — core v0.3 on the rotated floorplan, 80 um vertical halo (2026-09-16)
+
+| Metric | Value |
+|---|---:|
+| detailed routing DRC / antenna violations | **0 / 0** (three router passes, all clean) |
+| setup slack @ 20 ns: fast / typ / slow | +10.69 / +7.82 / **+1.69 ns** (TNS 0 at every corner) |
+| hold slack: fast / typ / slow | -0.007 (1 endpoint) / +0.11 / +0.31 ns |
+| max slew / cap violations (typ) | 1 / 2 |
+| worst slow-corner path | flop -> address logic -> SRAM `A_ADDR` (the macro is now the endpoint, not the source) |
+
+Compared with sprint-2 (core v0.2, same floorplan): slow-corner setup +1.69
+vs +1.31 ns, hold effectively clean without special measures (the two runs
+have different clock trees; sprint-5c adds multi-corner hold repair to make
+this robust). This run still used the typical SRAM model at the slow corner
+(the library-key bug above); because its worst slow path ends at the macro,
+the number is re-checked with the slow-corner SRAM library once the flow
+releases the run directory.
