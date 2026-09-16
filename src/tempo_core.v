@@ -78,8 +78,13 @@ module tempo_core #(
     if (rst) phase <= 1'b0;
     else     phase <= ~phase;
   end
-  wire iss_t = phase;
-  wire exe_t = ~phase;
+  // Pipeline (v0.2): F -> SRAM -> IR -> X. Thread T uses its slot cycle
+  // (phase == T) both to execute the instruction held in its IR and to issue
+  // its next memory request (fetch of next_pc, or the data access of a
+  // load/store). The SRAM output is only ever latched into a register, so
+  // the SRAM access time is not part of the execute path. Each thread still
+  // executes at most one instruction per NT cycles with the same costs.
+  wire exe_t = phase;   // the slot thread: executes and issues in the same cycle
 
   // ---------------------------------------------------------------------
   // Per-thread state (ARCH.md §3 "Per-thread state").
@@ -87,17 +92,14 @@ module tempo_core #(
   reg [AW-1:0] pc_r           [0:NT-1];
   reg [31:0]   ir_r           [0:NT-1];
   reg          ir_valid_r     [0:NT-1];
-  reg          fetch_pending_r[0:NT-1];
-  reg          mem_pending_r  [0:NT-1];
-  reg          data_pending_r [0:NT-1];
-  reg          mem_is_load_r  [0:NT-1];
+  reg          ir_fresh_r     [0:NT-1];   // IR holds a not-yet-attempted instruction (u_first)
+  reg          fetch_pending_r[0:NT-1];   // a fetch was granted last cycle: latch IR now
+  reg          data_pending_r [0:NT-1];   // a load's data access was granted last cycle: latch data now
+  reg          wb_pending_r   [0:NT-1];   // load data latched, register write-back in the next slot
+  reg [31:0]   wb_data_r      [0:NT-1];
   reg [2:0]    mem_rd_r       [0:NT-1];
   reg          mem_byte_r     [0:NT-1];
   reg [1:0]    mem_lo_r       [0:NT-1];
-  reg [AW-1:0] mem_word_addr_r[0:NT-1];
-  reg          mem_we_r       [0:NT-1];
-  reg [31:0]   mem_wdata_r    [0:NT-1];
-  reg [3:0]    mem_be_r       [0:NT-1];
   reg          halted_r       [0:NT-1];
   reg [7:0]    haltcode_r     [0:NT-1];
   reg          to_flag_r      [0:NT-1];
@@ -115,40 +117,18 @@ module tempo_core #(
   assign to_q     = {to_flag_r[1],  to_flag_r[0]};
 
   // ---------------------------------------------------------------------
-  // §3 issue logic (combinational): the issuing thread's (iss_t) request,
-  // in priority order -- a pending data access first, else a fetch if the
-  // thread is active and idle between instructions, else no request.
-  // ---------------------------------------------------------------------
-  always @(*) begin
-    mem_req   = 1'b0;
-    mem_we    = 1'b0;
-    mem_be    = 4'hF;
-    mem_addr  = {AW{1'b0}};
-    mem_wdata = 32'b0;
-    if (mem_pending_r[iss_t]) begin
-      mem_req   = 1'b1;
-      mem_we    = mem_we_r[iss_t];
-      mem_be    = mem_be_r[iss_t];
-      mem_addr  = mem_word_addr_r[iss_t];
-      mem_wdata = mem_wdata_r[iss_t];
-    end else if ((run[iss_t] | step_arm_r[iss_t]) && !halted_r[iss_t] && !ir_valid_r[iss_t]) begin
-      mem_req  = 1'b1;
-      mem_addr = pc_r[iss_t];
-    end
-  end
-
-  // ---------------------------------------------------------------------
   // §3 execute logic (combinational): decode whatever instruction word is
   // available for the executing thread (exe_t) this cycle, drive the ALU
   // and unit bus, and compute the commit values consumed by the per-thread
   // sequential block below.
   // ---------------------------------------------------------------------
-  wire fetch_pending_cur = fetch_pending_r[exe_t];
-  wire ir_valid_cur       = ir_valid_r[exe_t];
-  wire data_pending_cur   = data_pending_r[exe_t];
-  wire have_instr         = fetch_pending_cur || ir_valid_cur;
-  wire decode_active      = !data_pending_cur && have_instr;
-  wire [31:0] instr       = fetch_pending_cur ? mem_rdata : ir_r[exe_t];
+  wire ir_valid_cur   = ir_valid_r[exe_t];
+  wire wb_pending_cur = wb_pending_r[exe_t];
+  wire active_cur     = (run[exe_t] | step_arm_r[exe_t]) && !halted_r[exe_t];
+  // execute only from the IR, only while the thread is active, and not in the
+  // write-back slot of a load (which has no instruction to execute)
+  wire decode_active  = ir_valid_cur && active_cur && !wb_pending_cur;
+  wire [31:0] instr   = ir_r[exe_t];
 
   wire [5:0]  op    = `IR_OP(instr);
   wire [2:0]  rd_f  = `IR_RD(instr);
@@ -259,7 +239,7 @@ module tempo_core #(
 
   always @(*) begin
     u_req     = decode_active && is_unit_op;
-    u_first   = u_req && fetch_pending_cur;
+    u_first   = u_req && ir_fresh_r[exe_t];
     u_op      = op;
     u_f       = f_bit;
     u_tid     = exe_t;
@@ -270,10 +250,10 @@ module tempo_core #(
     u_rs_zero = (rs_f == 3'b0);
   end
 
-  wire done = decode_active && (is_unit_op ? u_done : 1'b1);
+  wire is_mem_op = (op==`OP_LW)||(op==`OP_SW)||(op==`OP_LB)||(op==`OP_SB);
+  wire done = decode_active && (is_unit_op ? u_done : (is_mem_op ? mem_grant : 1'b1));
 
   // ---- memory op (LW/SW/LB/SB) address/data staging --------------------
-  wire is_mem_op = (op==`OP_LW)||(op==`OP_SW)||(op==`OP_LB)||(op==`OP_SB);
   wire is_store  = (op==`OP_SW)||(op==`OP_SB);
   wire is_byte   = (op==`OP_LB)||(op==`OP_SB);
   wire [31:0]   eff_addr32     = alu_y; // default ALU case: a+b = rs+simm16
@@ -344,7 +324,9 @@ module tempo_core #(
   // an instruction: either a load/store's data phase completing, or any
   // other instruction's single execute phase completing (done, and not a
   // memory op, whose "done" cycle is only the address-compute half).
-  wire commit_now = data_pending_cur || (done && !is_mem_op);
+  // loads commit in their write-back slot; everything else (incl. stores, whose
+  // data access is issued in the execute cycle) at `done`
+  wire commit_now = wb_pending_cur || (done && !(is_mem_op && !is_store));
   assign commit_dbg[0] = commit_now && (exe_t == 1'b0);
   assign commit_dbg[1] = commit_now && (exe_t == 1'b1);
 
@@ -360,16 +342,17 @@ module tempo_core #(
   // >= NT-1 cycles after its write.
   // ---------------------------------------------------------------------
 
-  wire [7:0] byte_lane_sel = (mem_lo_r[exe_t]==2'b00) ? mem_rdata[7:0]   :
-                              (mem_lo_r[exe_t]==2'b01) ? mem_rdata[15:8]  :
-                              (mem_lo_r[exe_t]==2'b10) ? mem_rdata[23:16] :
-                                                          mem_rdata[31:24];
-  wire [31:0] load_result = mem_byte_r[exe_t] ? {24'b0, byte_lane_sel} : mem_rdata;
+  wire [31:0] wb_word = wb_data_r[exe_t];
+  wire [7:0] byte_lane_sel = (mem_lo_r[exe_t]==2'b00) ? wb_word[7:0]   :
+                              (mem_lo_r[exe_t]==2'b01) ? wb_word[15:8]  :
+                              (mem_lo_r[exe_t]==2'b10) ? wb_word[23:16] :
+                                                          wb_word[31:24];
+  wire [31:0] load_result = mem_byte_r[exe_t] ? {24'b0, byte_lane_sel} : wb_word;
 
-  wire        rf_we_load = data_pending_cur && mem_is_load_r[exe_t];
-  wire        rf_we_done = done && rd_we_op;
-  wire [2:0]  rf_waddr   = data_pending_cur ? mem_rd_r[exe_t] : rd_f;
-  wire [31:0] rf_wdata   = data_pending_cur ? load_result     : reg_wdata;
+  wire        rf_we_load = wb_pending_cur;
+  wire        rf_we_done = done && rd_we_op && !is_mem_op;
+  wire [2:0]  rf_waddr   = wb_pending_cur ? mem_rd_r[exe_t] : rd_f;
+  wire [31:0] rf_wdata   = wb_pending_cur ? load_result     : reg_wdata;
   wire        rf_we      = (rf_we_load || rf_we_done) && (rf_waddr != 3'b0);
 
   integer ri;
@@ -384,6 +367,35 @@ module tempo_core #(
       if (NT > 1 && treset[1]) for (ri = 8; ri < 16; ri = ri + 1) rf[ri] <= 32'b0;
     end
   end
+
+  // ---------------------------------------------------------------------
+  // Memory request of the slot thread (combinational, ARCH.md §3 v0.2):
+  //   * a load/store being executed issues its data access now;
+  //   * otherwise, when the thread is active and has no valid IR (or is
+  //     completing the instruction in its IR), it fetches next_pc;
+  //   * a stalled instruction issues nothing (the slot is free for the host).
+  // ---------------------------------------------------------------------
+  wire want_fetch = active_cur && !wb_pending_cur && (!ir_valid_cur || (done && !is_halt)) &&
+                    !(decode_active && is_mem_op);
+  wire want_fetch_wb = active_cur && wb_pending_cur;   // write-back slot: fetch the next instruction
+  wire [AW-1:0] fetch_addr = (ir_valid_cur && done) ? next_pc : pc_r[exe_t];
+  always @(*) begin
+    mem_req   = 1'b0;
+    mem_we    = 1'b0;
+    mem_be    = 4'hF;
+    mem_addr  = fetch_addr;
+    mem_wdata = 32'b0;
+    if (decode_active && is_mem_op) begin
+      mem_req   = 1'b1;
+      mem_we    = is_store;
+      mem_be    = mem_be_sel;
+      mem_addr  = eff_word_addr;
+      mem_wdata = mem_wdata_sel;
+    end else if (want_fetch || want_fetch_wb) begin
+      mem_req  = 1'b1;
+    end
+  end
+  wire fetch_issued = mem_req && !(decode_active && is_mem_op);
 
   // ---- host debug read port (task addition) -----------------------------
   generate
@@ -405,77 +417,80 @@ module tempo_core #(
   genvar gt;
   generate
     for (gt = 0; gt < NT; gt = gt + 1) begin : g_thread_state
-      wire idle_local = !ir_valid_r[gt] && !fetch_pending_r[gt] &&
-                         !mem_pending_r[gt] && !data_pending_r[gt];
-
       always @(posedge clk) begin
         if (rst || treset[gt]) begin
           pc_r[gt]            <= (gt == 0) ? {AW{1'b0}} : pc_init_1;
           ir_r[gt]            <= 32'b0;
           ir_valid_r[gt]      <= 1'b0;
+          ir_fresh_r[gt]      <= 1'b0;
           fetch_pending_r[gt] <= 1'b0;
-          mem_pending_r[gt]   <= 1'b0;
           data_pending_r[gt]  <= 1'b0;
-          mem_is_load_r[gt]   <= 1'b0;
+          wb_pending_r[gt]    <= 1'b0;
+          wb_data_r[gt]       <= 32'b0;
           mem_rd_r[gt]        <= 3'b0;
           mem_byte_r[gt]      <= 1'b0;
           mem_lo_r[gt]        <= 2'b0;
-          mem_word_addr_r[gt] <= {AW{1'b0}};
-          mem_we_r[gt]        <= 1'b0;
-          mem_wdata_r[gt]     <= 32'b0;
-          mem_be_r[gt]        <= 4'b0;
           halted_r[gt]        <= 1'b0;
           haltcode_r[gt]      <= 8'b0;
           to_flag_r[gt]       <= 1'b0;
           step_arm_r[gt]      <= 1'b0;
         end else begin
-          // ---- host PC write: only while stopped and fully idle -------
-          if (pc_we[gt] && !run[gt] && idle_local)
-            pc_r[gt] <= pc_wdata;
+          // ---- returns from the SRAM (any cycle): latch, never decode ----
+          if (fetch_pending_r[gt]) begin
+            fetch_pending_r[gt] <= 1'b0;
+            ir_r[gt]            <= mem_rdata;
+            ir_valid_r[gt]      <= 1'b1;
+            ir_fresh_r[gt]      <= 1'b1;
+          end
+          if (data_pending_r[gt]) begin
+            data_pending_r[gt] <= 1'b0;
+            wb_data_r[gt]      <= mem_rdata;
+            wb_pending_r[gt]   <= 1'b1;
+          end
 
           // ---- host resume / step pulses -------------------------------
           if (resume[gt]) halted_r[gt] <= 1'b0;
           if (step[gt])   step_arm_r[gt] <= 1'b1;
 
-          // ---- issue-cycle consequence: latch fetch/data phase on grant
-          if (iss_t == gt && mem_grant) begin
-            if (mem_pending_r[gt]) begin
-              data_pending_r[gt] <= 1'b1;
-              mem_pending_r[gt]  <= 1'b0;
-            end else begin
-              fetch_pending_r[gt] <= 1'b1;
-            end
+          // ---- host PC write: only while stopped; discards a prefetched IR
+          if (pc_we[gt] && !run[gt] && !data_pending_r[gt] && !wb_pending_r[gt]) begin
+            pc_r[gt]            <= pc_wdata;
+            ir_valid_r[gt]      <= 1'b0;
+            ir_fresh_r[gt]      <= 1'b0;
+            fetch_pending_r[gt] <= 1'b0;
           end
 
-          // ---- execute-cycle commit ------------------------------------
+          // ---- this thread's slot: execute from IR and issue the next request
           if (exe_t == gt) begin
-            if (data_pending_r[gt]) begin
-              data_pending_r[gt] <= 1'b0; // register writeback done above
-            end else if (done) begin
-              fetch_pending_r[gt] <= 1'b0;
-              ir_valid_r[gt]      <= 1'b0;
-              pc_r[gt]            <= next_pc;
-              if (step_arm_r[gt] && !step[gt]) step_arm_r[gt] <= 1'b0;
-              if (is_mem_op) begin
-                mem_pending_r[gt]   <= 1'b1;
-                mem_word_addr_r[gt] <= eff_word_addr;
-                mem_we_r[gt]        <= is_store;
-                mem_be_r[gt]        <= mem_be_sel;
-                mem_wdata_r[gt]     <= mem_wdata_sel;
-                mem_is_load_r[gt]   <= !is_store;
-                mem_rd_r[gt]        <= rd_f;
-                mem_byte_r[gt]      <= is_byte;
-                mem_lo_r[gt]        <= eff_addr32[1:0];
+            if (wb_pending_r[gt]) begin
+              wb_pending_r[gt] <= 1'b0;           // register write-back done above
+              if (fetch_issued && mem_grant) fetch_pending_r[gt] <= 1'b1;
+            end else if (decode_active) begin
+              if (done) begin
+                ir_valid_r[gt] <= 1'b0;
+                ir_fresh_r[gt] <= 1'b0;
+                pc_r[gt]       <= next_pc;
+                if (step_arm_r[gt] && !step[gt]) step_arm_r[gt] <= 1'b0;
+                if (is_mem_op) begin              // data access granted this cycle
+                  if (!is_store) begin
+                    data_pending_r[gt] <= 1'b1;
+                    mem_rd_r[gt]       <= rd_f;
+                    mem_byte_r[gt]     <= is_byte;
+                    mem_lo_r[gt]       <= eff_addr32[1:0];
+                  end
+                end else if (fetch_issued && mem_grant) begin
+                  fetch_pending_r[gt] <= 1'b1;
+                end
+                if (is_halt) begin
+                  halted_r[gt]   <= 1'b1;
+                  haltcode_r[gt] <= imm16[7:0];
+                end
+                if (is_unit_op && u_flag_we) to_flag_r[gt] <= u_flag;
+              end else begin
+                ir_fresh_r[gt] <= 1'b0;           // stalled: re-attempt next slot
               end
-              if (is_halt) begin
-                halted_r[gt]   <= 1'b1;
-                haltcode_r[gt] <= imm16[7:0];
-              end
-              if (is_unit_op && u_flag_we) to_flag_r[gt] <= u_flag;
-            end else if (have_instr) begin
-              fetch_pending_r[gt] <= 1'b0;
-              ir_r[gt]            <= instr;
-              ir_valid_r[gt]      <= 1'b1;
+            end else if (fetch_issued && mem_grant) begin
+              fetch_pending_r[gt] <= 1'b1;        // idle thread: plain fetch of pc
             end
           end
         end

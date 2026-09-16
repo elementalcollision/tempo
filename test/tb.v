@@ -36,17 +36,9 @@ module tb ();
   wire [7:0] uio_out;
   wire [7:0] uio_oe;
 
-`ifdef GL_TEST
-  // Gate-level netlists carry explicit power pins.
-  wire VPWR = 1'b1;
-  wire VGND = 1'b0;
-`endif
-
+  // IHP gate-level netlists (nl) have no power pins, so the instantiation is
+  // identical for RTL and gate-level simulation.
   tt_um_elementalcollision_tempo user_project (
-`ifdef GL_TEST
-      .VPWR(VPWR),
-      .VGND(VGND),
-`endif
       .ui_in  (ui_in),    // Dedicated inputs
       .uo_out (uo_out),   // Dedicated outputs
       .uio_in (uio_in),   // IOs: input path

@@ -14,7 +14,8 @@
 | Co-simulation | independent cycle-accurate ISS vs RTL on constrained-random programs: **24/24 seeds match**; per-instruction trace tool for triage |
 | Formal (SymbiYosys) | arbiter: **proven** (k-induction); FIFO: BMC-20 pass; timed-output exactness: BMC-40 pass (induction steps need invariants) |
 | Synthesis (Yosys, CMOS5L typ lib) | 333,292 um^2 std cells, 2,690 flops, + 140,183 um^2 SRAM macro; ~52% die utilisation on 6x4 tiles |
-| Physical (LibreLane 3.1.0.dev3, local Docker) | template flow validated; TEMPO passes lint, synthesis, floorplan, macro placement, PDN (with extended SRAM power straps + Metal2/3 ring), placement, CTS; detailed routing in progress at the time of writing (52% utilisation incl. macro) |
+| Physical (LibreLane 3.1.0.dev3, local Docker) | **full flow complete, GDS produced** (tag `v0.1-sprint0`): 0 routing DRC / 0 antenna violations, 62.6% utilisation incl. the SRAM macro (extended power straps + Metal2/3 ring), setup slack +0.12 ns @ 20 ns typical, -8.8 ns at the slow corner (SRAM clk-to-Q in the execute path; IR-stage fix in progress), TT submission artifact generated |
+| Gate-level simulation | the routed netlist (with the SRAM behavioural model) passes all 6 system tests |
 | Repo | local git, 20+ commits, Apache-2.0, TT cmos5l template layout, CI workflow drafted; not yet pushed |
 
 ## Key design decisions (see PRD §3)

@@ -70,7 +70,11 @@ COMPILE_ARGS += -DUSE_POWER_PINS
 COMPILE_ARGS += -DSIM
 COMPILE_ARGS += -DUNIT_DELAY=#1
 VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/sg13cmos5l_io.v
+VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_udp.v
 VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v
+# the SRAM macro is a blackbox in the netlist: simulate its behavioural model
+VERILOG_SOURCES += $(TEST_DIR)/models/RM_IHPSG13_1P_core_behavioral_bm_bist.v
+VERILOG_SOURCES += $(TEST_DIR)/models/RM_IHPSG13_1P_1024x32_c2_bm_bist.v
 
 # copied in by the GDS action workflow (or by hand for a local gl_test run)
 VERILOG_SOURCES += $(TEST_DIR)/gate_level_netlist.v

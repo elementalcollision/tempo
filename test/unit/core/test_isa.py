@@ -449,6 +449,10 @@ async def test_load_store_cost_4_cycles(dut):
                 gaps.append(n - last)
             last = n
         assert n < 5000, "commits did not arrive as expected"
-    # SW: 4 cycles to commit after LI's commits (2 ordinary 2-cycle
-    # instructions first); check the SW->LW gap and LW->HALT gap are both 4.
-    assert gaps[-2:] == [4, 4], "expected [.., 4, 4] gaps around LW/SW, got %r" % gaps
+    # v0.2 pipeline: a store's commit pulse is emitted in its execute slot
+    # (the data access is issued there and is irrevocable) and a load's in its
+    # write-back slot. LI->SW = 2, SW->LW(commit) = 2 (rest of SW) + 4 (LW) =
+    # 6, LW->HALT = 2. The invariant is the total: LI->HALT = 2 + 4 + 4 = 10
+    # cycles, i.e. LW and SW each cost exactly 2 slots (ISA.md 1.1/4.3).
+    assert gaps == [2, 6, 2], "expected [2, 6, 2] gaps (LI,SW,LW,HALT), got %r" % gaps
+    assert sum(gaps) == 10
