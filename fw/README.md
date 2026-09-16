@@ -23,3 +23,5 @@ Conventions (see `fw/lib/tempo.inc`):
 | `spi_slave.s` | SCK 3, MOSI 1, MISO 2, CS 0 | serializer clocked mode |
 | `i2c_master.s` | SCL 2, SDA 3 | open-drain, clock stretching, ACK/NACK, repeated start |
 | `ws2812.s` | 10 | 800 kHz timed pulses (bonus) |
+| `trigger.s` | RX 19, out 10 (noise 11) | protocol-aware trigger / glitch scheduler: a pulse of WIDTH cycles placed OFFSET cycles after a matched UART byte sequence, jitter-free (host sweeps OFFSET in 20 ns steps) |
+| `la.s` | ch0 3, ch1 0 | two-channel timestamped logic analyser: every edge with a cycle-exact timestamp and a 24-pin snapshot into SRAM rings, streamed over SPI; decoders in `tools/tempo/la.py` |

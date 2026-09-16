@@ -100,3 +100,36 @@ Finish with `HALT 0`; the host polls `halted`.
 * `RDSTAT` shows `TO`, `LATE`, watcher pending/overrun, FIFO levels.
 * Run the same binary on the ISS (`python -m tools.tempo.iss prog.bin
   --trace --pin-log`) to see every instruction and every pad edge.
+
+## 9. Debug-tool patterns: triggers and captures
+
+The same two primitives (a timestamp in, a timed write out) make TEMPO a
+protocol-aware trigger or a logic analyser without any new hardware.
+
+* **Placing a pulse relative to an observed event** (`trigger.s`): take the
+  event's timestamp from `WAITP`/`WAITE`, decode whatever follows at your
+  leisure, and when the decision is made, `SETPT`/`CLRPT` at
+  *timestamp + constant + offset*. The pulse position never depends on how
+  long the decision took, on the event's phase relative to the thread's
+  slot, or on the other thread; only the decision must be reached before
+  the scheduled time (a UART byte is decided ~200 cycles before its stop bit
+  ends, so offsets from 0 up are on time; `RDSTATC` bit 2 tells the host if
+  one was not). Pad to pad, the pulse edge lands a fixed 2 cycles after
+  *timestamp + offset* (the input synchroniser; the timed write itself takes
+  effect at the end of its cycle), measured in `test_fw_trigger`.
+* **Capturing both edges of a pin with exact timestamps** (`la.s`): the
+  watcher latches one condition at a time, so after an event re-arm it for
+  the *opposite level* (`W_LOW` after a rising edge) before doing anything
+  else. A level condition fires in the first cycle the level holds, which
+  is the edge's own cycle if the edge comes after the arm, and the arm
+  cycle if the edge slipped into the blind window (about 12 cycles);
+  compare the event time with an `RDTIME` taken right after the arm to tell
+  the two apart and flag the record. Either way the record sequence stays in
+  order; edge conditions would instead wait for the *next* edge and
+  mis-align the stream.
+* **Streaming a capture to the host**: a ring per thread in memory with a
+  head written by the thread and a tail written by the host (`WRITE_MEM`);
+  the thread drops and counts when the ring is full. The host reads while
+  the capture runs; its memory port costs the threads at most one slot per
+  16 cycles and never touches a timestamp, since events are latched by the
+  watcher regardless of what the thread is doing.

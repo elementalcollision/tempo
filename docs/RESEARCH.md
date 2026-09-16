@@ -34,7 +34,7 @@ Effort is in agent-hours on the current infrastructure; area is against the
 
 ### 2a. Firmware and demos (no RTL change; days, not weeks)
 
-1. **Protocol-aware trigger and glitch scheduler.** Fault-injection and
+1. **Protocol-aware trigger and glitch scheduler.** *Done 2026-09-16: `fw/examples/trigger.s`, `test_fw_trigger`.* Fault-injection and
    side-channel tooling triggers a scope or glitch a programmable number of
    cycles after a decoded protocol event (ChipWhisperer Husky's UART pattern
    trigger and edge-counter trigger; PhyWhisperer's trigger delay of 0 to
@@ -48,7 +48,7 @@ Effort is in agent-hours on the current infrastructure; area is against the
    offset, measured against the peer model. This is exactly the "hardware
    debugging and reverse engineering" use the post calls out, and no PIO
    program can express it (no timestamps, no arithmetic).
-2. **Timestamped logic-analyser capture.** A firmware mode that logs
+2. **Timestamped logic-analyser capture.** *Done 2026-09-16: `fw/examples/la.s` + `tools/tempo/la.py`, `test_fw_la_uart_pulses`, `test_fw_la_spi_decode`.* A firmware mode that logs
    (timestamp, pin vector) on every change into SRAM and streams it out over
    the host SPI, i.e. the applet-side logic analyser that Glasgow uses to
    debug bidirectional protocols. Reuses INT/WATCH and the H2C/C2H FIFOs.
@@ -150,7 +150,7 @@ puts its weight.
 ## 4. Suggested order
 
 1. Trigger/glitch scheduler demo and logic-analyser capture (firmware, this
-   week; both are unique-functionality items).
+   week; both are unique-functionality items). **Done.**
 2. riscv-formal-style ISA checks plus the with/without-trace equivalence
    proof; mutation campaign.
 3. Hardcaml port of one block with equivalence proof.

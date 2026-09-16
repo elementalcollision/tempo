@@ -53,7 +53,7 @@ direction.
 | `docs/STATUS.md` | current status and open items |
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 driver |
-| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812 |
+| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser |
 | `test/` | cocotb: 165 unit tests, system tests through the SPI port, firmware tests against independent UART/SPI/I2C peer models, ISS-vs-RTL co-simulation |
 
 ## Verification, in one paragraph
