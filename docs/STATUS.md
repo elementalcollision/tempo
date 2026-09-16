@@ -1,11 +1,11 @@
-# TEMPO — status after sprint 0 (2026-09-15/16 overnight build)
+# TEMPO — status after sprint 0 and the sprint-1 physical iteration (2026-09-15/16)
 
 ## What exists
 
 | Area | State |
 |---|---|
 | Specs | PRD, ISA v0.1.2, microarchitecture, host protocol, verification plan, programming guide, area tracking, per-block implementation notes (`docs/`) |
-| RTL | 14 Verilog-2005 modules, full-hierarchy Verilator lint clean, Yosys clean; `MEM_IMPL` selects the IHP 1024x32 SRAM macro or a generic RAM. Core v0.2 (IR stage, same instruction costs) re-verified: core 23/23, system 6/6, firmware 8/8, co-sim 24/24 |
+| RTL | 14 Verilog-2005 modules, full-hierarchy Verilator lint clean (incl. Verilator 5.02 in CI), Yosys clean; `MEM_IMPL` selects the IHP 1024x32 SRAM macro or a generic RAM. Core v0.3 (IR stage + slot operand capture: the instruction word and both operands are registered at the edge before a thread's slot, so execute starts from flops; same instruction costs; no combinational loop through the memory arbiter) re-verified: core 23/23, system 6/6, firmware 8/8, co-sim 24/24 |
 | Unit tests (cocotb + Icarus) | core 23, timed-I/O 44, serializer 27, FIFO 8, CRC 12, sys 19, host 32 — **165/165 pass** |
 | System tests | ID/CSR, memory, run/halt, FIFO echo, timed UART TX, pin modes — **6/6 pass** on the integrated chip through the SPI host port |
 | Firmware tests (RTL vs. independent peer models) | blink, FIFO echo, UART TX bit-bang, UART TX serializer, UART RX (with jitter), 2-thread UART echo, SPI master (all 4 modes), I2C master (write/read/NACK/clock stretching) — **8/8 pass** |
@@ -14,7 +14,7 @@
 | Co-simulation | independent cycle-accurate ISS vs RTL on constrained-random programs: **24/24 seeds match**; per-instruction trace tool for triage |
 | Formal (SymbiYosys) | arbiter: **proven** (k-induction); FIFO: BMC-20 pass; timed-output exactness: BMC-40 pass (induction steps need invariants) |
 | Synthesis (Yosys, CMOS5L typ lib) | 333,292 um^2 std cells, 2,690 flops, + 140,183 um^2 SRAM macro; ~52% die utilisation on 6x4 tiles |
-| Physical (LibreLane 3.1.0.dev3, local Docker) | sprint 0: **full flow complete, GDS produced** (tag `v0.1-sprint0`): 0 routing DRC / 0 antenna violations, 62.6% utilisation incl. the SRAM macro (extended power straps + Metal2/3 ring), setup slack +0.12 ns @ 20 ns typical, -8.8 ns slow corner. Sprint-1 run 1 (core v0.2): 1 routing short in the SRAM pin channel and signoff -3.3 ns typ / -16.9 ns slow (detours + 2x optimistic in-flow wire RC, see AREA.md). Sprint-1 run 2 in flight with a 19 um pin channel, RCX-calibrated `LAYERS_RC` and post-global-route repair |
+| Physical (LibreLane 3.1.0.dev3, local Docker) | sprint 0: **full flow complete, GDS produced** (tag `v0.1-sprint0`): 0 routing DRC / 0 antenna violations, 62.6% utilisation incl. the SRAM macro (extended power straps + Metal2/3 ring), setup slack +0.12 ns @ 20 ns typical, -8.8 ns slow corner. Sprint-1 run 1 (core v0.2): 1 routing short in the SRAM pin channel and signoff -3.3 ns typ / -16.9 ns slow (detours + 2x optimistic in-flow wire RC, see AREA.md). Fixes in flight: RCX-calibrated `LAYERS_RC`, post-global-route repair, and the SRAM rotated so its pin edge faces the logic (global-route overflow 1161 -> 47). Runs: sprint-2 = core v0.2 control, sprint-3 = core v0.3, both on the new floorplan |
 | Gate-level simulation | the routed netlist (with the SRAM behavioural model) passes all 6 system tests |
 | Repo | private GitHub repo `elementalcollision/tempo` (main + tag `v0.1-sprint0` pushed 2026-09-16), Apache-2.0, TT cmos5l template layout, CI workflow drafted |
 
