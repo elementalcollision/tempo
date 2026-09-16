@@ -10,6 +10,7 @@
   "//": "Repair design/timing again after global routing so the resizer sees routed (detoured) wire loads.",
   "RUN_POST_GRT_DESIGN_REPAIR": true,
   "RUN_POST_GRT_RESIZER_TIMING": true,
+  "OPENROAD_THREADS": 4,
   "PL_RESIZER_SETUP_SLACK_MARGIN": 0.2,
   "GRT_RESIZER_SETUP_SLACK_MARGIN": 0.3,
   "//": "Repair timing at all three corners (hold is worst at the fast corner, setup at the slow one); sprint-2 signoff with typ-only repair left -0.20 ns hold at the fast corner on clock-skew paths.",
@@ -62,6 +63,7 @@
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "MAGIC_MACRO_STD_CELL_SOURCE": "PDK",
   "ERROR_ON_MAGIC_DRC": false,
+  "RUN_MAGIC_DRC": false,
   "MAGIC_EXT_ABSTRACT_CELLS": ["RM_IHPSG13_.*"],
 
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",

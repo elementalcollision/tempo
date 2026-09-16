@@ -328,10 +328,30 @@ string `"None"`, so every OpenROAD step runs `openroad -threads None`,
 which the tool rejects (`[WARNING ORD-0032] Invalid thread number
 specification: None.`) and runs single-threaded. Every run in this file so
 far, local and CI, has therefore used one core for global and detailed
-routing. Setting `OPENROAD_THREADS` explicitly is the fix; sprint-6j (the
-sprint-6h configuration plus `OPENROAD_THREADS = 4`, on the mini) measures
-the speed-up at the CI runner's core count and whether the multi-threaded
-router reproduces the sprint-6h closure. The alternative if it does not fit
-is a self-hosted Linux runner with Docker (the TT action runs LibreLane
-`--dockerized`), e.g. a VM on the mini.
+routing. Setting `OPENROAD_THREADS` explicitly is the fix.
+
+**Sprint-6j (the sprint-6h configuration plus `OPENROAD_THREADS = 4`, Mac
+mini) reproduced sprint-6h bit for bit**: identical per-iteration routing
+violation counts in all three routing passes, identical wire length
+(2,017,172 um), cell counts, per-corner setup and hold slacks to the last
+digit, and power. TritonRoute is deterministic across thread counts.
+Detailed routing took 30.5 min instead of 100 (3.3x); global routing and
+the two resizer steps are serial and unchanged (11 / 30 / 40 min).
+
+Where a sprint-6h run spends its 3 h 44 min on the mini (steps over two
+minutes): global routing 11.5 min, post-GRT design repair 33 min (139
+buffers for 93 slew and 84 cap violations, then 982 incremental
+global-route iterations), post-GRT timing repair 45 min (583 endpoints
+within the 0.3 ns setup margin), detailed routing 100 min, Magic DRC 29 min.
+Magic DRC reports 177,215 errors that the flow already ignores
+(`ERROR_ON_MAGIC_DRC` false: Magic's cmos5l deck is not a usable DRC; the
+foundry DRC is KLayout in the Tiny Tapeout precheck), so it is switched off
+(`RUN_MAGIC_DRC = false`), which costs nothing in coverage.
+
+GitHub gives private repositories 2-core runners and public ones 4-core.
+At the observed 1.9x per-core slowdown the projected CI time is ~3.6 h on a
+4-core runner and ~4.4 h on a 2-core runner (sprint-6k, two threads on the
+18-core Mac, measures the 2-thread router scaling directly). If a run still
+does not fit, the fallback is a self-hosted Linux runner with Docker (the TT
+action runs LibreLane `--dockerized`), e.g. a VM on the mini.
 
