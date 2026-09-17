@@ -114,7 +114,7 @@ python -m pytest tools/tempo/tests -q                    # toolchain (1173 tests
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # firmware vs. protocol peer models
-make -C test COCOTB_TEST_MODULES=test_cosim              # ISS-vs-RTL co-simulation
+make -C test COCOTB_TEST_MODULES=cosim.test_cosim        # ISS-vs-RTL co-simulation (COSIM_SEEDS, COSIM_OPS)
 (cd formal/isa && sby -f isa.sby bmc cover cost)         # formal ISA checks (OSS CAD Suite)
 yosys -q formal/isa/equiv.ys && python3 formal/isa/mutants.py   # equivalence proof, planted bugs
 python3 test/mutation/campaign.py                        # mutation campaign (all suites, ~90 min)

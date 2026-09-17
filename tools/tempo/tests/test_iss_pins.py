@@ -40,7 +40,9 @@ loop:   b       loop
     m.run(t_offset + 2000)
     target_time = m.regs(0)[3]
     changes = [t for (t, pin, val) in m.pin_log]
-    assert target_time in changes
+    # the pad shows a timed output one cycle after TIME == t: POUT is a
+    # register updated at the edge that ends cycle t (as in the RTL)
+    assert target_time + 1 in changes
     assert m.pout & 0xFCFF == (0xABCD & 0xFCFF)
 
 

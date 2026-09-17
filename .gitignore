@@ -22,3 +22,6 @@ build/
 formal/isa/isa_*/
 formal/isa/_try*
 formal/isa/isa/
+
+# co-simulation: programs of mismatching seeds are written here for triage
+test/cosim/fail_seed*.s

@@ -166,6 +166,12 @@ class SerState:
     t_next: int = 0
     frac: int = 0
     running: bool = False
+    # Sub-event targets of the current cell, latched at SSTART and at every
+    # boundary from the period in force then (the RTL's t_half/t_q1/t_q3):
+    # a period change mid-cell does not move this cell's events.
+    t_half: int = 0
+    t_q1: int = 0
+    t_q3: int = 0
     cur_bit_start: int = 0   # t_next as of the start of the CURRENT bit period
                              # (t_next itself advances to the NEXT boundary the
                              # instant the current one fires, so quarter/mid/
@@ -186,6 +192,7 @@ class SerState:
     tx_line_level: int = 0
     tx_started: bool = False
     tx_underrun: bool = False
+    tx_last_active: bool = False   # a bit was output at the last boundary (Manchester mid-bit needs it)
 
     rx_armed: bool = False
     rx_nbits: int = 0
@@ -193,12 +200,37 @@ class SerState:
     rx_count: int = 0
     rx_data: int = 0
     rx_valid: bool = False
+    # Cycle-level registration (mirrors the RTL): a SOUT word and a SIN arm
+    # take effect from the cycle after the instruction executes, so a bit
+    # boundary in the same cycle still sees the previous state.
+    tx_hold_time: int = -1
+    rx_arm_time: int = -1
     rx_overrun: bool = False
     rx_prev_level: int = 0
     manch_viol: bool = False
 
     clk_prev: int = 0
     clk_level: int = 0       # master mode: currently-driven clock level
+    # SCFG/SPER/SSTART/SSTOP are register writes: they take effect after
+    # the events of the cycle they execute in (the RTL's cfg_q/period_q/
+    # running_q update at the clock edge). Queued here, applied by
+    # Machine._ser_apply_pending at the end of the cycle's serializer tick.
+    pend_cfg: Optional[int] = None
+    pend_period: Optional[int] = None
+    pend_start: Optional[int] = None
+    pend_stop: bool = False
+    # clocked-like (SPI master/slave) word lifecycle, as in tempo_ser.v: a
+    # word is active until its last bit has been SAMPLED (tx_done), the next
+    # word loads immediately when idle or at the drive event after the last
+    # sample (gapless), the master clock runs only while a word is in flight
+    # (or the receiver is armed on an RX-only unit).
+    tx_active: bool = False
+    tx_done: bool = False
+    tx_pos: int = 0
+    tx_samp: int = 0
+    tx_nbits_idx: int = 0
+    tx_data: int = 0
+    clk_cell_active: bool = False
 
 
 # ==========================================================================
@@ -212,6 +244,11 @@ class Machine:
         self.mem_impl = mem_impl  # accepted for API parity; behaviourally identical
         self.mem = bytearray(MEM_BYTES)
         self.time = 0
+        # Which TIME parity thread 0 issues on (see align_start): the RTL's
+        # barrel slot counter free-runs from reset while TIME is reset by the
+        # host, so their relative phase is whatever the host's CTRL write
+        # happened to land on; the default (0) is thread 0 on even TIME.
+        self.slot_phase = 0
         self.threads: List[ThreadState] = [ThreadState(0), ThreadState(1)]
         self.threads[1].pc = 0x200  # HOST.md/ISA.md: thread 1 reset PC default
         self.pc_init_1 = 0x200
@@ -520,34 +557,27 @@ class Machine:
         self._ext_drive[pin_index & 0x1F] = 1 if value else 0
 
     def _ser_override(self) -> Tuple[int, int]:
-        """Combined {mask,val} of pins the serializers are currently
-        driving (ARCH.md sec 7): OR of both units' masks; unit 1 wins on
-        overlap."""
+        """Combined {mask,val} of pins the serializers claim (tempo_ser.v OVR
+        block): a unit claims out_pin (and out_pin+1 with `diff`) while
+        tx_en is set and clk_pin while clk_gen is set, whether or not it is
+        running; a stopped unit shows idle / cpol. Within a unit the data
+        pin wins over the clock pin; between units, unit 1 wins."""
         mask = 0
         val = 0
         for s in self.ser:
-            if not s.running:
-                continue
             m = 0
             v = 0
-            # out_pin/clk_pin are 5-bit config fields (0..31, ARCH.md sec 7)
-            # but only indices 0..15 are actually drivable (ISA.md 1.4's
-            # pin-drive range); DO NOT mask with e.g. `& 0xF` here -- that
-            # would silently wrap an out-of-range index onto an unrelated
-            # low bit instead of harmlessly doing nothing. Indices >= 16
-            # naturally drop out via the final `& 0xFFFF` below (and are
-            # never visited by _raw_pad_vector's 0-7/10-15 iteration).
-            if s.tx_en:
-                m |= 1 << s.out_pin
-                v |= s.tx_line_level << s.out_pin
-                if s.diff and s.out_pin < 15:
-                    m |= 1 << (s.out_pin + 1)
-                    v |= (1 - s.tx_line_level) << (s.out_pin + 1)
-            if s.clk_gen:
-                # A master clock can run standalone (RX-only) -- not gated
-                # on tx_en.
+            out = s.tx_line_level if s.running else s.idle
+            clk = s.clk_level if s.running else (1 if s.cpol else 0)
+            if s.clk_gen and s.clk_pin < 16:
                 m |= 1 << s.clk_pin
-                v |= s.clk_level << s.clk_pin
+                v = (v & ~(1 << s.clk_pin)) | (clk << s.clk_pin)
+            if s.tx_en and s.diff and s.out_pin < 15:
+                m |= 1 << (s.out_pin + 1)
+                v = (v & ~(1 << (s.out_pin + 1))) | ((1 - out) << (s.out_pin + 1))
+            if s.tx_en and s.out_pin < 16:
+                m |= 1 << s.out_pin
+                v = (v & ~(1 << s.out_pin)) | (out << s.out_pin)
             if m == 0:
                 continue
             val = (val & ~m) | (v & m)
@@ -582,12 +612,14 @@ class Machine:
             v |= self._ext_drive[i] << i
         return v
 
-    def _log_output_changes(self) -> None:
+    def _log_output_changes(self, pad_q: int) -> None:
         # uio pins: log the resolved PAD level (so open-drain pins, which
         # alternate between driven-low and released/pulled-up, are visible);
-        # uo pins: log the driven value.
+        # uo pins: log the driven value. `pad_q` is this cycle's pad vector
+        # (see _tick_peripherals), so an output written at TIME t is logged
+        # at t + 1, exactly when the RTL's pad changes.
         for i in list(range(8)) + list(range(10, 16)):
-            v = self._uio_pad_value(i) if i < 8 else self._pin_drive(i)
+            v = (pad_q >> i) & 1
             if v != self._prev_drive[i]:
                 self._prev_drive[i] = v
                 self.pin_log.append((self.time, i, v))
@@ -1042,42 +1074,19 @@ class Machine:
 
         def h_scfg(m, tid, d, first):
             th = m.threads[tid]
-            s = m.ser[d.operands["u"]]
-            v = th.read(d.operands["rs"])
-            s.out_pin = v & 0x1F
-            s.in_pin = (v >> 5) & 0x1F
-            s.clk_pin = (v >> 10) & 0x1F
-            s.tx_en = bool((v >> 15) & 1)
-            s.rx_en = bool((v >> 16) & 1)
-            s.clk_src = bool((v >> 17) & 1)
-            s.clk_gen = bool((v >> 18) & 1)
-            s.cpol = bool((v >> 19) & 1)
-            s.cpha = bool((v >> 20) & 1)
-            s.msb_first = bool((v >> 21) & 1)
-            s.linecode = (v >> 22) & 0x3
-            s.diff = bool((v >> 24) & 1)
-            s.idle = (v >> 25) & 1
+            m.ser[d.operands["u"]].pend_cfg = th.read(d.operands["rs"]) & 0xFFFFFFFF
             return _StepOutcome(True)
         t["SCFG"] = h_scfg
 
         def h_sper(m, tid, d, first):
             th = m.threads[tid]
-            m.ser[d.operands["u"]].period = th.read(d.operands["rs"]) & 0xFFFFFFFF
+            m.ser[d.operands["u"]].pend_period = th.read(d.operands["rs"]) & 0xFFFFFFFF
             return _StepOutcome(True)
         t["SPER"] = h_sper
 
         def h_sstart(m, tid, d, first):
             th = m.threads[tid]
-            s = m.ser[d.operands["u"]]
-            s.t0 = th.read(d.operands["rs"]) & 0xFFFFFFFF
-            s.t_next = s.t0
-            s.cur_bit_start = s.t0
-            s.frac = 0
-            s.running = True
-            s.mid_done = s.rx_q1_done = s.rx_q3_done = False
-            s.tx_line_level = s.idle
-            s.clk_level = 1 if s.cpol else 0
-            s.clk_prev = (self.pins_q >> s.clk_pin) & 1
+            m.ser[d.operands["u"]].pend_start = th.read(d.operands["rs"]) & 0xFFFFFFFF
             return _StepOutcome(True)
         t["SSTART"] = h_sstart
 
@@ -1091,6 +1100,7 @@ class Machine:
             s.tx_hold = th.read(d.operands["rs"]) & word_mask
             s.tx_hold_nbits = nbits
             s.tx_hold_valid = True
+            s.tx_hold_time = m.time
             return _StepOutcome(True)
         t["SOUT"] = h_sout
 
@@ -1099,6 +1109,7 @@ class Machine:
             s = m.ser[d.operands["u"]]
             if first and not s.rx_armed:
                 s.rx_armed = True
+                s.rx_arm_time = m.time
                 s.rx_nbits = d.operands["nbits"]
                 s.rx_shift = 0
                 s.rx_count = 0
@@ -1112,28 +1123,29 @@ class Machine:
         def h_sstat(m, tid, d, first):
             th = m.threads[tid]
             s = m.ser[d.operands["u"]]
+            if s.clk_src or s.clk_gen:      # clocked-like: tx_active / tx_pos bookkeeping
+                busy = s.tx_active
+                left = (s.tx_nbits_idx - s.tx_pos + 1) if s.tx_active else 0
+            else:
+                busy = s.tx_bits_left > 0
+                left = s.tx_bits_left
             status = (
                 (1 if s.rx_valid else 0)
                 | ((1 if s.rx_overrun else 0) << 1)
-                | ((1 if s.tx_bits_left > 0 else 0) << 2)
+                | ((1 if busy else 0) << 2)
                 | ((1 if s.tx_hold_valid else 0) << 3)
                 | ((1 if s.running else 0) << 4)
                 | ((1 if s.tx_underrun else 0) << 5)
                 | ((1 if s.manch_viol else 0) << 6)
-                | ((s.tx_bits_left & 0xFF) << 8)
-                | ((max(0, s.rx_nbits - s.rx_count) & 0xFF) << 16)
+                | ((left & 0xFF) << 8)
+                | (((max(0, s.rx_nbits - s.rx_count) if s.rx_armed else 0) & 0xFF) << 16)
             )
             th.write(d.operands["rd"], status)
             return _StepOutcome(True)
         t["SSTAT"] = h_sstat
 
         def h_sstop(m, tid, d, first):
-            s = m.ser[d.operands["u"]]
-            s.running = False
-            s.tx_bits_left = 0
-            s.tx_hold_valid = False
-            s.rx_armed = False
-            s.rx_overrun = False
+            m.ser[d.operands["u"]].pend_stop = True
             return _StepOutcome(True)
         t["SSTOP"] = h_sstop
 
@@ -1164,9 +1176,22 @@ class Machine:
             s.rx_shift = 0
             s.rx_count = 0
 
+    @staticmethod
+    def _ser_latch_targets(s: SerState, cell_start: int) -> None:
+        s.cur_bit_start = cell_start
+        s.t_half = (cell_start + (s.period >> 9)) & 0xFFFFFFFF
+        s.t_q1 = (cell_start + (s.period >> 10)) & 0xFFFFFFFF
+        s.t_q3 = (cell_start + ((3 * s.period) >> 10)) & 0xFFFFFFFF
+
+    def _ser_hold_visible(self, s: SerState) -> bool:
+        return s.tx_hold_valid and s.tx_hold_time < self.time
+
+    def _rx_active(self, s: SerState) -> bool:
+        return s.rx_en and s.rx_armed and s.rx_arm_time < self.time
+
     def _ser_boundary_tx(self, s: SerState) -> None:
         if s.tx_bits_left == 0:
-            if s.tx_hold_valid:
+            if self._ser_hold_visible(s):
                 s.tx_shift = s.tx_hold
                 s.tx_bits_left = s.tx_hold_nbits
                 s.tx_hold_valid = False
@@ -1175,6 +1200,7 @@ class Machine:
         if s.tx_bits_left > 0:
             bit = self._ser_shift_out_bit(s)
             s.tx_started = True
+            s.tx_last_active = True
             s.tx_cur_bit = bit
             if s.linecode == 0:
                 s.tx_line_level = bit
@@ -1186,112 +1212,217 @@ class Machine:
             else:
                 s.tx_line_level = bit
         else:
+            s.tx_last_active = False
             if s.linecode != 1:
                 s.tx_line_level = s.idle
 
     def _ser_mid_tx(self, s: SerState) -> None:
-        if s.linecode == 2:
+        # Manchester second half-bit; idle when no bit is in flight (RTL half_ev)
+        if not s.tx_last_active:
+            s.tx_line_level = s.idle
+        elif s.linecode == 2:
             s.tx_line_level = s.tx_cur_bit
         elif s.linecode == 3:
             s.tx_line_level = 1 - s.tx_cur_bit
 
     def _ser_boundary_rx_simple(self, s: SerState) -> None:
+        # NRZ and NRZI alike commit the sampled level (ISA.md 4.7: NRZI is a
+        # transmit-side line code; decode in software).
         level = (self.pins_q >> s.in_pin) & 1
-        if s.linecode == 0:
-            bit = level
-        else:
-            bit = 1 if level == s.rx_prev_level else 0
         s.rx_prev_level = level
-        self._ser_rx_push_bit(s, bit)
+        self._ser_rx_push_bit(s, level)
 
     def _ser_rx_manchester_finish(self, s: SerState) -> None:
         if s.rx_sample1 == s.rx_sample2:
             s.manch_viol = True
-        self._ser_rx_push_bit(s, s.rx_sample2)
+        self._ser_rx_push_bit(s, s.rx_sample2 if s.linecode == 2 else 1 - s.rx_sample2)
 
     def _ser_tick_timeline(self, s: SerState) -> None:
         if not s.running:
             return
         manchester = s.linecode in (2, 3)
-        quarter = s.period >> 10
-        half = s.period >> 9
-        three_q = (3 * s.period) >> 10
 
-        if manchester and s.rx_en and not s.rx_q1_done:
-            if isa.sign_extend(self.time - (s.cur_bit_start + quarter), 32) >= 0:
-                s.rx_sample1 = (self.pins_q >> s.in_pin) & 1
-                s.rx_q1_done = True
-        if manchester and s.tx_en and not s.mid_done:
-            if isa.sign_extend(self.time - (s.cur_bit_start + half), 32) >= 0:
-                self._ser_mid_tx(s)
-                s.mid_done = True
-        if manchester and s.rx_en and not s.rx_q3_done:
-            if isa.sign_extend(self.time - (s.cur_bit_start + three_q), 32) >= 0:
-                s.rx_sample2 = (self.pins_q >> s.in_pin) & 1
-                s.rx_q3_done = True
-                self._ser_rx_manchester_finish(s)
+        # Sub-events fire on exact equality with the targets latched for the
+        # current cell (the RTL's t_q1/t_half/t_q3): a receiver armed after a
+        # sub-event's time has passed must not get that sample late, and a
+        # period change mid-cell does not move this cell's events.
+        rx_on = self._rx_active(s)
+        if manchester and rx_on and self.time == s.t_q1:
+            s.rx_sample1 = (self.pins_q >> s.in_pin) & 1
+        if manchester and s.tx_en and self.time == s.t_half:
+            self._ser_mid_tx(s)
+        if manchester and rx_on and self.time == s.t_q3:
+            s.rx_sample2 = (self.pins_q >> s.in_pin) & 1
+            self._ser_rx_manchester_finish(s)
 
         if isa.sign_extend(self.time - s.t_next, 32) >= 0:
-            s.cur_bit_start = s.t_next
+            self._ser_latch_targets(s, s.t_next)
             if s.tx_en:
                 self._ser_boundary_tx(s)
-            if s.rx_en and not manchester:
+            if rx_on and not manchester:
                 self._ser_boundary_rx_simple(s)
             combined = (s.t_next << 8) | s.frac
             combined += s.period
             s.t_next = (combined >> 8) & 0xFFFFFFFF
             s.frac = combined & 0xFF
-            s.mid_done = s.rx_q1_done = s.rx_q3_done = False
 
-    def _ser_edge_kind(self, s: SerState, prev: int, cur: int) -> Optional[str]:
-        """Classify a clk_pin transition as 'lead' or 'trail' per cpol
-        (ARCH.md sec 7: leading edge is the first edge of a bit cell)."""
-        if prev == cur:
-            return None
-        rising = cur == 1
-        leading = (rising and not s.cpol) or (not rising and s.cpol)
-        return "lead" if leading else "trail"
-
-    def _ser_clocked_edge(self, s: SerState, kind: str) -> None:
-        drive_edge = "lead" if not s.cpha else "trail"
-        sample_edge = "trail" if not s.cpha else "lead"
-        if kind == drive_edge and s.tx_en:
-            self._ser_boundary_tx(s)
-        if kind == sample_edge and s.rx_en:
-            level = (self.pins_q >> s.in_pin) & 1
-            self._ser_rx_push_bit(s, level)
-
-    def _ser_tick_clocked_slave(self, s: SerState) -> None:
-        level = (self.pins_q >> s.clk_pin) & 1
-        kind = self._ser_edge_kind(s, s.clk_prev, level)
-        s.clk_prev = level
-        if kind is not None:
-            self._ser_clocked_edge(s, kind)
-
-    def _ser_tick_clocked_master(self, s: SerState) -> None:
-        if not s.running:
-            return
+    def _ser_master_events(self, s: SerState) -> Tuple[bool, bool]:
+        """Advance the timeline accumulators of a master-mode unit and return
+        (boundary, half) events; the accumulators run from SSTART on whether
+        or not the generated clock is active (tempo_ser.v)."""
+        half_ev = self.time == s.t_half
+        bnd_ev = False
         if isa.sign_extend(self.time - s.t_next, 32) >= 0:
-            new_level = 1 - s.clk_level
-            s.clk_level = new_level
-            kind = self._ser_edge_kind(s, 1 - new_level, new_level)
-            if kind is not None:
-                self._ser_clocked_edge(s, kind)
+            bnd_ev = True
+            self._ser_latch_targets(s, s.t_next)
             combined = (s.t_next << 8) | s.frac
-            combined += (s.period >> 1) & 0xFFFFFFFF  # a full bit needs 2 clock edges
+            combined += s.period
             s.t_next = (combined >> 8) & 0xFFFFFFFF
             s.frac = combined & 0xFF
+        return bnd_ev, half_ev
+
+    def _ser_tick_clocked(self, s: SerState, master: bool) -> None:
+        """One cycle of an SPI-like unit (master: generated clock from the
+        timeline events; slave: edges of pins_q[clk_pin]), mirroring the
+        tempo_ser.v word lifecycle exactly (NOTES-ser.md S1, S8): NRZI /
+        Manchester do not apply, a word is loaded the moment the shifter is
+        idle (cpha=0 also drives its first bit right away) or at the drive
+        event after its last sample, and it stays active until that sample."""
+        if master:
+            lead, trail = self._ser_master_events(s)
+        else:
+            level = (self.pins_q >> s.clk_pin) & 1
+            cpol = 1 if s.cpol else 0
+            lead = s.clk_prev == cpol and level != cpol
+            trail = s.clk_prev != cpol and level == cpol
+            s.clk_prev = level
+        drive_ev = lead if s.cpha else trail
+        samp_ev = trail if s.cpha else lead
+
+        hold_vis = self._ser_hold_visible(s)
+        load_idle = (not s.tx_active) and hold_vis
+        load_chain = s.tx_active and s.tx_done and drive_ev and hold_vis
+        go_idle = s.tx_active and s.tx_done and drive_ev and not hold_vis
+        load_fire = load_idle or load_chain
+        load_bypass = load_fire and not (load_idle and s.cpha)
+        adv_fire = drive_ev and s.tx_active and not s.tx_done and not load_fire and s.tx_pos <= s.tx_nbits_idx
+
+        cont_idx = (s.tx_nbits_idx - s.tx_pos) if s.msb_first else s.tx_pos
+        load_idx = (s.tx_hold_nbits - 1) if s.msb_first else 0
+        cont_bit = (s.tx_data >> (cont_idx & 31)) & 1
+        load_bit = (s.tx_hold >> (load_idx & 31)) & 1
+        active_bit = load_bit if load_bypass else cont_bit
+        tx_will_output = load_bypass or (s.tx_active and not s.tx_done and not go_idle)
+        if s.tx_en:
+            clk_active = (s.tx_active and not go_idle) or load_fire
+        else:
+            clk_active = s.rx_en and s.rx_armed
+        rx_on = self._rx_active(s)
+        pin_in = (self.pins_q >> s.in_pin) & 1
+
+        # ---- register updates (all computed from the pre-cycle state above)
+        if s.tx_active and not s.tx_done and samp_ev:
+            if s.tx_samp == s.tx_nbits_idx:
+                s.tx_done = True
+            else:
+                s.tx_samp += 1
+        if go_idle:
+            s.tx_active = False
+            s.tx_done = False
+            s.tx_samp = 0
+        if load_fire:
+            s.tx_data = s.tx_hold
+            s.tx_nbits_idx = s.tx_hold_nbits - 1
+            s.tx_hold_valid = False
+            s.tx_started = True
+            s.tx_done = False
+            s.tx_samp = 0
+            s.tx_active = True
+            s.tx_pos = 1 if load_bypass else 0
+        elif adv_fire:
+            s.tx_pos += 1
+        if (not master) and go_idle:
+            s.tx_underrun = True             # slave mode only; a master never underruns
+        if s.tx_en and (drive_ev or load_fire or go_idle):
+            s.tx_line_level = active_bit if tx_will_output else s.idle
+        if master:
+            cell_was_active = s.clk_cell_active
+            if lead:
+                s.clk_cell_active = clk_active
+            if lead and clk_active:
+                s.clk_level = 0 if s.cpol else 1
+            elif trail and cell_was_active:
+                s.clk_level = 1 if s.cpol else 0
+        if rx_on and samp_ev:
+            self._ser_rx_push_bit(s, pin_in)
+
+    def _ser_apply_pending(self, s: SerState) -> None:
+        if s.pend_cfg is not None:
+            v = s.pend_cfg
+            s.pend_cfg = None
+            s.out_pin = v & 0x1F
+            s.in_pin = (v >> 5) & 0x1F
+            s.clk_pin = (v >> 10) & 0x1F
+            s.tx_en = bool((v >> 15) & 1)
+            s.rx_en = bool((v >> 16) & 1)
+            s.clk_src = bool((v >> 17) & 1)
+            s.clk_gen = bool((v >> 18) & 1)
+            s.cpol = bool((v >> 19) & 1)
+            s.cpha = bool((v >> 20) & 1)
+            s.msb_first = bool((v >> 21) & 1)
+            s.linecode = (v >> 22) & 0x3
+            s.diff = bool((v >> 24) & 1)
+            s.idle = (v >> 25) & 1
+        if s.pend_period is not None:
+            s.period = s.pend_period
+            s.pend_period = None
+        if s.pend_start is not None:
+            # ISA.md 4.7 / NOTES-ser.md S12: anchor the timeline, start, and
+            # re-idle the line and clock levels (SPER must precede SSTART).
+            s.t0 = s.pend_start
+            s.pend_start = None
+            s.t_next = s.t0
+            self._ser_latch_targets(s, s.t0)
+            s.frac = 0
+            s.running = True
+            s.tx_line_level = s.idle
+            s.clk_level = 1 if s.cpol else 0
+            s.clk_cell_active = False
+            s.clk_prev = (self.pins_q >> s.clk_pin) & 1
+        elif s.pend_stop:
+            # ISA.md 4.7 "stop, flush buffers, release its pins to POUT", as
+            # the RTL does it (NOTES-ser.md S4/S12): the enable bits are
+            # dropped so the pins go back to POUT, and every buffer and
+            # sticky flag is cleared, including a received word that was
+            # never popped (a later SIN must wait for a fresh word).
+            s.running = False
+            s.tx_en = False
+            s.rx_en = False
+            s.clk_gen = False
+            s.tx_bits_left = 0
+            s.tx_hold_valid = False
+            s.tx_started = False
+            s.tx_underrun = False
+            s.tx_line_level = s.idle
+            s.clk_level = 1 if s.cpol else 0
+            s.rx_armed = False
+            s.rx_valid = False
+            s.rx_overrun = False
+            s.manch_viol = False
+            s.tx_active = False
+            s.tx_done = False
+            s.tx_samp = 0
+            s.clk_cell_active = False
+        s.pend_stop = False
 
     def _tick_serializers(self) -> None:
         for s in self.ser:
-            if not s.running:
-                continue
-            if not s.clk_src and not s.clk_gen:
-                self._ser_tick_timeline(s)
-            elif s.clk_gen:
-                self._ser_tick_clocked_master(s)
-            else:
-                self._ser_tick_clocked_slave(s)
+            if s.running:
+                if not s.clk_src and not s.clk_gen:
+                    self._ser_tick_timeline(s)
+                else:
+                    self._ser_tick_clocked(s, master=not s.clk_src)
+            self._ser_apply_pending(s)
 
     # ---------------------------------------------------------------
     # Core cycle model
@@ -1376,7 +1507,7 @@ class Machine:
 
     def step_cycle(self) -> None:
         """Advance the machine by exactly one clock cycle."""
-        issuer = self.time & 1
+        issuer = (self.time + self.slot_phase) & 1
         self._issue(issuer)
         self._execute(1 - issuer)
         self._tick_peripherals()
@@ -1422,18 +1553,25 @@ class Machine:
                 th.int_armed = False
 
     def _tick_peripherals(self) -> None:
+        # Output register stage, as in the RTL: the pads show POUT and the
+        # serializer levels as they stood at the start of this cycle, so a
+        # change made during cycle t (immediate or timed output, serializer
+        # bit boundary) reaches the pads in cycle t + 1 and, through the
+        # two-flop synchronizer, PINS (INP/INT/watcher/serializer RX) in
+        # cycle t + 3. External inputs are not registered on the way in.
+        pad_q = self._raw_pad_vector()
         # Timed-output FIFOs fire in thread order (thread 1 wins on any
         # overlapping mask bits, since it applies after thread 0 -- ISA.md 4.5).
         for th in self.threads:
             self._fire_timed(th)
         self._tick_serializers()
-        self._log_output_changes()
+        self._log_output_changes(pad_q)
         for th in self.threads:
             self._tick_watcher(th)
             self._tick_int(th)
         # Advance the pad synchronizer pipeline for next cycle's pins_q.
         self._sync1 = self._sync0
-        self._sync0 = self._raw_pad_vector()
+        self._sync0 = pad_q
 
     def run(self, cycles: int) -> None:
         for _ in range(cycles):
@@ -1447,6 +1585,16 @@ class Machine:
         # with an explicit cycle budget instead (see e.g. the cost-model
         # tests), exactly as this simulator's own test suite does.
         return all(th.halted or not th.run for th in self.threads)
+
+    def align_start(self, time0: int) -> None:
+        """Make thread 0's first issue slot fall on TIME == time0, as measured
+        on the RTL (co-simulation start-phase calibration): call right after
+        the CTRL write that sets run/time_rst. TIME and the thread slot
+        parity are set together so that every TIME-relative behaviour
+        (RDTIME, WAITT, timed outputs, serializer timelines, watcher stamps)
+        lines up with the RTL from the first instruction on."""
+        self.time = time0 & 0xFFFFFFFF
+        self.slot_phase = time0 & 1
 
     def run_until_halted(self, max_cycles: int) -> bool:
         for _ in range(max_cycles):

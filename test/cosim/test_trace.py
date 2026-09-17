@@ -1,22 +1,23 @@
-"""Per-instruction ISS-vs-RTL trace comparison for one co-sim seed (SEED env).
-Records (pc, r1..r7) after every committed thread-0 instruction on the RTL
-(hierarchical probes on commit_dbg/rf) and after every retired instruction on
-the ISS, then prints the first divergence with the disassembled instruction."""
+"""Per-instruction ISS-vs-RTL trace comparison for one co-sim seed (SEED env,
+same COSIM_LEN / COSIM_OPS / COSIM_H2C as test_cosim.py so the program is the
+same). Records (pc, r1..r7) after every committed thread-0 instruction on the
+RTL (hierarchical probes on commit_dbg/rf) and after every retired instruction
+on the ISS, then prints the first divergence with the disassembled instruction."""
 import os, pathlib, sys
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, RisingEdge, ReadOnly
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "test"))
-from tools.tempo import asm as tasm, disasm as tdis
-from tools.tempo.iss import Machine
+from tools.tempo import disasm as tdis
 from tempo_tb import SpiHost, CSR
-from cosim.gen import Gen
+from tempo_tb.pins import PinBus
+from cosim.common import DATA_WORD0, DATA_WORDS, RUN_WORD, ops_from_env, make_program, iss_machine
+from cosim import test_cosim as tc
 
-DATA_WORD0, DATA_WORDS = 0x300, 256
 
-def iss_trace(words):
-    m = Machine(); m.load_words(words, 0); m.write_csr(2, 1 | (1 << 16))
+def iss_trace(words, h2c, time0):
+    m = iss_machine(words, h2c, time0)
     tr = []; last = m.retired(0)
     for _ in range(300000):
         prev = m.regs(0)[1:]
@@ -28,18 +29,22 @@ def iss_trace(words):
         if m.halted(0): break
     return tr, m
 
+
 @cocotb.test(timeout_time=400, timeout_unit="ms")
 async def test_trace(dut):
     seed = int(os.environ.get("SEED", "10"))
+    length = int(os.environ.get("COSIM_LEN", "60"))
+    h2c_words = int(os.environ.get("COSIM_H2C", "3"))
     cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
-    dut.ena.value = 1; dut.rst_n.value = 0
-    dut.ui_user.value = 0; dut.host_sck.value = 0; dut.host_cs_n.value = 1; dut.host_mosi.value = 0; dut.uio_in.value = 0
-    await ClockCycles(dut.clk, 5); dut.rst_n.value = 1; await ClockCycles(dut.clk, 5)
-    src = Gen(seed, 60, pins=True, time_ops=True, mem=True).generate()
-    words = tasm.assemble(src)
+    pins = PinBus(dut); pins.start()
     host = SpiHost(dut)
+    time0 = await tc.calibrate_rtl(dut, host)
+    src, words, h2c, _uses = make_program(seed, length, ops_from_env(), h2c_words)
+    await tc.reset(dut)
     await host.write_mem(DATA_WORD0 * 4, [0] * DATA_WORDS)
     await host.load_program(words, 0)
+    if h2c:
+        await host.push(h2c)
     core = dut.user_project.u_top.u_core
     rtl = []
     async def mon():
@@ -50,13 +55,12 @@ async def test_trace(dut):
                 regs = [int(core.rf[i].value) for i in range(1, 8)]   # pre-writeback = state before this instr
                 rtl.append((pc, regs))
     cocotb.start_soon(mon())
-    await host.write_csr(CSR.CTRL, 1 | (1 << 16))   # run0 + time_rst together
-    await host.wait_halted(0, timeout_cycles=400000)
+    await host.write_csr(CSR.CTRL, RUN_WORD)   # run0 + time_rst together
+    await host.wait_halted(0, timeout_cycles=600000)
     await ClockCycles(dut.clk, 4)
-    iss, m = iss_trace(words)
+    iss, m = iss_trace(words, h2c, time0)
     dut._log.info(f"seed {seed}: RTL commits={len(rtl)} ISS retired={len(iss)}")
     n = min(len(rtl), len(iss))
-    lines = src.splitlines()
     for i in range(n):
         if rtl[i][1] != iss[i][1]:
             pc = rtl[i][0]

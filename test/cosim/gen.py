@@ -4,11 +4,24 @@
 Emits assembly text (so the same source goes through the real assembler for both
 the ISS and the RTL). Programs always terminate: conditional branches only jump
 forward, loops are DJNZ with a fresh counter register and a straight-line body,
-subroutines are leaf. Data lives in words 0x300..0x3FF (bytes 0xC00..0xFFF).
-Architectural state to compare after HALT: r1..r7 of thread 0, POUT, PINCFG,
-memory words 0x300..0x3FF, HALTCODE, and the cycle count at HALT.
+subroutines are leaf, and every blocking operation is emitted only where the
+generator can prove it completes:
 
-Usage: gen.py --seed N [--len 60] [--pins] [--time] [--mem] -o prog.s
+* `POP` / `PUSH` (blocking) only in straight-line top-level code, counted
+  against the words the harness pre-loads into H2C and the C2H depth; once a
+  non-blocking variant has been emitted anywhere the counts are treated as
+  unknown and only `POPNB` / `PUSHNB` follow. Subroutines never touch the FIFOs.
+* `WAITSIG` / `WAITSIGC` only on flags the program itself has set on every
+  path (tracked conservatively), otherwise as a `SIGSET` + `WAITSIG` pair.
+* serializer sequences configure, start, transmit (and optionally receive
+  through the uio pad loopback), wait long enough for the bits to shift, then
+  read `SSTAT`; timed outputs are drained with a final `WAITT` before `HALT`.
+
+Architectural state compared after HALT: r1..r7 of thread 0, POUT, PINCFG,
+HALTCODE, memory words 0x300..0x3FF, the C2H FIFO contents, FLAGS and STATUS.
+
+Usage: gen.py --seed N [--len 60] [--ops pins,time,mem,fifo,crc,ser,ser_rx,sig,timed]
+              [--h2c 3] [--phase-exact] -o prog.s
 """
 import argparse
 import random
@@ -16,23 +29,52 @@ import random
 REGS = ["r1", "r2", "r3", "r4", "r5", "r6"]  # r7 reserved for JAL link
 DATA_BASE = 0xC00
 DATA_WORDS = 256
+FIFO_DEPTH = 4
+# PINS[23:16] are ui_in[7:0]; 16..18 carry the host SPI (they toggle while the
+# host polls STATUS), so INP results are masked to [15:0] right away.
+INP_MASK = 0xFFFF
+# Pin-space indices a serializer may drive: 8 and 9 are host-owned (MISO, IRQ).
+SER_OUT_PINS = [p for p in range(16) if p not in (8, 9)]
+# Receive pins: uio pads (loopback of whatever the chip drives, pull-up 1 when
+# released), the POUT mirror (10..15) and the user inputs ui_in[7:3] (constant 0).
+SER_IN_PINS = list(range(0, 8)) + list(range(10, 16)) + list(range(19, 24))
 
 ALU_RR = ["add", "sub", "and", "or", "xor", "sll", "srl", "sra", "slt", "sltu", "ror"]
 ALU_RI = ["addi", "andi", "ori", "xori", "slti", "sltiu"]
 SHIFT_I = ["slli", "srli", "srai", "rori"]
 BRANCH = ["beq", "bne", "blt", "bge", "bltu", "bgeu"]
 
+ALL_OPS = ("pins", "time", "mem", "fifo", "crc", "ser", "ser_rx", "sig", "timed")
+
 
 class Gen:
-    def __init__(self, seed, length=60, pins=False, time_ops=False, mem=True):
+    def __init__(self, seed, length=60, pins=False, time_ops=False, mem=True,
+                 fifo=False, crc=False, ser=False, ser_rx=False, sig=False, timed=False,
+                 h2c_words=0, phase_exact=False):
         self.r = random.Random(seed)
         self.length = length
         self.pins = pins
         self.time_ops = time_ops
         self.mem = mem
+        self.fifo = fifo
+        self.crc = crc
+        self.ser = ser
+        self.ser_rx = ser_rx
+        self.sig = sig
+        self.timed = timed
+        self.phase_exact = phase_exact
         self.lines = []
         self.nlabel = 0
+        # generation context
+        self.depth = 0            # > 0 inside loop / branch / subroutine bodies
+        self.in_sub = False
+        self.h2c_left = h2c_words  # words guaranteed still in H2C at this point (top level)
+        self.c2h_used = 0          # C2H entries guaranteed used (top level)
+        self.sig_known = 0         # signal flags known set on every path to here
+        self.used_timed = False
+        self.uses = {}             # category -> count (coverage summary)
 
+    # ------------------------------------------------------------------ helpers
     def label(self):
         self.nlabel += 1
         return f"L{self.nlabel}"
@@ -49,63 +91,257 @@ class Gen:
     def imm16u(self):
         return self.r.choice([0, 1, 0xFFFF, 0x8000, self.r.randint(0, 0xFFFF)])
 
-    def simple(self):
-        """One straight-line instruction with no control flow."""
-        k = self.r.random()
-        if k < 0.30:
-            self.emit(f"{self.r.choice(ALU_RR)} {self.reg()}, {self.reg()}, {self.reg()}")
-        elif k < 0.50:
-            op = self.r.choice(ALU_RI)
-            imm = self.imm16u() if op in ("andi", "ori", "xori") else self.imm16s()
-            self.emit(f"{op} {self.reg()}, {self.reg()}, {imm}")
-        elif k < 0.58:
-            self.emit(f"{self.r.choice(SHIFT_I)} {self.reg()}, {self.reg()}, {self.r.randint(0, 31)}")
-        elif k < 0.64:
-            self.emit(f"lui {self.reg()}, {self.imm16u()}")
-        elif k < 0.70:
-            self.emit(f"li {self.reg()}, {self.r.choice([0, -1, 0x12345678, 0x80000000, self.r.getrandbits(32)])}")
-        elif k < 0.74:
-            self.emit(f"brev {self.reg()}, {self.reg()}")
-        elif k < 0.78:
-            self.emit(f"sext {self.reg()}, {self.reg()}, {self.r.randint(0, 31)}")
-        elif k < 0.82:
-            pos = self.r.randint(0, 31)
-            self.emit(f"bfe {self.reg()}, {self.reg()}, {pos}, {self.r.randint(1, 32 - pos)}")
-        elif k < 0.92 and self.mem:
-            base = self.reg()
-            off = self.r.randint(0, DATA_WORDS - 17) * 4
-            # keep the base in range: base = DATA_BASE + small multiple of 4 first
-            self.emit(f"li {base}, {DATA_BASE + self.r.randint(0, 15) * 4}")
-            if self.r.random() < 0.5:
-                if self.r.random() < 0.7:
-                    self.emit(f"sw {self.reg(exclude=(base,))}, [{base} + {off}]")
-                else:
-                    self.emit(f"sb {self.reg(exclude=(base,))}, [{base} + {off + self.r.randint(0, 3)}]")
+    def word(self):
+        return self.r.choice([0, -1, 0x12345678, 0x80000000, self.r.getrandbits(32)])
+
+    # --------------------------------------------------------------- categories
+    def cat_alu_rr(self):
+        op = self.r.choice(ALU_RR)
+        rd, rs, rt = self.reg(), self.reg(), self.reg()
+        if op in ("sra", "srl", "ror", "slt", "sltu") and self.r.random() < 0.4:
+            # a negative first operand separates sra from srl and slt from sltu
+            self.emit(f"li {rs}, {-self.r.randint(1, 1 << 31)}")
+        self.emit(f"{op} {rd}, {rs}, {rt}")
+
+    def cat_alu_ri(self):
+        op = self.r.choice(ALU_RI)
+        imm = self.imm16u() if op in ("andi", "ori", "xori") else self.imm16s()
+        self.emit(f"{op} {self.reg()}, {self.reg()}, {imm}")
+
+    def cat_shift(self):
+        self.emit(f"{self.r.choice(SHIFT_I)} {self.reg()}, {self.reg()}, {self.r.randint(0, 31)}")
+
+    def cat_lui(self):
+        self.emit(f"lui {self.reg()}, {self.imm16u()}")
+
+    def cat_li(self):
+        self.emit(f"li {self.reg()}, {self.word()}")
+
+    def cat_brev(self):
+        self.emit(f"brev {self.reg()}, {self.reg()}")
+
+    def cat_sext(self):
+        self.emit(f"sext {self.reg()}, {self.reg()}, {self.r.randint(0, 31)}")
+
+    def cat_bfe(self):
+        pos = self.r.randint(0, 31)
+        self.emit(f"bfe {self.reg()}, {self.reg()}, {pos}, {self.r.randint(1, 32 - pos)}")
+
+    def cat_nop(self):
+        self.emit("nop")
+
+    def cat_mem(self):
+        base = self.reg()
+        off = self.r.randint(0, DATA_WORDS - 17) * 4
+        self.emit(f"li {base}, {DATA_BASE + self.r.randint(0, 15) * 4}")
+        lane = self.r.randint(0, 3)
+        if self.r.random() < 0.5:
+            if self.r.random() < 0.6:
+                self.emit(f"sw {self.reg(exclude=(base,))}, [{base} + {off}]")
             else:
-                if self.r.random() < 0.7:
-                    self.emit(f"lw {self.reg(exclude=(base,))}, [{base} + {off}]")
-                else:
-                    self.emit(f"lb {self.reg(exclude=(base,))}, [{base} + {off + self.r.randint(0, 3)}]")
-        elif k < 0.96 and self.pins:
-            m = self.r.getrandbits(16)
-            c = self.r.random()
-            if c < 0.3:
-                self.emit(f"setp {m}")
-            elif c < 0.6:
-                self.emit(f"clrp {m}")
-            elif c < 0.8:
-                self.emit(f"outp {self.reg()}, {m}")
-            elif c < 0.9:
-                self.emit(f"inp {self.reg()}")
-            else:
-                self.emit(f"pincfg {self.reg()}")
-        elif k < 0.99 and self.time_ops:
-            rt = self.reg()
-            self.emit(f"rdtime {rt}")
-            self.emit(f"waitt {rt}, {self.r.randint(0, 40)}")
-            self.emit(f"li {rt}, 0")     # absolute TIME differs between ISS and RTL (host load latency)
+                self.emit(f"sb {self.reg(exclude=(base,))}, [{base} + {off + lane}]")
         else:
-            self.emit("nop")
+            if self.r.random() < 0.6:
+                self.emit(f"lw {self.reg(exclude=(base,))}, [{base} + {off}]")
+            else:
+                self.emit(f"lb {self.reg(exclude=(base,))}, [{base} + {off + lane}]")
+
+    def cat_pins(self):
+        m = self.r.getrandbits(16)
+        c = self.r.random()
+        if c < 0.3:
+            self.emit(f"setp {m}")
+        elif c < 0.6:
+            self.emit(f"clrp {m}")
+        elif c < 0.8:
+            self.emit(f"outp {self.reg()}, {m}")
+        elif c < 0.9:
+            rd = self.reg()
+            self.emit(f"inp {rd}")
+            self.emit(f"andi {rd}, {rd}, {INP_MASK}")   # drop the host SPI pins (see INP_MASK)
+        else:
+            self.emit(f"pincfg {self.reg()}")
+
+    def cat_time(self):
+        rt = self.reg()
+        self.emit(f"rdtime {rt}")
+        self.emit(f"waitt {rt}, {self.r.randint(0, 40)}")
+        if not self.phase_exact:
+            self.emit(f"li {rt}, 0")     # absolute TIME differs between ISS and RTL without calibration
+
+    def cat_timed(self):
+        rt = self.reg()
+        rs = self.reg(exclude=(rt,))
+        k = self.r.randint(0, 48) if self.phase_exact else self.r.randint(8, 48)  # k < ~4 is LATE
+        m = self.r.getrandbits(16)
+        self.emit(f"rdtime {rt}")
+        self.emit(f"addi {rt}, {rt}, {k}")
+        c = self.r.random()
+        if c < 0.35:
+            self.emit(f"setpt {rt}, {m}")
+        elif c < 0.7:
+            self.emit(f"clrpt {rt}, {m}")
+        else:
+            self.emit(f"outt {rs}, {rt}, {m}")
+        self.used_timed = True
+
+    def _to_branch(self):
+        """A forward branch on the TO flag right after a non-blocking op."""
+        lab = self.label()
+        self.emit(f"{self.r.choice(['bto', 'bnto'])} {lab}")
+        self.depth += 1
+        self.block(self.r.randint(1, 2))
+        self.depth -= 1
+        self.lines.append(f"{lab}:")
+
+    def cat_fifo(self):
+        if self.r.random() < 0.5:
+            rs = self.reg()
+            if self.depth == 0 and self.c2h_used < FIFO_DEPTH and self.r.random() < 0.6:
+                self.emit(f"push {rs}")
+                self.c2h_used += 1
+            else:
+                self.emit(f"pushnb {rs}")
+                self.c2h_used = FIFO_DEPTH          # unknown from here on: no more blocking pushes
+                if self.r.random() < 0.4:
+                    self._to_branch()
+        else:
+            rd = self.reg()
+            if self.depth == 0 and self.h2c_left > 0 and self.r.random() < 0.6:
+                self.emit(f"pop {rd}")
+                self.h2c_left -= 1
+            else:
+                self.emit(f"popnb {rd}")
+                self.h2c_left = 0                   # unknown from here on: no more blocking pops
+                if self.r.random() < 0.4:
+                    self._to_branch()
+
+    def cat_crc(self):
+        ra = self.reg()
+        rb = self.reg(exclude=(ra,))
+        width = self.r.randint(1, 32)
+        refin = self.r.randint(0, 1)
+        self.emit(f"li {ra}, {(width - 1) | (refin << 8)}")
+        self.emit(f"crccfg {ra}")
+        self.emit(f"li {ra}, {self.r.getrandbits(width)}")
+        self.emit(f"crcpoly {ra}")
+        self.emit(f"li {ra}, {self.r.getrandbits(width)}")
+        self.emit(f"crcinit {ra}")
+        for _ in range(self.r.randint(1, 4)):
+            self.emit(f"li {rb}, {self.r.getrandbits(32)}")
+            self.emit(f"crcfeed {rb}, {self.r.randint(1, 8)}")
+        self.emit(f"crcrd {self.reg()}")
+
+    def cat_crc_light(self):
+        if self.r.random() < 0.6:
+            self.emit(f"crcfeed {self.reg()}, {self.r.randint(1, 8)}")
+        else:
+            self.emit(f"crcrd {self.reg()}")
+
+    def cat_ser(self):
+        u = self.r.randint(0, 1)
+        ra = self.reg()
+        rb = self.reg(exclude=(ra,))
+        out_pin = self.r.choice(SER_OUT_PINS)
+        diff = 1 if (self.r.random() < 0.2 and out_pin < 15 and (out_pin + 1) in SER_OUT_PINS) else 0
+        clk_gen = self.r.randint(0, 1)
+        clk_pin = self.r.choice([p for p in SER_OUT_PINS if p not in (out_pin, out_pin + 1)])
+        linecode = self.r.randint(0, 3)
+        rx_en = 1 if (self.ser_rx and self.r.random() < 0.6) else 0
+        if rx_en and out_pin < 8 and self.r.random() < 0.7:
+            in_pin = out_pin                       # pad loopback through the uio pin
+        else:
+            in_pin = self.r.choice(SER_IN_PINS)
+        cfg = (out_pin | (in_pin << 5) | (clk_pin << 10) | (1 << 15) | (rx_en << 16)
+               | (clk_gen << 18) | (self.r.randint(0, 1) << 19) | (self.r.randint(0, 1) << 20)
+               | (self.r.randint(0, 1) << 21) | (linecode << 22) | (diff << 24)
+               | (self.r.randint(0, 1) << 25))
+        per = self.r.randint(0x400 if linecode >= 2 else 0x200, 0x600)   # 2.0 .. 6.0 cycles/bit (>= 4.0 Manchester)
+        self.emit(f"li {ra}, {cfg}")
+        self.emit(f"scfg {u}, {ra}")
+        self.emit(f"li {ra}, {per}")
+        self.emit(f"sper {u}, {ra}")
+        if rx_en and in_pin < 8:
+            self.emit(f"li {ra}, {0x00FF}")        # DIR = all uio outputs, OD = 0: the pad shows the serializer
+            self.emit(f"pincfg {ra}")
+        self.emit(f"rdtime {ra}")
+        self.emit(f"addi {ra}, {ra}, 8")
+        self.emit(f"sstart {u}, {ra}")
+        bits = 0
+        for _ in range(self.r.randint(1, 2)):
+            nb = self.r.randint(1, 32)
+            self.emit(f"li {rb}, {self.r.getrandbits(32)}")
+            self.emit(f"sout {u}, {rb}, {nb}")
+            bits += nb
+        if rx_en:
+            nb_rx = self.r.randint(1, 32)
+            self.emit(f"sin {self.reg(exclude=(ra,))}, {u}, {nb_rx}")
+            bits += nb_rx
+        wait = (bits + 2) * ((per >> 8) + 1) + 32
+        self.emit(f"rdtime {ra}")
+        self.emit(f"waitt {ra}, {wait}")
+        self.emit(f"sstat {self.reg()}, {u}")
+        if self.r.random() < 0.6:
+            self.emit(f"sstop {u}")
+
+    def cat_sig(self):
+        c = self.r.random()
+        if c < 0.35:
+            m = self.r.randint(1, 255)
+            self.emit(f"sigset {m}")
+            if self.depth == 0:
+                self.sig_known |= m
+        elif c < 0.55 and not self.in_sub:
+            m = self.r.randint(1, 255)
+            self.emit(f"sigclr {m}")
+            self.sig_known &= ~m
+        elif c < 0.8 and not self.in_sub:
+            clear = self.r.random() < 0.5
+            op = "waitsigc" if clear else "waitsig"
+            if self.depth == 0 and self.sig_known:
+                bits = [b for b in range(8) if (self.sig_known >> b) & 1]
+                m = 0
+                for b in self.r.sample(bits, self.r.randint(1, len(bits))):
+                    m |= 1 << b
+                self.emit(f"{op} {m}")
+            else:
+                m = self.r.randint(1, 255)
+                self.emit(f"sigset {m}")
+                self.emit(f"{op} {m}")
+            if clear:
+                self.sig_known &= ~m
+            elif self.depth == 0:
+                self.sig_known |= m
+        elif c < 0.9:
+            self.emit(f"irq {self.r.randint(1, 255)}")
+        else:
+            self.emit(f"{self.r.choice(['rdstat', 'rdstatc'])} {self.reg()}")
+
+    # ------------------------------------------------------------- structure
+    def simple(self):
+        """One straight-line step (an instruction or a short deterministic sequence)."""
+        cats = [(self.cat_alu_rr, 30), (self.cat_alu_ri, 20), (self.cat_shift, 8), (self.cat_lui, 6),
+                (self.cat_li, 6), (self.cat_brev, 4), (self.cat_sext, 4), (self.cat_bfe, 4), (self.cat_nop, 1)]
+        if self.mem:
+            cats.append((self.cat_mem, 10))
+        if self.pins:
+            cats.append((self.cat_pins, 5))
+        if self.time_ops:
+            cats.append((self.cat_time, 3))
+        if self.timed:
+            cats.append((self.cat_timed, 4))
+        if self.fifo and not self.in_sub:
+            cats.append((self.cat_fifo, 5))
+        if self.crc:
+            cats.append((self.cat_crc, 3))
+            cats.append((self.cat_crc_light, 2))
+        if self.ser:
+            cats.append((self.cat_ser, 3))
+        if self.sig:
+            cats.append((self.cat_sig, 4))
+        fn = self.r.choices([c for c, _ in cats], weights=[w for _, w in cats])[0]
+        self.uses[fn.__name__[4:]] = self.uses.get(fn.__name__[4:], 0) + 1
+        fn()
 
     def block(self, n):
         for _ in range(n):
@@ -120,7 +356,9 @@ class Gen:
             self.emit(f"{op} {self.reg()}, {lab}")
         else:
             self.emit(f"{op} {self.reg()}, {self.reg()}, {lab}")
+        self.depth += 1
         self.block(self.r.randint(1, 4))
+        self.depth -= 1
         self.lines.append(f"{lab}:")
 
     def loop(self):
@@ -130,11 +368,13 @@ class Gen:
         self.lines.append(f"{lab}:")
         # body must not touch the counter
         saved = REGS[:]
+        self.depth += 1
         try:
             REGS.remove(cnt)
             self.block(self.r.randint(1, 3))
         finally:
             REGS[:] = saved
+            self.depth -= 1
         self.emit(f"djnz {cnt}, {lab}")
 
     def call(self, subs):
@@ -154,24 +394,41 @@ class Gen:
                 self.loop(); body_len -= 3
             else:
                 self.call(subs); body_len -= 1
-        self.emit("halt 0")
+        if self.used_timed:
+            rt = self.reg()
+            self.emit(f"rdtime {rt}")
+            self.emit(f"waitt {rt}, 64")            # let every queued timed output fire before HALT
+        self.emit(f"halt {self.r.randint(0, 255)}")
         for s in subs:
             self.lines.append(f"{s}:")
+            self.in_sub = True
+            self.depth += 1
             self.block(self.r.randint(1, 4))
+            self.depth -= 1
+            self.in_sub = False
             self.emit("ret")
         return "\n".join(["; generated by test/cosim/gen.py"] + self.lines) + "\n"
+
+
+def gen_kwargs(ops):
+    """Map an op-name set (see ALL_OPS) to Gen keyword arguments."""
+    ops = set(ops)
+    return dict(pins="pins" in ops, time_ops="time" in ops, mem="mem" in ops, fifo="fifo" in ops,
+                crc="crc" in ops, ser="ser" in ops, ser_rx="ser_rx" in ops, sig="sig" in ops,
+                timed="timed" in ops)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--len", type=int, default=60)
-    ap.add_argument("--pins", action="store_true")
-    ap.add_argument("--time", action="store_true")
-    ap.add_argument("--no-mem", action="store_true")
+    ap.add_argument("--ops", default="pins,time,mem", help="comma list from: " + ",".join(ALL_OPS) + " (or 'all')")
+    ap.add_argument("--h2c", type=int, default=0, help="words the harness pre-loads into H2C")
+    ap.add_argument("--phase-exact", action="store_true")
     ap.add_argument("-o", "--out", required=True)
     a = ap.parse_args()
-    g = Gen(a.seed, a.len, pins=a.pins, time_ops=a.time, mem=not a.no_mem)
+    ops = set(ALL_OPS) if a.ops == "all" else set(a.ops.split(","))
+    g = Gen(a.seed, a.len, h2c_words=a.h2c, phase_exact=a.phase_exact, **gen_kwargs(ops))
     with open(a.out, "w") as f:
         f.write(g.generate())
 

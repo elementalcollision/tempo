@@ -97,6 +97,26 @@ exist; each such Makefile is expected to follow the same TT-template shape
 as `test/Makefile` (its own `COCOTB_TOPLEVEL`/`COCOTB_TEST_MODULES` for a
 single RTL module in isolation, per docs/spec/VERIFICATION.md L1).
 
+## Running the co-simulation (L2)
+
+```bash
+make -C test COCOTB_TEST_MODULES=cosim.test_cosim COSIM_SEEDS=24
+```
+
+| Variable | Meaning |
+|---|---|
+| `COSIM_SEEDS`, `COSIM_SEED0` | number of random programs and the first seed (default 8, 1) |
+| `COSIM_LEN` | program length in generator steps (default 60) |
+| `COSIM_OPS` | comma list of categories: `pins,time,mem,fifo,crc,ser,ser_rx,sig,timed` (default all) |
+| `COSIM_H2C` | words pre-loaded into the H2C FIFO on both sides (default 3) |
+
+A mismatching seed's program is saved as `test/cosim/fail_seed<N>.s`.
+Triage: `SEED=<N> make -C test COCOTB_TEST_MODULES=cosim.test_trace` prints
+the first diverging instruction; `cosim.test_ser_probe` sweeps serializer
+receive timing and pad latency (`PROBE_*` variables); `cosim.test_ser_trace`
+prints a serializer unit's registers cycle by cycle in both models
+(`SEED`, `SER_UNIT`, `SER_ARM`).
+
 ## Running the harness self-tests (no simulator)
 
 ```bash
@@ -144,7 +164,7 @@ test/
     enc_min.py           small local TEMPO instruction encoder (ISA.md)
     expect/             golden waveform files for ascii_wave.expect()
   unit/<module>/        L1 per-module cocotb tests (populated separately)
-  cosim/                L2 core-vs-ISS co-simulation harness (populated separately)
+  cosim/                L2 ISS-vs-RTL co-simulation: gen.py, common.py, test_cosim.py, triage tools
 ```
 
 ## Assumptions worth knowing about

@@ -49,7 +49,7 @@ def load_and_start(m, t0, value, nbits):
     s.tx_hold_valid = True
     s.t0 = t0
     s.t_next = t0
-    s.cur_bit_start = t0
+    m._ser_latch_targets(s, t0)
     s.frac = 0
     s.running = True
     s.tx_line_level = s.idle
@@ -84,8 +84,9 @@ def test_nrz_tx_exact_bit_edges(period_cycles, value, nbits, msb_first):
     # (nbits-th) boundary reverts to idle -- consecutive boundaries can be
     # as little as floor(period) apart (2 cycles for period=2.5), so a
     # generous buffer would cross into that "end of word" event too.
-    m.run(t0 + last_boundary + 1)
-    events = [(t - t0, v) for (t, pin, v) in m.pin_log if pin == 0]
+    m.run(t0 + last_boundary + 2)
+    # pad edges appear one cycle after the bit boundary (output register stage)
+    events = [(t - t0 - 1, v) for (t, pin, v) in m.pin_log if pin == 0]
     bits = [(value >> (nbits - 1 - k)) & 1 for k in range(nbits)] if msb_first else \
            [(value >> k) & 1 for k in range(nbits)]
     assert events == expected_transitions(bits, 0, period_cycles)
@@ -155,7 +156,7 @@ def make_rx(period, linecode, msb_first, in_pin=16, nbits=8):
     s.rx_nbits = nbits
     s.t0 = WARMUP
     s.t_next = WARMUP
-    s.cur_bit_start = WARMUP
+    m._ser_latch_targets(s, WARMUP)
     s.frac = 0
     s.running = True
     return m
@@ -211,7 +212,12 @@ def test_nrzi_rx():
 
     m = make_rx(300, linecode=1, msb_first=True)
     drive_and_run(m, 16, level_at, boundaries[-1] + 10)
-    assert m.ser[0].rx_valid and m.ser[0].rx_data == value
+    # NRZI is a transmit-side line code (ISA.md 4.7): the receiver commits the
+    # sampled levels, as the RTL does; software decodes with XOR of neighbours.
+    raw = 0
+    for lv in levels:
+        raw = (raw << 1) | lv
+    assert m.ser[0].rx_valid and m.ser[0].rx_data == raw
 
 
 def test_manchester_rx():
@@ -293,8 +299,7 @@ def test_spi_slave_cpha1_rx():
     assert s.rx_valid and s.rx_data == expected
 
 
-def test_master_mode_generates_clock_at_configured_rate():
-    m = iss.Machine()
+def _master(m, rx_only):
     s = m.ser[0]
     s.clk_pin = 10  # a uo_out pin: always driveable, no DIR/OD needed
     s.clk_gen = True
@@ -302,11 +307,34 @@ def test_master_mode_generates_clock_at_configured_rate():
     s.period = int(4.0 * 256)  # 4 cycles/bit -> toggle every 2 cycles
     s.t0 = 5
     s.t_next = 5
+    m._ser_latch_targets(s, 5)
     s.frac = 0
     s.running = True
     s.clk_level = 0
+    if rx_only:
+        s.rx_en = True
+        s.rx_armed = True      # an armed RX-only master keeps its clock running
+        s.rx_arm_time = -1
+        s.rx_nbits = 32
+    else:
+        s.tx_en = True         # a TX master with no word in flight does not
+    return s
+
+
+def test_master_mode_generates_clock_at_configured_rate():
+    # The master clock runs only while a word is in flight or, on an RX-only
+    # unit, while the receiver is armed (tempo_ser.v clk_active).
+    m = iss.Machine()
+    _master(m, rx_only=True)
     m.run(60)
     toggles = [(t, v) for (t, p, v) in m.pin_log if p == 10]
     assert len(toggles) >= 6
     diffs = [toggles[i+1][0] - toggles[i][0] for i in range(len(toggles) - 1)]
     assert all(d == 2 for d in diffs)
+
+
+def test_master_mode_clock_idle_without_word():
+    m = iss.Machine()
+    _master(m, rx_only=False)
+    m.run(60)
+    assert [(t, v) for (t, p, v) in m.pin_log if p == 10] == []

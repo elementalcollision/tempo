@@ -297,9 +297,31 @@ the first bit is driven as soon as the word is loaded.
 Receive: `SIN` on an idle receiver latches `nbits` and arms it. Samples are
 taken at `T_k` (timeline) or at the sampling clock edge (clocked). Words are
 assembled back-to-back until `SSTOP`; each completed word is moved to the
-result register if it is free, else dropped and `overrun` set. Manchester RX
-samples at `T_k + period/4` and `T_k + 3·period/4`; the bit is the second
-sample; `viol` is set if both samples are equal.
+result register if it is free, else dropped and `overrun` set. The receiver
+commits the sampled line level for NRZ and NRZI alike: NRZI is a
+transmit-side line code, and a receiver decodes it in software (XOR of
+neighbouring bits). Manchester RX samples at `T_k + period/4` and
+`T_k + 3·period/4`; the bit is the second sample (inverted for linecode 3);
+`viol` is set if both samples are equal.
+
+Cycle-level rules (what the RTL does, and what the ISS models):
+
+* `SCFG`, `SPER`, `SSTART` and `SSTOP`, a word written by `SOUT` and an
+  arming by `SIN` take effect from the cycle after the instruction
+  executes; a bit boundary or sampling event in that same cycle still sees
+  the previous configuration and state. The mid-bit and quarter-bit events
+  of a cell are fixed when the cell starts, so a period change moves only
+  later cells.
+* The serializer's line and clock levels, like `POUT`, are registers updated
+  at the end of the cycle of the event, so the pad changes in the next cycle
+  and, through the two-flop input synchronizer, `PINS` (`INP`, `INT`, the
+  watcher, a receiver on the same pin) sees it three cycles after the event.
+* In master mode the generated clock runs only while a word is in flight
+  (or, on a receive-only unit, while the receiver is armed); a word stays in
+  flight until its last bit has been sampled; a master never sets
+  `underrun`, a slave sets it when a word ends with no successor loaded.
+* `SSTOP` clears `tx_en`, `rx_en` and `clk_gen` (releasing the pins), the
+  holding register, an unread received word and every sticky status flag.
 
 Double buffering: `SOUT` writes a holding register; the shifter loads it
 when the previous word ends, giving gapless streams if software keeps up.

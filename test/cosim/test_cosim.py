@@ -2,11 +2,16 @@
 
 For each seed: generate a random program (gen.py), assemble it, run it on the
 Python ISS and on the RTL (loaded over the SPI host port), then compare the
-architectural state after HALT: r1..r7 of thread 0, POUT, PINCFG, HALTCODE and
-the data area (words 0x300..0x3FF).
+architectural state after HALT: r1..r7 of thread 0, POUT, PINCFG, HALTCODE,
+the data area (words 0x300..0x3FF), the C2H FIFO contents, FLAGS and STATUS.
+Both sides start with the same words pre-loaded into H2C, the same pad
+baseline (PinBus: uio loopback with pull-ups, ui_in[7:3] = 0) and, after a
+one-off calibration (common.py), the same TIME and thread-slot phase.
 
 Run: make -C test COCOTB_TEST_MODULES=test_cosim  (after `source scripts/env.sh`)
-Env: COSIM_SEEDS (default 8), COSIM_LEN (default 60), COSIM_SEED0 (default 1).
+Env: COSIM_SEEDS (default 8), COSIM_LEN (default 60), COSIM_SEED0 (default 1),
+     COSIM_OPS (comma list of pins,time,mem,fifo,crc,ser,ser_rx,sig,timed; default all),
+     COSIM_H2C (words pre-loaded into H2C, default 3).
 """
 import os
 import sys
@@ -20,39 +25,33 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "test"))
 
-from tools.tempo import asm as tasm          # noqa: E402
-from tools.tempo.iss import Machine          # noqa: E402
-from tempo_tb.spi_host import SpiHost        # noqa: E402
-from cosim.gen import Gen                    # noqa: E402
-
-CSR_CTRL, CSR_STATUS, CSR_HALTCODE, CSR_POUT, CSR_PINCFG = 0x02, 0x03, 0x06, 0x09, 0x0A
-CSR_T0_R0 = 0x10
-DATA_WORD0, DATA_WORDS = 0x300, 256
-MAX_CYCLES = 200_000
-
-
-def run_iss(words):
-    m = Machine()
-    m.load_words(words, 0)
-    m.write_csr(CSR_CTRL, 1 | (1 << 16))
-    m.run_until_halted(MAX_CYCLES)
-    assert m.halted(0), "ISS: program did not halt"
-    return {
-        "regs": m.regs(0)[1:],
-        "pout": m.pout,
-        "pincfg": m.pincfg,
-        "haltcode": m.haltcode(0),
-        "data": [m.read_word((DATA_WORD0 + i) * 4) for i in range(DATA_WORDS)],
-    }
+from tools.tempo import asm as tasm                         # noqa: E402
+from tempo_tb.spi_host import SpiHost                       # noqa: E402
+from tempo_tb.pins import PinBus                            # noqa: E402
+from cosim.common import (                                  # noqa: E402
+    CSR_CTRL, CSR_STATUS, CSR_HALTCODE, CSR_POUT, CSR_PINCFG, CSR_FLAGS, CSR_T0_R0,
+    DATA_WORD0, DATA_WORDS, MAX_CYCLES, RUN_WORD, PROBE_SRC,
+    ops_from_env, make_program, iss_run, calibrate, compare,
+)
 
 
-async def run_rtl(dut, words):
-    host = SpiHost(dut)
+async def reset(dut):
+    """Pulse rst_n. The pad buses belong to PinBus (constructed once per test)."""
+    dut.ena.value = 1
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 5)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 5)
+
+
+async def run_rtl(dut, host, words, h2c):
     # Match the ISS's zero-initialised memory: zero the data area the generator
     # may read before writing (real SRAM powers up random; sim memory is X).
     await host.write_mem(DATA_WORD0 * 4, [0] * DATA_WORDS)
     await host.load_program(words, 0)
-    await host.write_csr(CSR_CTRL, 1 | (1 << 16))
+    if h2c:
+        await host.push(h2c)
+    await host.write_csr(CSR_CTRL, RUN_WORD)
     await host.wait_halted(0, timeout_cycles=MAX_CYCLES * 2)
     regs = [await host.read_csr(CSR_T0_R0 + i) for i in range(1, 8)]
     return {
@@ -61,20 +60,30 @@ async def run_rtl(dut, words):
         "pincfg": await host.read_csr(CSR_PINCFG),
         "haltcode": (await host.read_csr(CSR_HALTCODE)) & 0xFF,
         "data": await host.read_mem(DATA_WORD0 * 4, DATA_WORDS),
+        "c2h": await host.pop(),
+        "status": await host.read_csr(CSR_STATUS),
+        "flags": await host.read_csr(CSR_FLAGS),
     }
 
 
-async def reset(dut):
-    dut.ena.value = 1
-    dut.ui_user.value = 0
-    dut.host_sck.value = 0
-    dut.host_cs_n.value = 1
-    dut.host_mosi.value = 0
-    dut.uio_in.value = 0
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 5)
-    dut.rst_n.value = 1
-    await ClockCycles(dut.clk, 5)
+async def calibrate_rtl(dut, host):
+    """Run the RDTIME probe on the RTL (twice, with different amounts of prior
+    host traffic, which must not matter) and return the matching ISS start time."""
+    words = tasm.assemble(PROBE_SRC)
+    probes = []
+    for fill in (0, DATA_WORDS):
+        await reset(dut)
+        if fill:
+            await host.write_mem(DATA_WORD0 * 4, [0] * fill)
+        await host.load_program(words, 0)
+        await host.write_csr(CSR_CTRL, RUN_WORD)
+        await host.wait_halted(0, timeout_cycles=20_000)
+        probes.append(tuple([await host.read_csr(CSR_T0_R0 + i) for i in (1, 2, 3)]))
+    assert probes[0] == probes[1], f"RTL start phase depends on prior host traffic: {probes}"
+    time0 = calibrate(probes[0])
+    assert time0 is not None, f"no ISS start time reproduces the RTL probe {probes[0]}"
+    dut._log.info(f"start-phase calibration: RTL probe (r1, r2, r3) = {probes[0]} -> ISS align_start({time0})")
+    return time0
 
 
 @cocotb.test()
@@ -83,26 +92,30 @@ async def test_cosim(dut):
     seeds = int(os.environ.get("COSIM_SEEDS", "8"))
     seed0 = int(os.environ.get("COSIM_SEED0", "1"))
     length = int(os.environ.get("COSIM_LEN", "60"))
+    h2c_words = int(os.environ.get("COSIM_H2C", "3"))
+    ops = ops_from_env()
+
+    pins = PinBus(dut)      # pad model shared with the system tests; construct before SpiHost
+    pins.start()
+    host = SpiHost(dut)
+    time0 = await calibrate_rtl(dut, host)
+
     failures = []
+    uses_total = {}
     for seed in range(seed0, seed0 + seeds):
-        src = Gen(seed, length, pins=True, time_ops=True, mem=True).generate()
-        words = tasm.assemble(src)
-        exp = run_iss(words)
+        src, words, h2c, uses = make_program(seed, length, ops, h2c_words)
+        for k, v in uses.items():
+            uses_total[k] = uses_total.get(k, 0) + v
+        exp = iss_run(words, h2c, time0)
         await reset(dut)
-        got = await run_rtl(dut, words)
-        diffs = []
-        for k in ("regs", "pout", "pincfg", "haltcode", "data"):
-            if exp[k] != got[k]:
-                if isinstance(exp[k], list):
-                    idx = [i for i, (a, b) in enumerate(zip(exp[k], got[k])) if a != b][:8]
-                    diffs.append(f"{k} differs at {idx}: iss={[hex(exp[k][i]) for i in idx]} rtl={[hex(got[k][i]) for i in idx]}")
-                else:
-                    diffs.append(f"{k}: iss={exp[k]:#x} rtl={got[k]:#x}")
+        got = await run_rtl(dut, host, words, h2c)
+        diffs = compare(exp, got)
         if diffs:
             path = ROOT / "test" / "cosim" / f"fail_seed{seed}.s"
             path.write_text(src)
             failures.append((seed, diffs))
             dut._log.error(f"seed {seed}: " + "; ".join(diffs) + f" (program saved to {path})")
         else:
-            dut._log.info(f"seed {seed}: match ({len(words)} words)")
+            dut._log.info(f"seed {seed}: match ({len(words)} words, c2h={len(got['c2h'])} words, halt={got['haltcode']})")
+    dut._log.info("category counts over all seeds: " + ", ".join(f"{k}={v}" for k, v in sorted(uses_total.items())))
     assert not failures, f"{len(failures)} of {seeds} seeds mismatched: {failures}"

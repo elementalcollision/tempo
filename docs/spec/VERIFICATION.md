@@ -54,10 +54,25 @@ reference models.
 `tools/tempo/iss.py` is the golden model: architecturally exact, and
 cycle-exact for TIME-related behaviour under the fixed cost model
 (1 slot per instruction, 2 for memory ops, NT=2). The generator
-`test/cosim/gen.py` emits programs from a weighted opcode mix with
-constraints (valid addresses, terminating loops, `HALT` at the end).
-Scoreboard compares after every retired instruction. Seeds are logged;
-failures are minimized by re-running with shorter programs.
+`test/cosim/gen.py` emits programs from a weighted mix of categories with
+constraints (valid addresses, terminating loops, `HALT` at the end):
+ALU/shift/bit-field ops, memory, immediate and timed pin ops, `RDTIME` /
+`WAITT`, the host FIFOs (`PUSH`/`POP` and the non-blocking variants with
+`BTO`/`BNTO` branches, blocking only where the pre-loaded H2C words and the
+C2H depth guarantee completion), the CRC unit (random width, polynomial,
+init, refin, 1..8-bit feeds), the serializers (random configuration in
+timeline and master-clock modes, all line codes, transmit and receive
+through the uio pad loopback, `SSTAT` after a wait long enough for the bits
+to shift, `SSTOP`), signal flags and `WAITSIG`, `IRQ`, `RDSTAT`. The harness
+(`test/cosim/test_cosim.py`, `common.py`) pre-loads the same words into H2C
+on both sides, runs the same pad model as the system tests (PinBus:
+loopback and pull-ups), calibrates the ISS start phase against the RTL once
+(an `RDTIME` probe program, then `Machine.align_start`), and compares after
+`HALT`: r1..r7, POUT, PINCFG, HALTCODE, the 256 data words, the C2H FIFO
+contents, FLAGS and STATUS. Triage tools: `test_trace.py` (first diverging
+instruction), `test_ser_probe.py` (serializer receive timing and pad
+latency sweeps), `test_ser_trace.py` (cycle-by-cycle serializer registers of
+both models).
 
 ## 4. Protocol peer models (L3)
 
@@ -124,3 +139,43 @@ derived from the contract sentences in `ARCH.md` §6.
   to a host write is future work.
 * Result after the fixes: **24 of 24 seeds match** (`COSIM_SEEDS=24`), ~2000
   instructions, every architectural comparison identical.
+
+## 8. Co-simulation findings (generator extension, 2026-09-17)
+
+Extending the generator to the FIFOs, the CRC unit, the serializers, the
+signal flags and timed outputs, with the start phase calibrated, found six
+places where the ISS did not model the RTL's cycle-level behaviour. The RTL
+was right each time (it follows ISA.md 4.7 and NOTES-ser.md, and its
+serializer modes are validated by the protocol peer models); the ISS was
+corrected and ISA.md 4.7 now states the rules:
+
+1. `SSTOP` kept an unread received word valid, so a later `SIN` returned it
+   at once where the RTL waits for a fresh word (a whole word's worth of
+   TIME difference in the following `RDTIME`).
+2. A `SOUT` word and a `SIN` arm took effect in the cycle of the instruction,
+   so a bit boundary in that cycle loaded or sampled one bit early; the RTL
+   registers both (visible next cycle).
+3. The ISS decoded NRZI on receive; the RTL commits sampled levels. `SSTAT`
+   also reported `rx_bits_left` while not armed.
+4. The ISS pad model had no output register stage: an output written at
+   TIME t reached `PINS` at t+2 instead of the RTL's t+3, which shifted
+   loopback receives by a bit at periods below three cycles (found with an
+   `INT`-based latency probe on both the timed-output and serializer paths).
+5. Master-clock mode was a free-running clock over the timeline shifter; the
+   RTL gates the clock on activity, loads immediately when idle, ends a word
+   at its last sample and never underruns. Manchester sub-events used a
+   "time has passed" test that fired late after a mid-cell arm, and the
+   mid-bit level was driven from a stale bit with no word in flight.
+6. `SCFG`/`SPER`/`SSTART`/`SSTOP` were applied in the cycle of the
+   instruction and Manchester sub-events were recomputed from the current
+   period every cycle; the RTL's registers update at the clock edge and the
+   sub-event targets are latched per cell, which mattered when a program
+   reconfigured a unit that was still armed from an earlier sequence (the
+   generator does that whenever a sequence ends without `SSTOP`).
+
+The start-phase calibration also settled the earlier `RDTIME` question: the
+RTL's first instruction sees TIME 1, the ISS default, and the phase does not
+depend on prior host traffic (every SPI transaction is an even number of
+cycles), so the generator no longer needs to clear registers after `WAITT`.
+Result: ****40 of 40 seeds match** (`COSIM_SEEDS=40`, 0 instruction words, every architectural comparison identical)** with all categories enabled, plus 120 timeline,
+192 master-mode and 72 Manchester receive-probe combinations identical.
