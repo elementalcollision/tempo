@@ -61,6 +61,19 @@ GitHub side: repository Settings → Actions → Runners shows `mini-orb-tt`
 online/offline; `gh api repos/elementalcollision/tempo/actions/runners`
 does the same.
 
+## Expected job outcomes
+
+* `gds`: passes on the runner (first run 2026-09-17, 2 h 8 min, output
+  identical to the local sprint-6h signoff).
+* `precheck`: fails on the two known SRAM-macro checks (`docs/PRECHECK.md`)
+  until Tiny Tapeout settles them; everything else in it passes.
+* `viewer`: **fails while the repository is private** with "Ensure GitHub
+  Pages has been enabled" (HTTP 404 from `actions/deploy-pages`): GitHub
+  Pages is not available on a private repository on the free plan. The job
+  only publishes the 3D layout viewer and has no bearing on the submission
+  artifact. It will pass once the repository is public and Pages is enabled
+  (Settings → Pages, source "GitHub Actions").
+
 ## Security note
 
 Self-hosted runners execute whatever the triggering workflow contains. The
