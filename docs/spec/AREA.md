@@ -360,3 +360,19 @@ runner and ~4.3 h on a 2-core runner. If a run still does not fit, the
 fallback is a self-hosted Linux runner with Docker (the TT action runs
 LibreLane `--dockerized`), e.g. a VM on the mini.
 
+**The CI re-run with the fix (run 35144218577, 2026-09-16/17) timed out at
+the 6-hour cap.** Measured on the private repository's 2-core runner: global
+routing 26 min, post-GRT design repair 83 min, post-GRT timing repair
+109 min, and detailed routing still in its first pass (iteration 8 of 11)
+after 131 min when the cap hit. The runner's cores are ~2.4x slower than the
+M4 (not the 1.9x estimated from global routing alone) and its two vCPUs
+share a core, so the whole flow needs ~7 h there; the two serial repair
+steps alone take 3.2 h. Projection for the public repository's 4-core
+runner: 5 to 5.5 h, too close to the cap to rely on. The options are (a) a
+self-hosted runner on the mini, ~2 h per run with no cap and the TT action
+unchanged (it runs LibreLane in Docker); (b) trimming the serial steps
+(`GRT_RESIZER_SETUP_SLACK_MARGIN`, `GRT_OVERFLOW_ITERS`, or skipping the
+post-GRT design repair) for a public 4-core runner, each needing a
+re-validation run; (c) splitting the harden into two jobs with artifacts,
+which means leaving the TT action.
+
