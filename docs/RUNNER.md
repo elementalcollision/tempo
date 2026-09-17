@@ -79,9 +79,10 @@ does the same.
   on it (in `gds.yaml` since d4d5a8a) and, for tag runs, a deployment policy
   on that environment that allows tags (`v*`): the environment GitHub creates
   allows only the `main` branch, so a tag run's viewer job fails with
-  `Tag "v0.2-signoff" is not allowed to deploy to github-pages` until a
-  tag rule is added (Settings → Environments → github-pages → Deployment
-  branches and tags).
+  `Tag "v0.2-signoff" is not allowed to deploy to github-pages` without a
+  tag rule (Settings → Environments → github-pages → Deployment branches
+  and tags). A `v*` tag rule was added on 2026-09-17, so both main
+  dispatches and `v*` tag runs can deploy.
 
 ## Security note
 
