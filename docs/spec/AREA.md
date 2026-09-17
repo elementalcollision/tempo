@@ -328,7 +328,12 @@ string `"None"`, so every OpenROAD step runs `openroad -threads None`,
 which the tool rejects (`[WARNING ORD-0032] Invalid thread number
 specification: None.`) and runs single-threaded. Every run in this file so
 far, local and CI, has therefore used one core for global and detailed
-routing. Setting `OPENROAD_THREADS` explicitly is the fix.
+routing. Setting `OPENROAD_THREADS` explicitly is the fix. Upstream this is
+[librelane/librelane#1039](https://github.com/librelane/librelane/issues/1039)
+(reported 2026-09-15 by another user, same root cause and one-line fix);
+the maintainers' fix is PR #1036, still open on `dev` as of 2026-09-17, so
+the explicit setting stays until a release carries it and the TT action's
+pinned `librelane-version` moves past 3.1.0.dev3.
 
 **Sprint-6j (the sprint-6h configuration plus `OPENROAD_THREADS = 4`, Mac
 mini) reproduced sprint-6h bit for bit**: identical per-iteration routing
