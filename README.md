@@ -84,7 +84,15 @@ Tiny Tapeout LibreLane flow, run locally in Docker; the signoff run
 (`v0.2-signoff`) closes hold and setup at every corner at 50 MHz with routing
 DRC and LVS clean, its routed netlist passes all 17 system and firmware tests
 at gate level, and the Tiny Tapeout precheck passes the foundry DRC with two
-SRAM-macro rule questions open with Tiny Tapeout (`docs/PRECHECK.md`).
+SRAM-macro rule questions open with Tiny Tapeout (`docs/PRECHECK.md`). The
+same flow runs in CI on a self-hosted runner on a Mac mini
+(`docs/RUNNER.md`), because GitHub-hosted runners cannot finish it inside
+their 6-hour job cap; the CI build reproduces the local signoff bit for bit
+(every final metric identical) and the CI gate-level test job passes. Two
+notes for anyone reusing the configuration: LibreLane 3.1.0.dev3 runs
+OpenROAD single-threaded unless `OPENROAD_THREADS` is set (upstream issue
+librelane#1039), and Magic's cmos5l DRC deck is switched off in favour of
+the KLayout foundry DRC that the precheck runs.
 
 ## Debug-tool demos
 
@@ -112,7 +120,7 @@ yosys -q formal/isa/equiv.ys && python3 formal/isa/mutants.py   # equivalence pr
 python3 test/mutation/campaign.py                        # mutation campaign (all suites, ~90 min)
 python -m tools.tempo.asm fw/examples/uart_echo.s -o build/uart_echo.bin
 python -m tools.tempo.iss build/blink.bin --pin-log      # exact pad edge log
-./tt/tt_tool.py --create-user-config --ihp && ./tt/tt_tool.py --harden --ihp   # GDS (Docker)
+./tt/tt_tool.py --create-user-config --ihp && ./tt/tt_tool.py --harden --ihp   # GDS (Docker, ~2 h)
 ```
 
 ## License
