@@ -74,7 +74,14 @@ does the same.
   Pages, source "GitHub Actions") makes it pass, but note that a Pages site
   built from a private repository is still publicly reachable on Pro and
   Team plans (access-controlled Pages needs Enterprise), so it publishes the
-  layout viewer before the repository itself goes public.
+  layout viewer before the repository itself goes public. Pages was enabled
+  on 2026-09-17; the job also needs the `github-pages` environment declared
+  on it (in `gds.yaml` since d4d5a8a) and, for tag runs, a deployment policy
+  on that environment that allows tags (`v*`): the environment GitHub creates
+  allows only the `main` branch, so a tag run's viewer job fails with
+  `Tag "v0.2-signoff" is not allowed to deploy to github-pages` until a
+  tag rule is added (Settings → Environments → github-pages → Deployment
+  branches and tags).
 
 ## Security note
 
