@@ -44,6 +44,39 @@ buffers and the rotated floorplan do not affect any check, and the two
 failures remain the SRAM-macro rule questions below, still to be settled
 with Tiny Tapeout.
 
+## 2026-09-17 — the CI precheck job on the self-hosted-runner build
+
+The `precheck` job of `gds` workflow run
+[35195282199](https://github.com/elementalcollision/tempo/actions/runs/35195282199)
+ran Tiny Tapeout's own `tt-gds-action/precheck@ihp-cmos5l` on the artifact
+that the `gds` job produced on the self-hosted runner (`docs/RUNNER.md`; that
+build is identical to the sprint-6h signoff in every final metric). Same
+tt-support-tools branch, Python 3.11.16 on a GitHub-hosted 2-core runner.
+
+| Check | Result |
+|---|---|
+| KLayout pin label overlapping drawing | pass |
+| KLayout SG13CMOS5L DRC (foundry deck, whole tile) | **pass** |
+| KLayout zero area | pass |
+| KLayout Checks | pass |
+| Pin check | **fail**, identical to the local run: 36 LEF errors, `Port VDPWR/VGND is too far from top/bottom edge of module` |
+| Boundary check | pass |
+| Layer check | **fail**, identical: `Invalid layers in GDS: {(25, 0), (16, 0)}` |
+| Cell name check | pass |
+| Analog pin check | pass |
+
+The result table is the same as the local run's, line for line. The 36 pin
+errors are the same 36: for each of VDPWR and VGND, 14 ports at 573.88 um,
+2 at 569.86 um and 2 at 60.26 um from the top or bottom edge, i.e. the
+power-strap ports that the macro-interrupted stripes leave in the middle
+of the tile (the earlier tables above quote only the 60.26 um case). The
+foundry DRC took 2 h 4 min on the hosted runner's two threads against
+2 min 39 s locally with 18, which is why that job is the long pole of the
+workflow now that hardening itself takes 2 h on the mini.
+
+Consequence for the badges: the `gds` workflow stays red on the precheck
+job alone; its `gds` and `gl_test` jobs pass.
+
 ## Why the two failures happen, and what they mean
 
 1. **Layer check.** GDS 16/0 is `DigiBnd.drawing` and 25/0 is `SRAM.drawing`,
@@ -66,7 +99,8 @@ with Tiny Tapeout.
    that shuttle's tile power was above the macro's metals. Both CMOS5L
    SRAM reference projects (`urish/ttihp-sram-test`,
    `Liamolucko/ttihp0p4-sram-test`, from which our PDN approach derives)
-   currently show a failing `gds` workflow on GitHub.
+   show a failing `gds` workflow on GitHub for this reason alone (the hardening
+   and gate-level jobs pass; see the 2026-09-17 section).
 
 ## Options (to be settled with Tiny Tapeout before the January deadline)
 
