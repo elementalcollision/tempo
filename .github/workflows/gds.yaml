@@ -1,15 +1,20 @@
 name: gds
 
 on:
-  # The GDS build takes hours on a GitHub runner and is run locally in Docker
-  # during development; trigger it by hand or by pushing a v* tag.
+  # The GDS build is triggered by hand or by pushing a v* tag; it runs on the
+  # self-hosted runner (see the gds job).
   push:
     tags: ['v*']
   workflow_dispatch:
 
 jobs:
   gds:
-    runs-on: ubuntu-24.04
+    # Hardening runs on the self-hosted runner (M4 Mac mini, Ubuntu VM with
+    # Docker): ~2 h there, whereas GitHub-hosted runners hit the 6-hour job
+    # cap (docs/spec/AREA.md, "CI hardening runtime"). The other jobs only
+    # consume its artifacts and stay on GitHub-hosted runners.
+    runs-on: [self-hosted, linux, ARM64, tt-harden]
+    timeout-minutes: 600
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
