@@ -189,5 +189,9 @@ The start-phase calibration also settled the earlier `RDTIME` question: the
 RTL's first instruction sees TIME 1, the ISS default, and the phase does not
 depend on prior host traffic (every SPI transaction is an even number of
 cycles), so the generator no longer needs to clear registers after `WAITT`.
-Result: ****40 of 40 seeds match** (`COSIM_SEEDS=40`, 5,318 instruction words, every architectural comparison identical)** with all categories enabled, plus 120 timeline,
-192 master-mode and 72 Manchester receive-probe combinations identical.
+Result: **224 seeds match, none mismatching** with all categories enabled:
+40 and 24 (programs of 80 steps) on the Mac, 160 on the Mac mini's VM
+(25,138 instruction words in that sweep) and 16 with the master/slave
+category alone; plus 120 timeline, 192 master-mode and 72 Manchester
+receive-probe combinations identical. Sweeps run on the mini with
+`scripts/remote_cosim.sh` (docs/RUNNER.md).
