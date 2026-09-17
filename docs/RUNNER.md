@@ -86,6 +86,22 @@ does the same.
   run's viewer job passed on re-run and the viewer is published at
   <https://elementalcollision.github.io/tempo/>.
 
+## Co-simulation sweeps in the VM
+
+The same VM doubles as a simulation host (Icarus 12 from apt, a cocotb 2.0.1
+venv at `/home/runner/cosimvenv`, a copy of the tree at `/home/runner/cosim`
+rsynced from the mini's checkout, which OrbStack exposes at `/mnt/mac`). It
+runs the ISS-vs-RTL co-simulation at about the local speed on its 12 cores:
+
+```bash
+scripts/remote_cosim.sh sync            # local tree -> mini -> VM
+scripts/remote_cosim.sh run 101 120 60  # 120 seeds from 101, programs of 60 steps, all categories
+scripts/remote_cosim.sh status          # mismatches and results so far (~/sweep.log in the VM)
+```
+
+The runner service and a sweep share the VM; a sweep started while the gds
+job is hardening only slows both down.
+
 ## Security note
 
 Self-hosted runners execute whatever the triggering workflow contains. The

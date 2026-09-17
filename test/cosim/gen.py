@@ -20,7 +20,7 @@ generator can prove it completes:
 Architectural state compared after HALT: r1..r7 of thread 0, POUT, PINCFG,
 HALTCODE, memory words 0x300..0x3FF, the C2H FIFO contents, FLAGS and STATUS.
 
-Usage: gen.py --seed N [--len 60] [--ops pins,time,mem,fifo,crc,ser,ser_rx,sig,timed]
+Usage: gen.py --seed N [--len 60] [--ops pins,time,mem,fifo,crc,ser,ser_rx,ser_slave,sig,timed]
               [--h2c 3] [--phase-exact] -o prog.s
 """
 import argparse
@@ -44,12 +44,12 @@ ALU_RI = ["addi", "andi", "ori", "xori", "slti", "sltiu"]
 SHIFT_I = ["slli", "srli", "srai", "rori"]
 BRANCH = ["beq", "bne", "blt", "bge", "bltu", "bgeu"]
 
-ALL_OPS = ("pins", "time", "mem", "fifo", "crc", "ser", "ser_rx", "sig", "timed")
+ALL_OPS = ("pins", "time", "mem", "fifo", "crc", "ser", "ser_rx", "ser_slave", "sig", "timed")
 
 
 class Gen:
     def __init__(self, seed, length=60, pins=False, time_ops=False, mem=True,
-                 fifo=False, crc=False, ser=False, ser_rx=False, sig=False, timed=False,
+                 fifo=False, crc=False, ser=False, ser_rx=False, ser_slave=False, sig=False, timed=False,
                  h2c_words=0, phase_exact=False):
         self.r = random.Random(seed)
         self.length = length
@@ -60,6 +60,7 @@ class Gen:
         self.crc = crc
         self.ser = ser
         self.ser_rx = ser_rx
+        self.ser_slave = ser_slave
         self.sig = sig
         self.timed = timed
         self.phase_exact = phase_exact
@@ -284,6 +285,66 @@ class Gen:
         if self.r.random() < 0.6:
             self.emit(f"sstop {u}")
 
+    def cat_ser_slave(self):
+        """SPI master/slave pair through the uio pad loopback: one unit generates
+        the clock on uio pin A and sends on B, the other runs on that clock
+        (clk_src), receives B and sends back on C, which the master receives.
+        Completion is guaranteed: both units are stopped first (a word left
+        in flight would block SOUT forever), the slave is enabled and its word
+        queued before the clock starts, its receive asks for fewer bits than
+        the master clocks (one edge may pass before the registered arm), the
+        master's sample events keep running while it runs, and both units are
+        stopped at the end."""
+        m_u = self.r.randint(0, 1)
+        s_u = 1 - m_u
+        a, b, c = self.r.sample(range(8), 3)
+        cpol_m, cpha_m = self.r.randint(0, 1), self.r.randint(0, 1)
+        if self.r.random() < 0.7:
+            cpol_s, cpha_s = cpol_m, cpha_m
+        else:
+            cpol_s, cpha_s = self.r.randint(0, 1), self.r.randint(0, 1)
+        ra = self.reg()
+        rb = self.reg(exclude=(ra,))
+        cfg_s = (c | (b << 5) | (a << 10) | (1 << 15) | (1 << 16) | (1 << 17)
+                 | (cpol_s << 19) | (cpha_s << 20) | (self.r.randint(0, 1) << 21))
+        cfg_m = (b | (c << 5) | (a << 10) | (1 << 15) | (1 << 16) | (1 << 18)
+                 | (cpol_m << 19) | (cpha_m << 20) | (self.r.randint(0, 1) << 21))
+        per = self.r.randint(0x200, 0x600)
+        self.emit(f"sstop {s_u}")                 # start from idle units: a word left in flight by an
+        self.emit(f"sstop {m_u}")                 # earlier pass (loop) or sequence would block SOUT forever
+        self.emit(f"li {ra}, {0x00FF}")           # all uio pins driven (clock and both data lines)
+        self.emit(f"pincfg {ra}")
+        self.emit(f"li {ra}, {cfg_s}")
+        self.emit(f"scfg {s_u}, {ra}")
+        self.emit(f"sstart {s_u}, r0")            # slave: enable
+        nb_s = self.r.randint(1, 32)
+        self.emit(f"li {rb}, {self.r.getrandbits(32)}")
+        self.emit(f"sout {s_u}, {rb}, {nb_s}")    # slave word ready before the clock starts
+        self.emit(f"li {ra}, {cfg_m}")
+        self.emit(f"scfg {m_u}, {ra}")
+        self.emit(f"li {ra}, {per}")
+        self.emit(f"sper {m_u}, {ra}")
+        self.emit(f"rdtime {ra}")
+        self.emit(f"addi {ra}, {ra}, 16")
+        self.emit(f"sstart {m_u}, {ra}")
+        total = 0
+        for i in range(self.r.randint(1, 2)):
+            nb = self.r.randint(3 if i == 0 else 1, 32)
+            self.emit(f"li {rb}, {self.r.getrandbits(32)}")
+            self.emit(f"sout {m_u}, {rb}, {nb}")
+            total += nb
+        nb_rx = self.r.randint(1, min(32, total - 2))
+        self.emit(f"sin {self.reg(exclude=(ra,))}, {s_u}, {nb_rx}")
+        nb_m = self.r.randint(1, 32)
+        self.emit(f"sin {self.reg(exclude=(ra,))}, {m_u}, {nb_m}")
+        wait = (total + nb_m + 4) * ((per >> 8) + 1) + 32
+        self.emit(f"rdtime {ra}")
+        self.emit(f"waitt {ra}, {wait}")
+        self.emit(f"sstat {self.reg()}, {s_u}")
+        self.emit(f"sstat {self.reg()}, {m_u}")
+        self.emit(f"sstop {s_u}")                 # leave both idle (see the SSTOPs at the start)
+        self.emit(f"sstop {m_u}")
+
     def cat_sig(self):
         c = self.r.random()
         if c < 0.35:
@@ -337,6 +398,8 @@ class Gen:
             cats.append((self.cat_crc_light, 2))
         if self.ser:
             cats.append((self.cat_ser, 3))
+        if self.ser_slave:
+            cats.append((self.cat_ser_slave, 2))
         if self.sig:
             cats.append((self.cat_sig, 4))
         fn = self.r.choices([c for c, _ in cats], weights=[w for _, w in cats])[0]
@@ -414,8 +477,8 @@ def gen_kwargs(ops):
     """Map an op-name set (see ALL_OPS) to Gen keyword arguments."""
     ops = set(ops)
     return dict(pins="pins" in ops, time_ops="time" in ops, mem="mem" in ops, fifo="fifo" in ops,
-                crc="crc" in ops, ser="ser" in ops, ser_rx="ser_rx" in ops, sig="sig" in ops,
-                timed="timed" in ops)
+                crc="crc" in ops, ser="ser" in ops, ser_rx="ser_rx" in ops, ser_slave="ser_slave" in ops,
+                sig="sig" in ops, timed="timed" in ops)
 
 
 def main():

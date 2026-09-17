@@ -1096,8 +1096,11 @@ class Machine:
             if s.tx_hold_valid:
                 return _StepOutcome(False)
             nbits = d.operands["nbits"]
-            word_mask = 0xFFFFFFFF if nbits >= 32 else (1 << nbits) - 1
-            s.tx_hold = th.read(d.operands["rs"]) & word_mask
+            # the full word, as the RTL's hold register: in clocked modes a
+            # drive event that lands after the last bit was driven but before
+            # it was sampled re-indexes the word past its length (wrapped),
+            # and the bit it shows must be the same in both models
+            s.tx_hold = th.read(d.operands["rs"]) & 0xFFFFFFFF
             s.tx_hold_nbits = nbits
             s.tx_hold_valid = True
             s.tx_hold_time = m.time
@@ -1187,7 +1190,10 @@ class Machine:
         return s.tx_hold_valid and s.tx_hold_time < self.time
 
     def _rx_active(self, s: SerState) -> bool:
-        return s.rx_en and s.rx_armed and s.rx_arm_time < self.time
+        # the RTL's rx_fire is rx_armed_q && commit event: rx_en does not gate
+        # plain sampling (it gates the Manchester receive path and the clock
+        # of a receive-only master)
+        return s.rx_armed and s.rx_arm_time < self.time
 
     def _ser_boundary_tx(self, s: SerState) -> None:
         if s.tx_bits_left == 0:
@@ -1247,11 +1253,12 @@ class Machine:
         # sub-event's time has passed must not get that sample late, and a
         # period change mid-cell does not move this cell's events.
         rx_on = self._rx_active(s)
-        if manchester and rx_on and self.time == s.t_q1:
+        manchester_rx = manchester and s.rx_en      # RTL manchester_rx_active
+        if manchester_rx and rx_on and self.time == s.t_q1:
             s.rx_sample1 = (self.pins_q >> s.in_pin) & 1
         if manchester and s.tx_en and self.time == s.t_half:
             self._ser_mid_tx(s)
-        if manchester and rx_on and self.time == s.t_q3:
+        if manchester_rx and rx_on and self.time == s.t_q3:
             s.rx_sample2 = (self.pins_q >> s.in_pin) & 1
             self._ser_rx_manchester_finish(s)
 
@@ -1259,7 +1266,7 @@ class Machine:
             self._ser_latch_targets(s, s.t_next)
             if s.tx_en:
                 self._ser_boundary_tx(s)
-            if rx_on and not manchester:
+            if rx_on and not manchester_rx:
                 self._ser_boundary_rx_simple(s)
             combined = (s.t_next << 8) | s.frac
             combined += s.period

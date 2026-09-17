@@ -63,7 +63,10 @@ C2H depth guarantee completion), the CRC unit (random width, polynomial,
 init, refin, 1..8-bit feeds), the serializers (random configuration in
 timeline and master-clock modes, all line codes, transmit and receive
 through the uio pad loopback, `SSTAT` after a wait long enough for the bits
-to shift, `SSTOP`), signal flags and `WAITSIG`, `IRQ`, `RDSTAT`. The harness
+to shift, `SSTOP`; and SPI master/slave pairs, one unit generating the
+clock on a uio pin and the other running on it in external-clock mode,
+exchanging words in both directions through the loopback), signal flags and
+`WAITSIG`, `IRQ`, `RDSTAT`. The harness
 (`test/cosim/test_cosim.py`, `common.py`) pre-loads the same words into H2C
 on both sides, runs the same pad model as the system tests (PinBus:
 loopback and pull-ups), calibrates the ISS start phase against the RTL once
@@ -143,7 +146,7 @@ derived from the contract sentences in `ARCH.md` §6.
 ## 8. Co-simulation findings (generator extension, 2026-09-17)
 
 Extending the generator to the FIFOs, the CRC unit, the serializers, the
-signal flags and timed outputs, with the start phase calibrated, found six
+signal flags and timed outputs, with the start phase calibrated, found eight
 places where the ISS did not model the RTL's cycle-level behaviour. The RTL
 was right each time (it follows ISA.md 4.7 and NOTES-ser.md, and its
 serializer modes are validated by the protocol peer models); the ISS was
@@ -172,6 +175,15 @@ corrected and ISA.md 4.7 now states the rules:
    sub-event targets are latched per cell, which mattered when a program
    reconfigured a unit that was still armed from an earlier sequence (the
    generator does that whenever a sequence ends without `SSTOP`).
+7. (master/slave pairs) The ISS masked a transmit word to its length; the
+   RTL keeps the full register and, in clocked modes, a drive event that
+   lands after the last bit was driven but before it was sampled re-indexes
+   the word past its length and shows a bit of the unused part. Both models
+   now show the same bit; the corner is noted in ISA.md 4.7.
+8. The RTL samples whenever the receiver is armed; `rx_en` only gates the
+   Manchester receive path and the clock of a receive-only master. The ISS
+   stopped sampling with `rx_en` clear, which differed for a unit left armed
+   by a sequence without `SSTOP` and reconfigured as a transmit-only master.
 
 The start-phase calibration also settled the earlier `RDTIME` question: the
 RTL's first instruction sees TIME 1, the ISS default, and the phase does not

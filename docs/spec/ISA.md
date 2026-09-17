@@ -322,6 +322,13 @@ Cycle-level rules (what the RTL does, and what the ISS models):
   `underrun`, a slave sets it when a word ends with no successor loaded.
 * `SSTOP` clears `tx_en`, `rx_en` and `clk_gen` (releasing the pins), the
   holding register, an unread received word and every sticky status flag.
+* An armed receiver keeps sampling on its commit events until `SSTOP`, also
+  after `rx_en` is cleared by a later `SCFG`; `rx_en` gates the Manchester
+  receive path and the clock of a receive-only master.
+* In clocked modes the data line after a word's last bit, and before that
+  bit has been sampled, is not defined: an extra drive edge there shows a
+  bit of the unused part of the 32-bit word. Keep the clock's edges within
+  the word, or stop the unit, before reconfiguring.
 
 Double buffering: `SOUT` writes a holding register; the shifter loads it
 when the previous word ends, giving gapless streams if software keeps up.
