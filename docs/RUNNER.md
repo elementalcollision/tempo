@@ -63,8 +63,9 @@ does the same.
 
 ## Expected job outcomes
 
-* `gds`: passes on the runner (first run 2026-09-17, 2 h 8 min, output
-  identical to the local sprint-6h signoff).
+* `gds`: passes on the runner (2026-09-17: 2 h 8 min on the main dispatch,
+  2 h 7 min on the `v0.2-signoff` tag run, output identical to the local
+  sprint-6h signoff both times).
 * `precheck`: fails on the two known SRAM-macro checks (`docs/PRECHECK.md`)
   until Tiny Tapeout settles them; everything else in it passes.
 * `viewer`: **fails until GitHub Pages is enabled** for the repository
@@ -81,8 +82,9 @@ does the same.
   allows only the `main` branch, so a tag run's viewer job fails with
   `Tag "v0.2-signoff" is not allowed to deploy to github-pages` without a
   tag rule (Settings → Environments → github-pages → Deployment branches
-  and tags). A `v*` tag rule was added on 2026-09-17, so both main
-  dispatches and `v*` tag runs can deploy.
+  and tags). A `v*` tag rule was added on 2026-09-17, after which the tag
+  run's viewer job passed on re-run and the viewer is published at
+  <https://elementalcollision.github.io/tempo/>.
 
 ## Security note
 
