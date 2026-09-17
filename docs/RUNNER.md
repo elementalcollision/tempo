@@ -1,0 +1,70 @@
+# Self-hosted CI runner for the GDS workflow
+
+The `gds` job of `.github/workflows/gds.yaml` runs on a self-hosted GitHub
+Actions runner because GitHub-hosted runners cannot finish the LibreLane
+hardening inside their 6-hour job cap (the private-repository 2-core runner
+needs ~7 h; the measurements are in `docs/spec/AREA.md`, "CI hardening
+runtime"). The `precheck`, `gl_test` and `viewer` jobs only consume the
+hardening artifacts and stay on GitHub-hosted runners.
+
+## Where it is
+
+| Item | Value |
+|---|---|
+| Host | M4 Mac mini (12 cores, 24 GB), Tailscale `100.127.197.66`, user `davidgraham` |
+| VM | OrbStack machine `tt-runner`, Ubuntu 24.04 arm64, Docker Engine 29 inside the VM |
+| Runner | `mini-orb-tt`, labels `self-hosted, Linux, ARM64, tt-harden`, installed as a systemd service, runs as user `runner` |
+| Runner files | `/home/runner/actions-runner` (`_work/` holds the checkouts and `runs/wokwi`) |
+| Wheelhouse | `/home/runner/wheelhouse`, referenced by `/etc/pip.conf` (`find-links`) |
+
+The gds job takes about 2 hours there (four OpenROAD threads; the VM sees
+all 12 cores). The mini is configured never to sleep (`pmset`: sleep 0,
+wake-on-LAN on); the VM and the runner service start with OrbStack.
+
+## Why the VM looks the way it does
+
+* **Docker Engine inside the VM**, not the host's OrbStack engine: the TT
+  action runs LibreLane with `--dockerized`, which bind-mounts the runner's
+  workspace and `PDK_ROOT` by their Linux paths. Those paths only exist
+  inside the VM.
+* **User `runner` with passwordless sudo**: the TT action hard-codes
+  `PDK_ROOT=/home/runner/pdk` and installs apt packages
+  (`librsvg2-bin pngquant ghdl-llvm`, pre-installed here as well).
+* **Python 3.11 wheels for `klayout` and `gdstk`**: neither package ships
+  Linux arm64 wheels, so `pip install -r tt/requirements.txt` would compile
+  both on every run (klayout takes a long time). They were built once with
+  a deadsnakes Python 3.11 (the version the action installs through
+  `setup-python`) into the wheelhouse; `/etc/pip.conf` makes every pip on
+  the VM look there first. When TT bumps either version, rebuild:
+
+  ```bash
+  ~/build311/bin/pip wheel --no-deps -w ~/wheelhouse gdstk==<ver> klayout==<ver>
+  ```
+
+## Operating it
+
+From the Mac (all through the mini):
+
+```bash
+ssh davidgraham@100.127.197.66 '~/.orbstack/bin/orb -m tt-runner -u runner bash -c "cd ~/actions-runner && sudo ./svc.sh status"'
+```
+
+| Task | Command inside the VM (`orb -m tt-runner -u runner`) |
+|---|---|
+| Restart the runner service | `cd ~/actions-runner && sudo ./svc.sh stop && sudo ./svc.sh start` |
+| Live job log | `journalctl -u 'actions.runner.*' -f` |
+| Free disk after many runs | `rm -rf ~/actions-runner/_work/tempo/tempo/runs/wokwi; docker system prune -f` |
+| Re-register (new token) | `./config.sh remove --token <t>` then `./config.sh --url https://github.com/elementalcollision/tempo --token <t> --name mini-orb-tt --labels tt-harden`; tokens come from `gh api -X POST repos/elementalcollision/tempo/actions/runners/registration-token --jq .token` |
+| Update the runner | stop the service, download the new `actions-runner-linux-arm64-<ver>.tar.gz` over the directory, start it (or let GitHub auto-update it) |
+
+GitHub side: repository Settings → Actions → Runners shows `mini-orb-tt`
+online/offline; `gh api repos/elementalcollision/tempo/actions/runners`
+does the same.
+
+## Security note
+
+Self-hosted runners execute whatever the triggering workflow contains. The
+`gds` workflow runs only on `v*` tags and manual dispatch, which forks cannot
+trigger, and every other workflow stays on GitHub-hosted runners. Keep it
+that way when the repository becomes public, and do not add
+`pull_request` triggers to `gds.yaml`.
