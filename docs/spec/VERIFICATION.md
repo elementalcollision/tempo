@@ -152,6 +152,9 @@ the RTL under Icarus fail there with the same diff.
 * The same 100,000 seeds on the signoff netlist: for every seed the compared
   state (every field, and the pad-edge hash) equals the generic netlist's,
   and the same 92 mismatches come out with the same diffs.
+* One million further two-thread seeds (300,001-1,300,000) in 19 minutes
+  with every mismatch classified (`lanes/sweep.py`): 998,866 match; the 1,134
+  mismatches are 756 A1, 282 finding 15 and 96 finding 16, none new.
 * Throughput: the Metal evaluator does 6.8 / 17 / 50 / 82 M lane-cycles/s at
   4K / 16K / 64K / 128K lanes, the numpy one 0.85 M at 4K lanes (the mini's
   M4 Pro GPU: 12 M at 16K lanes). End to end the GPU harness checks about

@@ -82,7 +82,8 @@ def make_engine(prog, lanes, backend, post, max_cycles, half, K):
     if backend == "cpu":
         return sim_cpu.NetlistLanes(prog, lanes // 64, post_cycles=post, max_cycles=max_cycles, half=half)
     from . import sim_mlx
-    return sim_mlx.MlxLanes(prog, lanes // 64, post_cycles=post, max_cycles=max_cycles, half=half, K=K)
+    return sim_mlx.MlxLanes(prog, lanes // 64, post_cycles=post, max_cycles=max_cycles, half=half, K=K,
+                            horizon=max_cycles)
 
 
 def main(argv=None):

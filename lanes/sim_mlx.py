@@ -355,7 +355,7 @@ class MlxLanes:
     """Same interface as lanes.sim_cpu.NetlistLanes, on the GPU."""
 
     def __init__(self, prog: Program, W: int, post_cycles=64, max_cycles=300_000, half=1, keep_events=False,
-                 K=256, wmax=512, emax=4096, threadgroup=64, fault_sites=()):
+                 K=256, wmax=None, emax=None, threadgroup=64, fault_sites=(), horizon=16384):
         import mlx.core as mx
         self.mx = mx
         if keep_events:
@@ -367,6 +367,10 @@ class MlxLanes:
         self.NS = NS = prog.dout_hi - prog.q_lo
         self.post_cycles, self.max_cycles, self.half = post_cycles, max_cycles, half
         self.K = K
+        # boot waveform: ~420 cycles at half = 1 with 3 H2C words, scaling with half and the words;
+        # stimulus: ~5 events per 31 cycles below the horizon (more only if many gaps are short)
+        wmax = wmax or 512 * half + 256
+        emax = emax or max(4096, horizon // 3)
         self.wmax, self.emax = wmax, emax
         self.threadgroup = threadgroup
         header, body = gen_source(prog, fault_sites)
