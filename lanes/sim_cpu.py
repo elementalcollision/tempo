@@ -295,7 +295,8 @@ class NetlistLanes:
         s.mem[lane, :len(words)] = np.asarray(words, dtype=np.uint32)
         wave = host.boot_wave(h2c, irq_mask, threads, self.half)
         if wave.shape[0] > self.wave.shape[1]:
-            self.wave = np.concatenate([self.wave, np.zeros((self.L, wave.shape[0] - self.wave.shape[1]), np.uint8)], 1)
+            grow = max(wave.shape[0], 2 * self.wave.shape[1]) - self.wave.shape[1]
+            self.wave = np.concatenate([self.wave, np.zeros((self.L, grow), np.uint8)], 1)
         self.wave[lane, :len(wave)] = wave
         self.boot_len[lane] = len(wave)
         self.threads[lane] = threads
@@ -307,7 +308,7 @@ class NetlistLanes:
             sch = [e for e in sch if e[0] < horizon]
         n = len(sch)
         if n + 1 > self.sch_t.shape[1]:
-            grow = n + 1 - self.sch_t.shape[1]
+            grow = max(n + 1, 2 * self.sch_t.shape[1]) - self.sch_t.shape[1]
             self.sch_t = np.concatenate([self.sch_t, np.full((self.L, grow), np.iinfo(np.int64).max, np.int64)], 1)
             self.sch_pin = np.concatenate([self.sch_pin, np.zeros((self.L, grow), np.uint8)], 1)
             self.sch_lvl = np.concatenate([self.sch_lvl, np.zeros((self.L, grow), np.uint8)], 1)
