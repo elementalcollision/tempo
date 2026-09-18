@@ -155,6 +155,9 @@ the RTL under Icarus fail there with the same diff.
 * One million further two-thread seeds (300,001-1,300,000) in 19 minutes
   with every mismatch classified (`lanes/sweep.py`): 998,866 match; the 1,134
   mismatches are 756 A1, 282 finding 15 and 96 finding 16, none new.
+* 500,000 single-thread seeds (100,001-600,000) in 11 minutes: 499,419
+  match; the 581 mismatches are 253 A1, 257 findings 17/18, 58 finding 15
+  and 13 finding 16, none new.
 * Throughput: the Metal evaluator does 6.8 / 17 / 50 / 82 M lane-cycles/s at
   4K / 16K / 64K / 128K lanes, the numpy one 0.85 M at 4K lanes (the mini's
   M4 Pro GPU: 12 M at 16K lanes). End to end the GPU harness checks about
