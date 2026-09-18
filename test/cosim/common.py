@@ -25,6 +25,7 @@ if str(ROOT / "test") not in sys.path:
 from tools.tempo import asm as tasm          # noqa: E402
 from tools.tempo.iss import Machine          # noqa: E402
 from cosim.gen import Gen, ALL_OPS, FIFO_DEPTH, gen_kwargs   # noqa: E402
+from cosim.stimulus import make_schedule, iss_run_schedule, STIM_PINS   # noqa: E402,F401
 
 CSR_CTRL, CSR_STATUS, CSR_HALTCODE, CSR_POUT, CSR_PINCFG, CSR_FLAGS = 0x02, 0x03, 0x06, 0x09, 0x0A, 0x0B
 CSR_T0_R0 = 0x10
@@ -54,8 +55,9 @@ def ops_from_env():
     return set(ALL_OPS) if s == "all" else {x for x in s.split(",") if x}
 
 
-def make_program(seed, length, ops, h2c_words, threads=1):
-    """Returns (source, words, h2c_words_list, category_counts).
+def make_program(seed, length, ops, h2c_words, threads=1, stim=False):
+    """Returns (source, words, h2c_words_list, category_counts). `stim`: the
+    program runs under the external pin stimulus (stimulus.py).
 
     With threads=2 a second program for thread 1 is placed at .org 0x200
     (half the length of thread 0's) and the shared resources are partitioned
@@ -68,7 +70,7 @@ def make_program(seed, length, ops, h2c_words, threads=1):
     POP/PUSH in both threads, which always find their word or slot)."""
     ops = set(ops)
     if threads == 1:
-        g0 = Gen(seed, length, h2c_words=h2c_words, phase_exact=True, **gen_kwargs(ops))
+        g0 = Gen(seed, length, h2c_words=h2c_words, phase_exact=True, stim=stim, **gen_kwargs(ops))
         src = g0.generate()
         uses = dict(g0.uses)
     else:
@@ -80,9 +82,9 @@ def make_program(seed, length, ops, h2c_words, threads=1):
         else:
             fifo0 = fifo1 = dict(blocking_fifo=False)
         g0 = Gen(seed, length, h2c_words=h2c_words, phase_exact=True, label_prefix="L", ser_units=(0,),
-                 sig_bits=(0, 1, 2), handshake_bit=3, wait_bits=(7,), **fifo0, **gen_kwargs(ops0))
+                 sig_bits=(0, 1, 2), handshake_bit=3, wait_bits=(7,), stim=stim, **fifo0, **gen_kwargs(ops0))
         g1 = Gen(seed ^ 0x7E1, max(8, length // 2), h2c_words=0, phase_exact=True, label_prefix="T1L", ser_units=(1,),
-                 sig_bits=(4, 5, 6), handshake_bit=7, wait_bits=(3,), **fifo1, **gen_kwargs(ops0))
+                 sig_bits=(4, 5, 6), handshake_bit=7, wait_bits=(3,), stim=stim, **fifo1, **gen_kwargs(ops0))
         src0 = g0.generate()
         src1 = g1.generate()
         n0 = len(tasm.assemble(src0))
@@ -143,9 +145,12 @@ def iss_state(m):
     return st
 
 
-def iss_run(words, h2c, time0, threads=1):
+def iss_run(words, h2c, time0, threads=1, schedule=None):
     m = iss_machine(words, h2c, time0, threads)
-    m.run_until_halted(MAX_CYCLES)
+    if schedule is not None:
+        iss_run_schedule(m, schedule, MAX_CYCLES)
+    else:
+        m.run_until_halted(MAX_CYCLES)
     assert m.halted(0), "ISS: thread 0 did not halt"
     assert threads == 1 or m.halted(1), "ISS: thread 1 did not halt"
     return iss_state(m)

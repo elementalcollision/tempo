@@ -25,6 +25,10 @@ generator can prove it completes:
   timeout, so they complete whether or not the event happens (both outcomes
   are compared); the only waits without a timeout are level-low waits on pins
   that read as constant 0 in the harness, whose event is certain.
+* with the external stimulus (stimulus.py: the harness toggles ui_in[7:3] on
+  both sides at scheduled TIMEs, `stim=True`) pins 19..23 are no longer
+  constant, so they leave the no-timeout set, and `INP`/`INT` results keep
+  either the low 16 bits or the five stimulus bits for the comparison.
 
 State compared after HALT (test_cosim.py): r1..r7 and the halt code of each
 thread, POUT, PINCFG, memory words 0x300..0x3FF, the C2H FIFO contents, FLAGS,
@@ -63,6 +67,7 @@ BRANCH = ["beq", "bne", "blt", "bge", "bltu", "bgeu"]
 # the ISS does not model, so they are never watched.
 W_LOW, W_HIGH, W_RISE, W_FALL = 0, 1, 2, 3
 CONST_LOW_PINS = (8, 9, 19, 20, 21, 22, 23, 24, 27, 31)
+CONST_LOW_PINS_STIM = (8, 9, 24, 27, 31)        # with the external stimulus, 19..23 toggle
 WATCH_PINS = [p for p in range(32) if p not in (16, 17, 18)]
 UO_PINS = (10, 11, 12, 13, 14, 15)     # PINS[15:8] is POUT itself: no DIR, no synchronizer
 WAIT_TIMEOUTS = (-4, 0, 1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 40)   # cycles from RDTIME to the timeout
@@ -74,7 +79,8 @@ class Gen:
     def __init__(self, seed, length=60, pins=False, time_ops=False, mem=True,
                  fifo=False, crc=False, ser=False, ser_rx=False, ser_slave=False, sig=False, timed=False,
                  watch=False, h2c_words=0, phase_exact=False, label_prefix="L", ser_units=(0, 1), blocking_fifo=True,
-                 sig_bits=(0, 1, 2, 3, 4, 5, 6, 7), handshake_bit=None, wait_bits=(), fifo_quota=None):
+                 sig_bits=(0, 1, 2, 3, 4, 5, 6, 7), handshake_bit=None, wait_bits=(), fifo_quota=None,
+                 stim=False):
         """Two-thread programs (common.make_program): each thread gets its own
         Gen with a label prefix; shared resources are partitioned so that
         every blocking operation still completes: blocking_fifo=False makes
@@ -105,6 +111,8 @@ class Gen:
         self.sig = sig
         self.timed = timed
         self.watch = watch
+        self.stim = stim
+        self.const_low_pins = CONST_LOW_PINS_STIM if stim else CONST_LOW_PINS
         self.phase_exact = phase_exact
         self.lines = []
         self.nlabel = 0
@@ -214,9 +222,18 @@ class Gen:
         elif c < 0.9:
             rd = self.reg()
             self.emit(f"inp {rd}")
-            self.emit(f"andi {rd}, {rd}, {INP_MASK}")   # drop the host SPI pins (see INP_MASK)
+            self._keep_pins(rd)
         else:
             self.emit(f"pincfg {self.reg()}")
+
+    def _keep_pins(self, rd):
+        """After INP/INT: keep the comparable part of PINS, dropping the host
+        SPI pins 16..18 (see INP_MASK): the low 16 bits, or with the external
+        stimulus sometimes the five stimulus bits 19..23 instead."""
+        if self.stim and self.r.random() < 0.4:
+            self.emit(f"bfe {rd}, {rd}, 19, 5")
+        else:
+            self.emit(f"andi {rd}, {rd}, {INP_MASK}")
 
     def cat_time(self):
         rt = self.reg()
@@ -244,7 +261,7 @@ class Gen:
         else:
             # timed input sample: PINS at TIME == rt (LATE when already passed)
             self.emit(f"int {rs}, {rt}")
-            self.emit(f"andi {rs}, {rs}, {INP_MASK}")
+            self._keep_pins(rs)
             return
         self.used_timed = True
 
@@ -481,7 +498,7 @@ class Gen:
     def _watch_const(self):
         """Level-low on a pin that reads 0: the event is certain, so no timeout
         (rs = r0). A second WAITE sees the level re-trigger the watcher."""
-        p = self.r.choice(CONST_LOW_PINS)
+        p = self.r.choice(self.const_low_pins)
         rd = self.reg()
         if self.r.random() < 0.5:
             self.emit(f"watch {p}, {W_LOW}")

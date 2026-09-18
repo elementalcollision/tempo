@@ -73,6 +73,13 @@ writes, one to three toggles so overrun occurs, one-shot waits armed after
 the writes, disabled watchers, and `RDTIME`-based timeouts spread around
 the event time so both outcomes occur; the only waits without a timeout are
 level-low waits on pins that read as constant 0, whose event is certain).
+By default the harness also drives the five user inputs ui_in[7:3] with a
+per-seed schedule of random toggles (`stimulus.py`: each pin at its own
+random intervals of 2..60 cycles), applied on both sides in the cycle whose
+TIME the event names, so the watcher, `INT`, `INP` and the receivers see
+real external edges through the input synchronizer and not only the chip's
+own loopback; the probe `test_stim_probe.py` checks the schedule's timing
+rule (a level applied at TIME t is in PINS from t + 2) on both sides.
 By default a second program runs on thread 1
 (`.org 0x200`, half the length), so the two threads interleave on the
 barrel and share POUT, the data words, the FIFOs, the flags and the
@@ -100,8 +107,9 @@ contents, FLAGS and STATUS. Triage tools: `test_trace.py` (first diverging
 instruction), `test_ser_probe.py` (serializer receive timing and pad
 latency sweeps), `test_watch_probe.py` (watcher sweeps: pin kind, condition,
 immediate and timed edges, gap before the wait, timeouts around the event
-time), `test_ser_trace.py` (cycle-by-cycle serializer registers of both
-models). `coverage.py` reports, for a seed range, the mnemonics the programs
+time), `test_stim_probe.py` (watcher events, `INT` and `INP` samples of the
+external stimulus), `test_ser_trace.py` (cycle-by-cycle serializer registers
+of both models). `coverage.py` reports, for a seed range, the mnemonics the programs
 contain and retire on the ISS per thread, the blocked attempts of the
 blocking instructions, and the outcomes of the conditional ones (branches
 taken or not, waits ending by event or timeout, non-blocking FIFO ops

@@ -110,6 +110,7 @@ make -C test COCOTB_TEST_MODULES=cosim.test_cosim COSIM_SEEDS=24
 | `COSIM_OPS` | comma list of categories: `pins,time,mem,fifo,crc,ser,ser_rx,ser_slave,sig,timed,watch` (default all) |
 | `COSIM_H2C` | words pre-loaded into the H2C FIFO on both sides (default 3) |
 | `COSIM_THREADS` | 2 (default): a second random program runs on thread 1 (even seeds give both threads a quota of the H2C words and the C2H depth and use blocking FIFO ops too, odd seeds use the non-blocking ops only); 1: thread 0 only |
+| `COSIM_STIM` | 1 (default): the harness toggles the user inputs ui_in[7:3] at scheduled TIMEs on both sides (`cosim/stimulus.py`); 0: they stay 0 |
 
 Compared after HALT: both threads' registers and halt codes, POUT, PINCFG, the
 data words, the C2H contents, FLAGS, STATUS, and the full pad-edge log
@@ -120,6 +121,8 @@ the first diverging instruction; `cosim.test_ser_probe` sweeps serializer
 receive timing and pad latency (`PROBE_*` variables); `cosim.test_watch_probe`
 sweeps the watcher (pin kind, condition, immediate and timed edges, gap
 before the wait, timeouts around the event time; `PROBE_*` variables);
+`cosim.test_stim_probe` checks the external stimulus schedule's timing on
+the watcher, `INT` and `INP` (`PROBE_SEEDS`, `PROBE_PINS`);
 `cosim.test_ser_trace` prints a serializer unit's registers cycle by cycle in
 both models (`SEED`, `SER_UNIT`, `SER_ARM`). `python3 test/cosim/coverage.py`
 (no simulator) reports which mnemonics a seed range generates and retires on
