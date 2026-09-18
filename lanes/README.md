@@ -116,13 +116,19 @@ Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
 | vectorised ISS, 4,096 lanes, one core | 3.0-3.3 M |
 | scalar ISS, one core | 0.05 M |
 
-End to end, the CPU harness ran 10,000 seeds in 95.8 s on the mini (104
-programs/s; 4,096 lanes, ISS in-process) and the GPU harness 100,000 seeds
-in 97.6 s on the M5 Max (1,024 programs/s, i.e. 3.7 million per hour). The
-GPU was busy 10% of that time: the limit is building programs in Python
-(`make_program`, mostly the assembler, ~2.5 ms per seed per core), not
-simulating them. Each program is ~960 cycles on the ISS and ~1,450 on the
-netlist lane (boot and post-halt window included).
+End to end (M5 Max, 16 worker processes building programs and running the
+vectorised ISS, the same 20,000 seeds): the GPU harness 752 programs/s, the
+CPU harness 266 programs/s, both with the same 21 mismatches. The netlist
+simulation itself is 26 times faster on the GPU at those lane counts (17.4 M
+against 0.66 M lane-cycles/s) and up to 96 times at 131,072 lanes, but the GPU
+was busy only 8-30% of the time: building each program in Python
+(`make_program`, mostly the assembler) plus its ISS run costs ~5 ms of CPU per
+seed, and that sets the pace. A 100,000-seed block takes about 110 s with
+classification, so an unattended sweep checks about 3 million programs an
+hour (one million two-thread seeds in 19 minutes, 500,000 single-thread seeds
+in 11). A faster program generator is the lever for more; the vectorised ISS
+did not need to move to the GPU. Each program is ~960 cycles on the ISS and
+~1,450 on the netlist lane (boot and post-halt window included).
 
 ## Limits and choices
 
