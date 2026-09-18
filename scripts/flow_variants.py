@@ -2,7 +2,8 @@
 """Write LibreLane config variants for a design-space exploration of the
 hardening flow: each variant is src/config_merged.json (the merged TT + user
 config that tt_tool.py --create-user-config produces) with a few knobs
-overridden, written to runs/variants/<name>.json. The flow is then run once
+overridden, written to src/variant-<name>.json (gitignored: derived from config_merged.json,
+whose dir:: paths must keep resolving from src/). The flow is then run once
 per variant (locally, on the mini, or on a RunPod CPU pod: scripts/runpod_flow.sh)
 and the final metrics compared with scripts/... (see docs/RUNPOD.md).
 
@@ -14,7 +15,7 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BASE = ROOT / "src" / "config_merged.json"
-OUT = ROOT / "runs" / "variants"
+OUT = ROOT / "src"          # next to config_merged.json: its dir:: paths (pdn_cfg.tcl, sources) resolve from here
 
 # name -> overrides. The baseline reproduces sprint-6h (the signoff run) and
 # is the control for a new machine: its final metrics must match bit for bit.
@@ -48,7 +49,7 @@ def main():
         cfg = dict(base)
         cfg.update(VARIANTS[name])
         cfg["OPENROAD_THREADS"] = 4          # one flow = 4 threads (LibreLane 3.1.0.dev3 needs this explicit)
-        path = OUT / f"{name}.json"
+        path = OUT / f"variant-{name}.json"
         path.write_text(json.dumps(cfg, indent=2) + "\n")
         print(path)
 

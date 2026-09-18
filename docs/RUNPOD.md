@@ -1,7 +1,8 @@
 # Flow exploration on RunPod CPU pods
 
-*(2026-09-18. Recipe drafted from RunPod's API and the Tiny Tapeout action;
-untested until the first trial pod runs.)*
+*(2026-09-18. Recipe validated up to the bootstrap on the first trial pod
+(cpu5c, 8 vCPU, Iceland, $0.28/h); the `base` control flow's result is the
+next entry.)*
 
 ## Why
 
@@ -18,7 +19,7 @@ batch of ten variants about $5, x86 speed still to be measured.
 
 ## Recipe (`scripts/runpod_flow.sh`)
 
-1. `scripts/flow_variants.py` writes `runs/variants/<name>.json`: the merged
+1. `scripts/flow_variants.py` writes `src/variant-<name>.json`: the merged
    TT config (`src/config_merged.json`, from `tt_tool.py --create-user-config
    --ihp`) with a few knobs overridden; `base` is the control and must
    reproduce sprint-6h's final metrics bit for bit on the new machine.
@@ -29,9 +30,14 @@ batch of ten variants about $5, x86 speed still to be measured.
    sshd and RunPod pods cannot run Docker inside, so the tools are installed
    at bootstrap instead.
 3. `bootstrap` installs nix, then LibreLane from its flake at the pinned
-   version (binary cache: no build), then the cmos5l PDK exactly as the Tiny
-   Tapeout action's `install_sg13cmos5l.sh` does (IHP-Open-PDK at the pinned
-   revision, `--manual-pdk`).
+   version, then the cmos5l PDK exactly as the Tiny Tapeout action's
+   `install_sg13cmos5l.sh` does (IHP-Open-PDK at the pinned revision,
+   `--manual-pdk`). The binary cache matters: it is FOSSi Foundation's
+   `nix-cache.fossi-foundation.org` (the one LibreLane's CI pushes to); with
+   the old OpenLane cachix address nix started compiling KLayout, Yosys,
+   Magic, OpenSTA and netgen from source. With the right cache only the
+   librelane Python package is built locally and the bootstrap takes a few
+   minutes.
 4. `sync` rsyncs this tree, `run` starts one `librelane` per variant in the
    background (4 threads each), `status` shows progress, `fetch` brings back
    `final/` and `reports/` per variant, `delete` stops billing.
@@ -55,8 +61,8 @@ netlist.
 
 ## Open points for the trial
 
-The REST response's field names for the SSH endpoint (`ssh-endpoint` guesses
-`publicIp` and `portMappings`), whether `runpod/base` reads the account key
-into `authorized_keys` on a CPU pod, nix's binary cache coverage for the
-pinned LibreLane version, and whether the x86 OpenROAD build reproduces the
-arm64 metrics (the `base` variant answers that).
+Settled on the trial: the SSH endpoint comes from `runpodctl ssh info`
+(the pod JSON carries raw newlines in the injected keys), `runpod/base`
+installs the account's keys on a CPU pod, and the cache serves the pinned
+version. Still open: whether the x86 OpenROAD build reproduces the arm64
+metrics (the `base` variant answers that) and the x86 runtime per flow.

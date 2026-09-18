@@ -6,7 +6,7 @@
 #   scripts/runpod_flow.sh info <pod-id>             # pod state, ssh endpoint
 #   scripts/runpod_flow.sh bootstrap <pod-id>        # nix + LibreLane + the cmos5l PDK on the pod (~10-15 min)
 #   scripts/runpod_flow.sh sync <pod-id>             # this tree -> /workspace/tempo (excluding runs/)
-#   scripts/runpod_flow.sh run <pod-id> v1 v2 ...    # start the variants (runs/variants/<v>.json) in parallel
+#   scripts/runpod_flow.sh run <pod-id> v1 v2 ...    # start the variants (src/variant-<v>.json) in parallel
 #   scripts/runpod_flow.sh status <pod-id>           # what each variant is doing
 #   scripts/runpod_flow.sh fetch <pod-id>            # bring back runs/variants-<pod>/<v>/{final,reports}
 #   scripts/runpod_flow.sh delete <pod-id>           # stop billing
@@ -44,48 +44,46 @@ case "$cmd" in
     runpodctl pod get "$1" -o json
     ;;
   ssh-endpoint)
-    # prints "user@ip -p port" for the pod's 22/tcp mapping (field names to confirm on the first pod)
-    runpodctl pod get "$1" -o json | python3 -c '
+    # "user@ip -p port -i key" from runpodctl's ssh info (empty until the pod has its public port)
+    runpodctl ssh info "$1" -o json 2>/dev/null | python3 -c '
 import sys, json
-d = json.load(sys.stdin); d = d if isinstance(d, dict) else d[0]
-ip = d.get("publicIp") or d.get("public_ip") or ""
-port = ""
-for m in d.get("portMappings") or d.get("ports") or []:
-    if isinstance(m, dict) and str(m.get("privatePort") or m.get("private_port")) == "22":
-        port = m.get("publicPort") or m.get("public_port")
-print(f"root@{ip} -p {port}" if ip and port else "no ssh endpoint yet: " + json.dumps(d)[:600])'
+d = json.loads(sys.stdin.read(), strict=False)
+ip, port, key = d.get("ip"), d.get("port"), (d.get("ssh_key") or {}).get("path", "~/.runpod/ssh/RunPod-Key-Go")
+print(f"root@{ip} -p {port} -i {key}" if ip and port else "no ssh endpoint yet")'
     ;;
   bootstrap)
     ep=$($0 ssh-endpoint "$1"); set -- $ep
-    ssh -o StrictHostKeyChecking=accept-new "$1" "$2" "$3" bash -s <<EOS
+    ssh -o StrictHostKeyChecking=accept-new "$1" "$2" "$3" "$4" "$5" bash -s <<EOS
 set -e
 export PDK_ROOT=/workspace/pdk
 if ! command -v nix >/dev/null; then curl -sSf -L https://install.determinate.systems/nix | sh -s -- install linux --no-confirm --init none; fi
 . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh 2>/dev/null || true
-nix profile install "github:librelane/librelane/$LIBRELANE_REV" --extra-substituters https://openlane.cachix.org --extra-trusted-public-keys "openlane.cachix.org-1:qqdwh+QMNGmZAuyeQJTH9ErW57OWSvdtuwfBKdS254E="
+# LibreLane's binary cache (from its CI workflow); without it nix builds KLayout, Yosys, Magic... from source for hours
+grep -q fossi-foundation /etc/nix/nix.conf 2>/dev/null || { echo "extra-substituters = https://nix-cache.fossi-foundation.org" >> /etc/nix/nix.conf; echo "extra-trusted-public-keys = nix-cache.fossi-foundation.org:3+K59iFwXqKsL7BNu6Guy0v+uTlwsxYQxjspXzqLYQs=" >> /etc/nix/nix.conf; pkill -HUP nix-daemon || true; }
+nix profile install "github:librelane/librelane/$LIBRELANE_REV" --extra-substituters https://nix-cache.fossi-foundation.org --extra-trusted-public-keys "nix-cache.fossi-foundation.org:3+K59iFwXqKsL7BNu6Guy0v+uTlwsxYQxjspXzqLYQs="
 mkdir -p \$PDK_ROOT && cd \$PDK_ROOT && git init -q && git fetch -q --depth 1 https://github.com/IHP-GmbH/IHP-Open-PDK.git $IHP_PDK_REV && git checkout -q FETCH_HEAD && echo "IHP-Open-PDK $IHP_PDK_REV" > ihp-sg13cmos5l/SOURCES
 librelane --version && echo BOOTSTRAP OK
 EOS
     ;;
   sync)
     ep=$($0 ssh-endpoint "$1"); set -- $ep
-    rsync -az --delete --exclude runs/ --exclude .venv/ --exclude "**/sim_build/" --exclude tt_submission/ --exclude .git/ -e "ssh $2 $3" "$ROOT/" "$1:/workspace/tempo/"
+    rsync -az --delete --exclude runs/ --exclude .venv/ --exclude "**/sim_build/" --exclude tt_submission/ --exclude .git/ -e "ssh $2 $3 $4 $5" "$ROOT/" "$1:/workspace/tempo/"
     ;;
   run)
     pod=$1; shift
-    ep=$($0 ssh-endpoint "$pod"); set -- "$ep" "$@"; e=$1; shift; set -- $e "$@"; host=$1; p1=$2; p2=$3; shift 3
+    ep=$($0 ssh-endpoint "$pod"); set -- "$ep" "$@"; e=$1; shift; set -- $e "$@"; host=$1; p1=$2; p2=$3; i1=$4; i2=$5; shift 5
     for v in "$@"; do
-      ssh "$host" "$p1" "$p2" "cd /workspace/tempo && mkdir -p runs/$v && (nohup env PDK_ROOT=/workspace/pdk librelane --pdk ihp-sg13cmos5l --manual-pdk --pdk-root /workspace/pdk --run-tag $v --force-run-dir runs/$v runs/variants/$v.json > runs/$v.log 2>&1 &) && echo started $v"
+      ssh "$host" "$p1" "$p2" "$i1" "$i2" ". /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh; cd /workspace/tempo && mkdir -p runs/$v && (nohup env PDK_ROOT=/workspace/pdk librelane --pdk ihp-sg13cmos5l --manual-pdk --pdk-root /workspace/pdk --run-tag $v --force-run-dir runs/$v src/variant-$v.json > runs/$v.log 2>&1 &) && echo started $v"
     done
     ;;
   status)
     ep=$($0 ssh-endpoint "$1"); set -- $ep
-    ssh "$1" "$2" "$3" 'cd /workspace/tempo && for l in runs/*.log; do echo "== $l: $(grep -cE "^\[INFO\]|Starting step" $l) lines, last: $(tail -1 $l | cut -c1-120)"; done; ls runs/*/final/metrics.json 2>/dev/null'
+    ssh "$1" "$2" "$3" "$4" "$5" 'cd /workspace/tempo && for l in runs/*.log; do echo "== $l: $(grep -cE "^\[INFO\]|Starting step" $l) lines, last: $(tail -1 $l | cut -c1-120)"; done; ls runs/*/final/metrics.json 2>/dev/null'
     ;;
   fetch)
     ep=$($0 ssh-endpoint "$1"); set -- $ep
     mkdir -p "$ROOT/runs/variants-$1"
-    rsync -az --include "*/" --include "final/***" --include "reports/***" --include "*.log" --exclude "*" -e "ssh $2 $3" "$1:/workspace/tempo/runs/" "$ROOT/runs/variants-$1/"
+    rsync -az --include "*/" --include "final/***" --include "reports/***" --include "*.log" --exclude "*" -e "ssh $2 $3 $4 $5" "$1:/workspace/tempo/runs/" "$ROOT/runs/variants-$1/"
     ;;
   delete)
     api -X DELETE "$API/pods/$1" | head -c 300; echo
