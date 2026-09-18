@@ -65,3 +65,36 @@ def test_bit_identical_with_refill():
         assert steps < 20_000
     for lane in range(cpu.L):
         assert cpu.result(lane) == gpu.result(lane)
+
+
+def test_fault_injection_matches_cpu():
+    """Stuck-at faults forced per 32-lane group on the GPU equal the same
+    faults forced by lane mask on the CPU evaluator, state for state."""
+    prog = load_program("generic")
+    rng = np.random.default_rng(7)
+    comb = np.concatenate([np.arange(g.lo, g.hi) for g in prog.pre + prog.groups])
+    sites = np.sort(rng.choice(comb, size=40, replace=False))
+    cpu = sim_cpu.NetlistLanes(prog, 2, post_cycles=16, max_cycles=4000)
+    gpu = sim_mlx.MlxLanes(prog, 2, post_cycles=16, max_cycles=4000, K=32, fault_sites=sites)
+    # GPU groups 0..3 = CPU words 0 (lanes 0-31, 32-63) and 1: group g gets site g stuck at g % 2
+    and_m = np.full((len(sites), 2), np.uint64(0xFFFFFFFFFFFFFFFF))
+    or_m = np.zeros((len(sites), 2), np.uint64)
+    for g in range(4):
+        gpu.set_fault(g, g, g % 2)
+        half = np.uint64(0xFFFFFFFF) << np.uint64(32 * (g % 2))
+        if g % 2:
+            or_m[g, g // 2] |= half
+        else:
+            and_m[g, g // 2] &= ~half
+    cpu.sim.set_faults(sites, and_m, or_m)
+    jobs = [make_job((s, 60, 3, 2, 4000)) for s in range(1, 33)]
+    for lane in range(128):
+        j = jobs[lane % 32]
+        for sim in (cpu, gpu):
+            sim.load(lane, j.words, j.h2c, j.threads, j.irq_mask, j.schedule)
+    for _ in range(60):
+        if not cpu.busy():
+            break
+        cpu.step(32)
+        gpu.step(32)
+        _same(cpu, gpu, "faulted run")

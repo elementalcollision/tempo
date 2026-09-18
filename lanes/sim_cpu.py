@@ -115,6 +115,24 @@ class BitSim:
             self.m_ctl = np.concatenate([m["A_MEN"], m["A_WEN"], m["A_REN"]])
             self.m_addr, self.m_din, self.m_bm = m["A_ADDR"], m["A_DIN"], m["A_BM"]
         self.d = prog.d
+        self.faults = {}         # group index -> (rows, and_masks [k, W], or_masks [k, W])
+
+    def set_faults(self, sites, and_masks, or_masks):
+        """Force combinational nets per lane: after the gate computing site
+        k runs, V[site] = (V[site] & and_masks[k]) | or_masks[k] ([W] each)."""
+        self.faults = {}
+        where = {}
+        for gi, g in enumerate(self.p.pre + self.p.groups):
+            where.update({n: gi for n in range(g.lo, g.hi)})
+        for k, n in enumerate(sites):
+            gi = where[int(n)]
+            rows, a, o = self.faults.get(gi, ([], [], []))
+            rows.append(int(n))
+            a.append(and_masks[k])
+            o.append(or_masks[k])
+            self.faults[gi] = (rows, a, o)
+        self.faults = {gi: (np.array(r), np.array(a, dtype=np.uint64), np.array(o, dtype=np.uint64))
+                       for gi, (r, a, o) in self.faults.items()}
 
     def _prep(self, g):
         def idx(a):
@@ -127,49 +145,53 @@ class BitSim:
         bufs = [np.empty((n, self.W), np.uint64) for _ in range(3)]
         return (g.op, g.lo, g.hi, idx(g.a), idx(g.b), idx(g.s), bufs)
 
-    def _run(self, groups):
+    def _run(self, groups, base=0):
         V = self.V
         take = np.take
+        faults = self.faults
         NOT, AND, OR, XOR, NAND, NOR, XNOR, ANDNOT, ORNOT, MUX = range(10)
-        for op, lo, hi, a, b, s, (ba, bb, bs) in groups:
+        for gi, (op, lo, hi, a, b, s, (ba, bb, bs)) in enumerate(groups, base):
             out = V[lo:hi]
             A = V[a] if isinstance(a, slice) else take(V, a, axis=0, out=ba)
             if op == NOT:
                 np.invert(A, out=out)
-                continue
-            B = V[b] if isinstance(b, slice) else take(V, b, axis=0, out=bb)
-            if op == AND:
-                np.bitwise_and(A, B, out=out)
-            elif op == OR:
-                np.bitwise_or(A, B, out=out)
-            elif op == XOR:
-                np.bitwise_xor(A, B, out=out)
-            elif op == NAND:
-                np.bitwise_and(A, B, out=out)
-                np.invert(out, out=out)
-            elif op == NOR:
-                np.bitwise_or(A, B, out=out)
-                np.invert(out, out=out)
-            elif op == XNOR:
-                np.bitwise_xor(A, B, out=out)
-                np.invert(out, out=out)
-            elif op == ANDNOT:
-                np.invert(B, out=bs)
-                np.bitwise_and(A, bs, out=out)
-            elif op == ORNOT:
-                np.invert(B, out=bs)
-                np.bitwise_or(A, bs, out=out)
-            else:  # MUX: s ? b : a  ==  a ^ ((a ^ b) & s)
-                S = V[s] if isinstance(s, slice) else take(V, s, axis=0, out=bs)
-                t = np.bitwise_xor(A, B)
-                np.bitwise_and(t, S, out=t)
-                np.bitwise_xor(A, t, out=out)
+            else:
+                B = V[b] if isinstance(b, slice) else take(V, b, axis=0, out=bb)
+                if op == AND:
+                    np.bitwise_and(A, B, out=out)
+                elif op == OR:
+                    np.bitwise_or(A, B, out=out)
+                elif op == XOR:
+                    np.bitwise_xor(A, B, out=out)
+                elif op == NAND:
+                    np.bitwise_and(A, B, out=out)
+                    np.invert(out, out=out)
+                elif op == NOR:
+                    np.bitwise_or(A, B, out=out)
+                    np.invert(out, out=out)
+                elif op == XNOR:
+                    np.bitwise_xor(A, B, out=out)
+                    np.invert(out, out=out)
+                elif op == ANDNOT:
+                    np.invert(B, out=bs)
+                    np.bitwise_and(A, bs, out=out)
+                elif op == ORNOT:
+                    np.invert(B, out=bs)
+                    np.bitwise_or(A, bs, out=out)
+                else:  # MUX: s ? b : a  ==  a ^ ((a ^ b) & s)
+                    S = V[s] if isinstance(s, slice) else take(V, s, axis=0, out=bs)
+                    t = np.bitwise_xor(A, B)
+                    np.bitwise_and(t, S, out=t)
+                    np.bitwise_xor(A, t, out=out)
+            if faults and gi in faults:
+                rows, fa, fo = faults[gi]
+                V[rows] = (V[rows] & fa) | fo
 
     def eval_pre(self):
-        self._run(self.pre)
+        self._run(self.pre, 0)
 
     def eval_main(self):
-        self._run(self.main)
+        self._run(self.main, len(self.pre))
 
     def clock(self, active=None):
         """The rising edge: SRAM, then every flop. `active` (optional [W]

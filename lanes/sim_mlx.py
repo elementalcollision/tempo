@@ -86,9 +86,16 @@ def _expr(op, a):
     raise ValueError(op)
 
 
-def gen_comb(prog):
-    """Straight-line Metal for one cycle's logic: returns (lines, name_of)."""
+def gen_comb(prog, fault_sites=()):
+    """Straight-line Metal for one cycle's logic: returns (lines, name_of).
+    fault_sites: combinational nets whose value is forced per thread (32-lane
+    word) through the `flt` input, (v & flt[2k]) | flt[2k+1], right where it
+    is computed, so every reader sees the faulty value."""
     gates = _gates(prog)
+    fidx = {int(n): k for k, n in enumerate(fault_sites)}
+    for n in fidx:
+        if n not in gates:
+            raise ValueError(f"fault site {n} is not a gate output")
     q_lo, dout_hi = prog.q_lo, prog.dout_hi
     innames = {}
     ui = prog.inputs["ui_in"]
@@ -134,6 +141,9 @@ def gen_comb(prog):
                 stack.extend(pend)
                 continue
             lines.append(f"uint v{n} = {_expr(op, [name(x) for x in ins])};")
+            if n in fidx:
+                k = fidx[n]
+                lines.append(f"v{n} = (v{n} & flt[{2 * k}u * NT + tid]) | flt[{2 * k + 1}u * NT + tid];")
             done.add(n)
             stack.pop()
 
@@ -182,8 +192,8 @@ inline void transpose32(thread uint* a) {
 """
 
 
-def gen_source(prog):
-    comb, name = gen_comb(prog)
+def gen_source(prog, fault_sites=()):
+    comb, name = gen_comb(prog, fault_sites)
     n = prog.names
     q_lo = prog.q_lo
     idx = lambda net: int(net) - q_lo  # noqa: E731
@@ -345,7 +355,7 @@ class MlxLanes:
     """Same interface as lanes.sim_cpu.NetlistLanes, on the GPU."""
 
     def __init__(self, prog: Program, W: int, post_cycles=64, max_cycles=300_000, half=1, keep_events=False,
-                 K=256, wmax=512, emax=4096, threadgroup=64):
+                 K=256, wmax=512, emax=4096, threadgroup=64, fault_sites=()):
         import mlx.core as mx
         self.mx = mx
         if keep_events:
@@ -359,12 +369,13 @@ class MlxLanes:
         self.K = K
         self.wmax, self.emax = wmax, emax
         self.threadgroup = threadgroup
-        header, body = gen_source(prog)
+        header, body = gen_source(prog, fault_sites)
         self.source = header + body
+        self.fault_sites = np.asarray(fault_sites, dtype=np.int64)
         tag = hashlib.sha1(self.source.encode()).hexdigest()[:12]
         self.kernel = mx.fast.metal_kernel(
             name=f"lanes_{tag}",
-            input_names=["st", "mem", "dout", "ctl", "hsh", "wave", "sch", "prev", "P"],
+            input_names=["st", "mem", "dout", "ctl", "hsh", "wave", "sch", "prev", "P", "flt"],
             output_names=["out"],
             source=body, header=header)
 
@@ -381,6 +392,10 @@ class MlxLanes:
         self._sch, self.sch = arr((L * emax,), mx.uint32)
         self._prev, self.prev = arr((15 * NT,), mx.uint32)
         self._P, self.P = arr((8,), mx.uint32)
+        nf = max(1, len(fault_sites))
+        self._flt, self.flt = arr((2 * nf * NT,), mx.uint32)
+        self.fltv = self.flt.reshape(nf, 2, NT)
+        self.fltv[:, 0, :] = 0xFFFFFFFF          # no fault: v & ~0 | 0
         self.stv = self.st.reshape(2, NS, NT)
         self.memv = self.mem.reshape(L, 1024)
         self.ctlv = self.ctl.reshape(NF, L)
@@ -436,6 +451,14 @@ class MlxLanes:
         self.hsh[lane] = 0
         self.tags[lane] = tag
 
+    def set_fault(self, k, word, stuck):
+        """Force fault site k to `stuck` (0/1) in the 32 lanes of thread-word
+        `word`; stuck=None removes it."""
+        self.fltv[k, 0, word] = 0xFFFFFFFF if stuck is None or stuck else 0
+        self.fltv[k, 1, word] = 0xFFFFFFFF if stuck == 1 else 0
+        if stuck == 1:
+            self.fltv[k, 0, word] = 0xFFFFFFFF
+
     def bits(self, nets, lanes):
         nets = np.asarray(nets)
         lanes = np.asarray(lanes)
@@ -467,7 +490,7 @@ class MlxLanes:
             self.P[:] = [k, self.par, self.post_cycles, self.max_cycles, self.NT, self.wmax, self.emax, self.NS]
             out = self.kernel(
                 inputs=[self._st, self._mem, self._dout, self._ctl, self._hsh, self._wave, self._sch, self._prev,
-                        self._P],
+                        self._P, self._flt],
                 grid=(self.NT, 1, 1), threadgroup=(min(self.threadgroup, self.NT), 1, 1),
                 output_shapes=[(self.NT,)], output_dtypes=[mx.uint32])[0]
             mx.eval(out)
