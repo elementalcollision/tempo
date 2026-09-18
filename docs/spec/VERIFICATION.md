@@ -77,10 +77,15 @@ By default a second program runs on thread 1
 (`.org 0x200`, half the length), so the two threads interleave on the
 barrel and share POUT, the data words, the FIFOs, the flags and the
 serializer units; the shared resources are partitioned so every blocking
-operation still completes (non-blocking FIFO ops in both threads, flag bits
-0..2 and 4..6 per thread with bits 3 and 7 as start handshakes the other
-thread may wait on, serializer unit 0 for thread 0 and unit 1 for thread 1),
-and thread 1's registers and halt code are compared too. Output timing is
+operation still completes (flag bits 0..2 and 4..6 per thread with bits 3
+and 7 as start handshakes the other thread may wait on, serializer unit 0
+for thread 0 and unit 1 for thread 1, and the FIFOs in one of two regimes by
+seed parity: non-blocking ops only in both threads, which exercises the
+empty and full paths under contention, or a per-thread quota of the
+pre-loaded H2C words and of the C2H depth that every FIFO op is charged to,
+times the iteration count inside a loop, so both threads use the blocking
+`POP`/`PUSH` too and always find their word or slot whatever the
+interleaving), and thread 1's registers and halt code are compared too. Output timing is
 compared as well: the harness watches all 14 pad pins through PinBus,
 anchors PinBus's cycle counter to the RTL's TIME once per run, and checks
 the complete list of pad edges (TIME, pin, level) against the ISS's pin

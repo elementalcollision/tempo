@@ -24,7 +24,7 @@ if str(ROOT / "test") not in sys.path:
 
 from tools.tempo import asm as tasm          # noqa: E402
 from tools.tempo.iss import Machine          # noqa: E402
-from cosim.gen import Gen, ALL_OPS, gen_kwargs   # noqa: E402
+from cosim.gen import Gen, ALL_OPS, FIFO_DEPTH, gen_kwargs   # noqa: E402
 
 CSR_CTRL, CSR_STATUS, CSR_HALTCODE, CSR_POUT, CSR_PINCFG, CSR_FLAGS = 0x02, 0x03, 0x06, 0x09, 0x0A, 0x0B
 CSR_T0_R0 = 0x10
@@ -59,10 +59,13 @@ def make_program(seed, length, ops, h2c_words, threads=1):
 
     With threads=2 a second program for thread 1 is placed at .org 0x200
     (half the length of thread 0's) and the shared resources are partitioned
-    (see Gen): non-blocking FIFO ops in both threads, flag bits 0..2 / 4..6
-    per thread with 3 / 7 as start handshakes the other thread may wait on,
-    serializer unit 0 for thread 0 and unit 1 for thread 1 (so no master/slave
-    pairs, which need both units)."""
+    (see Gen): flag bits 0..2 / 4..6 per thread with 3 / 7 as start handshakes
+    the other thread may wait on, serializer unit 0 for thread 0 and unit 1
+    for thread 1 (so no master/slave pairs, which need both units), and the
+    FIFOs either by non-blocking ops only (odd seeds: the empty/full paths
+    under contention) or by a per-thread quota of the pre-loaded H2C words and
+    of the C2H depth that every FIFO op is charged to (even seeds: blocking
+    POP/PUSH in both threads, which always find their word or slot)."""
     ops = set(ops)
     if threads == 1:
         g0 = Gen(seed, length, h2c_words=h2c_words, phase_exact=True, **gen_kwargs(ops))
@@ -70,10 +73,16 @@ def make_program(seed, length, ops, h2c_words, threads=1):
         uses = dict(g0.uses)
     else:
         ops0 = ops - {"ser_slave"}
+        if seed % 2 == 0:
+            n0 = random.Random(seed ^ 0xF1F0).randint(0, h2c_words)
+            fifo0 = dict(fifo_quota=(n0, FIFO_DEPTH // 2))
+            fifo1 = dict(fifo_quota=(h2c_words - n0, FIFO_DEPTH - FIFO_DEPTH // 2))
+        else:
+            fifo0 = fifo1 = dict(blocking_fifo=False)
         g0 = Gen(seed, length, h2c_words=h2c_words, phase_exact=True, label_prefix="L", ser_units=(0,),
-                 blocking_fifo=False, sig_bits=(0, 1, 2), handshake_bit=3, wait_bits=(7,), **gen_kwargs(ops0))
+                 sig_bits=(0, 1, 2), handshake_bit=3, wait_bits=(7,), **fifo0, **gen_kwargs(ops0))
         g1 = Gen(seed ^ 0x7E1, max(8, length // 2), h2c_words=0, phase_exact=True, label_prefix="T1L", ser_units=(1,),
-                 blocking_fifo=False, sig_bits=(4, 5, 6), handshake_bit=7, wait_bits=(3,), **gen_kwargs(ops0))
+                 sig_bits=(4, 5, 6), handshake_bit=7, wait_bits=(3,), **fifo1, **gen_kwargs(ops0))
         src0 = g0.generate()
         src1 = g1.generate()
         n0 = len(tasm.assemble(src0))

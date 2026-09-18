@@ -11,6 +11,11 @@ generator can prove it completes:
   against the words the harness pre-loads into H2C and the C2H depth; once a
   non-blocking variant has been emitted anywhere the counts are treated as
   unknown and only `POPNB` / `PUSHNB` follow. Subroutines never touch the FIFOs.
+  With two threads (common.make_program) either both threads use only the
+  non-blocking ops, or each thread gets a quota of the pre-loaded words and
+  of the C2H depth that every FIFO op it emits, blocking or not and times the
+  iteration count inside a loop, is counted against, so every blocking op
+  of both threads finds its word or its slot whatever the interleaving.
 * `WAITSIG` / `WAITSIGC` only on flags the program itself has set on every
   path (tracked conservatively), otherwise as a `SIGSET` + `WAITSIG` pair.
 * serializer sequences configure, start, transmit (and optionally receive
@@ -69,12 +74,14 @@ class Gen:
     def __init__(self, seed, length=60, pins=False, time_ops=False, mem=True,
                  fifo=False, crc=False, ser=False, ser_rx=False, ser_slave=False, sig=False, timed=False,
                  watch=False, h2c_words=0, phase_exact=False, label_prefix="L", ser_units=(0, 1), blocking_fifo=True,
-                 sig_bits=(0, 1, 2, 3, 4, 5, 6, 7), handshake_bit=None, wait_bits=()):
+                 sig_bits=(0, 1, 2, 3, 4, 5, 6, 7), handshake_bit=None, wait_bits=(), fifo_quota=None):
         """Two-thread programs (common.make_program): each thread gets its own
         Gen with a label prefix; shared resources are partitioned so that
         every blocking operation still completes: blocking_fifo=False makes
         both threads use the non-blocking FIFO ops (the other thread may
-        drain or fill the FIFOs), sig_bits are the flags this thread may set,
+        drain or fill the FIFOs), fifo_quota=(pops, pushes) instead gives the
+        thread a share of the H2C words and of the C2H depth that all its
+        FIFO ops are counted against, sig_bits are the flags this thread may set,
         clear and wait on, handshake_bit is a flag it sets first thing and
         never clears (the other thread may wait on it: wait_bits), ser_units
         are the serializer units this thread may configure (ser_slave needs
@@ -106,6 +113,9 @@ class Gen:
         self.in_sub = False
         self.h2c_left = h2c_words  # words guaranteed still in H2C at this point (top level)
         self.c2h_used = 0          # C2H entries guaranteed used (top level)
+        self.fifo_quota = fifo_quota
+        self.pop_left, self.push_left = fifo_quota if fifo_quota else (0, 0)
+        self.loop_mult = 1         # iteration count of the enclosing loop (FIFO ops in it execute that often)
         self.sig_known = 0         # signal flags known set on every path to here
         self.used_timed = False
         self.uses = {}             # category -> count (coverage summary)
@@ -244,6 +254,24 @@ class Gen:
         self.lines.append(f"{lab}:")
 
     def cat_fifo(self):
+        if self.fifo_quota is not None:
+            # two-thread protocol: every FIFO op, blocking or not, is charged
+            # to this thread's share (times the loop count inside a loop)
+            push = self.r.random() < 0.5
+            left = self.push_left if push else self.pop_left
+            if left < self.loop_mult:
+                self.emit(f"rdstat {self.reg()}")       # the fill levels instead
+                return
+            blocking = self.depth == 0 and self.r.random() < 0.6
+            if push:
+                self.push_left -= self.loop_mult
+                self.emit(f"{'push' if blocking else 'pushnb'} {self.reg()}")
+            else:
+                self.pop_left -= self.loop_mult
+                self.emit(f"{'pop' if blocking else 'popnb'} {self.reg()}")
+            if not blocking and self.r.random() < 0.4:
+                self._to_branch()
+            return
         if self.r.random() < 0.5:
             rs = self.reg()
             if self.blocking_fifo and self.depth == 0 and self.c2h_used < FIFO_DEPTH and self.r.random() < 0.6:
@@ -588,17 +616,20 @@ class Gen:
     def loop(self):
         cnt = self.reg()
         lab = self.label()
-        self.emit(f"li {cnt}, {self.r.randint(1, 5)}")
+        n = self.r.randint(1, 5)
+        self.emit(f"li {cnt}, {n}")
         self.lines.append(f"{lab}:")
         # body must not touch the counter
         saved = REGS[:]
         self.depth += 1
+        self.loop_mult = n
         try:
             REGS.remove(cnt)
             self.block(self.r.randint(1, 3))
         finally:
             REGS[:] = saved
             self.depth -= 1
+            self.loop_mult = 1
         self.emit(f"djnz {cnt}, {lab}")
 
     def call(self, subs):
