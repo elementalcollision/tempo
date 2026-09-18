@@ -16,10 +16,12 @@ GRACE_H=${GRACE_H:-2}
 mkdir -p runs
 run_one() {
   v=$1
+  mkdir -p "runs/$v"                       # --force-run-dir wants an existing directory
   echo "start $(date +%s)" > runs/$v.time
   PDK_ROOT=/workspace/pdk librelane --pdk ihp-sg13cmos5l --manual-pdk --pdk-root /workspace/pdk \
       --run-tag "$v" --force-run-dir "runs/$v" "src/variant-$v.json" > "runs/$v.log" 2>&1
-  echo "end $(date +%s) exit $?" >> runs/$v.time
+  rc=$?                                    # before any command substitution resets it
+  echo "end $(date +%s) exit $rc" >> runs/$v.time
 }
 for v in "$@"; do
   while [ "$(jobs -rp | wc -l)" -ge "$MAXPAR" ]; do sleep 20; done
