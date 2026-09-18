@@ -113,3 +113,16 @@ def test_liberty_functions_parse():
 ])
 def test_parse_expr(expr, env, val):
     assert liberty.eval_expr(liberty.parse_expr(expr), env) == val
+
+
+MULTIDRIVE = {"modules": {"top": {"ports": {"clk": {"direction": "input", "bits": [2]}, "a": {"direction": "input", "bits": [3]}, "b": {"direction": "input", "bits": [4]}, "c": {"direction": "input", "bits": [5]}, "and_out": {"direction": "output", "bits": [6]}, "bus": {"direction": "output", "bits": [7]}}, "cells": {"g": {"type": "$_AND_", "connections": {"A": [3], "B": [4], "Y": [6]}}, "t1": {"type": "$_BUF_", "connections": {"A": [6], "Y": [7]}}, "t2": {"type": "$_BUF_", "connections": {"A": [5], "Y": [7]}}}, "netnames": {}}}}
+
+
+def test_multiply_driven_net_is_rejected(tmp_path):
+    """A net driven by two cells (here BUF(AND(a, b)) and BUF(c)) is an error,
+    not a silently dropped driver."""
+    import json
+    js = tmp_path / "md.json"
+    js.write_text(json.dumps(MULTIDRIVE))
+    with pytest.raises(ValueError, match="more than one driver"):
+        netlist.compile_json(js, top="top", early=())
