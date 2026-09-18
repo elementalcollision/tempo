@@ -29,7 +29,8 @@ case "$cmd" in
     ;;
   native)
     seed0=$1; n=$2; len=${3:-60}; ops=${4:-all}; threads=${5:-2}
-    $SSH "export PATH=/opt/homebrew/bin:\$PATH; cd $REMOTE_REPO && source ~/tempo-venv/bin/activate && rm -f test/cosim/fail_seed*.s && (echo \"BATCH: seeds $seed0-$((seed0+n-1)) len $len ops $ops threads $threads\"; COSIM_OPS=$ops COSIM_SEEDS=$n COSIM_SEED0=$seed0 COSIM_LEN=$len COSIM_THREADS=$threads make -C test COCOTB_TEST_MODULES=cosim.test_cosim 2>&1; echo SWEEP DONE) > ~/sweep-native.raw 2>&1 < /dev/null & echo launched"
+    # the mini's login shell is zsh: an unmatched glob aborts the command, hence the subshell + true
+    $SSH "export PATH=/opt/homebrew/bin:\$PATH; cd $REMOTE_REPO && source ~/tempo-venv/bin/activate && (rm -f test/cosim/fail_seed*.s 2>/dev/null; true) && (echo \"BATCH: seeds $seed0-$((seed0+n-1)) len $len ops $ops threads $threads\"; COSIM_OPS=$ops COSIM_SEEDS=$n COSIM_SEED0=$seed0 COSIM_LEN=$len COSIM_THREADS=$threads make -C test COCOTB_TEST_MODULES=cosim.test_cosim 2>&1; echo SWEEP DONE) > ~/sweep-native.raw 2>&1 < /dev/null & echo launched"
     ;;
   nstatus)
     $SSH "grep -E 'BATCH|differs|: iss=|mismatched|TESTS=|SWEEP DONE' ~/sweep-native.raw | sed 's/^[0-9.]*ns *[A-Z]* *cocotb[.a-zA-Z_ ]*//' | cut -c1-200; echo \"matches so far: \$(grep -c 'match (' ~/sweep-native.raw)\""

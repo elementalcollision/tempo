@@ -111,7 +111,10 @@ make -C test COCOTB_TEST_MODULES=cosim.test_cosim COSIM_SEEDS=24
 | `COSIM_H2C` | words pre-loaded into the H2C FIFO on both sides (default 3) |
 | `COSIM_THREADS` | 2 (default): a second random program runs on thread 1; 1: thread 0 only |
 
-A mismatching seed's program is saved as `test/cosim/fail_seed<N>.s`.
+Compared after HALT: both threads' registers and halt codes, POUT, PINCFG, the
+data words, the C2H contents, FLAGS, STATUS, and the full pad-edge log
+(TIME, pin, level) against the ISS's pin log. A mismatching seed's program is
+saved as `test/cosim/fail_seed<N>.s`.
 Triage: `SEED=<N> make -C test COCOTB_TEST_MODULES=cosim.test_trace` prints
 the first diverging instruction; `cosim.test_ser_probe` sweeps serializer
 receive timing and pad latency (`PROBE_*` variables); `cosim.test_ser_trace`

@@ -73,7 +73,12 @@ serializer units; the shared resources are partitioned so every blocking
 operation still completes (non-blocking FIFO ops in both threads, flag bits
 0..2 and 4..6 per thread with bits 3 and 7 as start handshakes the other
 thread may wait on, serializer unit 0 for thread 0 and unit 1 for thread 1),
-and thread 1's registers and halt code are compared too. The harness
+and thread 1's registers and halt code are compared too. Output timing is
+compared as well: the harness watches all 14 pad pins through PinBus,
+anchors PinBus's cycle counter to the RTL's TIME once per run, and checks
+the complete list of pad edges (TIME, pin, level) against the ISS's pin
+log, so every immediate, timed and serializer-driven edge of every program
+has to land on the same cycle in both models. The harness
 (`test/cosim/test_cosim.py`, `common.py`) pre-loads the same words into H2C
 on both sides, runs the same pad model as the system tests (PinBus:
 loopback and pull-ups), calibrates the ISS start phase against the RTL once
@@ -153,7 +158,7 @@ derived from the contract sentences in `ARCH.md` §6.
 ## 8. Co-simulation findings (generator extension, 2026-09-17)
 
 Extending the generator to the FIFOs, the CRC unit, the serializers, the
-signal flags and timed outputs, with the start phase calibrated, found nine
+signal flags and timed outputs, with the start phase calibrated, found eleven
 places where the ISS did not model the RTL's cycle-level behaviour. The RTL
 was right each time (it follows ISA.md 4.7 and NOTES-ser.md, and its
 serializer modes are validated by the protocol peer models); the ISS was
@@ -195,6 +200,18 @@ corrected and ISA.md 4.7 now states the rules:
    in the RTL); the ISS reported the other thread's `run` bit, which stays
    set after `HALT`. Found by two-thread programs reading `RDSTAT` after
    the other thread had halted; ISA.md 4.10 now says "active".
+10. (pad-edge comparison) Immediate pin writes (`SETP`/`CLRP`/`OUTP`/
+    `PINCFG`) bypassed the ISS's pad register stage: the pad was latched
+    inside the peripheral tick, after the execute phase had already changed
+    POUT, so those edges appeared one cycle earlier than the RTL's while
+    timed and serializer edges were right. The pad is now latched at the
+    start of the cycle, before any instruction executes. Only the edge log
+    could see this: end-state comparison and `INP` are blind to it.
+11. (pad-edge comparison) A timed output whose target had already passed
+    ("late") was applied by the ISS in the cycle of the instruction; the RTL
+    writes every timed output into the queue first, so a late entry fires
+    in the next cycle and reaches the pad the cycle after. Queue entries now
+    carry their enqueue cycle and cannot fire in it.
 
 The start-phase calibration also settled the earlier `RDTIME` question: the
 RTL's first instruction sees TIME 1, the ISS default, and the phase does not
@@ -207,5 +224,8 @@ category alone; plus 120 timeline, 192 master-mode and 72 Manchester
 receive-probe combinations identical. With two threads (the default since
 2026-09-18): **296 of 296 seeds match** (56 on the Mac, 160 in the mini's
 VM with 93,350 instruction words, 80 natively on the mini with 80-step
+programs). With the pad-edge comparison (also since 2026-09-18): **272 of
+272 two-thread seeds match with all 35,434 pad edges identical** (8 and 24
+on the Mac, 160 in the mini's VM, 80 natively on the mini with 80-step
 programs). Sweeps run on the mini with `scripts/remote_cosim.sh`
 (docs/RUNNER.md), in its VM or natively.

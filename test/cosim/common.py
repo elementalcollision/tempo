@@ -34,7 +34,10 @@ RUN_WORD = 1 | (1 << 16)          # CTRL: run0 + time_rst, written together
 RUN_WORD2 = 1 | 2 | (1 << 16)     # CTRL: run0 + run1 + time_rst
 CSR_T1_R0 = 0x18
 T1_ORG = 0x200                    # thread 1's reset PC (word address); its program must end below the data area
-COMPARE_KEYS = ("regs", "regs1", "pout", "pincfg", "haltcode", "haltcode1", "data", "c2h", "flags", "status")
+COMPARE_KEYS = ("regs", "regs1", "pout", "pincfg", "haltcode", "haltcode1", "data", "c2h", "flags", "status", "pin_events")
+# Pad pins whose edges are compared: uio 0..7 (resolved level, pull-up when
+# released) and uo 10..15 (driven level); 8/9 are the host's MISO/IRQ.
+PAD_PINS = tuple(range(0, 8)) + tuple(range(10, 16))
 
 PROBE_SRC = (
     "        rdtime r1\n"
@@ -102,6 +105,7 @@ def iss_machine(words, h2c, time0, threads=1):
         assert m.push(w), "H2C pre-load exceeds the FIFO depth"
     m.write_csr(CSR_CTRL, RUN_WORD2 if threads == 2 else RUN_WORD)
     m.align_start(time0)
+    m.time0 = time0
     return m
 
 
@@ -116,6 +120,7 @@ def iss_state(m):
     if getattr(m, "threads_used", 1) == 2:
         st["regs1"] = m.regs(1)[1:]
         st["haltcode1"] = m.haltcode(1)
+    st["pin_events"] = iss_pin_events(m)
     c2h = []
     while True:
         w = m.pop()
@@ -153,10 +158,39 @@ def calibrate(rtl_probe):
     return None
 
 
+def iss_pin_events(m):
+    """(TIME, pin, level) pad edges of the run, in TIME order; the events at
+    the first tick only establish the initial levels and are dropped."""
+    t0 = getattr(m, "time0", 0)
+    return sorted((t, p, v) for (t, p, v) in m.pin_log if p in PAD_PINS and t > t0)
+
+
+def rtl_pin_events(pins, offset):
+    """PinBus (cycle, pin, level) events mapped to TIME with the anchor
+    `offset` = time_q - pins.cycle read in the same cycle; pre-run events
+    (reset, program load) have TIME <= 0 and are dropped."""
+    return sorted((c + offset, p, v) for (c, p, v) in pins.events if p in PAD_PINS and c + offset > 0)
+
+
+def compare_pin_events(exp, got, limit=6):
+    if exp == got:
+        return None
+    n = min(len(exp), len(got))
+    i = next((i for i in range(n) if exp[i] != got[i]), n)
+    ctx = lambda ev: " ".join(f"({t},{p},{v})" for t, p, v in ev[max(0, i - 2):i + limit])
+    return (f"pin_events differ at #{i} of {len(exp)}/{len(got)} (TIME,pin,level): "
+            f"iss=[{ctx(exp)}] rtl=[{ctx(got)}]")
+
+
 def compare(exp, got):
     diffs = []
     for k in COMPARE_KEYS:
         if k not in exp:
+            continue
+        if k == "pin_events":
+            d = compare_pin_events(exp[k], got[k])
+            if d:
+                diffs.append(d)
             continue
         if exp[k] != got[k]:
             if isinstance(exp[k], list):

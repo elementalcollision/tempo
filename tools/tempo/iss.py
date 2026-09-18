@@ -93,7 +93,7 @@ class ThreadState:
     retired: int = 0
 
     # timed-output FIFO (ISA.md 4.5): entries {t, val16, mask16}
-    toq: List[Tuple[int, int, int]] = field(default_factory=list)
+    toq: List[Tuple[int, int, int, int]] = field(default_factory=list)   # (t, val, mask, enqueue cycle)
 
     # INT sample (ARCH.md sec 6)
     int_armed: bool = False
@@ -784,7 +784,10 @@ class Machine:
             return _StepOutcome(False)
         if isa.sign_extend(self.time - t, 32) >= 0:
             th.late = True
-        th.toq.append((_mask32(t), val & 0xFFFF, mask & 0xFFFF))
+        # the entry is written into the queue at the end of this cycle (RTL):
+        # it can fire from the next cycle on, so a late target fires one
+        # cycle after the instruction and shows on the pad the cycle after
+        th.toq.append((_mask32(t), val & 0xFFFF, mask & 0xFFFF, self.time))
         return _StepOutcome(True)
 
     def _watch_level(self, th: "ThreadState") -> int:
@@ -1514,17 +1517,23 @@ class Machine:
 
     def step_cycle(self) -> None:
         """Advance the machine by exactly one clock cycle."""
+        # The pads show the output registers as they stood at the start of
+        # the cycle: an immediate pin write executed this cycle (SETP/OUTP/
+        # PINCFG), a timed output firing this cycle and a serializer bit
+        # boundary this cycle all reach the pads next cycle (RTL pout_r /
+        # out_lvl_q), and PINS two cycles after that.
+        pad_q = self._raw_pad_vector()
         issuer = (self.time + self.slot_phase) & 1
         self._issue(issuer)
         self._execute(1 - issuer)
-        self._tick_peripherals()
+        self._tick_peripherals(pad_q)
         self.time += 1
 
     def _fire_timed(self, th: "ThreadState") -> None:
         if not th.toq:
             return
-        t, val, mask = th.toq[0]
-        if isa.sign_extend(self.time - t, 32) >= 0:
+        t, val, mask, enq = th.toq[0]
+        if enq < self.time and isa.sign_extend(self.time - t, 32) >= 0:
             th.toq.pop(0)
             self._apply_pout(mask, val)
 
@@ -1559,14 +1568,10 @@ class Machine:
                 th.int_ready = True
                 th.int_armed = False
 
-    def _tick_peripherals(self) -> None:
-        # Output register stage, as in the RTL: the pads show POUT and the
-        # serializer levels as they stood at the start of this cycle, so a
-        # change made during cycle t (immediate or timed output, serializer
-        # bit boundary) reaches the pads in cycle t + 1 and, through the
-        # two-flop synchronizer, PINS (INP/INT/watcher/serializer RX) in
-        # cycle t + 3. External inputs are not registered on the way in.
-        pad_q = self._raw_pad_vector()
+    def _tick_peripherals(self, pad_q: int) -> None:
+        # `pad_q` is this cycle's pad vector, latched by step_cycle before
+        # the execute phase (output register stage, see there). External
+        # inputs are not registered on the way in.
         # Timed-output FIFOs fire in thread order (thread 1 wins on any
         # overlapping mask bits, since it applies after thread 0 -- ISA.md 4.5).
         for th in self.threads:

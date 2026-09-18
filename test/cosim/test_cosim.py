@@ -3,7 +3,9 @@
 For each seed: generate a random program (gen.py), assemble it, run it on the
 Python ISS and on the RTL (loaded over the SPI host port), then compare the
 architectural state after HALT: r1..r7 of thread 0, POUT, PINCFG, HALTCODE,
-the data area (words 0x300..0x3FF), the C2H FIFO contents, FLAGS and STATUS.
+the data area (words 0x300..0x3FF), the C2H FIFO contents, FLAGS and STATUS,
+and the full list of pad edges (TIME, pin, level) seen by the PinBus pad model
+against the ISS's pin log, so output timing is checked cycle by cycle.
 Both sides start with the same words pre-loaded into H2C, the same pad
 baseline (PinBus: uio loopback with pull-ups, ui_in[7:3] = 0) and, after a
 one-off calibration (common.py), the same TIME and thread-slot phase.
@@ -20,7 +22,7 @@ import pathlib
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import ClockCycles, RisingEdge, ReadOnly
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -31,8 +33,8 @@ from tempo_tb.spi_host import SpiHost                       # noqa: E402
 from tempo_tb.pins import PinBus                            # noqa: E402
 from cosim.common import (                                  # noqa: E402
     CSR_CTRL, CSR_STATUS, CSR_HALTCODE, CSR_POUT, CSR_PINCFG, CSR_FLAGS, CSR_T0_R0, CSR_T1_R0,
-    DATA_WORD0, DATA_WORDS, MAX_CYCLES, RUN_WORD, RUN_WORD2, PROBE_SRC,
-    ops_from_env, make_program, iss_run, calibrate, compare,
+    DATA_WORD0, DATA_WORDS, MAX_CYCLES, RUN_WORD, RUN_WORD2, PROBE_SRC, PAD_PINS,
+    ops_from_env, make_program, iss_run, calibrate, compare, rtl_pin_events,
 )
 
 
@@ -45,17 +47,27 @@ async def reset(dut):
     await ClockCycles(dut.clk, 5)
 
 
-async def run_rtl(dut, host, words, h2c, threads=1):
+async def time_anchor(dut, pins):
+    """TIME - PinBus cycle, read in one cycle: maps PinBus events to TIME."""
+    await RisingEdge(dut.clk)
+    await ReadOnly()
+    return int(dut.user_project.u_top.time_q.value) - pins.cycle
+
+
+async def run_rtl(dut, host, words, h2c, threads=1, pins=None):
     # Match the ISS's zero-initialised memory: zero the data area the generator
     # may read before writing (real SRAM powers up random; sim memory is X).
     await host.write_mem(DATA_WORD0 * 4, [0] * DATA_WORDS)
     await host.load_program(words, 0)
     if h2c:
         await host.push(h2c)
+    if pins is not None:
+        pins.clear_events()
     await host.write_csr(CSR_CTRL, RUN_WORD2 if threads == 2 else RUN_WORD)
     await host.wait_halted(0, timeout_cycles=MAX_CYCLES * 2)
     if threads == 2:
         await host.wait_halted(1, timeout_cycles=MAX_CYCLES * 2)
+    offset = await time_anchor(dut, pins) if pins is not None else 0
     regs = [await host.read_csr(CSR_T0_R0 + i) for i in range(1, 8)]
     haltcode = await host.read_csr(CSR_HALTCODE)
     st = {
@@ -71,6 +83,8 @@ async def run_rtl(dut, host, words, h2c, threads=1):
     if threads == 2:
         st["regs1"] = [await host.read_csr(CSR_T1_R0 + i) for i in range(1, 8)]
         st["haltcode1"] = (haltcode >> 8) & 0xFF
+    if pins is not None:
+        st["pin_events"] = rtl_pin_events(pins, offset)
     return st
 
 
@@ -106,6 +120,7 @@ async def test_cosim(dut):
 
     pins = PinBus(dut)      # pad model shared with the system tests; construct before SpiHost
     pins.start()
+    pins.watch(*PAD_PINS)   # every pad edge of every run is compared with the ISS's pin log
     host = SpiHost(dut)
     time0 = await calibrate_rtl(dut, host)
 
@@ -117,7 +132,7 @@ async def test_cosim(dut):
             uses_total[k] = uses_total.get(k, 0) + v
         exp = iss_run(words, h2c, time0, threads)
         await reset(dut)
-        got = await run_rtl(dut, host, words, h2c, threads)
+        got = await run_rtl(dut, host, words, h2c, threads, pins)
         diffs = compare(exp, got)
         if diffs:
             path = ROOT / "test" / "cosim" / f"fail_seed{seed}.s"
@@ -125,6 +140,6 @@ async def test_cosim(dut):
             failures.append((seed, diffs))
             dut._log.error(f"seed {seed}: " + "; ".join(diffs) + f" (program saved to {path})")
         else:
-            dut._log.info(f"seed {seed}: match ({len(words)} words, c2h={len(got['c2h'])} words, halt={got['haltcode']}" + (f"/{got['haltcode1']}" if threads == 2 else "") + ")")
+            dut._log.info(f"seed {seed}: match ({len(words)} words, c2h={len(got['c2h'])} words, halt={got['haltcode']}" + (f"/{got['haltcode1']}" if threads == 2 else "") + f", {len(got['pin_events'])} pad edges)")
     dut._log.info("category counts over all seeds: " + ", ".join(f"{k}={v}" for k, v in sorted(uses_total.items())))
     assert not failures, f"{len(failures)} of {seeds} seeds mismatched: {failures}"
