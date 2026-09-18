@@ -298,7 +298,15 @@ VM with 93,350 instruction words, 80 natively on the mini with 80-step
 programs). With the pad-edge comparison (also since 2026-09-18): **272 of
 272 two-thread seeds match with all 35,434 pad edges identical** (8 and 24
 on the Mac, 160 in the mini's VM, 80 natively on the mini with 80-step
-programs). With the watcher and `INT` in the mix (since 2026-09-18): **40
-two-thread and 16 single-thread seeds match** on the Mac, and the directed
-watcher probe agrees on all 2,240 combinations. Sweeps run on the mini with
+programs). The 2026-09-18 extensions, each swept as it landed: watcher and
+`INT` (40 two-thread and 16 single-thread seeds on the Mac, 160 in the
+mini's VM, 80 natively on the mini with 80-step programs, and the 2,240
+watcher-probe combinations), the two FIFO regimes (24 + 24 on the Mac, 80
+natively), `J`/`JALR`/`OUTPB`/`OUTTB` (24 + 16), the external stimulus
+(24 + 16 and the 180 stimulus-probe combinations), the IRQ line (24 + 16)
+and the undefined encodings with r0 operands (24 + 16). The final tree,
+with everything enabled: **24 two-thread and 16 single-thread seeds on the
+Mac, 160 in the mini's VM (94,064 instruction words, 18,789 pad edges) and
+80 natively on the mini with 80-step programs (48,770 words, 10,692 pad
+edges), all matching.** Sweeps run on the mini with
 `scripts/remote_cosim.sh` (docs/RUNNER.md), in its VM or natively.
