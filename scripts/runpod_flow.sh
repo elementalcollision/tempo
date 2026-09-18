@@ -81,9 +81,15 @@ EOS
     ssh "$1" "$2" "$3" "$4" "$5" 'cd /workspace/tempo && for l in runs/*.log; do echo "== $l: $(grep -cE "^\[INFO\]|Starting step" $l) lines, last: $(tail -1 $l | cut -c1-120)"; done; ls runs/*/final/metrics.json 2>/dev/null'
     ;;
   fetch)
-    ep=$($0 ssh-endpoint "$1"); set -- $ep
-    mkdir -p "$ROOT/runs/variants-$1"
-    rsync -az --include "*/" --include "final/***" --include "reports/***" --include "*.log" --exclude "*" -e "ssh $2 $3 $4 $5" "$1:/workspace/tempo/runs/" "$ROOT/runs/variants-$1/"
+    pod=$1; ep=$($0 ssh-endpoint "$1"); set -- $ep
+    # explicit paths per run: rsync's "final/***" is anchored to the transfer root and misses runs/<v>/final
+    mkdir -p "$ROOT/runs/variants-$pod"
+    for v in $(ssh "$1" "$2" "$3" "$4" "$5" 'ls -d /workspace/tempo/runs/*/ | xargs -n1 basename'); do
+      mkdir -p "$ROOT/runs/variants-$pod/$v"
+      for d in final reports; do rsync -az -e "ssh $2 $3 $4 $5" "$1:/workspace/tempo/runs/$v/$d/" "$ROOT/runs/variants-$pod/$v/$d/" 2>/dev/null || true; done
+      rsync -az -e "ssh $2 $3 $4 $5" "$1:/workspace/tempo/runs/$v.log" "$ROOT/runs/variants-$pod/$v.log" 2>/dev/null || true
+    done
+    ls "$ROOT"/runs/variants-$pod/*/final/metrics.json 2>/dev/null || echo "no final/metrics.json fetched: do not delete the pod yet"
     ;;
   delete)
     api -X DELETE "$API/pods/$1" | head -c 300; echo

@@ -1,8 +1,10 @@
 # Flow exploration on RunPod CPU pods
 
-*(2026-09-18. Recipe validated up to the bootstrap on the first trial pod
-(cpu5c, 8 vCPU, Iceland, $0.28/h); the `base` control flow's result is the
-next entry.)*
+*(2026-09-18. Recipe validated end to end on the first trial pod (cpu5c,
+8 vCPU, 16 GB, AMD EPYC 4564P, Iceland, $0.28/h): bootstrap in minutes,
+the `base` control flow complete in 2 h 27 min with 0 routing violations,
+$0.83 in total. Its final metrics were lost to a fetch bug (below), so the
+bit-for-bit comparison with sprint-6h is still owed by the first batch.)*
 
 ## Why
 
@@ -63,6 +65,12 @@ netlist.
 
 Settled on the trial: the SSH endpoint comes from `runpodctl ssh info`
 (the pod JSON carries raw newlines in the injected keys), `runpod/base`
-installs the account's keys on a CPU pod, and the cache serves the pinned
-version. Still open: whether the x86 OpenROAD build reproduces the arm64
-metrics (the `base` variant answers that) and the x86 runtime per flow.
+installs the account's keys on a CPU pod, the cache serves the pinned
+version, and one 4-thread flow takes 2 h 27 min on the EPYC pod (the M4
+mini: about 2 h; the mini VM: about 3 h 45 min). Lesson recorded in the
+script: the first `fetch` used rsync filter rules anchored at the transfer
+root and copied nothing, and the pod was deleted before checking, so the
+`base` metrics went with it; `fetch` now copies explicit per-run paths and
+says when no `final/metrics.json` came back, and a pod is only deleted
+after that check. Still open: whether the x86 OpenROAD build reproduces the
+arm64 metrics bit for bit (the `base` variant of the first batch).
