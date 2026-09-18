@@ -52,6 +52,15 @@ def from_vector(v, threads):
     return st
 
 
+# every RTL name the lanes read (readout vectors, lane control)
+READOUT_NAMES = (["u_top.pout_q", "u_top.pcfg_q", "u_top.haltcode", "u_top.flags_q", "u_top.run", "u_top.irq_mask",
+                  "u_top.h_h2c_level", "u_top.illegal", "u_top.u_tio.thr[0].late_r", "u_top.u_tio.thr[1].late_r",
+                  "u_top.sig_q", "u_top.u_core.halted_r[0]", "u_top.u_core.halted_r[1]", "u_top.h_c2h_level",
+                  "u_top.u_sys.u_c2h_fifo.head_r", "u_top.time_q", "u_top.time_rst"]
+                 + [f"u_top.u_sys.u_c2h_fifo.mem[{i}]" for i in range(4)]
+                 + [f"u_top.u_core.rf[{i}]" for i in list(range(1, 8)) + list(range(9, 16))])
+
+
 class NetReader:
     """Vectorised readout of the named state nets of a compiled program.
     `bits(nets, lanes)` must return a [len(nets), len(lanes)] uint32 0/1

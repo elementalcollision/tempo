@@ -1,0 +1,130 @@
+# lanes: lane-parallel co-simulation of TEMPO
+
+`lanes/` runs thousands of random TEMPO programs at once, one program per
+lane, on the synthesized gate-level netlist, next to a vectorised
+instruction-set simulator, and compares every lane the way `test/cosim`
+compares one program: registers and halt codes of both threads, POUT,
+PINCFG, the 256 data words, the C2H FIFO, FLAGS, STATUS and every pad edge
+(TIME, pin, level) including the IRQ line. The netlist runs bit-sliced: on
+the CPU with numpy (64 lanes per `uint64`) or on the Apple GPU as one Metal
+kernel through MLX (32 lanes per `uint32`, 131,072 lanes on an M5 Max). The
+RTL, `tools/tempo/iss.py` and `test/cosim/` are unchanged and remain the
+reference; the existing sweeps keep running as they are.
+
+## Pieces
+
+| Module | What it does |
+|---|---|
+| `netlist.py` | Yosys JSON -> flat levelised program. Two sources: the generic-gate netlist of the RTL (`synth_generic`: `synth; flatten; opt`, SRAM macro as the blackbox stub, `-DTEMPO_MEM_IHP`) and the signoff netlist `test/gate_level_netlist.v` (`read_signoff`, cell functions from the liberty file). Smart constructors fold constants (tie cells), remove buffers and delay gates, hash-cons, lower every flop flavour to a plain D flop with explicit enable/reset logic, drop dead logic, absorb inverters, levelise and renumber so each (level, op) group writes a contiguous range. RTL net names are kept (vectors that the signoff netlist split bit by bit are reassembled). |
+| `liberty.py` | Liberty reader: pin directions, `function` strings, `ff` groups. Mux cells are recognised by truth table and stay muxes. |
+| `names.py` | Recovers names the signoff netlist lost (placement renamed the POUT[15:10] flops) by matching per-flop simulation traces against the generic netlist, then re-checks them on fresh programs. |
+| `sim_cpu.py` | Bit-sliced numpy evaluator (`BitSim`) and the lane machinery (`NetlistLanes`): power-on state, SRAM image, the SPI boot, the stimulus schedule, the PinBus pad model, the edge hash, halt detection, the post-halt window, readout by net name. |
+| `sim_mlx.py` | The same, as one generated Metal kernel (`mx.fast.metal_kernel`) that runs K cycles of every lane per launch with the lane machinery on the device; state buffers are MLX arrays updated in place and shared with numpy (unified memory). Bit-identical to `sim_cpu`. |
+| `host.py` | The host side of a lane's boot as a per-cycle waveform: reset, `WRITE_CSR IRQ_MASK`, `PUSH` of the pre-loaded H2C words, `WRITE_CSR CTRL` (run + time_rst), SPI mode 0 exactly as `test/tempo_tb/spi_host.py` drives it. |
+| `iss_vec.py` | `tools/tempo/iss.py` ported to arrays of shape [L]; lockstep-identical to the scalar `Machine`. `iss_lockstep.py` checks that and benchmarks it. |
+| `stim.py` | `stimulus.make_schedule` reproduced bit for bit with numpy's MT19937 (0.6 ms instead of 8 ms per seed). |
+| `jobs.py` | A seed's program as `test/cosim` builds it (`fast_make_program`: `common.make_program` with one assembly instead of two, identical output) and the worker task that runs a chunk of seeds on the vectorised ISS and returns packets. |
+| `readout.py` | The compared state of a lane as a fixed 284-word vector, extracted for thousands of lanes at once. |
+| `events.py` | The per-lane pad-edge fingerprint: a splitmix64 rolling hash of (TIME, pin, level) plus a count. |
+| `run.py` | The harness (below). |
+| `whatif.py` | Classifies a mismatching seed against the known causes (below). |
+| `trace.py` | One seed side by side: the scalar ISS's retired instructions and pad edges against the netlist's pad edges and any named RTL signal, cycle by cycle. |
+| `remote.sh` | Sync and run on the Mac mini (native macOS, `~/lanes`). |
+
+## How a lane runs
+
+1. **Load.** Every flop and the SRAM read register at 0, the SRAM holds the
+   program image and zeros (the RTL harness writes the data area with zeros;
+   here nothing is X).
+2. **Boot** over the real SPI host port on ui_in[2:0]: rst_n low 5 cycles,
+   high 5, then `IRQ_MASK`, `PUSH`, `CTRL` with SpiHost's bit timing. SCK is
+   clk/2 by default (`--half 1`). HOST.md specifies SCK <= clk/6; the port
+   synchronises SCK, CS_n and MOSI through the same two flops, so write-only
+   transactions arrive bit-exactly at clk/2 (`tests/test_sim_cpu.py` reads
+   IRQ_MASK, the H2C words and the run bits back by name). Each transaction
+   is padded to an even number of cycles: the core's slot phase runs freely
+   from reset, so an odd-length transaction would move the phase relative to
+   the CTRL write. With the padding the start-phase probe gives the RTL
+   harness's result (`align_start(0)`, the first instruction sees TIME 1) at
+   every SCK rate and for any preceding traffic.
+3. **Run** with the seed's stimulus on ui_in[7:3], applied in the cycle whose
+   TIME the event names (TIME is tracked per lane from the host's `time_rst`
+   pulse and checked against `time_q` in the tests). Pads: uio resolves as
+   PinBus does (the chip's OE wins, else the pull-up), uo is driven. Every pad
+   change of a lane with TIME > 0 is folded into its edge hash.
+4. **Halt** is read from `u_top.u_core.halted_r`; the lane then runs
+   `--post` more cycles (64 by default: the RTL harness also keeps recording
+   until its STATUS poll sees the halt) and is read out by net name.
+
+The ISS side starts exactly as `cosim.common.iss_machine` does and stops two
+cycles after the last HALT, as `cosim.common.iss_run` does.
+
+## The harness
+
+```bash
+source scripts/env.sh
+python -m lanes.run --seeds 1-10000 --lanes 4096                                # CPU (numpy)
+python -m lanes.run --seeds 1-100000 --lanes 16384 --backend mlx --workers 16   # GPU
+python -m lanes.run ... --netlist signoff                                       # the signoff netlist
+python -m lanes.whatif --json run.json                                          # classify its mismatches
+python -m lanes.trace --seed 4656 --from 380 --to 400 --signals u_top.pout_q   # one seed, side by side
+lanes/remote.sh sync && lanes/remote.sh run m3 --seeds 1-10000 --lanes 4096     # on the mini
+python -m pytest lanes/tests                                                    # ~2 min
+```
+
+Worker processes build each seed's program (`make_program(seed, len,
+ALL_OPS, 3, threads=2, stim=True)`, `make_schedule(seed, MAX_CYCLES)` up to
+`--horizon`, `irq_mask_for(seed)`), run it on the vectorised ISS and hand
+the main process a packet (image, boot waveform, packed schedule, the ISS's
+readout vector). The main process keeps the netlist lanes full and compares
+readout vectors in bulk. A lane that runs past the stimulus horizon is re-run
+at the end with the whole schedule. A mismatching seed is saved as
+`fail_seed<N>.s` and re-run scalar (scalar ISS against one CPU netlist lane
+keeping its edge list), which names the first differing edge.
+
+`whatif.py` then sorts mismatches by cause: re-run scalar, a seed that
+matches with a longer ISS post-halt window is **A1** (a generator artefact:
+a timed output still queued at HALT, see VERIFICATION.md), one that matches
+with the ISS subclass modelling **finding 15** is F15, and anything else is
+**new** and needs a human (`trace.py`, then `test/cosim` on the RTL to
+confirm).
+
+## Results (2026-09-18)
+
+| Milestone | Check | Result |
+|---|---|---|
+| M1 | generic-gate netlist on the CPU evaluator vs `cosim.common.iss_run`: seeds 1..8 one lane each; 64 seeds in 64 lanes | all match, every key incl. every pad edge (`tests/test_sim_cpu.py`) |
+| M2 | vectorised ISS vs scalar `Machine`, whole state every cycle | 256 two-thread + 64 one-thread seeds, 335,447 lane-cycles, identical; three adversarial reviews (every handler diffed, 7.5 M lane-cycles of directed lockstep, iss.py's uncovered paths exercised) found nothing |
+| M3 | 10,000 seeds, 4,096 CPU lanes, on the mini | 9,992 match; 8 mismatch (5 A1, 3 finding 15), all 8 reproduced with identical diffs by `test_cosim` on the RTL under Icarus |
+| M4 | Metal evaluator bit-identical to the CPU one; 100,000 seeds in one run | identical state every 16 cycles (`tests/test_sim_mlx.py`); 100,000 seeds in 97.6 s: 99,908 match, 92 mismatch (57 A1, 23 finding 15, 12 new, see below) |
+| M5 | the signoff netlist (30,734 gates from sg13cmos5l cells, 2,832 flops) | same start phase; same readout as the generic netlist lane for lane; Metal bit-identical to CPU on it; 100,000-seed runs below |
+
+Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
+
+| | lane-cycles/s |
+|---|---|
+| numpy evaluator, generic netlist, 4,096 lanes | 0.85 M (signoff 0.79 M) |
+| Metal evaluator, generic netlist, 4,096 / 16,384 / 65,536 / 131,072 lanes | 6.8 M / 17.3 M / 50 M / 81.5 M |
+| vectorised ISS, 4,096 lanes, one core | 3.0-3.3 M |
+| scalar ISS, one core | 0.05 M |
+
+End to end, the CPU harness ran 10,000 seeds in 95.8 s on the mini (104
+programs/s; 4,096 lanes, ISS in-process) and the GPU harness 100,000 seeds
+in 97.6 s on the M5 Max (1,024 programs/s, i.e. 3.7 million per hour). The
+GPU was busy 10% of that time: the limit is building programs in Python
+(`make_program`, mostly the assembler, ~2.5 ms per seed per core), not
+simulating them. Each program is ~960 cycles on the ISS and ~1,450 on the
+netlist lane (boot and post-halt window included).
+
+## Limits and choices
+
+* Two-valued, zero-delay, single clock: the netlists are simulated
+  functionally (the signoff netlist's timing is STA's business); async resets
+  would be simulated as synchronous (none are used: every signoff flop's
+  RESET_B is tied high).
+* The compared state of a finished lane is read after the launch or chunk in
+  which it finished; it is frozen once every thread has halted (nothing that
+  is compared can change after HALT), and the edge hash stops at the end of
+  the post-halt window.
+* SCK = clk/2 is outside HOST.md's clk/6 limit (write-only traffic, checked
+  functionally); `--half 3` gives a legal rate.

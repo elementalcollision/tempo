@@ -799,13 +799,15 @@ def _absorb_inverters(gates, roots):
 # Yosys front ends and caching
 # ==========================================================================
 
-def synth_generic(out=None, yosys="yosys"):
+def synth_generic(out=None, yosys="yosys", src_dir=None):
     """Synthesize the RTL (info.yaml's sources, the SRAM macro as the blackbox
-    stub, -DTEMPO_MEM_IHP so tempo_mem instantiates it) to generic gates."""
+    stub, -DTEMPO_MEM_IHP so tempo_mem instantiates it) to generic gates;
+    src_dir (default src/) lets a mutated copy of the RTL be synthesized."""
     out = out or BUILD / "generic.json"
     BUILD.mkdir(parents=True, exist_ok=True)
-    srcs = " ".join(f"src/{s}" for s in RTL_SOURCES)
-    script = (f"read_verilog -DTEMPO_MEM_IHP -Isrc {srcs}\n"
+    sd = str(src_dir) if src_dir is not None else "src"
+    srcs = " ".join(f"{sd}/{s}" for s in RTL_SOURCES)
+    script = (f"read_verilog -DTEMPO_MEM_IHP -I{sd} {srcs}\n"
               f"hierarchy -check -top {TOP}\n"
               f"synth -top {TOP}\n"
               "flatten\n"
@@ -836,10 +838,23 @@ def load_program(which="generic", rebuild=False, **kw):
     if rebuild or not js.exists():
         (synth_generic if which == "generic" else read_signoff)(js)
     deps = [js, pathlib_file(__file__), pathlib_file(liberty.__file__)]
+    if which != "generic":
+        deps.append(pathlib_file(__file__).parent / "names.py")
     if pk.exists() and not rebuild and all(pk.stat().st_mtime >= p.stat().st_mtime for p in deps):
         with open(pk, "rb") as f:
             return pickle.load(f)
     prog = compile_json(js, **kw)
+    if which != "generic":
+        # names the netlist lost (placement renames some flops): recovered by
+        # matching simulation traces against the generic netlist (lanes.names)
+        from . import names as _names
+        from .readout import READOUT_NAMES
+        ref = load_program("generic")
+        rec = _names.recover(prog, ref, READOUT_NAMES)
+        prog.names.update(rec)
+        if not _names.verify(prog, ref, READOUT_NAMES):
+            raise RuntimeError("recovered names do not trace like the generic netlist")
+        prog.stats["recovered_names"] = {k: [int(x) for x in v] for k, v in rec.items()}
     with open(pk, "wb") as f:
         pickle.dump(prog, f)
     for w in prog.stats["warnings"]:

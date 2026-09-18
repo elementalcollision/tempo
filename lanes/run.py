@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import json
 import multiprocessing as mp
 import os
@@ -103,6 +104,8 @@ def main(argv=None):
     ap.add_argument("--out", default=str(ROOT / "lanes" / "build" / "run"))
     ap.add_argument("--triage", type=int, default=20, help="mismatching seeds re-run scalar (0: none)")
     ap.add_argument("--json", default=None, help="write the summary as JSON here")
+    ap.add_argument("--save-vectors", default=None,
+                    help="write every seed's netlist readout-vector digest here (.npz), to compare netlists")
     a = ap.parse_args(argv)
     step = a.step or (256 if a.backend == "mlx" else 64)
 
@@ -127,6 +130,7 @@ def main(argv=None):
 
     queue = collections.deque()
     lane_pk = [None] * L
+    digests = {}
     matched, mismatched, long_pk, net_timeouts = 0, [], [], []
     uses_total, static_total = collections.Counter(), collections.Counter()
     iss_cycles = 0
@@ -191,6 +195,9 @@ def main(argv=None):
                     net_timeouts.append(lane_pk[i])
             if done:
                 vec = eng.result_vectors(done)
+                if a.save_vectors:
+                    for i, row in zip(done, vec):
+                        digests[lane_pk[i].seed] = hashlib.blake2b(row.tobytes(), digest_size=8).digest()
                 iss = np.stack([lane_pk[i].iss for i in done])
                 ok = (vec == iss).all(axis=1)
                 matched += int(ok.sum())
@@ -262,6 +269,10 @@ def main(argv=None):
     print("category counts over all seeds: " + ", ".join(f"{k}={v}" for k, v in sorted(uses_total.items())))
     if summary["never_in_programs"]:
         print("mnemonics in no program: " + ", ".join(summary["never_in_programs"]))
+    if a.save_vectors:
+        ks = np.array(sorted(digests), dtype=np.int64)
+        np.savez_compressed(a.save_vectors, seeds=ks,
+                            digests=np.frombuffer(b"".join(digests[k] for k in ks), dtype=np.uint64))
     if a.json:
         with open(a.json, "w") as f:
             json.dump(summary, f, indent=1, default=str)
