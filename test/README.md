@@ -109,6 +109,7 @@ make -C test COCOTB_TEST_MODULES=cosim.test_cosim COSIM_SEEDS=24
 | `COSIM_LEN` | program length in generator steps (default 60) |
 | `COSIM_OPS` | comma list of categories: `pins,time,mem,fifo,crc,ser,ser_rx,ser_slave,sig,timed` (default all) |
 | `COSIM_H2C` | words pre-loaded into the H2C FIFO on both sides (default 3) |
+| `COSIM_THREADS` | 2 (default): a second random program runs on thread 1; 1: thread 0 only |
 
 A mismatching seed's program is saved as `test/cosim/fail_seed<N>.s`.
 Triage: `SEED=<N> make -C test COCOTB_TEST_MODULES=cosim.test_trace` prints

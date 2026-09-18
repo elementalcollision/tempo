@@ -373,7 +373,7 @@ software for reflected-output CRCs. Reset: width 32, poly 0, value 0, refin 0.
 | `[4]` | watcher `overrun` |
 | `[7:5]` | C2H fill level (0..4) |
 | `[10:8]` | H2C fill level (0..4) |
-| `[11]` | other thread running |
+| `[11]` | other thread active (its `run` bit set and it has not halted) |
 | `[19:12]` | signal flags |
 | `[21:20]` | timed-output FIFO fill level (0..2) |
 | `[31:22]` | 0 |

@@ -31,7 +31,10 @@ CSR_T0_R0 = 0x10
 DATA_WORD0, DATA_WORDS = 0x300, 256
 MAX_CYCLES = 300_000
 RUN_WORD = 1 | (1 << 16)          # CTRL: run0 + time_rst, written together
-COMPARE_KEYS = ("regs", "pout", "pincfg", "haltcode", "data", "c2h", "flags", "status")
+RUN_WORD2 = 1 | 2 | (1 << 16)     # CTRL: run0 + run1 + time_rst
+CSR_T1_R0 = 0x18
+T1_ORG = 0x200                    # thread 1's reset PC (word address); its program must end below the data area
+COMPARE_KEYS = ("regs", "regs1", "pout", "pincfg", "haltcode", "haltcode1", "data", "c2h", "flags", "status")
 
 PROBE_SRC = (
     "        rdtime r1\n"
@@ -48,19 +51,45 @@ def ops_from_env():
     return set(ALL_OPS) if s == "all" else {x for x in s.split(",") if x}
 
 
-def make_program(seed, length, ops, h2c_words):
-    """Returns (source, words, h2c_words_list, category_counts)."""
-    g = Gen(seed, length, h2c_words=h2c_words, phase_exact=True, **gen_kwargs(ops))
-    src = g.generate()
+def make_program(seed, length, ops, h2c_words, threads=1):
+    """Returns (source, words, h2c_words_list, category_counts).
+
+    With threads=2 a second program for thread 1 is placed at .org 0x200
+    (half the length of thread 0's) and the shared resources are partitioned
+    (see Gen): non-blocking FIFO ops in both threads, flag bits 0..2 / 4..6
+    per thread with 3 / 7 as start handshakes the other thread may wait on,
+    serializer unit 0 for thread 0 and unit 1 for thread 1 (so no master/slave
+    pairs, which need both units)."""
+    ops = set(ops)
+    if threads == 1:
+        g0 = Gen(seed, length, h2c_words=h2c_words, phase_exact=True, **gen_kwargs(ops))
+        src = g0.generate()
+        uses = dict(g0.uses)
+    else:
+        ops0 = ops - {"ser_slave"}
+        g0 = Gen(seed, length, h2c_words=h2c_words, phase_exact=True, label_prefix="L", ser_units=(0,),
+                 blocking_fifo=False, sig_bits=(0, 1, 2), handshake_bit=3, wait_bits=(7,), **gen_kwargs(ops0))
+        g1 = Gen(seed ^ 0x7E1, max(8, length // 2), h2c_words=0, phase_exact=True, label_prefix="T1L", ser_units=(1,),
+                 blocking_fifo=False, sig_bits=(4, 5, 6), handshake_bit=7, wait_bits=(3,), **gen_kwargs(ops0))
+        src0 = g0.generate()
+        src1 = g1.generate()
+        n0 = len(tasm.assemble(src0))
+        assert n0 <= T1_ORG, f"thread 0 program too long ({n0} words) for the .org {T1_ORG:#x} layout"
+        src = src0 + f"\n.org {T1_ORG:#x}\n" + src1
+        uses = dict(g0.uses)
+        for k, v in g1.uses.items():
+            uses["t1:" + k] = v
     words = tasm.assemble(src)
+    assert len(words) <= DATA_WORD0, f"program image ({len(words)} words) overlaps the data area"
     rng = random.Random(seed ^ 0x5EED)
     h2c = [rng.getrandbits(32) for _ in range(h2c_words)]
-    return src, words, h2c, g.uses
+    return src, words, h2c, uses
 
 
-def iss_machine(words, h2c, time0):
+def iss_machine(words, h2c, time0, threads=1):
     """An ISS loaded and started exactly as the RTL harness starts the DUT."""
     m = Machine()
+    m.threads_used = threads
     m.load_words(words, 0)
     # Pad baseline of the RTL harness (PinBus): ui_in[7:3] = 0, uio released
     # (pull-up 1, the Machine default), host SPI pins at their idle levels.
@@ -71,7 +100,7 @@ def iss_machine(words, h2c, time0):
     m.set_input(18, 0)
     for w in h2c:
         assert m.push(w), "H2C pre-load exceeds the FIFO depth"
-    m.write_csr(CSR_CTRL, RUN_WORD)
+    m.write_csr(CSR_CTRL, RUN_WORD2 if threads == 2 else RUN_WORD)
     m.align_start(time0)
     return m
 
@@ -84,6 +113,9 @@ def iss_state(m):
         "haltcode": m.haltcode(0),
         "data": [m.read_word((DATA_WORD0 + i) * 4) for i in range(DATA_WORDS)],
     }
+    if getattr(m, "threads_used", 1) == 2:
+        st["regs1"] = m.regs(1)[1:]
+        st["haltcode1"] = m.haltcode(1)
     c2h = []
     while True:
         w = m.pop()
@@ -97,10 +129,11 @@ def iss_state(m):
     return st
 
 
-def iss_run(words, h2c, time0):
-    m = iss_machine(words, h2c, time0)
+def iss_run(words, h2c, time0, threads=1):
+    m = iss_machine(words, h2c, time0, threads)
     m.run_until_halted(MAX_CYCLES)
-    assert m.halted(0), "ISS: program did not halt"
+    assert m.halted(0), "ISS: thread 0 did not halt"
+    assert threads == 1 or m.halted(1), "ISS: thread 1 did not halt"
     return iss_state(m)
 
 
@@ -123,6 +156,8 @@ def calibrate(rtl_probe):
 def compare(exp, got):
     diffs = []
     for k in COMPARE_KEYS:
+        if k not in exp:
+            continue
         if exp[k] != got[k]:
             if isinstance(exp[k], list):
                 if len(exp[k]) != len(got[k]):

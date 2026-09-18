@@ -100,7 +100,11 @@ scripts/remote_cosim.sh status          # mismatches and results so far (~/sweep
 ```
 
 The runner service and a sweep share the VM; a sweep started while the gds
-job is hardening only slows both down.
+job is hardening only slows both down. Since Homebrew on the mini was
+updated (2026-09-18) the mini also runs the simulation natively (Icarus 13
+and Python 3.12 from Homebrew, venv `~/tempo-venv`, the synced checkout):
+`scripts/remote_cosim.sh native 461 80 80` starts such a sweep, `nstatus` /
+`nlog` follow it; native and VM sweeps can run at the same time.
 
 ## Security note
 

@@ -9,14 +9,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "test"))
 from tempo_tb import SpiHost, CSR
 from tempo_tb.pins import PinBus
-from cosim.common import DATA_WORD0, DATA_WORDS, RUN_WORD, ops_from_env, make_program, iss_machine
+from cosim.common import DATA_WORD0, DATA_WORDS, RUN_WORD, RUN_WORD2, ops_from_env, make_program, iss_machine
 from cosim import test_cosim as tc
 
 FIELDS = ["run", "t_next", "hold", "act", "pos", "done", "samp", "armed", "rpos", "rval", "clk", "out", "pin"]
 
 
 def iss_rows(words, h2c, time0, unit, limit=3000):
-    m = iss_machine(words, h2c, time0)
+    m = iss_machine(words, h2c, time0, threads)
     rows = []
     for _ in range(300000):
         s = m.ser[unit]
@@ -35,12 +35,12 @@ def iss_rows(words, h2c, time0, unit, limit=3000):
 @cocotb.test(timeout_time=600, timeout_unit="ms")
 async def test_ser_trace(dut):
     seed = int(os.environ.get("SEED", "1")); unit = int(os.environ.get("SER_UNIT", "1"))
-    length = int(os.environ.get("COSIM_LEN", "60")); h2c_words = int(os.environ.get("COSIM_H2C", "3"))
+    length = int(os.environ.get("COSIM_LEN", "60")); h2c_words = int(os.environ.get("COSIM_H2C", "3")); threads = int(os.environ.get("COSIM_THREADS", "2"))
     cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
     pins = PinBus(dut); pins.start()
     host = SpiHost(dut)
     time0 = await tc.calibrate_rtl(dut, host)
-    src, words, h2c, _ = make_program(seed, length, ops_from_env(), h2c_words)
+    src, words, h2c, _ = make_program(seed, length, ops_from_env(), h2c_words, threads)
     await tc.reset(dut)
     await host.write_mem(DATA_WORD0 * 4, [0] * DATA_WORDS)
     await host.load_program(words, 0)
@@ -58,7 +58,7 @@ async def test_ser_trace(dut):
                             int(u.tx_pos_q.value), int(u.tx_done_q.value), int(u.tx_samp_q.value), int(u.rx_armed_q.value), int(u.rx_pos_q.value),
                             int(u.rx_result_valid_q.value), int(u.clk_lvl_q.value), int(u.out_lvl_q.value), (pins_q >> in_pin) & 1]))
     cocotb.start_soon(mon())
-    await host.write_csr(CSR.CTRL, RUN_WORD)
+    await host.write_csr(CSR.CTRL, RUN_WORD2 if threads == 2 else RUN_WORD)
     await host.wait_halted(0, timeout_cycles=600000)
     iss = iss_rows(words, h2c, time0, unit)
     dut._log.info(f"seed {seed} unit {unit}: RTL rows={len(rtl)} ISS rows={len(iss)}")

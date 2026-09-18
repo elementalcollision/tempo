@@ -66,7 +66,14 @@ through the uio pad loopback, `SSTAT` after a wait long enough for the bits
 to shift, `SSTOP`; and SPI master/slave pairs, one unit generating the
 clock on a uio pin and the other running on it in external-clock mode,
 exchanging words in both directions through the loopback), signal flags and
-`WAITSIG`, `IRQ`, `RDSTAT`. The harness
+`WAITSIG`, `IRQ`, `RDSTAT`. By default a second program runs on thread 1
+(`.org 0x200`, half the length), so the two threads interleave on the
+barrel and share POUT, the data words, the FIFOs, the flags and the
+serializer units; the shared resources are partitioned so every blocking
+operation still completes (non-blocking FIFO ops in both threads, flag bits
+0..2 and 4..6 per thread with bits 3 and 7 as start handshakes the other
+thread may wait on, serializer unit 0 for thread 0 and unit 1 for thread 1),
+and thread 1's registers and halt code are compared too. The harness
 (`test/cosim/test_cosim.py`, `common.py`) pre-loads the same words into H2C
 on both sides, runs the same pad model as the system tests (PinBus:
 loopback and pull-ups), calibrates the ISS start phase against the RTL once
@@ -146,7 +153,7 @@ derived from the contract sentences in `ARCH.md` §6.
 ## 8. Co-simulation findings (generator extension, 2026-09-17)
 
 Extending the generator to the FIFOs, the CRC unit, the serializers, the
-signal flags and timed outputs, with the start phase calibrated, found eight
+signal flags and timed outputs, with the start phase calibrated, found nine
 places where the ISS did not model the RTL's cycle-level behaviour. The RTL
 was right each time (it follows ISA.md 4.7 and NOTES-ser.md, and its
 serializer modes are validated by the protocol peer models); the ISS was
@@ -184,6 +191,10 @@ corrected and ISA.md 4.7 now states the rules:
    Manchester receive path and the clock of a receive-only master. The ISS
    stopped sampling with `rx_en` clear, which differed for a unit left armed
    by a sequence without `SSTOP` and reconfigured as a transmit-only master.
+9. (two threads) `RDSTAT` bit 11 is "other thread active" (`run & ~halted`
+   in the RTL); the ISS reported the other thread's `run` bit, which stays
+   set after `HALT`. Found by two-thread programs reading `RDSTAT` after
+   the other thread had halted; ISA.md 4.10 now says "active".
 
 The start-phase calibration also settled the earlier `RDTIME` question: the
 RTL's first instruction sees TIME 1, the ISS default, and the phase does not
@@ -193,5 +204,8 @@ Result: **224 seeds match, none mismatching** with all categories enabled:
 40 and 24 (programs of 80 steps) on the Mac, 160 on the Mac mini's VM
 (25,138 instruction words in that sweep) and 16 with the master/slave
 category alone; plus 120 timeline, 192 master-mode and 72 Manchester
-receive-probe combinations identical. Sweeps run on the mini with
-`scripts/remote_cosim.sh` (docs/RUNNER.md).
+receive-probe combinations identical. With two threads (the default since
+2026-09-18): **296 of 296 seeds match** (56 on the Mac, 160 in the mini's
+VM with 93,350 instruction words, 80 natively on the mini with 80-step
+programs). Sweeps run on the mini with `scripts/remote_cosim.sh`
+(docs/RUNNER.md), in its VM or natively.

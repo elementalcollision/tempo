@@ -932,7 +932,7 @@ class Machine:
                     | ((1 if th.w_overrun else 0) << 4)
                     | ((min(len(m.c2h), 4) & 0x7) << 5)
                     | ((min(len(m.h2c), 4) & 0x7) << 8)
-                    | ((1 if other.run else 0) << 11)
+                    | ((1 if (other.run and not other.halted) else 0) << 11)   # other thread active: RTL run_active = run & ~halted
                     | ((m.signals & 0xFF) << 12)
                     | ((min(len(th.toq), 2) & 0x3) << 20)
                 )

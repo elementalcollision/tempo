@@ -50,7 +50,17 @@ ALL_OPS = ("pins", "time", "mem", "fifo", "crc", "ser", "ser_rx", "ser_slave", "
 class Gen:
     def __init__(self, seed, length=60, pins=False, time_ops=False, mem=True,
                  fifo=False, crc=False, ser=False, ser_rx=False, ser_slave=False, sig=False, timed=False,
-                 h2c_words=0, phase_exact=False):
+                 h2c_words=0, phase_exact=False, label_prefix="L", ser_units=(0, 1), blocking_fifo=True,
+                 sig_bits=(0, 1, 2, 3, 4, 5, 6, 7), handshake_bit=None, wait_bits=()):
+        """Two-thread programs (common.make_program): each thread gets its own
+        Gen with a label prefix; shared resources are partitioned so that
+        every blocking operation still completes: blocking_fifo=False makes
+        both threads use the non-blocking FIFO ops (the other thread may
+        drain or fill the FIFOs), sig_bits are the flags this thread may set,
+        clear and wait on, handshake_bit is a flag it sets first thing and
+        never clears (the other thread may wait on it: wait_bits), ser_units
+        are the serializer units this thread may configure (ser_slave needs
+        both)."""
         self.r = random.Random(seed)
         self.length = length
         self.pins = pins
@@ -60,7 +70,13 @@ class Gen:
         self.crc = crc
         self.ser = ser
         self.ser_rx = ser_rx
-        self.ser_slave = ser_slave
+        self.ser_slave = ser_slave and len(ser_units) == 2
+        self.ser_units = tuple(ser_units)
+        self.blocking_fifo = blocking_fifo
+        self.sig_bits = tuple(sig_bits)
+        self.handshake_bit = handshake_bit
+        self.wait_bits = tuple(wait_bits)
+        self.label_prefix = label_prefix
         self.sig = sig
         self.timed = timed
         self.phase_exact = phase_exact
@@ -78,7 +94,15 @@ class Gen:
     # ------------------------------------------------------------------ helpers
     def label(self):
         self.nlabel += 1
-        return f"L{self.nlabel}"
+        return f"{self.label_prefix}{self.nlabel}"
+
+    def sig_mask(self, bits=None):
+        """A random non-empty mask over this thread's own flag bits."""
+        bits = list(self.sig_bits if bits is None else bits)
+        m = 0
+        for b in self.r.sample(bits, self.r.randint(1, len(bits))):
+            m |= 1 << b
+        return m
 
     def emit(self, s):
         self.lines.append("        " + s)
@@ -198,7 +222,7 @@ class Gen:
     def cat_fifo(self):
         if self.r.random() < 0.5:
             rs = self.reg()
-            if self.depth == 0 and self.c2h_used < FIFO_DEPTH and self.r.random() < 0.6:
+            if self.blocking_fifo and self.depth == 0 and self.c2h_used < FIFO_DEPTH and self.r.random() < 0.6:
                 self.emit(f"push {rs}")
                 self.c2h_used += 1
             else:
@@ -208,7 +232,7 @@ class Gen:
                     self._to_branch()
         else:
             rd = self.reg()
-            if self.depth == 0 and self.h2c_left > 0 and self.r.random() < 0.6:
+            if self.blocking_fifo and self.depth == 0 and self.h2c_left > 0 and self.r.random() < 0.6:
                 self.emit(f"pop {rd}")
                 self.h2c_left -= 1
             else:
@@ -240,7 +264,7 @@ class Gen:
             self.emit(f"crcrd {self.reg()}")
 
     def cat_ser(self):
-        u = self.r.randint(0, 1)
+        u = self.r.choice(self.ser_units)
         ra = self.reg()
         rb = self.reg(exclude=(ra,))
         out_pin = self.r.choice(SER_OUT_PINS)
@@ -348,25 +372,26 @@ class Gen:
     def cat_sig(self):
         c = self.r.random()
         if c < 0.35:
-            m = self.r.randint(1, 255)
+            m = self.sig_mask()
             self.emit(f"sigset {m}")
             if self.depth == 0:
                 self.sig_known |= m
         elif c < 0.55 and not self.in_sub:
-            m = self.r.randint(1, 255)
+            m = self.sig_mask()
             self.emit(f"sigclr {m}")
             self.sig_known &= ~m
         elif c < 0.8 and not self.in_sub:
+            if self.wait_bits and self.r.random() < 0.3:
+                # the other thread's start handshake: set first thing there, never cleared
+                self.emit(f"waitsig {self.sig_mask(self.wait_bits)}")
+                return
             clear = self.r.random() < 0.5
             op = "waitsigc" if clear else "waitsig"
             if self.depth == 0 and self.sig_known:
-                bits = [b for b in range(8) if (self.sig_known >> b) & 1]
-                m = 0
-                for b in self.r.sample(bits, self.r.randint(1, len(bits))):
-                    m |= 1 << b
+                m = self.sig_mask([b for b in self.sig_bits if (self.sig_known >> b) & 1])
                 self.emit(f"{op} {m}")
             else:
-                m = self.r.randint(1, 255)
+                m = self.sig_mask()
                 self.emit(f"sigset {m}")
                 self.emit(f"{op} {m}")
             if clear:
@@ -446,6 +471,8 @@ class Gen:
 
     def generate(self):
         subs = [self.label() for _ in range(self.r.randint(0, 2))]
+        if self.handshake_bit is not None:
+            self.emit(f"sigset {1 << self.handshake_bit}")   # "I have started": the other thread may wait on it
         body_len = self.length
         while body_len > 0:
             k = self.r.random()

@@ -10,8 +10,9 @@ one-off calibration (common.py), the same TIME and thread-slot phase.
 
 Run: make -C test COCOTB_TEST_MODULES=test_cosim  (after `source scripts/env.sh`)
 Env: COSIM_SEEDS (default 8), COSIM_LEN (default 60), COSIM_SEED0 (default 1),
-     COSIM_OPS (comma list of pins,time,mem,fifo,crc,ser,ser_rx,sig,timed; default all),
-     COSIM_H2C (words pre-loaded into H2C, default 3).
+     COSIM_OPS (comma list of pins,time,mem,fifo,crc,ser,ser_rx,ser_slave,sig,timed; default all),
+     COSIM_H2C (words pre-loaded into H2C, default 3),
+     COSIM_THREADS (1: thread 0 only; 2: a second program on thread 1, default 2).
 """
 import os
 import sys
@@ -29,8 +30,8 @@ from tools.tempo import asm as tasm                         # noqa: E402
 from tempo_tb.spi_host import SpiHost                       # noqa: E402
 from tempo_tb.pins import PinBus                            # noqa: E402
 from cosim.common import (                                  # noqa: E402
-    CSR_CTRL, CSR_STATUS, CSR_HALTCODE, CSR_POUT, CSR_PINCFG, CSR_FLAGS, CSR_T0_R0,
-    DATA_WORD0, DATA_WORDS, MAX_CYCLES, RUN_WORD, PROBE_SRC,
+    CSR_CTRL, CSR_STATUS, CSR_HALTCODE, CSR_POUT, CSR_PINCFG, CSR_FLAGS, CSR_T0_R0, CSR_T1_R0,
+    DATA_WORD0, DATA_WORDS, MAX_CYCLES, RUN_WORD, RUN_WORD2, PROBE_SRC,
     ops_from_env, make_program, iss_run, calibrate, compare,
 )
 
@@ -44,26 +45,33 @@ async def reset(dut):
     await ClockCycles(dut.clk, 5)
 
 
-async def run_rtl(dut, host, words, h2c):
+async def run_rtl(dut, host, words, h2c, threads=1):
     # Match the ISS's zero-initialised memory: zero the data area the generator
     # may read before writing (real SRAM powers up random; sim memory is X).
     await host.write_mem(DATA_WORD0 * 4, [0] * DATA_WORDS)
     await host.load_program(words, 0)
     if h2c:
         await host.push(h2c)
-    await host.write_csr(CSR_CTRL, RUN_WORD)
+    await host.write_csr(CSR_CTRL, RUN_WORD2 if threads == 2 else RUN_WORD)
     await host.wait_halted(0, timeout_cycles=MAX_CYCLES * 2)
+    if threads == 2:
+        await host.wait_halted(1, timeout_cycles=MAX_CYCLES * 2)
     regs = [await host.read_csr(CSR_T0_R0 + i) for i in range(1, 8)]
-    return {
+    haltcode = await host.read_csr(CSR_HALTCODE)
+    st = {
         "regs": regs,
         "pout": await host.read_csr(CSR_POUT),
         "pincfg": await host.read_csr(CSR_PINCFG),
-        "haltcode": (await host.read_csr(CSR_HALTCODE)) & 0xFF,
+        "haltcode": haltcode & 0xFF,
         "data": await host.read_mem(DATA_WORD0 * 4, DATA_WORDS),
         "c2h": await host.pop(),
         "status": await host.read_csr(CSR_STATUS),
         "flags": await host.read_csr(CSR_FLAGS),
     }
+    if threads == 2:
+        st["regs1"] = [await host.read_csr(CSR_T1_R0 + i) for i in range(1, 8)]
+        st["haltcode1"] = (haltcode >> 8) & 0xFF
+    return st
 
 
 async def calibrate_rtl(dut, host):
@@ -93,6 +101,7 @@ async def test_cosim(dut):
     seed0 = int(os.environ.get("COSIM_SEED0", "1"))
     length = int(os.environ.get("COSIM_LEN", "60"))
     h2c_words = int(os.environ.get("COSIM_H2C", "3"))
+    threads = int(os.environ.get("COSIM_THREADS", "2"))
     ops = ops_from_env()
 
     pins = PinBus(dut)      # pad model shared with the system tests; construct before SpiHost
@@ -103,12 +112,12 @@ async def test_cosim(dut):
     failures = []
     uses_total = {}
     for seed in range(seed0, seed0 + seeds):
-        src, words, h2c, uses = make_program(seed, length, ops, h2c_words)
+        src, words, h2c, uses = make_program(seed, length, ops, h2c_words, threads)
         for k, v in uses.items():
             uses_total[k] = uses_total.get(k, 0) + v
-        exp = iss_run(words, h2c, time0)
+        exp = iss_run(words, h2c, time0, threads)
         await reset(dut)
-        got = await run_rtl(dut, host, words, h2c)
+        got = await run_rtl(dut, host, words, h2c, threads)
         diffs = compare(exp, got)
         if diffs:
             path = ROOT / "test" / "cosim" / f"fail_seed{seed}.s"
@@ -116,6 +125,6 @@ async def test_cosim(dut):
             failures.append((seed, diffs))
             dut._log.error(f"seed {seed}: " + "; ".join(diffs) + f" (program saved to {path})")
         else:
-            dut._log.info(f"seed {seed}: match ({len(words)} words, c2h={len(got['c2h'])} words, halt={got['haltcode']})")
+            dut._log.info(f"seed {seed}: match ({len(words)} words, c2h={len(got['c2h'])} words, halt={got['haltcode']}" + (f"/{got['haltcode1']}" if threads == 2 else "") + ")")
     dut._log.info("category counts over all seeds: " + ", ".join(f"{k}={v}" for k, v in sorted(uses_total.items())))
     assert not failures, f"{len(failures)} of {seeds} seeds mismatched: {failures}"
