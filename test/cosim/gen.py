@@ -25,6 +25,9 @@ generator can prove it completes:
   timeout, so they complete whether or not the event happens (both outcomes
   are compared); the only waits without a timeout are level-low waits on pins
   that read as constant 0 in the harness, whose event is certain.
+* the `illegal` category emits raw words with an undefined opcode (sets
+  `STATUS.illegal`, executes as `NOP`) or an undefined sub-opcode of a group
+  opcode (a silent no-op, ISA.md 3), with the other fields random.
 * with the external stimulus (stimulus.py: the harness toggles ui_in[7:3] on
   both sides at scheduled TIMEs, `stim=True`) pins 19..23 are no longer
   constant, so they leave the no-timeout set, and `INP`/`INT` results keep
@@ -72,13 +75,19 @@ WATCH_PINS = [p for p in range(32) if p not in (16, 17, 18)]
 UO_PINS = (10, 11, 12, 13, 14, 15)     # PINS[15:8] is POUT itself: no DIR, no synchronizer
 WAIT_TIMEOUTS = (-4, 0, 1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 40)   # cycles from RDTIME to the timeout
 
-ALL_OPS = ("pins", "time", "mem", "fifo", "crc", "ser", "ser_rx", "ser_slave", "sig", "timed", "watch")
+ALL_OPS = ("pins", "time", "mem", "fifo", "crc", "ser", "ser_rx", "ser_slave", "sig", "timed", "watch", "illegal")
+
+# Undefined encodings (ISA.md 3): opcodes 0x0F, 0x1B, 0x1C and 0x2F, and the
+# undefined sub-opcodes of the group opcodes SER 0x1D (sub 7), CRC 0x1E (5..7)
+# and SYS 0x1F (7); the sub-opcode is the rt field (bits 19:17).
+UNDEFINED_OPCODES = (0x0F, 0x1B, 0x1C, 0x2F)
+UNDEFINED_SUBS = ((0x1D, 7), (0x1E, 5), (0x1E, 6), (0x1E, 7), (0x1F, 7))
 
 
 class Gen:
     def __init__(self, seed, length=60, pins=False, time_ops=False, mem=True,
                  fifo=False, crc=False, ser=False, ser_rx=False, ser_slave=False, sig=False, timed=False,
-                 watch=False, h2c_words=0, phase_exact=False, label_prefix="L", ser_units=(0, 1), blocking_fifo=True,
+                 watch=False, illegal=False, h2c_words=0, phase_exact=False, label_prefix="L", ser_units=(0, 1), blocking_fifo=True,
                  sig_bits=(0, 1, 2, 3, 4, 5, 6, 7), handshake_bit=None, wait_bits=(), fifo_quota=None,
                  stim=False):
         """Two-thread programs (common.make_program): each thread gets its own
@@ -111,6 +120,7 @@ class Gen:
         self.sig = sig
         self.timed = timed
         self.watch = watch
+        self.illegal = illegal
         self.stim = stim
         self.const_low_pins = CONST_LOW_PINS_STIM if stim else CONST_LOW_PINS
         self.phase_exact = phase_exact
@@ -160,7 +170,12 @@ class Gen:
     def cat_alu_rr(self):
         op = self.r.choice(ALU_RR)
         rd, rs, rt = self.reg(), self.reg(), self.reg()
-        if op in ("sra", "srl", "ror", "slt", "sltu") and self.r.random() < 0.4:
+        c = self.r.random()
+        if c < 0.04:
+            rd = "r0"                      # writes to r0 are dropped
+        elif c < 0.08:
+            rs = "r0"                      # r0 reads as 0
+        elif op in ("sra", "srl", "ror", "slt", "sltu") and c < 0.45:
             # a negative first operand separates sra from srl and slt from sltu
             self.emit(f"li {rs}, {-self.r.randint(1, 1 << 31)}")
         self.emit(f"{op} {rd}, {rs}, {rt}")
@@ -203,7 +218,9 @@ class Gen:
             else:
                 self.emit(f"sb {self.reg(exclude=(base,))}, [{base} + {off + lane}]")
         else:
-            if self.r.random() < 0.6:
+            if self.r.random() < 0.05:
+                self.emit(f"lw r0, [{base} + {off}]")        # a discarded load
+            elif self.r.random() < 0.6:
                 self.emit(f"lw {self.reg(exclude=(base,))}, [{base} + {off}]")
             else:
                 self.emit(f"lb {self.reg(exclude=(base,))}, [{base} + {off + lane}]")
@@ -476,6 +493,23 @@ class Gen:
         else:
             self.emit(f"{self.r.choice(['rdstat', 'rdstatc'])} {self.reg()}")
 
+    def cat_illegal(self):
+        """An undefined encoding (ISA.md 3): an undefined opcode executes as
+        NOP and sets STATUS.illegal (compared); an undefined sub-opcode of a
+        group opcode completes unflagged and writes the unit's read data to
+        rd. The other fields are random."""
+        if self.r.random() < 0.5:
+            op = self.r.choice(UNDEFINED_OPCODES)
+            word = (op << 26) | self.r.getrandbits(26)
+        else:
+            # an undefined sub-opcode still writes rd with the unit's read
+            # data (0, or the CRC value), so rd is chosen like any other
+            # destination: never the enclosing loop's counter
+            op, sub = self.r.choice(UNDEFINED_SUBS)
+            rd = 0 if self.r.random() < 0.2 else int(self.reg()[1:])
+            word = (op << 26) | (rd << 23) | (self.r.getrandbits(3) << 20) | (sub << 17) | self.r.getrandbits(17)
+        self.emit(f".word {word:#010x}")
+
     # Watcher (ISA.md 4.6): three shapes, see the module docstring.
     def _wait_timeout(self, rt):
         """rt = TIME + K for a WAITE/WAITP timeout; K spans already-passed to comfortably late."""
@@ -612,6 +646,8 @@ class Gen:
             cats.append((self.cat_sig, 4))
         if self.watch:
             cats.append((self.cat_watch, 4))
+        if self.illegal:
+            cats.append((self.cat_illegal, 1))
         fn = self.r.choices([c for c, _ in cats], weights=[w for _, w in cats])[0]
         self.uses[fn.__name__[4:]] = self.uses.get(fn.__name__[4:], 0) + 1
         fn()
@@ -701,7 +737,7 @@ def gen_kwargs(ops):
     ops = set(ops)
     return dict(pins="pins" in ops, time_ops="time" in ops, mem="mem" in ops, fifo="fifo" in ops,
                 crc="crc" in ops, ser="ser" in ops, ser_rx="ser_rx" in ops, ser_slave="ser_slave" in ops,
-                sig="sig" in ops, timed="timed" in ops, watch="watch" in ops)
+                sig="sig" in ops, timed="timed" in ops, watch="watch" in ops, illegal="illegal" in ops)
 
 
 def main():

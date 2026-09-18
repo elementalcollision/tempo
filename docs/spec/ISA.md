@@ -192,9 +192,14 @@ when it fits).
 | 0x1F.5 | `IRQ mask8` | I | set host flags imm[7:0] (visible in `FLAGS` CSR, may drive the IRQ pin) |
 | 0x1F.6 | `RDSTAT rd` / `RDSTATC rd` (f=1) | R | rd = thread status word (4.8); f=1 also clears the sticky LATE bit |
 
-Undefined opcodes and undefined sub-opcodes (0x1D.7, 0x1E.5–7, 0x1F.7) execute
-as `NOP` (and set `STATUS.illegal` for the host). Opcode values 0x40 and above
-do not exist: the field is 6 bits wide.
+Undefined opcodes (0x0F, 0x1B, 0x1C, 0x2F) execute as `NOP` and set
+`STATUS.illegal` for the host. Undefined sub-opcodes of the group opcodes
+(0x1D.7, 0x1E.5–7, 0x1F.7) are accepted by their unit and complete in one
+slot without setting `STATUS.illegal` (the core only checks the opcode
+field) and without any effect on the unit; like every unit op they write
+the unit's read data to `rd`: 0 for SER and SYS, the thread's CRC value
+(as `CRCRD`) for CRC. Opcode values 0x40 and above do not exist: the field
+is 6 bits wide.
 
 ## 4. Semantics in detail
 

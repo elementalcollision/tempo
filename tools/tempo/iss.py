@@ -1469,7 +1469,21 @@ class Machine:
 
         dec = isa.decode(instr)
         if dec.illegal:
-            self.illegal = True
+            # An undefined opcode executes as NOP and sets the sticky
+            # `illegal` (ARCH.md sec 3 rule 6). An undefined sub-opcode of a
+            # group opcode (SER 0x1D.7, CRC 0x1E.5-7, SYS 0x1F.7) is accepted
+            # by its unit, completes in one slot and is not flagged (the core
+            # only checks the opcode field); like every unit op it writes the
+            # unit's read data to rd: 0 from SER and SYS, the thread's CRC
+            # value from CRC (ISA.md 3).
+            if dec.opcode in isa.GROUP_OPCODES:
+                val = 0
+                if dec.opcode == isa.CRC_OP:
+                    width = th.crc_width
+                    val = th.crc_l if width >= 32 else (th.crc_l >> (32 - width))
+                th.write(dec.rd, val & 0xFFFFFFFF)
+            else:
+                self.illegal = True
             outcome = _StepOutcome(True)
         else:
             handler = self._exec_table.get(dec.mnemonic)

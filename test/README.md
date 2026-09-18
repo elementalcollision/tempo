@@ -107,7 +107,7 @@ make -C test COCOTB_TEST_MODULES=cosim.test_cosim COSIM_SEEDS=24
 |---|---|
 | `COSIM_SEEDS`, `COSIM_SEED0` | number of random programs and the first seed (default 8, 1) |
 | `COSIM_LEN` | program length in generator steps (default 60) |
-| `COSIM_OPS` | comma list of categories: `pins,time,mem,fifo,crc,ser,ser_rx,ser_slave,sig,timed,watch` (default all) |
+| `COSIM_OPS` | comma list of categories: `pins,time,mem,fifo,crc,ser,ser_rx,ser_slave,sig,timed,watch,illegal` (default all) |
 | `COSIM_H2C` | words pre-loaded into the H2C FIFO on both sides (default 3) |
 | `COSIM_THREADS` | 2 (default): a second random program runs on thread 1 (even seeds give both threads a quota of the H2C words and the C2H depth and use blocking FIFO ops too, odd seeds use the non-blocking ops only); 1: thread 0 only |
 | `COSIM_STIM` | 1 (default): the harness toggles the user inputs ui_in[7:3] at scheduled TIMEs on both sides (`cosim/stimulus.py`); 0: they stay 0 |

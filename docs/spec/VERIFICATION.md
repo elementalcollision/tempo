@@ -66,7 +66,10 @@ through the uio pad loopback, `SSTAT` after a wait long enough for the bits
 to shift, `SSTOP`; and SPI master/slave pairs, one unit generating the
 clock on a uio pin and the other running on it in external-clock mode,
 exchanging words in both directions through the loopback), signal flags and
-`WAITSIG`, `IRQ`, `RDSTAT`, timed input samples (`INT`), and the watcher
+`WAITSIG`, `IRQ`, `RDSTAT`, timed input samples (`INT`), undefined
+encodings (random words with an undefined opcode or sub-opcode, which must
+execute as `NOP` and, for opcodes, set `STATUS.illegal`), r0 as a source
+and as a discarded destination, and the watcher
 (`WATCH`/`WAITE`/`WAITP` on uo pins, uio pins the program drives, constant
 inputs and out-of-range pin indices, with edges made by immediate and timed
 writes, one to three toggles so overrun occurs, one-shot waits armed after
@@ -188,8 +191,8 @@ derived from the contract sentences in `ARCH.md` §6.
 
 Extending the generator to the FIFOs, the CRC unit, the serializers, the
 signal flags, timed outputs, timed input samples and the watcher, with the
-start phase calibrated, found thirteen places where the ISS did not model
-the RTL's cycle-level behaviour. The RTL was right each time (it follows
+start phase calibrated, found fourteen places where the ISS did not model
+the RTL's cycle-level behaviour (one of them a spec inaccuracy). The RTL was right each time (it follows
 ISA.md 4.6, 4.7 and NOTES-ser.md, and its serializer modes are validated by
 the protocol peer models); the ISS was corrected and ISA.md 4.6 and 4.7 now
 state the rules:
@@ -264,6 +267,22 @@ state the rules:
     second edge in the completion cycle left `pending` set where the RTL
     has `overrun`). The ISS watcher is now a registered-state model updated
     in the RTL's priority order; ISA.md 4.6 states the rules.
+14. (undefined encodings) ISA.md 3 said that undefined sub-opcodes of the
+    group opcodes (0x1D.7, 0x1E.5–7, 0x1F.7) set `STATUS.illegal` like
+    undefined opcodes do, and the ISS did so. The RTL's core only checks the
+    opcode field (`is_unit_op` covers a whole group) and each unit completes
+    an undefined sub-opcode as a no-op, which is also what the formal ISA
+    model (`formal/isa/tempo_isa_spec.v`) expects, so the ISS and ISA.md now
+    say the same: undefined opcodes (0x0F, 0x1B, 0x1C, 0x2F) set the flag,
+    undefined sub-opcodes complete in one slot unflagged. They are not quite
+    silent either: the core writes every unit op's read data to `rd`, and
+    the units return 0 (SER, SYS) or the thread's CRC value (CRC) for an
+    undefined sub-opcode, so `rd` is cleared or loaded with the CRC (the
+    sweep showed a thread-1 register holding the CRC value where the ISS
+    had left it alone). Found by the generator's `illegal` category (random
+    undefined words). Flagging or neutralising them in the core would be a
+    few gates, but a change to the signed-off RTL, so the behaviour is
+    documented instead.
 
 The start-phase calibration also settled the earlier `RDTIME` question: the
 RTL's first instruction sees TIME 1, the ISS default, and the phase does not

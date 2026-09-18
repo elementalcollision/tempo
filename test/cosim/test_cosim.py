@@ -78,6 +78,9 @@ async def run_rtl(dut, host, words, h2c, threads=1, pins=None, schedule=None, ir
     if stim is not None:
         stim.kill()
     offset = await time_anchor(dut, pins) if pins is not None else 0
+    # The pad edges of the run end here: the readout below pops C2H (which
+    # drops the IRQ line when IRQ_MASK bit 8 is set) and PinBus keeps recording.
+    events = list(pins.events) if pins is not None else []
     regs = [await host.read_csr(CSR_T0_R0 + i) for i in range(1, 8)]
     haltcode = await host.read_csr(CSR_HALTCODE)
     st = {
@@ -94,7 +97,7 @@ async def run_rtl(dut, host, words, h2c, threads=1, pins=None, schedule=None, ir
         st["regs1"] = [await host.read_csr(CSR_T1_R0 + i) for i in range(1, 8)]
         st["haltcode1"] = (haltcode >> 8) & 0xFF
     if pins is not None:
-        st["pin_events"] = rtl_pin_events(pins, offset)
+        st["pin_events"] = rtl_pin_events(events, offset)
     return st
 
 

@@ -190,11 +190,11 @@ def iss_pin_events(m):
     return sorted((t, p, v) for (t, p, v) in m.pin_log if p in PAD_PINS and t > t0)
 
 
-def rtl_pin_events(pins, offset):
+def rtl_pin_events(events, offset):
     """PinBus (cycle, pin, level) events mapped to TIME with the anchor
     `offset` = time_q - pins.cycle read in the same cycle; pre-run events
     (reset, program load) have TIME <= 0 and are dropped."""
-    return sorted((c + offset, p, v) for (c, p, v) in pins.events if p in PAD_PINS and c + offset > 0)
+    return sorted((c + offset, p, v) for (c, p, v) in events if p in PAD_PINS and c + offset > 0)
 
 
 def compare_pin_events(exp, got, limit=6):

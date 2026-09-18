@@ -253,3 +253,30 @@ def test_pins_pout_pincfg_csrs():
     assert m.run_until_halted(100)
     assert m.read_csr(0x0A) == 0x55  # DIR=0x55, OD=0
     assert m.read_csr(0x09) == (0x1234 & ~0x300)
+
+
+# ---- undefined encodings (ISA.md 3; tempo_core.v is_unit_op) ----
+
+def test_undefined_opcode_sets_illegal_and_executes_as_nop():
+    m = iss.Machine()
+    m.load_words([asm.assemble("addi r1, r0, 5\n")[0], 0x0F << 26 | 0x00123456, asm.assemble("halt 0\n")[0]])
+    m.threads[0].run = True
+    assert m.run_until_halted(100)
+    assert m.illegal is True
+    assert m.regs(0)[1] == 5
+
+
+def test_undefined_sub_opcode_completes_unflagged_and_writes_unit_read_data():
+    # SER 0x1D sub 7, CRC 0x1E subs 5..7 and SYS 0x1F sub 7: the unit accepts the
+    # request and completes it in one slot, the core does not flag it, and rd
+    # receives the unit's read data as for every unit op: 0 from SER and SYS,
+    # the thread's CRC value from CRC (tempo_ser_block/sys/crc_block u_rd).
+    for op, sub, expect in ((0x1D, 7, 0), (0x1E, 5, 0x2F), (0x1E, 6, 0x2F), (0x1E, 7, 0x2F), (0x1F, 7, 0)):
+        m = iss.Machine()
+        word = (op << 26) | (1 << 23) | (2 << 20) | (sub << 17) | 0x1ABCD   # rd = r1
+        m.load_words(asm.assemble("li r3, 7\ncrccfg r3\nli r3, 0x2F\ncrcinit r3\naddi r1, r0, 5\n")
+                     + [word] + asm.assemble("halt 0\n"))
+        m.threads[0].run = True
+        assert m.run_until_halted(100), (op, sub)
+        assert m.illegal is False, (op, sub)
+        assert m.regs(0)[1] == expect, (op, sub, m.regs(0)[1])
