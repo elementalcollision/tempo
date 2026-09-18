@@ -49,6 +49,14 @@ ONES = np.uint64(0xFFFFFFFFFFFFFFFF)
 _B = [np.uint64(1) << np.uint64(i) for i in range(64)]
 
 
+def pack_schedule(schedule, horizon=None):
+    """(t, pin, level) events -> uint32 t << 4 | (pin - 19) << 1 | level."""
+    a = np.asarray(schedule, dtype=np.int64).reshape(-1, 3)
+    if horizon is not None:
+        a = a[a[:, 0] < horizon]
+    return ((a[:, 0] << 4) | ((a[:, 1] - STIM_PINS[0]) << 1) | a[:, 2]).astype(np.uint32)
+
+
 # ==========================================================================
 # bit-plane <-> per-lane value conversion
 # ==========================================================================
@@ -289,11 +297,16 @@ class NetlistLanes:
     def load(self, lane, words, h2c, threads, irq_mask, schedule=None, tag=None, horizon=None):
         """Put a program in `lane`: power-on state, SRAM = image + zeros, boot
         waveform (reset, IRQ_MASK, PUSH h2c, CTRL), stimulus schedule."""
+        wave = host.boot_wave(h2c, irq_mask, threads, self.half)
+        self.load_arrays(lane, words, wave, pack_schedule(schedule or [], horizon), threads, tag)
+
+    def load_arrays(self, lane, words, wave, sch, threads, tag=None):
+        """load() with the boot waveform and the packed schedule precomputed
+        (lanes.jobs.Packet): sch is uint32 t << 4 | (pin - 19) << 1 | level."""
         s = self.sim
         s.clear_lane_state(lane)
         s.mem[lane] = 0
-        s.mem[lane, :len(words)] = np.asarray(words, dtype=np.uint32)
-        wave = host.boot_wave(h2c, irq_mask, threads, self.half)
+        s.mem[lane, :len(words)] = words
         if wave.shape[0] > self.wave.shape[1]:
             grow = max(wave.shape[0], 2 * self.wave.shape[1]) - self.wave.shape[1]
             self.wave = np.concatenate([self.wave, np.zeros((self.L, grow), np.uint8)], 1)
@@ -303,9 +316,6 @@ class NetlistLanes:
         self.cycle[lane] = 0
         self.run_cycles[lane] = 0
         self.stim[lane] = 0
-        sch = schedule or []
-        if horizon is not None:
-            sch = [e for e in sch if e[0] < horizon]
         n = len(sch)
         if n + 1 > self.sch_t.shape[1]:
             grow = max(n + 1, 2 * self.sch_t.shape[1]) - self.sch_t.shape[1]
@@ -314,10 +324,10 @@ class NetlistLanes:
             self.sch_lvl = np.concatenate([self.sch_lvl, np.zeros((self.L, grow), np.uint8)], 1)
         self.sch_t[lane] = np.iinfo(np.int64).max
         if n:
-            arr = np.array(sch, dtype=np.int64)
-            self.sch_t[lane, :n] = arr[:, 0]
-            self.sch_pin[lane, :n] = arr[:, 1] - STIM_PINS[0]
-            self.sch_lvl[lane, :n] = arr[:, 2]
+            sch = np.asarray(sch, dtype=np.uint32)
+            self.sch_t[lane, :n] = sch >> 4
+            self.sch_pin[lane, :n] = (sch >> 1) & 7
+            self.sch_lvl[lane, :n] = sch & 1
         self.sch_ptr[lane] = 0
         self.sch_n[lane] = n
         self.h[lane] = 0
@@ -327,6 +337,26 @@ class NetlistLanes:
         self.tags[lane] = tag
         self.t[lane] = NO_TIME
         self.state[lane] = BOOT
+
+    # ------------------------------------------------------------------ vectorised readout
+    def bits(self, nets, lanes):
+        """[len(nets), len(lanes)] 0/1 values of nets (-1 reads 0) in lanes."""
+        nets = np.where(np.asarray(nets) < 0, 0, nets)
+        lanes = np.asarray(lanes)
+        rows = self.sim.V[nets][:, lanes // 64]
+        return ((rows >> (lanes % 64).astype(np.uint64)) & np.uint64(1)).astype(np.uint32)
+
+    def result_vectors(self, lanes):
+        """lanes.readout vectors of these (finished) lanes."""
+        from .readout import NetReader, O_HLO, O_HHI, O_CNT
+        if not hasattr(self, "_reader"):
+            self._reader = NetReader(self.p)
+        v = self._reader.vectors(self.bits, self.sim.mem, lanes, self.threads)
+        lanes = np.asarray(lanes)
+        v[:, O_HLO] = (self.h[lanes] & np.uint64(0xFFFFFFFF)).astype(np.uint32)
+        v[:, O_HHI] = (self.h[lanes] >> np.uint64(32)).astype(np.uint32)
+        v[:, O_CNT] = self.nev[lanes]
+        return v
 
     # ------------------------------------------------------------------ one cycle
     def _cycle(self, record=True):

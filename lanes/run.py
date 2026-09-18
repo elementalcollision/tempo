@@ -4,21 +4,27 @@ the way test/cosim/test_cosim.py compares one program.
 
     python -m lanes.run --seeds 1-10000 [--lanes 4096] [--netlist generic|signoff]
                         [--backend cpu|mlx] [--threads 2] [--len 60] [--h2c 3]
-                        [--post 64] [--horizon 16384] [--workers 8] [--out DIR]
+                        [--post 64] [--horizon 16384] [--workers N] [--out DIR] [--json FILE]
 
 Per seed (test/cosim/common.py): make_program(seed, len, ALL_OPS, h2c,
-threads, stim=True), the stimulus schedule make_schedule(seed, MAX_CYCLES)
-(events before --horizon; a lane that runs past the horizon is re-run with
-the whole schedule at the end), irq_mask_for(seed). The netlist lanes boot
-over the SPI host port (lanes.host) and run until every started thread has
-halted plus --post cycles; the ISS lanes start as cosim.common.iss_machine
-does at the calibrated start time and run to the halt plus 2 cycles, as
-cosim.common.iss_run does. The compared keys are cosim.common.COMPARE_KEYS,
-the pad edges as a per-lane (hash, count) (lanes.events).
+threads, stim=True), the stimulus schedule of make_schedule(seed,
+MAX_CYCLES) (events before --horizon; lanes.stim reproduces it exactly),
+irq_mask_for(seed). Worker processes build each seed's program and run it on
+the vectorised ISS (lanes.iss_vec, started as cosim.common.iss_machine does at
+the calibrated start time, to the last HALT plus 2 cycles as
+cosim.common.iss_run does), and hand over a packet: the image, the boot
+waveform, the packed schedule and the ISS's readout vector (lanes.readout).
+The main process keeps the netlist lanes (--backend cpu: lanes.sim_cpu, numpy;
+mlx: lanes.sim_mlx, Metal) full: each lane boots over the SPI host port,
+runs until every started thread has halted plus --post cycles, and its
+readout vector is compared with the ISS's. The compared fields are
+cosim.common.COMPARE_KEYS, the pad edges as a per-lane (hash, count).
 
-A mismatching seed is saved as <out>/fail_seed<N>.s and re-run scalar for
-triage: cosim.common.iss_run on the scalar ISS against one netlist lane
-keeping its full edge list, so the report names the first differing edge.
+A lane that runs past the stimulus horizon is re-run at the end with the
+whole schedule (scalar ISS, one CPU netlist lane). A mismatching seed is
+saved as <out>/fail_seed<N>.s and re-run scalar for triage: cosim.common's
+iss_run on the scalar ISS against one CPU netlist lane keeping its full edge
+list, so the report names the first differing edge.
 """
 from __future__ import annotations
 
@@ -35,124 +41,15 @@ import numpy as np
 from .paths import ROOT
 from . import compare as cmp
 from . import sim_cpu
-
-from .jobs import Job, make_job, parse_seeds                           # noqa: F401
+from .jobs import make_job, parse_seeds, run_chunk
+from .readout import from_vector
 from tools.tempo import asm, isa                                      # noqa: E402
 from cosim.common import MAX_CYCLES, PROBE_SRC, calibrate, iss_run    # noqa: E402
 from cosim.stimulus import make_schedule                               # noqa: E402
 
 MN_NAMES = [d.mnemonic for d in isa.OPCODE_TABLE]
+LIVE = (sim_cpu.BOOT, sim_cpu.RUN, sim_cpu.POST)
 
-
-# ==========================================================================
-# engines: a lane pool with refill
-# ==========================================================================
-
-class NetlistEngine:
-    """The compiled netlist on the CPU (lanes.sim_cpu) or the GPU (lanes.sim_mlx)."""
-
-    def __init__(self, prog, lanes, backend="cpu", post=64, max_cycles=MAX_CYCLES, half=1):
-        W = lanes // 64
-        if backend == "cpu":
-            self.sim = sim_cpu.NetlistLanes(prog, W, post_cycles=post, max_cycles=max_cycles, half=half)
-        else:
-            from . import sim_mlx
-            self.sim = sim_mlx.MlxLanes(prog, W, post_cycles=post, max_cycles=max_cycles, half=half)
-        self.L = self.sim.L
-        self.jobs = [None] * self.L
-        self.lane_cycles = 0
-        self.busy_time = 0.0
-
-    def free_lanes(self):
-        st = self.sim.state
-        return [int(i) for i in np.nonzero((st == sim_cpu.IDLE) | (st == sim_cpu.DONE) | (st == sim_cpu.TIMEOUT))[0]
-                if self.jobs[i] is None]
-
-    def feed(self, lane, job):
-        self.jobs[lane] = job
-        self.sim.load(lane, job.words, job.h2c, job.threads, job.irq_mask, job.schedule, tag=job.seed)
-
-    def step(self, n):
-        t = time.perf_counter()
-        before = self.sim.cycle.copy()
-        self.sim.step(n)
-        self.lane_cycles += int((self.sim.cycle - before).sum())
-        self.busy_time += time.perf_counter() - t
-
-    def harvest(self):
-        out = []
-        st = self.sim.state
-        for i in np.nonzero((st == sim_cpu.DONE) | (st == sim_cpu.TIMEOUT))[0]:
-            i = int(i)
-            job = self.jobs[i]
-            if job is None:
-                continue
-            if st[i] == sim_cpu.DONE:
-                res = self.sim.result(i)
-                res["_time"] = int(self.sim.t[i])
-                res["_cycles"] = int(self.sim.cycle[i])
-            else:
-                res = {"_timeout": True, "_time": int(self.sim.t[i]), "_cycles": int(self.sim.cycle[i])}
-            out.append((job, res))
-            self.jobs[i] = None
-        return out
-
-    def busy(self):
-        return any(j is not None for j in self.jobs)
-
-
-class IssEngine:
-    """The vectorised ISS (lanes.iss_vec)."""
-
-    def __init__(self, lanes, time0, max_cycles=MAX_CYCLES):
-        from . import iss_vec
-        self.iv = iss_vec
-        self.sim = iss_vec.VecISS(lanes, post_cycles=2, max_cycles=max_cycles)
-        self.L = lanes
-        self.time0 = time0
-        self.jobs = [None] * lanes
-        self.lane_cycles = 0
-        self.busy_time = 0.0
-
-    def free_lanes(self):
-        return [i for i in range(self.L) if self.jobs[i] is None]
-
-    def feed(self, lane, job):
-        self.jobs[lane] = job
-        self.sim.load(lane, job.words, job.h2c, self.time0, job.threads, job.irq_mask, job.schedule)
-
-    def step(self, n):
-        t = time.perf_counter()
-        before = self.sim.cycles.copy()
-        self.sim.step(n)
-        self.lane_cycles += int((self.sim.cycles - before).sum())
-        self.busy_time += time.perf_counter() - t
-
-    def harvest(self):
-        out = []
-        st = self.sim.state
-        for i in np.nonzero((st == self.iv.DONE) | (st == self.iv.TIMEOUT))[0]:
-            i = int(i)
-            job = self.jobs[i]
-            if job is None:
-                continue
-            if st[i] == self.iv.DONE:
-                res = self.sim.result(i)
-                res["_time"] = int(self.sim.time[i])
-            else:
-                res = {"_timeout": True, "_time": int(self.sim.time[i])}
-            out.append((job, res))
-            self.jobs[i] = None
-            st[i] = self.iv.IDLE
-        return out
-
-    def busy(self):
-        return any(j is not None for j in self.jobs)
-
-
-# ==========================================================================
-# calibration and triage
-# ==========================================================================
 
 def calibrate_start(prog, half=1):
     """Run PROBE_SRC on one netlist lane; the ISS start time that reproduces it."""
@@ -166,8 +63,9 @@ def calibrate_start(prog, half=1):
     return t0, probe
 
 
-def triage(prog, job, time0, post=64, half=1):
-    """Scalar re-run of one seed with full edge lists on both sides."""
+def scalar_pair(prog, job, time0, post=64, half=1):
+    """Scalar re-run of one seed with the whole schedule and full edge lists:
+    (iss state, netlist state or None, diffs)."""
     sch = make_schedule(job.seed, MAX_CYCLES)
     exp = cmp.from_iss_state(iss_run(job.words, job.h2c, time0, job.threads, sch, job.irq_mask))
     nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=post, half=half, keep_events=True)
@@ -179,15 +77,17 @@ def triage(prog, job, time0, post=64, half=1):
     return exp, got, cmp.compare(exp, got)
 
 
-# ==========================================================================
-# the run
-# ==========================================================================
+def make_engine(prog, lanes, backend, post, max_cycles, half, K):
+    if backend == "cpu":
+        return sim_cpu.NetlistLanes(prog, lanes // 64, post_cycles=post, max_cycles=max_cycles, half=half)
+    from . import sim_mlx
+    return sim_mlx.MlxLanes(prog, lanes // 64, post_cycles=post, max_cycles=max_cycles, half=half, K=K)
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m lanes.run", description=__doc__.split("\n\n")[0])
     ap.add_argument("--seeds", default="1-64")
     ap.add_argument("--lanes", type=int, default=4096, help="netlist lanes (multiple of 64)")
-    ap.add_argument("--iss-lanes", type=int, default=None, help="ISS lanes (default: --lanes)")
     ap.add_argument("--netlist", default="generic", choices=["generic", "signoff"])
     ap.add_argument("--backend", default="cpu", choices=["cpu", "mlx"])
     ap.add_argument("--threads", type=int, default=2)
@@ -196,12 +96,15 @@ def main(argv=None):
     ap.add_argument("--post", type=int, default=64, help="netlist cycles recorded after the last HALT")
     ap.add_argument("--horizon", type=int, default=16384, help="stimulus events kept per lane (TIME < horizon)")
     ap.add_argument("--half", type=int, default=1, help="SCK half period in core clocks")
-    ap.add_argument("--chunk", type=int, default=64, help="netlist cycles per scheduling step")
-    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("--step", type=int, default=None, help="netlist cycles between refills (default 64 cpu, 256 mlx)")
+    ap.add_argument("--chunk", type=int, default=512, help="seeds per worker task")
+    ap.add_argument("--iss-lanes", type=int, default=512, help="vectorised-ISS lanes per worker")
+    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--out", default=str(ROOT / "lanes" / "build" / "run"))
-    ap.add_argument("--no-triage", action="store_true")
+    ap.add_argument("--triage", type=int, default=20, help="mismatching seeds re-run scalar (0: none)")
     ap.add_argument("--json", default=None, help="write the summary as JSON here")
     a = ap.parse_args(argv)
+    step = a.step or (256 if a.backend == "mlx" else 64)
 
     seeds = parse_seeds(a.seeds)
     os.makedirs(a.out, exist_ok=True)
@@ -210,163 +113,159 @@ def main(argv=None):
     prog = load_program(a.netlist)
     time0, probe = calibrate_start(prog, a.half)
     print(f"netlist {a.netlist}: {prog.stats['gates']} gates, {prog.stats['flops']} flops, "
-          f"{prog.stats['levels']} levels; start-phase probe {tuple(probe)} -> ISS align_start({time0})", flush=True)
-
-    max_cyc = a.horizon
-    net = NetlistEngine(prog, a.lanes, a.backend, a.post, max_cyc, a.half)
-    iss = IssEngine(a.iss_lanes or a.lanes, time0, max_cyc)
+          f"{prog.stats['levels']} levels; start-phase probe {tuple(probe)} -> ISS align_start({time0}); "
+          f"{a.backend}, {a.lanes} lanes, {a.workers} workers", flush=True)
+    eng = make_engine(prog, a.lanes, a.backend, a.post, a.horizon, a.half, step)
+    L = eng.L
 
     ctx = mp.get_context("spawn")
-    pool = ctx.Pool(a.workers) if a.workers > 1 else None
-    jobargs = [(s, a.len, a.h2c, a.threads, a.horizon) for s in seeds]
-    it = pool.imap(make_job, jobargs, chunksize=16) if pool else map(make_job, jobargs)
+    pool = ctx.Pool(a.workers)
+    tasks = [(seeds[i:i + a.chunk], a.len, a.h2c, a.threads, a.horizon, a.half, time0, a.iss_lanes)
+             for i in range(0, len(seeds), a.chunk)]
+    it = pool.imap_unordered(run_chunk, tasks)
+    n_tasks, got_tasks = len(tasks), 0
 
-    net_q = collections.deque()      # jobs waiting for a netlist lane
-    iss_q = collections.deque()
-    got_iss, got_net = {}, {}
-    jobs = {}
-    matched, mismatched, long_jobs, timeouts = 0, [], [], []
+    queue = collections.deque()
+    lane_pk = [None] * L
+    matched, mismatched, long_pk, net_timeouts = 0, [], [], []
     uses_total, static_total = collections.Counter(), collections.Counter()
-    n_done = 0
-    exhausted = False
+    iss_cycles = 0
+    net_time = 0.0
+    net_cycles = 0          # cycles stepped (all lanes)
+    useful = 0              # lane-cycles of live lanes
+    idle_wait = 0.0
     last_report = time.perf_counter()
-    iss_lead = 2 * iss.L
+    n_settled = 0
 
-    def pull(n):
-        nonlocal exhausted
-        k = 0
-        while k < n and not exhausted:
-            try:
-                job = next(it)
-            except StopIteration:
-                exhausted = True
-                break
-            jobs[job.seed] = job
-            net_q.append(job)
-            iss_q.append(job)
-            uses_total.update(job.uses)
-            static_total.update(job.static)
-            k += 1
-
-    def settle(seed):
-        nonlocal matched, n_done
-        if seed not in got_iss or seed not in got_net:
-            return
-        job = jobs.pop(seed)
-        e, g = got_iss.pop(seed), got_net.pop(seed)
-        n_done += 1
-        if e.get("_timeout") or g.get("_timeout"):
-            if max(e.get("_time", 0), g.get("_time", 0)) >= a.horizon - 16:
-                long_jobs.append(job)            # re-run with the whole schedule
+    def take(pks):
+        nonlocal iss_cycles
+        for p in pks:
+            uses_total.update(p.uses)
+            static_total.update(p.static)
+            iss_cycles += p.iss_cycles
+            if p.iss_status != "done":
+                long_pk.append(p)
             else:
-                timeouts.append((seed, e.get("_timeout", False), g.get("_timeout", False)))
-            return
-        diffs = cmp.compare(e, g)
-        if diffs:
-            mismatched.append((job, diffs))
-            with open(os.path.join(a.out, f"fail_seed{seed}.s"), "w") as f:
-                f.write(job.src)
-            print(f"seed {seed}: MISMATCH " + "; ".join(diffs), flush=True)
-        else:
-            matched += 1
+                queue.append(p)
 
     while True:
-        # refill
-        free_n = net.free_lanes()
-        free_i = iss.free_lanes()
-        need = max(len(free_n) - len(net_q), 0)
-        if len(iss_q) < len(free_i):
-            need = max(need, len(free_i) - len(iss_q))
-        if need:
-            pull(need)
-        for lane in free_n:
-            if not net_q:
+        st = eng.state
+        busy = np.isin(st, LIVE)
+        # stock the queue: block only when every lane is idle
+        while got_tasks < n_tasks:
+            if len(queue) >= L // 2 + 1:
                 break
-            net.feed(lane, net_q.popleft())
-        # the ISS may run ahead of the netlist by at most iss_lead programs
-        for lane in free_i:
-            if not iss_q or len(got_iss) >= iss_lead:
+            try:
+                w0 = time.perf_counter()
+                take(it.next(timeout=None if (not busy.any() and not queue) else 0))
+                idle_wait += time.perf_counter() - w0 if not busy.any() else 0
+                got_tasks += 1
+            except mp.TimeoutError:
                 break
-            iss.feed(lane, iss_q.popleft())
-        if not net.busy() and not iss.busy() and exhausted and not net_q and not iss_q:
-            break
-        if net.busy():
-            net.step(a.chunk)
-        if iss.busy():
-            iss.step(a.chunk)
-        for job, res in net.harvest():
-            got_net[job.seed] = res
-            settle(job.seed)
-        for job, res in iss.harvest():
-            got_iss[job.seed] = res
-            settle(job.seed)
+        free = [i for i in np.nonzero(~busy)[0] if lane_pk[i] is None]
+        for lane in free:
+            if not queue:
+                break
+            p = queue.popleft()
+            eng.load_arrays(int(lane), p.words, p.wave, p.sch, p.threads, p.seed)
+            lane_pk[lane] = p
+        st = eng.state
+        busy = np.isin(st, LIVE)
+        if not busy.any():
+            if got_tasks >= n_tasks and not queue:
+                break
+            continue
+        c0 = eng.cycle.copy()
+        t0 = time.perf_counter()
+        eng.step(step)
+        net_time += time.perf_counter() - t0
+        net_cycles += step
+        useful += int((eng.cycle - c0).sum())
+        # harvest
+        st = eng.state
+        fin = [int(i) for i in np.nonzero((st == sim_cpu.DONE) | (st == sim_cpu.TIMEOUT))[0] if lane_pk[i] is not None]
+        if fin:
+            done = [i for i in fin if st[i] == sim_cpu.DONE]
+            for i in fin:
+                if st[i] == sim_cpu.TIMEOUT:
+                    net_timeouts.append(lane_pk[i])
+            if done:
+                vec = eng.result_vectors(done)
+                iss = np.stack([lane_pk[i].iss for i in done])
+                ok = (vec == iss).all(axis=1)
+                matched += int(ok.sum())
+                for k in np.nonzero(~ok)[0]:
+                    p = lane_pk[done[k]]
+                    diffs = cmp.compare(from_vector(iss[k], p.threads), from_vector(vec[k], p.threads))
+                    mismatched.append((p.seed, diffs))
+                    print(f"seed {p.seed}: MISMATCH " + "; ".join(diffs), flush=True)
+            for i in fin:
+                lane_pk[i] = None
+            n_settled += len(fin)
         now = time.perf_counter()
         if now - last_report > 30:
             last_report = now
             el = now - t_start
-            print(f"  {n_done}/{len(seeds)} seeds, {matched} match, {len(mismatched)} mismatch; "
-                  f"netlist {net.lane_cycles / max(net.busy_time, 1e-9) / 1e6:.2f} M lane-cycles/s, "
-                  f"ISS {iss.lane_cycles / max(iss.busy_time, 1e-9) / 1e6:.2f} M lane-cycles/s, "
-                  f"{n_done / el:.0f} programs/s", flush=True)
+            print(f"  {n_settled}/{len(seeds)} seeds, {matched} match, {len(mismatched)} mismatch; netlist "
+                  f"{useful / max(net_time, 1e-9) / 1e6:.1f} M lane-cycles/s ({useful / max(net_cycles * L, 1):.0%} "
+                  f"of lanes busy), {n_settled / el:.0f} programs/s", flush=True)
 
-    # lanes that ran past the stimulus horizon: again, with the whole schedule
-    if long_jobs:
-        print(f"{len(long_jobs)} seeds ran past the stimulus horizon {a.horizon}: re-running with the whole schedule", flush=True)
-        for job in long_jobs:
-            job.schedule = make_schedule(job.seed, MAX_CYCLES)
-            e = cmp.from_iss_state(iss_run(job.words, job.h2c, time0, job.threads, job.schedule, job.irq_mask))
-            nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=a.post, half=a.half)
-            nl.load(0, job.words, job.h2c, job.threads, job.irq_mask, job.schedule)
-            nl.run_until_done()
-            g = nl.result(0) if nl.state[0] == sim_cpu.DONE else None
-            diffs = cmp.compare(e, g) if g else ["netlist lane did not finish"]
-            if diffs:
-                mismatched.append((job, diffs))
-                with open(os.path.join(a.out, f"fail_seed{job.seed}.s"), "w") as f:
-                    f.write(job.src)
-            else:
-                matched += 1
+    pool.close()
+    pool.join()
 
-    if pool:
-        pool.close()
+    # the lanes that ran past the stimulus horizon (either side): the whole schedule, scalar
+    long_all = long_pk + net_timeouts
+    if long_all:
+        print(f"{len(long_all)} seeds ran past the stimulus horizon {a.horizon}: re-running them scalar "
+              "with the whole schedule", flush=True)
+    for p in long_all:
+        job = make_job((p.seed, a.len, a.h2c, a.threads, None))
+        _, _, diffs = scalar_pair(prog, job, time0, a.post, a.half)
+        if diffs:
+            mismatched.append((p.seed, diffs))
+        else:
+            matched += 1
     wall = time.perf_counter() - t_start
 
     triaged = {}
-    if mismatched and not a.no_triage:
-        for job, diffs in mismatched[:20]:
-            _, _, td = triage(prog, job, time0, a.post, a.half)
-            triaged[job.seed] = td
-            print(f"triage seed {job.seed}: " + ("; ".join(td) if td else "no difference on the scalar re-run"), flush=True)
+    for seed, diffs in mismatched:
+        job = make_job((seed, a.len, a.h2c, a.threads, None))
+        with open(os.path.join(a.out, f"fail_seed{seed}.s"), "w") as f:
+            f.write(job.src)
+        if len(triaged) < a.triage:
+            _, _, td = scalar_pair(prog, job, time0, a.post, a.half)
+            triaged[seed] = td
+            print(f"triage seed {seed}: " + ("; ".join(td) if td else "no difference on the scalar re-run"),
+                  flush=True)
 
+    rate = useful / max(net_time, 1e-9)
     summary = {
-        "seeds": len(seeds), "matched": matched, "mismatched": [j.seed for j, _ in mismatched],
-        "timeouts": timeouts, "long": [j.seed for j in long_jobs],
-        "netlist": a.netlist, "backend": a.backend, "lanes": a.lanes, "threads": a.threads, "len": a.len,
-        "post": a.post, "horizon": a.horizon, "half": a.half, "time0": time0,
-        "wall_s": round(wall, 1),
-        "netlist_lane_cycles": net.lane_cycles, "netlist_s": round(net.busy_time, 1),
-        "netlist_lane_cycles_per_s": round(net.lane_cycles / max(net.busy_time, 1e-9)),
-        "iss_lane_cycles": iss.lane_cycles, "iss_s": round(iss.busy_time, 1),
-        "iss_lane_cycles_per_s": round(iss.lane_cycles / max(iss.busy_time, 1e-9)),
-        "programs_per_s": round(len(seeds) / wall, 1),
+        "seeds": len(seeds), "matched": matched, "mismatched": [s for s, _ in mismatched],
+        "long": [p.seed for p in long_all],
+        "netlist": a.netlist, "backend": a.backend, "lanes": L, "threads": a.threads, "len": a.len,
+        "post": a.post, "horizon": a.horizon, "half": a.half, "time0": time0, "workers": a.workers,
+        "wall_s": round(wall, 1), "programs_per_s": round(len(seeds) / wall, 1),
+        "netlist_s": round(net_time, 1), "netlist_useful_lane_cycles": useful,
+        "netlist_lane_cycles_per_s": round(rate), "netlist_raw_lane_cycles_per_s": round(net_cycles * L / max(net_time, 1e-9)),
+        "lane_utilisation": round(useful / max(net_cycles * L, 1), 3), "main_waiting_for_workers_s": round(idle_wait, 1),
+        "iss_lane_cycles": iss_cycles,
         "categories": dict(sorted(uses_total.items())),
         "never_in_programs": [m for m in MN_NAMES if not static_total.get(m)],
-        "diffs": {j.seed: d for j, d in mismatched}, "triage": triaged,
+        "diffs": {s: d for s, d in mismatched}, "triage": triaged,
     }
     print(f"\n{matched}/{len(seeds)} seeds match, {len(mismatched)} mismatch"
-          + (f" ({', '.join(str(j.seed) for j, _ in mismatched[:20])})" if mismatched else "")
-          + (f", {len(timeouts)} timeouts" if timeouts else "") + f"; wall {wall:.1f} s, {len(seeds) / wall:.1f} programs/s")
-    print(f"netlist ({a.backend}, {a.lanes} lanes): {net.lane_cycles:,} lane-cycles in {net.busy_time:.1f} s = "
-          f"{summary['netlist_lane_cycles_per_s'] / 1e6:.2f} M lane-cycles/s")
-    print(f"ISS ({iss.L} lanes): {iss.lane_cycles:,} lane-cycles in {iss.busy_time:.1f} s = "
-          f"{summary['iss_lane_cycles_per_s'] / 1e6:.2f} M lane-cycles/s")
+          + (f" ({', '.join(str(s) for s, _ in mismatched[:30])})" if mismatched else "")
+          + f"; wall {wall:.1f} s, {len(seeds) / wall:.1f} programs/s")
+    print(f"netlist ({a.netlist}, {a.backend}, {L} lanes): {useful:,} useful lane-cycles in {net_time:.1f} s = "
+          f"{rate / 1e6:.2f} M lane-cycles/s ({summary['lane_utilisation']:.0%} of lane-cycles useful; raw "
+          f"{summary['netlist_raw_lane_cycles_per_s'] / 1e6:.2f} M); ISS {iss_cycles:,} lane-cycles in the workers")
     print("category counts over all seeds: " + ", ".join(f"{k}={v}" for k, v in sorted(uses_total.items())))
     if summary["never_in_programs"]:
         print("mnemonics in no program: " + ", ".join(summary["never_in_programs"]))
     if a.json:
         with open(a.json, "w") as f:
             json.dump(summary, f, indent=1, default=str)
-    return 0 if not mismatched and not timeouts else 1
+    return 0 if not mismatched else 1
 
 
 if __name__ == "__main__":

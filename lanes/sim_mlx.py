@@ -36,7 +36,7 @@ import numpy as np
 from . import host
 from .netlist import OPS, Program
 from .sim_cpu import (IDLE, BOOT, RUN, POST, DONE, TIMEOUT, NO_TIME, PAD_PINS, STIM_PINS, DATA_WORD0,
-                      DATA_WORDS, STATE_NAMES)  # noqa: F401
+                      DATA_WORDS, STATE_NAMES, pack_schedule)  # noqa: F401
 
 # control fields (ctl rows)
 F_STATE, F_CYCLE, F_BOOTLEN, F_T, F_RUNC, F_POSTL, F_THREADS, F_STIM, F_SPTR, F_SN, F_NEV = range(11)
@@ -408,25 +408,24 @@ class MlxLanes:
         return self.ctlv[F_THREADS]
 
     def load(self, lane, words, h2c, threads, irq_mask, schedule=None, tag=None, horizon=None):
+        wave = host.boot_wave(h2c, irq_mask, threads, self.half)
+        self.load_arrays(lane, words, wave, pack_schedule(schedule if schedule is not None else [], horizon),
+                         threads, tag)
+
+    def load_arrays(self, lane, words, wave, sch, threads, tag=None):
         w, b = divmod(lane, 32)
         bit = np.uint32(1 << b)
         self.stv[:, :, w] &= ~bit
         self.memv[lane] = 0
-        self.memv[lane, :len(words)] = np.asarray(words, dtype=np.uint32)
+        self.memv[lane, :len(words)] = words
         self.dout[lane] = 0
-        wave = host.boot_wave(h2c, irq_mask, threads, self.half)
         if len(wave) > self.wmax:
             raise ValueError(f"boot waveform of {len(wave)} cycles exceeds wmax={self.wmax}")
         self.wavev[lane, :len(wave)] = wave
-        sch = [] if schedule is None else schedule
-        if horizon is not None:
-            sch = [e for e in sch if e[0] < horizon]
         n = len(sch)
         if n > self.emax:
             raise ValueError(f"{n} stimulus events exceed emax={self.emax}")
-        if n:
-            a = np.asarray(sch, dtype=np.int64)
-            self.schv[lane, :n] = ((a[:, 0] << 4) | ((a[:, 1] - STIM_PINS[0]) << 1) | a[:, 2]).astype(np.uint32)
+        self.schv[lane, :n] = sch
         c = self.ctlv
         c[:, lane] = 0
         c[F_STATE, lane] = BOOT
@@ -436,6 +435,30 @@ class MlxLanes:
         c[F_SN, lane] = n
         self.hsh[lane] = 0
         self.tags[lane] = tag
+
+    def bits(self, nets, lanes):
+        nets = np.asarray(nets)
+        lanes = np.asarray(lanes)
+        cur = self.stv[self.par]
+        rows = np.where(nets >= self.p.q_lo, nets - self.p.q_lo, 0)
+        v = ((cur[rows][:, lanes // 32] >> (lanes % 32).astype(np.uint32)) & np.uint32(1)).astype(np.uint32)
+        v[nets == 1] = 1
+        v[(nets == 0) | (nets < 0)] = 0
+        if ((nets > 1) & (nets < self.p.q_lo)).any():
+            raise ValueError("readout of a non-state net")
+        return v
+
+    def result_vectors(self, lanes):
+        from .readout import NetReader, O_HLO, O_HHI, O_CNT
+        if not hasattr(self, "_reader"):
+            self._reader = NetReader(self.p)
+        v = self._reader.vectors(self.bits, self.memv, lanes, self.threads)
+        lanes = np.asarray(lanes)
+        h = self.hsh[lanes]
+        v[:, O_HLO] = (h & np.uint64(0xFFFFFFFF)).astype(np.uint32)
+        v[:, O_HHI] = (h >> np.uint64(32)).astype(np.uint32)
+        v[:, O_CNT] = self.ctlv[F_NEV, lanes]
+        return v
 
     def step(self, n=1):
         mx = self.mx
