@@ -22,8 +22,10 @@ reference; the existing sweeps keep running as they are.
 | `sim_mlx.py` | The same, as one generated Metal kernel (`mx.fast.metal_kernel`) that runs K cycles of every lane per launch with the lane machinery on the device; state buffers are MLX arrays updated in place and shared with numpy (unified memory). Bit-identical to `sim_cpu`. |
 | `host.py` | The host side of a lane's boot as a per-cycle waveform: reset, `WRITE_CSR IRQ_MASK`, `PUSH` of the pre-loaded H2C words, `WRITE_CSR CTRL` (run + time_rst), SPI mode 0 exactly as `test/tempo_tb/spi_host.py` drives it. |
 | `iss_vec.py` | `tools/tempo/iss.py` ported to arrays of shape [L]; lockstep-identical to the scalar `Machine`. `iss_lockstep.py` checks that and benchmarks it. |
-| `stim.py` | `stimulus.make_schedule` reproduced bit for bit with numpy's MT19937 (0.6 ms instead of 8 ms per seed). |
-| `jobs.py` | A seed's program as `test/cosim` builds it (`fast_make_program`: `common.make_program` with one assembly instead of two, identical output) and the worker task that runs a chunk of seeds on the vectorised ISS and returns packets. |
+| `stim.py` | `stimulus.make_schedule` reproduced bit for bit with numpy's MT19937 (0.6 ms instead of 8 ms per seed); `schedule_packed` goes straight to the packed event format both simulators load (0.5 ms). |
+| `fastasm.py` | An assembler for the language `test/cosim/gen.py` emits, word-identical to `tools/tempo/asm.py` (0.07 ms instead of 1.3 ms per two-thread program): per-line actions cached by text, one pass, fix-ups at the end. Anything outside its subset, and anything asm.py rejects, raises `Unsupported` and the caller falls back to asm.py. |
+| `pipeline.py` | The harness's program supply: long-lived worker processes, each building programs (`make_program` with `fastasm`, `schedule_packed`, the boot waveform, static counts) into one large vectorised ISS whose lanes are refilled as programs finish, and a reader thread in the main process that drains their packets continuously. |
+| `jobs.py` | A seed's program as `test/cosim` builds it (`fast_make_program`: `common.make_program` with one assembly instead of two, identical output) and the per-chunk worker task (packets for a list of seeds) that `names.py`, `whatif.py` and the tests use. |
 | `readout.py` | The compared state of a lane as a fixed 284-word vector, extracted for thousands of lanes at once. |
 | `events.py` | The per-lane pad-edge fingerprint: a splitmix64 rolling hash of (TIME, pin, level) plus a count. |
 | `run.py` | The harness (below). |
@@ -67,7 +69,7 @@ cycles after the last HALT, as `cosim.common.iss_run` does.
 ```bash
 source scripts/env.sh
 python -m lanes.run --seeds 1-10000 --lanes 4096                                # CPU (numpy)
-python -m lanes.run --seeds 1-100000 --lanes 16384 --backend mlx --workers 16   # GPU
+python -m lanes.run --seeds 1-100000 --lanes 16384 --backend mlx --workers 16   # GPU (M5 Max; 11 workers on the mini)
 python -m lanes.run ... --netlist signoff                                       # the signoff netlist
 python -m lanes.whatif --json run.json                                          # classify its mismatches
 python -m lanes.trace --seed 4656 --from 380 --to 400 --signals u_top.pout_q   # one seed, side by side
@@ -75,12 +77,17 @@ lanes/remote.sh sync && lanes/remote.sh run m3 --seeds 1-10000 --lanes 4096     
 python -m pytest lanes/tests                                                    # ~2 min
 ```
 
-Worker processes build each seed's program (`make_program(seed, len,
-ALL_OPS, 3, threads=2, stim=True)`, `make_schedule(seed, MAX_CYCLES)` up to
-`--horizon`, `irq_mask_for(seed)`), run it on the vectorised ISS and hand
-the main process a packet (image, boot waveform, packed schedule, the ISS's
-readout vector). The main process keeps the netlist lanes full and compares
-readout vectors in bulk. A lane that runs past the stimulus horizon is re-run
+Worker processes (`pipeline.py`) build each seed's program
+(`make_program(seed, len, ALL_OPS, 3, threads=2, stim=True)` assembled by
+`fastasm`, `make_schedule(seed, MAX_CYCLES)` up to `--horizon`,
+`irq_mask_for(seed)`), run it on their vectorised ISS (`--iss-lanes` lanes,
+refilled as programs finish) and hand the main process a packet (image, boot
+waveform, packed schedule, the ISS's readout vector). Each worker also
+re-assembles one program in 64 with `tools/tempo/asm.py` and fails the seed
+if the words differ: both simulators run the same words, so an assembler
+error would never show as a mismatch. The main process keeps the netlist
+lanes full and compares readout vectors in bulk. `LANES_FASTASM=0` in the
+environment turns the fast assembler off. A lane that runs past the stimulus horizon is re-run
 at the end with the whole schedule. A mismatching seed is saved as
 `fail_seed<N>.s` and re-run scalar (scalar ISS against one CPU netlist lane
 keeping its edge list), which names the first differing edge.
@@ -105,6 +112,7 @@ new variant in `whatif.py`).
 | single-thread | 50,000 single-thread seeds (both serializer units in one thread, master/slave pairs), GPU | 49,933 match; 67 mismatch: 31 A1, 8 finding 15, 28 of new findings 17 (the ISS's cold pad synchronizer at the start of the co-simulation) and 18 (the RTL's 5-bit transmit position counter), 8 of them re-run on the RTL with identical diffs |
 | sweep | 1,000,000 two-thread seeds (300,001-1,300,000), GPU, `lanes/sweep.py` | 19 minutes including classification: 998,866 match; 1,134 mismatches, all known causes (756 A1, 282 finding 15, 96 finding 16) |
 | sweep | 500,000 single-thread seeds (100,001-600,000), GPU | 11 minutes: 499,419 match; 581 mismatches, all known causes (253 A1, 257 findings 17/18, 58 finding 15, 13 finding 16) |
+| supply | 1,000,000 two-thread seeds (1-1,000,000) on the mini with the streaming supply (`pipeline.py`, `fastasm.py`) | 215 s: 998,905 match; 1,095 mismatches, all known causes (721 A1, 278 finding 15, 96 finding 16); seeds 1-100,000 give M4's 92 with the same diffs |
 | M6 | the RTL mutation catalogue (`test/mutation/campaign.py`) and gate-level stuck-at faults at scale | 33 of the 45 mutants that change the netlist killed with ~4,094 programs each (the campaign's 6-seed co-simulation: 7); the survivors are host-side paths, r0 writes, reset timing, one equivalent mutant and two generator gaps. 4,096 stuck-at faults, one per 32-lane group of one netlist: 74.7% (generic) / 75.8% (signoff) detected with 256 programs each (VERIFICATION.md 4b) |
 
 Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
@@ -116,19 +124,53 @@ Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
 | vectorised ISS, 4,096 lanes, one core | 3.0-3.3 M |
 | scalar ISS, one core | 0.05 M |
 
-End to end (M5 Max, 16 worker processes building programs and running the
-vectorised ISS, the same 20,000 seeds): the GPU harness 752 programs/s, the
-CPU harness 266 programs/s, both with the same 21 mismatches. The netlist
-simulation itself is 26 times faster on the GPU at those lane counts (17.4 M
-against 0.66 M lane-cycles/s) and up to 96 times at 131,072 lanes, but the GPU
-was busy only 8-30% of the time: building each program in Python
-(`make_program`, mostly the assembler) plus its ISS run costs ~5 ms of CPU per
-seed, and that sets the pace. A 100,000-seed block takes about 110 s with
-classification, so an unattended sweep checks about 3 million programs an
-hour (one million two-thread seeds in 19 minutes, 500,000 single-thread seeds
-in 11). A faster program generator is the lever for more; the vectorised ISS
-did not need to move to the GPU. Each program is ~960 cycles on the ISS and
+End to end, first version (M5 Max, 16 worker processes each building a chunk
+of programs and running it on a fresh vectorised ISS, the same 20,000 seeds):
+the GPU harness 752 programs/s, the CPU harness 266 programs/s, both with the
+same 21 mismatches; M4's 100,000 seeds took 97.6 s (1,024 programs/s). The
+netlist simulation itself is 26 times faster on the GPU at those lane counts
+(17.4 M against 0.66 M lane-cycles/s) and up to 96 times at 131,072 lanes,
+but the GPU was busy only 8-30% of the time: building each program in Python
+(`make_program`, mostly the assembler) plus its ISS run cost ~5 ms of CPU per
+seed, and that set the pace. Each program is ~960 cycles on the ISS and
 ~1,450 on the netlist lane (boot and post-halt window included).
+
+End to end with the streaming supply (`pipeline.py`, `fastasm.py`;
+2026-09-18):
+
+| Run | Before | Now |
+|---|---|---|
+| M4's run on the M5 Max: 100,000 seeds, 16,384 lanes, 16 workers | 97.6 s, 1,024 programs/s | 33.6 s, 2,979 programs/s; the same 92 mismatches, diffs and category counts |
+| 1,000,000 seeds on the mini: 16,384 lanes, 11 workers | (the M5 Max's million-seed sweep: 19 minutes including classification) | 215 s, 4,651 programs/s (16.7 million an hour), lanes 85% busy, plus 6.5 minutes to classify; 1,095 mismatches, all known causes (721 A1, 278 finding 15, 96 finding 16); seeds 1-100,000 give M4's 92 with the same diffs |
+
+What changed, per two-thread program:
+
+| | Before | Now |
+|---|---|---|
+| Assembly | asm.py twice, 1.3-1.7 ms | `fastasm`, 0.07 ms |
+| Stimulus schedule | 0.84 ms | `schedule_packed`, 0.54 ms |
+| Program generation (`gen.py`, unchanged) | 0.85 ms | 0.85 ms, now the largest single cost |
+| Vectorised ISS | 1,024 lanes per chunk of seeds, then idle waiting for the chunk's slowest program | 4,096 lanes per worker, refilled as programs finish: 0.56 ms per program (mini) |
+
+Two bugs mattered as much as the rewrites. VecISS copied its whole schedule
+table whenever it added a row, which cost 16 ms per load once the table was
+past 2,000 rows (29 of a worker's 76 s). The main process read the workers'
+pipe only between GPU steps, so each step took on ~450 programs while about
+14,000 lanes sat idle and the workers blocked on their writes; a reader
+thread now drains the pipe continuously. On the mini a worker now builds a
+program in 1.47 ms and runs its ISS in 0.56 ms, and 11 workers roughly
+balance the 16,384-lane GPU at ~5,000 programs/s. More GPU lanes do not
+help: the workers become the limit and each GPU step takes longer, which
+lengthens the end-of-run tail (100,000 seeds on the mini: 2,644 programs/s
+at 32,768 lanes, 2,365 at 65,536). On the M5 Max the 16 workers set the pace
+(2.2 ms building and 1.5 ms of ISS per program there). A 100,000-seed run
+spends ~20 of its ~35 s filling and draining the pipeline. The first packets
+arrive after ~6 s, and the last long programs keep the GPU stepping at
+~1,000 cycles/s. Long runs are the efficient unit.
+Classifying mismatches (`whatif.py`, scalar re-runs) now takes longer than
+finding them: ~4.6 CPU-seconds per mismatching seed, or 6.5 minutes on 16
+cores for the 1,095 of a million seeds. That is the next limit for
+`sweep.py`.
 
 ## Limits and choices
 

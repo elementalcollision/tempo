@@ -160,9 +160,20 @@ the RTL under Icarus fail there with the same diff.
   and 13 finding 16, none new.
 * Throughput: the Metal evaluator does 6.8 / 17 / 50 / 82 M lane-cycles/s at
   4K / 16K / 64K / 128K lanes, the numpy one 0.85 M at 4K lanes (the mini's
-  M4 Pro GPU: 12 M at 16K lanes). End to end the GPU harness checks about
+  M4 Pro GPU: 12 M at 16K lanes). The first end-to-end harness checked about
   1,000 programs/s (3.7 million an hour); building the programs in Python
-  (`make_program`, mostly the assembler) is the limit, not the simulation.
+  (`make_program`, mostly the assembler) was the limit, not the simulation.
+  The streaming supply (`lanes/pipeline.py`) fixes that with long-lived
+  workers on large vectorised ISSs and `lanes/fastasm.py`, an assembler
+  word-identical to `tools/tempo/asm.py` on 170,000 generated programs and
+  1.3 million fuzzed ones, spot-checked against it in every run. With it:
+  - M4's 100,000 seeds take 33.6 s on the M5 Max instead of 97.6 s, with
+    the same 92 mismatches and diffs.
+  - A million seeds (1-1,000,000) take 215 s on the mini: 4,651
+    programs/s, or 16.7 million an hour. All 1,095 mismatches are known
+    causes (721 A1, 278 finding 15, 96 finding 16).
+  - Classifying the mismatches with scalar re-runs, 6.5 minutes on 16
+    cores, now takes longer than the run.
 * Mutation and fault simulation at scale: see section 4b.
 
 ## 4. Protocol peer models (L3)
