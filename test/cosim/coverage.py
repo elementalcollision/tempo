@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Instruction coverage of the co-simulation's random programs: for a seed
-range, which mnemonics the generated programs contain (static, assembled
-words) and retire on the ISS (dynamic, per thread), plus the outcomes that
+"""Instruction coverage of the co-simulation's random programs (generated as
+the harness does by default: two FIFO regimes, external stimulus, a random
+IRQ_MASK): for a seed range, which mnemonics the programs contain (static,
+assembled words) and retire on the ISS (dynamic, per thread), plus the outcomes that
 matter for the blocking and conditional instructions: event or timeout for
 WAITE/WAITP, success or TO for PUSHNB/POPNB, blocked attempts of the blocking
 ops, taken or not for branches, watcher conditions and enables, WAITE/WAITP
@@ -19,7 +20,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "test"))
 
 from tools.tempo import isa                                       # noqa: E402
-from cosim.common import make_program, iss_machine, ALL_OPS, MAX_CYCLES   # noqa: E402
+from cosim.common import make_program, iss_machine, ALL_OPS, MAX_CYCLES, irq_mask_for   # noqa: E402
+from cosim.stimulus import make_schedule, iss_run_schedule                            # noqa: E402
 
 BRANCHES = {"BEQ", "BNE", "BLT", "BGE", "BLTU", "BGEU", "BBS", "BBC", "BTO", "BNTO", "DJNZ"}
 WAITS = {"WAITE", "WAITP", "PUSHNB", "POPNB", "SIN"}
@@ -76,13 +78,13 @@ def main():
     cycles = 0
     for threads in [int(x) for x in a.threads.split(",")]:
         for seed in range(a.seed0, a.seed0 + a.seeds):
-            src, words, h2c, uses = make_program(seed, a.len, ops, a.h2c, threads)
+            src, words, h2c, uses = make_program(seed, a.len, ops, a.h2c, threads, stim=True)
             for w in words:
                 if w:
                     static[isa.decode(w).mnemonic] += 1
-            m = iss_machine(words, h2c, 0, threads)
+            m = iss_machine(words, h2c, 0, threads, irq_mask_for(seed))
             instrument(m, retired, details, blocked)
-            m.run_until_halted(MAX_CYCLES)
+            iss_run_schedule(m, make_schedule(seed, MAX_CYCLES), MAX_CYCLES)
             assert m.halted(0) and (threads == 1 or m.halted(1)), f"seed {seed} threads {threads} did not halt"
             cycles += m.time
     allm = [d.mnemonic for d in isa.OPCODE_TABLE]
