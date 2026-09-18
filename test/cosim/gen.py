@@ -16,11 +16,16 @@ generator can prove it completes:
 * serializer sequences configure, start, transmit (and optionally receive
   through the uio pad loopback), wait long enough for the bits to shift, then
   read `SSTAT`; timed outputs are drained with a final `WAITT` before `HALT`.
+* watcher sequences (`WATCH`/`WAITE`/`WAITP`) wait with an `RDTIME`-based
+  timeout, so they complete whether or not the event happens (both outcomes
+  are compared); the only waits without a timeout are level-low waits on pins
+  that read as constant 0 in the harness, whose event is certain.
 
-Architectural state compared after HALT: r1..r7 of thread 0, POUT, PINCFG,
-HALTCODE, memory words 0x300..0x3FF, the C2H FIFO contents, FLAGS and STATUS.
+State compared after HALT (test_cosim.py): r1..r7 and the halt code of each
+thread, POUT, PINCFG, memory words 0x300..0x3FF, the C2H FIFO contents, FLAGS,
+STATUS and the full pad-edge log (TIME, pin, level).
 
-Usage: gen.py --seed N [--len 60] [--ops pins,time,mem,fifo,crc,ser,ser_rx,ser_slave,sig,timed]
+Usage: gen.py --seed N [--len 60] [--ops pins,time,mem,fifo,crc,ser,ser_rx,ser_slave,sig,timed,watch]
               [--h2c 3] [--phase-exact] -o prog.s
 """
 import argparse
@@ -44,13 +49,26 @@ ALU_RI = ["addi", "andi", "ori", "xori", "slti", "sltiu"]
 SHIFT_I = ["slli", "srli", "srai", "rori"]
 BRANCH = ["beq", "bne", "blt", "bge", "bltu", "bgeu"]
 
-ALL_OPS = ("pins", "time", "mem", "fifo", "crc", "ser", "ser_rx", "ser_slave", "sig", "timed")
+# Watcher (ISA.md 4.6). Pins that read as constant 0 in the co-simulation
+# harness: the host-owned uo pins 8/9 (POUT bits 8/9 are never written), the
+# undriven user inputs ui_in[7:3] (19..23) and out-of-range indices (24..31
+# read 0). A level-low wait on one of them is the only wait whose event is
+# certain, so it is the only place a WAITE/WAITP without timeout (rs = r0) is
+# emitted. Pins 16..18 (host SPI) toggle under the host's STATUS polls, which
+# the ISS does not model, so they are never watched.
+W_LOW, W_HIGH, W_RISE, W_FALL = 0, 1, 2, 3
+CONST_LOW_PINS = (8, 9, 19, 20, 21, 22, 23, 24, 27, 31)
+WATCH_PINS = [p for p in range(32) if p not in (16, 17, 18)]
+UO_PINS = (10, 11, 12, 13, 14, 15)     # PINS[15:8] is POUT itself: no DIR, no synchronizer
+WAIT_TIMEOUTS = (-4, 0, 1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 40)   # cycles from RDTIME to the timeout
+
+ALL_OPS = ("pins", "time", "mem", "fifo", "crc", "ser", "ser_rx", "ser_slave", "sig", "timed", "watch")
 
 
 class Gen:
     def __init__(self, seed, length=60, pins=False, time_ops=False, mem=True,
                  fifo=False, crc=False, ser=False, ser_rx=False, ser_slave=False, sig=False, timed=False,
-                 h2c_words=0, phase_exact=False, label_prefix="L", ser_units=(0, 1), blocking_fifo=True,
+                 watch=False, h2c_words=0, phase_exact=False, label_prefix="L", ser_units=(0, 1), blocking_fifo=True,
                  sig_bits=(0, 1, 2, 3, 4, 5, 6, 7), handshake_bit=None, wait_bits=()):
         """Two-thread programs (common.make_program): each thread gets its own
         Gen with a label prefix; shared resources are partitioned so that
@@ -79,6 +97,7 @@ class Gen:
         self.label_prefix = label_prefix
         self.sig = sig
         self.timed = timed
+        self.watch = watch
         self.phase_exact = phase_exact
         self.lines = []
         self.nlabel = 0
@@ -202,12 +221,17 @@ class Gen:
         self.emit(f"rdtime {rt}")
         self.emit(f"addi {rt}, {rt}, {k}")
         c = self.r.random()
-        if c < 0.35:
+        if c < 0.3:
             self.emit(f"setpt {rt}, {m}")
-        elif c < 0.7:
+        elif c < 0.6:
             self.emit(f"clrpt {rt}, {m}")
-        else:
+        elif c < 0.85:
             self.emit(f"outt {rs}, {rt}, {m}")
+        else:
+            # timed input sample: PINS at TIME == rt (LATE when already passed)
+            self.emit(f"int {rs}, {rt}")
+            self.emit(f"andi {rs}, {rs}, {INP_MASK}")
+            return
         self.used_timed = True
 
     def _to_branch(self):
@@ -403,6 +427,116 @@ class Gen:
         else:
             self.emit(f"{self.r.choice(['rdstat', 'rdstatc'])} {self.reg()}")
 
+    # Watcher (ISA.md 4.6): three shapes, see the module docstring.
+    def _wait_timeout(self, rt):
+        """rt = TIME + K for a WAITE/WAITP timeout; K spans already-passed to comfortably late."""
+        self.emit(f"rdtime {rt}")
+        self.emit(f"addi {rt}, {rt}, {self.r.choice(WAIT_TIMEOUTS)}")
+
+    def _watch_filler(self, n):
+        for _ in range(n):
+            self.r.choice([self.cat_nop, self.cat_alu_rr, self.cat_alu_ri, self.cat_shift])()
+
+    def cat_watch(self):
+        c = self.r.random()
+        if c < 0.25:
+            self._watch_const()
+        elif c < 0.65:
+            self._watch_own()
+        else:
+            self._watch_any()
+
+    def _watch_const(self):
+        """Level-low on a pin that reads 0: the event is certain, so no timeout
+        (rs = r0). A second WAITE sees the level re-trigger the watcher."""
+        p = self.r.choice(CONST_LOW_PINS)
+        rd = self.reg()
+        if self.r.random() < 0.5:
+            self.emit(f"watch {p}, {W_LOW}")
+            self._watch_filler(self.r.randint(0, 2))
+            self.emit(f"waite {rd}, r0")
+            if self.r.random() < 0.5:
+                self.emit(f"waite {self.reg()}, r0")
+        else:
+            self.emit(f"waitp {rd}, r0, {p | (W_LOW << 5)}")
+        if self.r.random() < 0.5:
+            self.emit(f"rdstat {self.reg()}")
+
+    def _watch_own(self):
+        """Edges the program makes itself: on a uo pin (PINS[15:8] is POUT) or a
+        uio pin it drives (DIR set first), by immediate or timed writes, one to
+        three toggles (a second edge of the watched sense sets overrun), then
+        WAITE after WATCH, or a one-shot WAITP armed after the writes (so only
+        timed edges landing after the arm are seen). Always with a timeout: the
+        other thread may write any pin at any time."""
+        uio = self.r.random() < 0.3
+        p = self.r.randint(0, 7) if uio else self.r.choice(UO_PINS)
+        rt = self.reg()
+        rd = self.reg(exclude=(rt,))
+        if uio:
+            self.emit(f"li {rt}, 255")
+            self.emit(f"pincfg {rt}")               # DIR = all uio outputs, OD = 0
+        level = self.r.randint(0, 1)
+        self.emit(f"{'setp' if level else 'clrp'} {1 << p}")
+        c = self.r.random()
+        if c < 0.7:
+            cond = W_RISE if level == 0 else W_FALL
+        elif c < 0.85:
+            cond = W_HIGH if level == 0 else W_LOW
+        else:
+            cond = self.r.randint(0, 3)
+        one_shot = self.r.random() < 0.3
+        if not one_shot:
+            self.emit(f"watch {p}, {cond}")
+        for _ in range(self.r.randint(1, 3)):
+            level = 1 - level
+            mask = (1 << p) | (self.r.getrandbits(16) if self.r.random() < 0.2 else 0)
+            if self.r.random() < 0.3:
+                self.emit(f"rdtime {rt}")
+                self.emit(f"addi {rt}, {rt}, {self.r.randint(2, 12)}")
+                self.emit(f"{'setpt' if level else 'clrpt'} {rt}, {mask}")
+                self.used_timed = True
+            else:
+                self.emit(f"{'setp' if level else 'clrp'} {mask}")
+            self._watch_filler(self.r.randint(0, 2))
+        self._wait_timeout(rt)
+        if one_shot:
+            self.emit(f"waitp {rd}, {rt}, {p | (cond << 5)}")
+        else:
+            self.emit(f"waite {rd}, {rt}")
+            if self.r.random() < 0.3:
+                self._wait_timeout(rt)
+                self.emit(f"waite {self.reg(exclude=(rt,))}, {rt}")
+        if self.r.random() < 0.5:
+            self.emit(f"rdstat {self.reg()}")
+
+    def _watch_any(self):
+        """Any pin (uio loopback, POUT mirror, constant inputs, out-of-range
+        indices), any condition, enabled or not, random pin traffic in between,
+        a timeout."""
+        p = self.r.choice(WATCH_PINS)
+        cond = self.r.randint(0, 3)
+        rt = self.reg()
+        rd = self.reg(exclude=(rt,))
+        one_shot = self.r.random() < 0.3
+        if not one_shot:
+            if self.r.random() < 0.15:
+                self.emit(f"watch {p | (cond << 5)}")      # enable = 0: only the timeout completes the wait
+            else:
+                self.emit(f"watch {p}, {cond}")
+        for _ in range(self.r.randint(0, 3)):
+            if self.pins and self.r.random() < 0.6:
+                self.cat_pins()
+            else:
+                self._watch_filler(1)
+        self._wait_timeout(rt)
+        if one_shot:
+            self.emit(f"waitp {rd}, {rt}, {p | (cond << 5)}")
+        else:
+            self.emit(f"waite {rd}, {rt}")
+        if self.r.random() < 0.5:
+            self.emit(f"rdstat {self.reg()}")
+
     # ------------------------------------------------------------- structure
     def simple(self):
         """One straight-line step (an instruction or a short deterministic sequence)."""
@@ -427,6 +561,8 @@ class Gen:
             cats.append((self.cat_ser_slave, 2))
         if self.sig:
             cats.append((self.cat_sig, 4))
+        if self.watch:
+            cats.append((self.cat_watch, 4))
         fn = self.r.choices([c for c, _ in cats], weights=[w for _, w in cats])[0]
         self.uses[fn.__name__[4:]] = self.uses.get(fn.__name__[4:], 0) + 1
         fn()
@@ -505,7 +641,7 @@ def gen_kwargs(ops):
     ops = set(ops)
     return dict(pins="pins" in ops, time_ops="time" in ops, mem="mem" in ops, fifo="fifo" in ops,
                 crc="crc" in ops, ser="ser" in ops, ser_rx="ser_rx" in ops, ser_slave="ser_slave" in ops,
-                sig="sig" in ops, timed="timed" in ops)
+                sig="sig" in ops, timed="timed" in ops, watch="watch" in ops)
 
 
 def main():

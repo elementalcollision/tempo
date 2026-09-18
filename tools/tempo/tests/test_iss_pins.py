@@ -226,3 +226,71 @@ def test_waitp_one_shot_arm_and_disable():
     m.set_input(0, 1)
     assert m.run_until_halted(2000)
     assert m.threads[0].w_en is False  # disabled itself on completion
+
+
+# ---- cycle-level rules of the watcher (tempo_tio.v; ISA.md 4.6) -------------
+# With one thread running, consecutive instructions execute two cycles apart.
+
+def test_watch_level_event_is_stamped_the_cycle_after_watch():
+    # pin 20 (ui_in[4]) is held low, so "level low" holds every cycle. The
+    # configuration is installed at the end of the WATCH cycle, so the first
+    # cycle it is evaluated in, the event's time, is the next one; the WAITE
+    # consuming the event drops the event of its own cycle, and the level
+    # re-triggers the watcher the cycle after that.
+    m = iss.Machine()
+    m.load_words(asm.assemble("rdtime r2\nwatch 20, 0\nwaite r1, r0\nwaite r3, r0\nhalt 0\n"))
+    m.set_input(20, 0)
+    m.threads[0].run = True
+    assert m.run_until_halted(1000)
+    r = m.regs(0)
+    assert r[1] == r[2] + 3        # RDTIME at t, WATCH at t+2, event at t+3
+    assert r[3] == r[2] + 5        # first WAITE at t+4 consumes; t+4 dropped; t+5 latched
+
+
+def test_waitp_arms_next_cycle_and_disables_on_completion():
+    m = iss.Machine()
+    m.load_words(asm.assemble("rdtime r2\nwaitp r1, r0, 20\nrdstat r3\nhalt 0\n"))
+    m.set_input(20, 0)
+    m.threads[0].run = True
+    assert m.run_until_halted(1000)
+    r = m.regs(0)
+    assert r[1] == r[2] + 3        # arm at t+2, event at t+3, completion at t+4
+    assert m.threads[0].w_en is False
+    assert (r[3] >> 3) & 1 == 0    # nothing pending after the one-shot
+
+
+def test_watch_edge_in_the_consume_cycle_is_overrun_not_a_new_event():
+    # A second rising edge landing in the very cycle a WAITE consumes the first
+    # is not latched as a new event (the WAITE's clear has priority); with
+    # the first still pending in that cycle it counts as an overrun instead.
+    m = iss.Machine()
+    m.load_words(asm.assemble("""
+        watch  0, 2
+        waite  r1, r0
+        rdstat r2
+        rdtime r3
+        addi   r3, r3, 20
+        waite  r4, r3
+        halt   0
+    """))
+    m.set_input(0, 0)
+    m.threads[0].run = True
+    for _ in range(20):
+        m.step_cycle()             # WATCH done, WAITE spinning
+    # thread 0 executes in the cycles where (TIME + slot_phase) is odd; the
+    # consume cycle x needs the first edge registered before it (PINS edge at
+    # x-2, seen by the attempt at x) and the second PINS edge at x itself. A
+    # set_input reaches PINS two cycles later.
+    x = m.time + 6 if (m.time + 6 + m.slot_phase) & 1 else m.time + 7
+    plan = {x - 5: 0, x - 4: 1, x - 3: 0, x - 2: 1}
+    while m.time <= x + 1:
+        if m.time in plan:
+            m.set_input(0, plan[m.time])
+        m.step_cycle()
+    th = m.threads[0]
+    assert th.w_pending is False and th.w_overrun is True
+    assert m.run_until_halted(1000)
+    r = m.regs(0)
+    assert r[1] == x - 2                       # the first edge's time
+    assert (r[2] >> 3) & 1 == 0 and (r[2] >> 4) & 1 == 1
+    assert th.to_flag == 1                     # the second WAITE only times out: the coincident edge was lost

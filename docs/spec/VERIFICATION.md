@@ -66,7 +66,14 @@ through the uio pad loopback, `SSTAT` after a wait long enough for the bits
 to shift, `SSTOP`; and SPI master/slave pairs, one unit generating the
 clock on a uio pin and the other running on it in external-clock mode,
 exchanging words in both directions through the loopback), signal flags and
-`WAITSIG`, `IRQ`, `RDSTAT`. By default a second program runs on thread 1
+`WAITSIG`, `IRQ`, `RDSTAT`, timed input samples (`INT`), and the watcher
+(`WATCH`/`WAITE`/`WAITP` on uo pins, uio pins the program drives, constant
+inputs and out-of-range pin indices, with edges made by immediate and timed
+writes, one to three toggles so overrun occurs, one-shot waits armed after
+the writes, disabled watchers, and `RDTIME`-based timeouts spread around
+the event time so both outcomes occur; the only waits without a timeout are
+level-low waits on pins that read as constant 0, whose event is certain).
+By default a second program runs on thread 1
 (`.org 0x200`, half the length), so the two threads interleave on the
 barrel and share POUT, the data words, the FIFOs, the flags and the
 serializer units; the shared resources are partitioned so every blocking
@@ -86,8 +93,10 @@ loopback and pull-ups), calibrates the ISS start phase against the RTL once
 `HALT`: r1..r7, POUT, PINCFG, HALTCODE, the 256 data words, the C2H FIFO
 contents, FLAGS and STATUS. Triage tools: `test_trace.py` (first diverging
 instruction), `test_ser_probe.py` (serializer receive timing and pad
-latency sweeps), `test_ser_trace.py` (cycle-by-cycle serializer registers of
-both models).
+latency sweeps), `test_watch_probe.py` (watcher sweeps: pin kind, condition,
+immediate and timed edges, gap before the wait, timeouts around the event
+time), `test_ser_trace.py` (cycle-by-cycle serializer registers of both
+models).
 
 ## 4. Protocol peer models (L3)
 
@@ -158,11 +167,12 @@ derived from the contract sentences in `ARCH.md` §6.
 ## 8. Co-simulation findings (generator extension, 2026-09-17)
 
 Extending the generator to the FIFOs, the CRC unit, the serializers, the
-signal flags and timed outputs, with the start phase calibrated, found eleven
-places where the ISS did not model the RTL's cycle-level behaviour. The RTL
-was right each time (it follows ISA.md 4.7 and NOTES-ser.md, and its
-serializer modes are validated by the protocol peer models); the ISS was
-corrected and ISA.md 4.7 now states the rules:
+signal flags, timed outputs, timed input samples and the watcher, with the
+start phase calibrated, found thirteen places where the ISS did not model
+the RTL's cycle-level behaviour. The RTL was right each time (it follows
+ISA.md 4.6, 4.7 and NOTES-ser.md, and its serializer modes are validated by
+the protocol peer models); the ISS was corrected and ISA.md 4.6 and 4.7 now
+state the rules:
 
 1. `SSTOP` kept an unread received word valid, so a later `SIN` returned it
    at once where the RTL waits for a fresh word (a whole word's worth of
@@ -212,6 +222,28 @@ corrected and ISA.md 4.7 now states the rules:
     writes every timed output into the queue first, so a late entry fires
     in the next cycle and reaches the pad the cycle after. Queue entries now
     carry their enqueue cycle and cannot fire in it.
+12. (watcher sequences) The ISS evaluated the watcher, and captured `INT`
+    samples and serializer receive samples, on a `PINS` vector that already
+    held the POUT writes of the same cycle, and a `WATCH` (or the arm of a
+    `WAITP`) was in effect in its own cycle. The RTL's `PINS` is a register
+    (bits [15:8] are the POUT register) and so is the watcher configuration:
+    an event on a uo pin is stamped one cycle after the write, the earliest
+    event after `WATCH` is the next cycle, and a POUT write and a capture or
+    sample in the same cycle do not see each other. Found by the watcher
+    sequences (uo-pin event times one cycle apart) and confirmed by the
+    directed watcher probe (`test_watch_probe.py`: 2,240 combinations of pin
+    kind, condition, immediate and timed edges, gap and timeout; the old
+    model differed in 1,058 of them, the corrected one in none). The
+    peripherals now sample the vector registered at the start of the cycle.
+13. (watcher sequences) An event in the cycle a `WAITE`/`WAITP` completes:
+    the RTL's completion clears `pending` with priority, so that event is
+    not latched; when the consumed event was still pending, a coincident
+    edge sets `overrun` instead, and a level condition re-triggers the next
+    cycle. The ISS latched it as a new event (a second wait on a constant
+    level returned the completion cycle instead of the one after it; a
+    second edge in the completion cycle left `pending` set where the RTL
+    has `overrun`). The ISS watcher is now a registered-state model updated
+    in the RTL's priority order; ISA.md 4.6 states the rules.
 
 The start-phase calibration also settled the earlier `RDTIME` question: the
 RTL's first instruction sees TIME 1, the ISS default, and the phase does not
@@ -227,5 +259,7 @@ VM with 93,350 instruction words, 80 natively on the mini with 80-step
 programs). With the pad-edge comparison (also since 2026-09-18): **272 of
 272 two-thread seeds match with all 35,434 pad edges identical** (8 and 24
 on the Mac, 160 in the mini's VM, 80 natively on the mini with 80-step
-programs). Sweeps run on the mini with `scripts/remote_cosim.sh`
-(docs/RUNNER.md), in its VM or natively.
+programs). With the watcher and `INT` in the mix (since 2026-09-18): **40
+two-thread and 16 single-thread seeds match** on the Mac, and the directed
+watcher probe agrees on all 2,240 combinations. Sweeps run on the mini with
+`scripts/remote_cosim.sh` (docs/RUNNER.md), in its VM or natively.

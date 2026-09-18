@@ -107,7 +107,7 @@ make -C test COCOTB_TEST_MODULES=cosim.test_cosim COSIM_SEEDS=24
 |---|---|
 | `COSIM_SEEDS`, `COSIM_SEED0` | number of random programs and the first seed (default 8, 1) |
 | `COSIM_LEN` | program length in generator steps (default 60) |
-| `COSIM_OPS` | comma list of categories: `pins,time,mem,fifo,crc,ser,ser_rx,ser_slave,sig,timed` (default all) |
+| `COSIM_OPS` | comma list of categories: `pins,time,mem,fifo,crc,ser,ser_rx,ser_slave,sig,timed,watch` (default all) |
 | `COSIM_H2C` | words pre-loaded into the H2C FIFO on both sides (default 3) |
 | `COSIM_THREADS` | 2 (default): a second random program runs on thread 1; 1: thread 0 only |
 
@@ -117,9 +117,11 @@ data words, the C2H contents, FLAGS, STATUS, and the full pad-edge log
 saved as `test/cosim/fail_seed<N>.s`.
 Triage: `SEED=<N> make -C test COCOTB_TEST_MODULES=cosim.test_trace` prints
 the first diverging instruction; `cosim.test_ser_probe` sweeps serializer
-receive timing and pad latency (`PROBE_*` variables); `cosim.test_ser_trace`
-prints a serializer unit's registers cycle by cycle in both models
-(`SEED`, `SER_UNIT`, `SER_ARM`).
+receive timing and pad latency (`PROBE_*` variables); `cosim.test_watch_probe`
+sweeps the watcher (pin kind, condition, immediate and timed edges, gap
+before the wait, timeouts around the event time; `PROBE_*` variables);
+`cosim.test_ser_trace` prints a serializer unit's registers cycle by cycle in
+both models (`SEED`, `SER_UNIT`, `SER_ARM`).
 
 ## Running the harness self-tests (no simulator)
 

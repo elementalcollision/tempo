@@ -259,6 +259,27 @@ attempt only. Level conditions re-trigger every cycle the level holds
 missed while the watcher is enabled (they are latched), which is why
 `WATCH` is separate from `WAITE`.
 
+Cycle-level rules (what the RTL does, and what the ISS models):
+
+* The watcher evaluates its condition on the registered `PINS` vector of
+  each cycle (1.4); an edge compares this cycle's vector with the previous
+  cycle's. A `POUT` write executed in cycle `c` is in `PINS[15:8]` from
+  cycle `c+1`, so a watcher on a `uo` pin stamps it `c+1`; on a `uio` pin
+  the pad and the input synchronizer add two more cycles (`c+3`).
+* `WATCH`, and the arming attempt of `WAITP`, install the configuration
+  and clear `pending` and `overrun` at the end of their cycle; the condition
+  is first evaluated in the next cycle, which is the earliest event time.
+* A `WAITE` or `WAITP` that completes in cycle `c`, by event or by timeout,
+  clears `pending` at the end of `c`, and a condition holding in `c` itself
+  is not latched. When the consumed event was still pending in `c`, a
+  coincident edge sets `overrun` instead; a level condition simply
+  re-triggers in `c+1`.
+* `WAITP` clears `en` at the end of its completing cycle; `pin` and `cond`
+  keep their values.
+* `INT` captures the same registered `PINS` vector (4.5), and the
+  serializers sample it too: a `POUT` write and a capture or sample in the
+  same cycle do not see each other.
+
 `TO` is written by `WAITE`, `WAITP`, `PUSHNB`, `POPNB`, `SIN` (0 always),
 and is read by `BTO/BNTO`.
 

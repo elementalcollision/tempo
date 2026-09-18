@@ -269,6 +269,13 @@ module tempo_tio #(parameter NT = 2, parameter TOQ_DEPTH = 2) (
   `WAITP`: on `u_first` write config from `u_imm` (enable = 1) and clear
   state, return `done = 0`; afterwards as `WAITE`; on done set `en <= 0`.
 * Edge detection uses `pins_q` of this cycle vs the previous cycle.
+  Priority in the `pending` update: a config write (`WATCH`, `WAITP` arm)
+  clears it, else a completing wait clears it, else a condition holding
+  with `pending` clear sets it with `evt_time <= time_q`; a condition
+  holding with `pending` set (edge conditions) sets `overrun`
+  independently, so an edge coincident with the consumption is counted as
+  an overrun rather than absorbed (NOTES-tio.md S7). Cycle-level
+  consequences for programs are listed in ISA.md 4.6.
 
 ## 7. `tempo_ser` / `tempo_ser_block`
 

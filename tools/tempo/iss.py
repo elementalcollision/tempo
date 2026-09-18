@@ -102,17 +102,24 @@ class ThreadState:
     int_ready: bool = False
     int_val: int = 0
 
-    # watcher (ISA.md 4.6)
+    # watcher (ISA.md 4.6): registered state, updated at the end of each cycle
+    # by Machine._tick_watcher from the registered PINS vector and from what
+    # the cycle's instruction requested (w_cfg / w_consume / w_disable), in
+    # the priority order of tempo_tio.v: a WATCH (or WAITP arm) clears
+    # pending and overrun and installs the config from the next cycle on; a
+    # WAITE/WAITP completing this cycle consumes pending, and an event of the
+    # same cycle is not latched (an edge counts as overrun instead when the
+    # event being consumed was pending); a completing WAITP disables the
+    # watcher with it.
     w_en: bool = False
     w_pin: int = 0
     w_cond: int = 0
     w_pending: bool = False
     w_evt_time: int = 0
     w_overrun: bool = False
-    w_prev_level: int = 0
-    # WAITP is WATCH+WAITE+disable in one instr; needs to remember it already
-    # armed on its first attempt (u_first) so retries don't re-arm.
-    waitp_armed_this_instr: bool = False
+    w_cfg: tuple | None = None       # (en, pin, cond) written this cycle
+    w_consume: bool = False          # a WAITE/WAITP completed this cycle
+    w_disable: bool = False          # ... and it was a WAITP
 
     # CRC engine (ISA.md 4.8), one per thread -- value kept LEFT-ALIGNED
     # internally (crc_l = value << (32-width)), matching tempo_crc.
@@ -260,6 +267,8 @@ class Machine:
         self._ext_drive = [1] * 24   # external driver per pin index (default weak pull-up = 1)
         self._sync0 = 0              # synchronizer stage 1 (24-bit raw pad vector)
         self._sync1 = 0              # synchronizer stage 2 == pins_q's [7:0]/[23:16]
+        self._pins_tick = 0          # PINS as registered for the current cycle (see step_cycle)
+        self._pins_prev = 0          # ... and for the previous one (RTL pins_prev, edge detection)
         self.pin_log: List[Tuple[int, int, int]] = []   # (TIME, pin_index, value) pad OUTPUT changes
         self._prev_drive = [0] * 24  # last-logged drive value per chip-driveable pin
 
@@ -726,57 +735,37 @@ class Machine:
             return _StepOutcome(False)
         t["WAITT"] = h_waitt
 
+        # The watcher's registers are written at the end of the cycle by
+        # _tick_watcher; the handlers only record what the instruction asks
+        # for and read the registered state (as the RTL's u_rd/u_flag do).
         def h_watch(m, tid, d, first):
             th = m.threads[tid]
-            th.w_pin = d.operands["pin"] & 0x1F
-            th.w_cond = d.operands["cond"] & 0x3
-            th.w_en = bool(d.operands["enable"])
-            th.w_pending = False
-            th.w_overrun = False
-            th.w_prev_level = m._watch_level(th)
+            th.w_cfg = (bool(d.operands["enable"]), d.operands["pin"] & 0x1F, d.operands["cond"] & 0x3)
             return _StepOutcome(True)
         t["WATCH"] = h_watch
 
-        def h_waite(m, tid, d, first):
-            th = m.threads[tid]
+        def _wait_attempt(m, th, d, one_shot):
             rs_zero = d.operands["rs"] == 0
             timeout = (not rs_zero) and isa.sign_extend(m.time - th.read(d.operands["rs"]), 32) >= 0
-            if th.w_pending:
-                th.write(d.operands["rd"], th.w_evt_time)
-                th.w_pending = False
-                th.to_flag = 0
-                return _StepOutcome(True)
-            if timeout:
-                th.write(d.operands["rd"], m.time)
-                th.to_flag = 1
-                return _StepOutcome(True)
-            return _StepOutcome(False)
+            if not (th.w_pending or timeout):
+                return _StepOutcome(False)
+            # events take priority over timeouts (ISA.md 4.6)
+            th.write(d.operands["rd"], th.w_evt_time if th.w_pending else m.time)
+            th.to_flag = 0 if th.w_pending else 1
+            th.w_consume = True
+            th.w_disable = one_shot
+            return _StepOutcome(True)
+
+        def h_waite(m, tid, d, first):
+            return _wait_attempt(m, m.threads[tid], d, False)
         t["WAITE"] = h_waite
 
         def h_waitp(m, tid, d, first):
             th = m.threads[tid]
             if first:
-                th.w_pin = d.operands["pin"] & 0x1F
-                th.w_cond = d.operands["cond"] & 0x3
-                th.w_en = True
-                th.w_pending = False
-                th.w_overrun = False
-                th.w_prev_level = m._watch_level(th)
+                th.w_cfg = (True, d.operands["pin"] & 0x1F, d.operands["cond"] & 0x3)
                 return _StepOutcome(False)
-            rs_zero = d.operands["rs"] == 0
-            timeout = (not rs_zero) and isa.sign_extend(m.time - th.read(d.operands["rs"]), 32) >= 0
-            if th.w_pending:
-                th.write(d.operands["rd"], th.w_evt_time)
-                th.w_pending = False
-                th.to_flag = 0
-                th.w_en = False
-                return _StepOutcome(True)
-            if timeout:
-                th.write(d.operands["rd"], m.time)
-                th.to_flag = 1
-                th.w_en = False
-                return _StepOutcome(True)
-            return _StepOutcome(False)
+            return _wait_attempt(m, th, d, True)
         t["WAITP"] = h_waitp
 
     def _queue_timed(self, th: "ThreadState", t: int, val: int, mask: int) -> _StepOutcome:
@@ -789,9 +778,6 @@ class Machine:
         # cycle after the instruction and shows on the pad the cycle after
         th.toq.append((_mask32(t), val & 0xFFFF, mask & 0xFFFF, self.time))
         return _StepOutcome(True)
-
-    def _watch_level(self, th: "ThreadState") -> int:
-        return (self.pins_q >> th.w_pin) & 1
 
     # ---------------------------------------------------------------
     # Serializers (ISA.md 4.7, ARCH.md sec 7)
@@ -1237,7 +1223,7 @@ class Machine:
     def _ser_boundary_rx_simple(self, s: SerState) -> None:
         # NRZ and NRZI alike commit the sampled level (ISA.md 4.7: NRZI is a
         # transmit-side line code; decode in software).
-        level = (self.pins_q >> s.in_pin) & 1
+        level = (self._pins_tick >> s.in_pin) & 1
         s.rx_prev_level = level
         self._ser_rx_push_bit(s, level)
 
@@ -1258,11 +1244,11 @@ class Machine:
         rx_on = self._rx_active(s)
         manchester_rx = manchester and s.rx_en      # RTL manchester_rx_active
         if manchester_rx and rx_on and self.time == s.t_q1:
-            s.rx_sample1 = (self.pins_q >> s.in_pin) & 1
+            s.rx_sample1 = (self._pins_tick >> s.in_pin) & 1
         if manchester and s.tx_en and self.time == s.t_half:
             self._ser_mid_tx(s)
         if manchester_rx and rx_on and self.time == s.t_q3:
-            s.rx_sample2 = (self.pins_q >> s.in_pin) & 1
+            s.rx_sample2 = (self._pins_tick >> s.in_pin) & 1
             self._ser_rx_manchester_finish(s)
 
         if isa.sign_extend(self.time - s.t_next, 32) >= 0:
@@ -1301,7 +1287,7 @@ class Machine:
         if master:
             lead, trail = self._ser_master_events(s)
         else:
-            level = (self.pins_q >> s.clk_pin) & 1
+            level = (self._pins_tick >> s.clk_pin) & 1
             cpol = 1 if s.cpol else 0
             lead = s.clk_prev == cpol and level != cpol
             trail = s.clk_prev != cpol and level == cpol
@@ -1328,7 +1314,7 @@ class Machine:
         else:
             clk_active = s.rx_en and s.rx_armed
         rx_on = self._rx_active(s)
-        pin_in = (self.pins_q >> s.in_pin) & 1
+        pin_in = (self._pins_tick >> s.in_pin) & 1
 
         # ---- register updates (all computed from the pre-cycle state above)
         if s.tx_active and not s.tx_done and samp_ev:
@@ -1398,7 +1384,7 @@ class Machine:
             s.tx_line_level = s.idle
             s.clk_level = 1 if s.cpol else 0
             s.clk_cell_active = False
-            s.clk_prev = (self.pins_q >> s.clk_pin) & 1
+            s.clk_prev = (self._pins_tick >> s.clk_pin) & 1
         elif s.pend_stop:
             # ISA.md 4.7 "stop, flush buffers, release its pins to POUT", as
             # the RTL does it (NOTES-ser.md S4/S12): the enable bits are
@@ -1523,6 +1509,11 @@ class Machine:
         # boundary this cycle all reach the pads next cycle (RTL pout_r /
         # out_lvl_q), and PINS two cycles after that.
         pad_q = self._raw_pad_vector()
+        # PINS is a registered vector: the peripherals (serializers, watcher,
+        # INT capture) sample it as it stood at the start of the cycle, so a
+        # POUT write executed this cycle is not visible to them (bits [15:8]
+        # mirror POUT) before the next cycle.
+        self._pins_tick = self.pins_q
         issuer = (self.time + self.slot_phase) & 1
         self._issue(issuer)
         self._execute(1 - issuer)
@@ -1538,25 +1529,40 @@ class Machine:
             self._apply_pout(mask, val)
 
     def _tick_watcher(self, th: "ThreadState") -> None:
-        if not th.w_en:
-            return
-        level = self._watch_level(th)
+        # End-of-cycle register update in the priority order of tempo_tio.v
+        # (see ThreadState): the condition is evaluated on the registered
+        # config and on this cycle's and the previous cycle's PINS vectors.
+        level = (self._pins_tick >> th.w_pin) & 1
+        prev = (self._pins_prev >> th.w_pin) & 1
         cond = th.w_cond
         if cond == 0:
             holds = level == 0
         elif cond == 1:
             holds = level == 1
         elif cond == 2:
-            holds = th.w_prev_level == 0 and level == 1
+            holds = prev == 0 and level == 1
         else:
-            holds = th.w_prev_level == 1 and level == 0
-        if holds:
-            if not th.w_pending:
+            holds = prev == 1 and level == 0
+        event = th.w_en and holds
+        was_pending = th.w_pending
+        if th.w_cfg is not None:
+            th.w_pending = False
+            th.w_overrun = False
+        else:
+            if th.w_consume:
+                th.w_pending = False
+            elif event and not was_pending:
                 th.w_pending = True
                 th.w_evt_time = self.time
-            elif cond in (2, 3):
+            if event and was_pending and cond >= 2:
                 th.w_overrun = True
-        th.w_prev_level = level
+        if th.w_cfg is not None:
+            th.w_en, th.w_pin, th.w_cond = th.w_cfg
+            th.w_cfg = None
+        elif th.w_disable:
+            th.w_en = False
+        th.w_consume = False
+        th.w_disable = False
 
     def _tick_int(self, th: "ThreadState") -> None:
         if th.int_just_armed:
@@ -1564,7 +1570,7 @@ class Machine:
             return  # capture never happens on the arming cycle itself
         if th.int_armed and not th.int_ready:
             if isa.sign_extend(self.time - th.int_t, 32) >= 0:
-                th.int_val = self.pins_q
+                th.int_val = self._pins_tick
                 th.int_ready = True
                 th.int_armed = False
 
@@ -1582,6 +1588,7 @@ class Machine:
             self._tick_watcher(th)
             self._tick_int(th)
         # Advance the pad synchronizer pipeline for next cycle's pins_q.
+        self._pins_prev = self._pins_tick
         self._sync1 = self._sync0
         self._sync0 = pad_q
 
