@@ -1,0 +1,167 @@
+"""VecISS (lanes/iss_vec.py) against the scalar golden model tools.tempo.iss."""
+import os
+import random
+
+import numpy as np
+import pytest
+
+import lanes.paths  # noqa: F401
+from lanes import iss_vec as V
+from lanes.iss_lockstep import build_case, hashed_state, lockstep
+from tools.tempo import isa
+
+from cosim.common import iss_run  # noqa: E402
+
+TIME0 = 1
+
+
+# ---------------------------------------------------------------- (1) decode
+
+def _check_words(words):
+    got = V.decode_operands(words)
+    for w, (mn, ill, ops) in zip(words, got):
+        d = isa.decode(w)
+        assert (mn, ill, ops) == (d.mnemonic, d.illegal, d.operands), hex(w)
+
+
+def test_decode_every_opcode_rt_f():
+    words = []
+    rng = random.Random(7)
+    for op in range(64):
+        for rt in range(8):
+            for f in range(2):
+                for _ in range(4):
+                    words.append((op << 26) | (rng.getrandbits(3) << 23) | (rng.getrandbits(3) << 20)
+                                 | (rt << 17) | (f << 16) | rng.getrandbits(16))
+    _check_words(words)
+    # the table itself, entry by entry
+    for key in range(1024):
+        op, rt, f = key >> 4, (key >> 1) & 7, key & 1
+        d = isa.decode((op << 26) | (rt << 17) | (f << 16))
+        name = V.MNEMONICS[V.DECODE_TABLE[key]]
+        if d.illegal:
+            exp = {isa.SER_OP: "ILL_SER", isa.CRC_OP: "ILL_CRC", isa.SYS_OP: "ILL_SYS"}.get(op, "ILL_OP")
+            assert name == exp
+        else:
+            assert name == d.mnemonic
+
+
+def test_decode_random_words():
+    rng = random.Random(11)
+    _check_words([rng.getrandbits(32) for _ in range(20000)] + [0, 0xFFFFFFFF])
+
+
+# ---------------------------------------------------------------- (2) lockstep
+
+def _lockstep(seeds, threads):
+    msgs = []
+    nbad, checks, total = lockstep(seeds, threads=threads, every=1, time0=TIME0, out=msgs.append)
+    assert nbad == 0, "\n".join(msgs)
+    assert checks == total      # every cycle of every lane was compared
+
+
+def test_lockstep_threads2():
+    _lockstep(range(1, 17), 2)
+
+
+def test_lockstep_threads1():
+    _lockstep(range(1, 9), 1)
+
+
+def test_lockstep_detects_a_bug():
+    """The checker itself: a VecISS with a wrong ADD must be caught."""
+    orig = V.VecISS._register_handlers
+
+    def broken(self):
+        orig(self)
+        sub = self._handlers[V.MN["SUB"]]
+        self._handlers[V.MN["ADD"]] = sub
+        self._handlers[V.MN["ADDI"]] = self._handlers[V.MN["XORI"]]
+    V.VecISS._register_handlers = broken
+    try:
+        msgs = []
+        nbad, _, _ = lockstep([1, 2], threads=2, out=msgs.append)
+    finally:
+        V.VecISS._register_handlers = orig
+    assert nbad == 2 and any("DIVERGENCE" in m for m in msgs)
+
+
+# ---------------------------------------------------------------- (3) result
+
+def _run_vec(cases, threads):
+    vec = V.VecISS(len(cases))
+    for k, (w, h, i, s) in enumerate(cases):
+        vec.load(k, w, h, TIME0, threads, i, s)
+    vec.run_until_done()
+    assert (vec.state == V.DONE).all()
+    return vec
+
+
+@pytest.mark.parametrize("threads,seeds", [(2, range(1, 17)), (1, range(1, 9))])
+def test_result_matches_iss_run(threads, seeds):
+    cases = [build_case(s, 60, threads) for s in seeds]
+    vec = _run_vec(cases, threads)
+    for k, (w, h, i, s) in enumerate(cases):
+        exp = hashed_state(iss_run(w, h, TIME0, threads, s, i))
+        got = vec.result(k)
+        assert got == exp, f"seed {list(seeds)[k]}"
+        assert vec.result(k) == got           # result() does not disturb the lane
+
+
+def test_keep_events():
+    cases = [build_case(s, 60, 2) for s in (3, 4)]
+    vec = V.VecISS(2, keep_events=True)
+    for k, (w, h, i, s) in enumerate(cases):
+        vec.load(k, w, h, TIME0, 2, i, s)
+    vec.run_until_done()
+    for k, (w, h, i, s) in enumerate(cases):
+        exp = iss_run(w, h, TIME0, 2, s, i)
+        got = vec.result(k)
+        assert got["pin_events"] == exp["pin_events"]
+        assert (got["pin_hash"], got["pin_count"]) == V.E.hash_events(exp["pin_events"])
+
+
+# ---------------------------------------------------------------- (4) reload
+
+def test_reload_while_running():
+    cases = [build_case(s, 60, 2) for s in (5, 6, 7, 8)]
+    late = build_case(9, 60, 2)
+    ref = _run_vec([late], 2).result(0)
+    vec = V.VecISS(4)
+    for k, (w, h, i, s) in enumerate(cases):
+        vec.load(k, w, h, TIME0, 2, i, s)
+    vec.step(137)
+    vec.result(1)
+    vec.snapshot(2)
+    w, h, i, s = late
+    vec.load(2, w, h, TIME0, 2, i, s)           # lane 2 restarts; the others keep running
+    vec.step(50)
+    snap = vec.snapshot(0)
+    assert vec.snapshot(0) == snap
+    vec.run_until_done()
+    assert (vec.state == V.DONE).all()
+    assert vec.result(2) == ref
+    ref_all = _run_vec(cases, 2)
+    for k in (0, 1, 3):
+        assert vec.result(k) == ref_all.result(k)
+    # a finished lane is refilled with the same schedule list object (row reuse)
+    vec.load(0, w, h, TIME0, 2, i, s)
+    vec.run_until_done()
+    assert vec.result(0) == ref
+
+
+def test_timeout_state():
+    w, h, i, s = build_case(1, 60, 2)
+    vec = V.VecISS(1, max_cycles=50)
+    vec.load(0, w, h, TIME0, 2, i, s)
+    vec.run_until_done()
+    assert vec.state[0] == V.TIMEOUT and vec.cycles[0] == 50
+
+
+# ---------------------------------------------------------------- (5) large
+
+@pytest.mark.skipif(not os.environ.get("LANES_LOCKSTEP_N"), reason="set LANES_LOCKSTEP_N=256")
+def test_lockstep_large():
+    n = int(os.environ["LANES_LOCKSTEP_N"])
+    _lockstep(range(1, n + 1), 2)
+    _lockstep(range(1, n // 4 + 1), 1)
