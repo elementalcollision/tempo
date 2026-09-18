@@ -7,6 +7,7 @@
 #   scripts/runpod_flow.sh bootstrap <pod-id>        # nix + LibreLane + the cmos5l PDK on the pod (~10-15 min)
 #   scripts/runpod_flow.sh sync <pod-id>             # this tree -> /workspace/tempo (excluding runs/)
 #   scripts/runpod_flow.sh run <pod-id> v1 v2 ...    # start the variants (src/variant-<v>.json) in parallel
+#   scripts/runpod_flow.sh batch <pod-id> <n> v1 ...  # on-pod scheduler: n flows at a time until all have run
 #   scripts/runpod_flow.sh status <pod-id>           # what each variant is doing
 #   scripts/runpod_flow.sh fetch <pod-id>            # bring back runs/variants-<pod>/<v>/{final,reports}
 #   scripts/runpod_flow.sh delete <pod-id>           # stop billing
@@ -31,14 +32,14 @@ cmd=${1:-}; shift || true
 case "$cmd" in
   plan)
     vcpu=${1:-32}; flavor=${2:-cpu5c}
-    echo "pod: $flavor, $vcpu vCPU, $((vcpu*2)) GB RAM (compute-optimised: 2 GB/vCPU), 80 GB container disk, image $IMAGE"
+    echo "pod: $flavor, $vcpu vCPU, $((vcpu*2)) GB RAM (compute-optimised: 2 GB/vCPU), 40 GB container disk + ${RUNPOD_VOLUME_GB:-120} GB volume at /workspace, image $IMAGE"
     echo "cost: \$$(price $flavor)/vCPU-h -> \$$(python3 -c "print(round($vcpu*$(price $flavor),2))")/h; a 4-thread flow takes ~2 h on an M4, so $((vcpu/4)) flows in parallel"
     echo "balance: $(runpodctl user -o json 2>/dev/null | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("clientBalance"))')"
     ;;
   create)
     vcpu=${1:-32}; flavor=${2:-cpu5c}
     [ "${RUNPOD_YES:-}" = "1" ] || { echo "refusing: set RUNPOD_YES=1 to create a billable pod"; exit 2; }
-    api -X POST "$API/pods" -d "{\"name\":\"tempo-flow\",\"computeType\":\"CPU\",\"cpuFlavorIds\":[\"$flavor\"],\"vcpuCount\":$vcpu,\"cloudType\":\"SECURE\",\"imageName\":\"$IMAGE\",\"containerDiskInGb\":80,\"volumeInGb\":0,\"ports\":[\"22/tcp\"],\"env\":{\"PDK_ROOT\":\"/workspace/pdk\"}}" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(json.dumps(d, indent=1)[:1500])'
+    api -X POST "$API/pods" -d "{\"name\":\"tempo-flow\",\"computeType\":\"CPU\",\"cpuFlavorIds\":[\"$flavor\"],\"vcpuCount\":$vcpu,\"cloudType\":\"SECURE\",\"imageName\":\"$IMAGE\",\"containerDiskInGb\":40,\"volumeInGb\":${RUNPOD_VOLUME_GB:-120},\"ports\":[\"22/tcp\"],\"env\":{\"PDK_ROOT\":\"/workspace/pdk\"}}" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(json.dumps(d, indent=1)[:1500])'
     ;;
   info)
     runpodctl pod get "$1" -o json
@@ -75,6 +76,12 @@ EOS
     for v in "$@"; do
       ssh "$host" "$p1" "$p2" "$i1" "$i2" ". /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh; cd /workspace/tempo && mkdir -p runs/$v && (nohup env PDK_ROOT=/workspace/pdk librelane --pdk ihp-sg13cmos5l --manual-pdk --pdk-root /workspace/pdk --run-tag $v --force-run-dir runs/$v src/variant-$v.json > runs/$v.log 2>&1 &) && echo started $v"
     done
+    ;;
+  batch)
+    # scripts/runpod_flow.sh batch <pod-id> <maxpar> v1 v2 ...: the on-pod scheduler (scripts/pod_batch.sh)
+    pod=$1; maxpar=$2; shift 2
+    ep=$($0 ssh-endpoint "$pod"); set -- "$ep" "$@"; e=$1; shift; set -- $e "$@"; host=$1; p1=$2; p2=$3; i1=$4; i2=$5; shift 5
+    ssh "$host" "$p1" "$p2" "$i1" "$i2" "cd /workspace/tempo && mkdir -p runs && (nohup env GRACE_H=${GRACE_H:-never} bash scripts/pod_batch.sh $maxpar $* > runs/batch.log 2>&1 &) && sleep 2 && cat runs/batch.log"
     ;;
   status)
     ep=$($0 ssh-endpoint "$1"); set -- $ep

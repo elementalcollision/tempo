@@ -44,6 +44,26 @@ batch of ten variants about $5, x86 speed still to be measured.
    background (4 threads each), `status` shows progress, `fetch` brings back
    `final/` and `reports/` per variant, `delete` stops billing.
 
+## Running a batch
+
+`scripts/runpod_flow.sh batch <pod> <n> v1 v2 ...` starts `scripts/pod_batch.sh`
+on the pod: a scheduler that keeps `n` flows running until every variant has
+run, so the batch does not depend on the launching session. Per variant it
+leaves `runs/<v>/`, `runs/<v>.log` and `runs/<v>.time` (start, end, exit
+code), and `runs/BATCH_DONE` at the end; `touch runs/SKIP_<v>` on the pod
+hands a pending variant to another pod. With a `/workspace` volume the pod
+can stop itself `GRACE_H` hours after the last flow (results survive a stop);
+without one (`GRACE_H=never`, the default of `batch`) it runs until deleted,
+so fetch first and delete after checking that `final/metrics.json` arrived.
+
+Supply (2026-09-18 evening): RunPod's console API answered `SUPPLY_CONSTRAINT`
+for every 32- and 16-vCPU shape in every flavour and datacenter, and a single
+8-vCPU pod (cpu3c, EPYC 9754, $0.24/h) was all that could be had, so the
+first batch runs two flows at a time on that pod in priority order. The
+console's GraphQL mutation `deployCpuPod(input: {instanceId: "cpu3c-8-16",
+...})` is the reliable way to create a CPU pod of a given size; the REST
+`POST /v1/pods` reports the same shortage as a plain 500.
+
 ## Variants (first batch)
 
 | name | knobs |
