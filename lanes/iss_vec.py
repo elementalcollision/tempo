@@ -263,6 +263,7 @@ class VecISS:
         self._row_key = {}          # id(list) -> row
         self._row_keep = {}         # row -> (list, key) keep-alive
         self._row_len = {}          # row -> number of events
+        self._free_rows = []        # rows whose refcount dropped to 0
 
         self.X = SimpleNamespace()
         self.cov_retired = np.zeros(2 * NMN, dtype=np.int64)   # [mnemonic * 2 + thread]
@@ -313,6 +314,7 @@ class VecISS:
             if self._row_ref[r] == 0:
                 _, key = self._row_keep.pop(r)
                 self._row_key.pop(key, None)
+                self._free_rows.append(r)
         self.sched_row[lane] = -1
         self.sched_ptr[lane] = 0
         self.sched_end[lane] = 0
@@ -322,22 +324,29 @@ class VecISS:
         key = (id(schedule), horizon)
         r = self._row_key.get(key)
         if r is None or self._row_keep.get(r, (None,))[0] is not schedule:
-            ev = [(t << 8) | ((p & 0x1F) << 1) | (1 if v else 0) for (t, p, v) in schedule if t <= horizon]
+            if isinstance(schedule, np.ndarray):
+                # packed events (lanes.stim.schedule_packed): t << 4 | (pin - 19) << 1 | level
+                e = schedule.astype(np.int64)
+                t = e >> 4
+                ev = ((t << 8) | ((((e >> 1) & 7) + 19) << 1) | (e & 1))[t <= horizon]
+            else:
+                ev = [(t << 8) | ((p & 0x1F) << 1) | (1 if v else 0) for (t, p, v) in schedule if t <= horizon]
             n = len(ev)
             if n > self._rows.shape[1]:
                 nr = np.zeros((self._rows.shape[0], max(n, 2 * self._rows.shape[1])), dtype=np.int64)
                 nr[:, :self._rows.shape[1]] = self._rows
                 self._rows = nr
-            free = [i for i, c in enumerate(self._row_ref) if c == 0]
-            if free:
-                r = free[0]
+            while self._free_rows and self._row_ref[self._free_rows[-1]] != 0:
+                self._free_rows.pop()
+            if self._free_rows:
+                r = self._free_rows.pop()
             else:
                 r = len(self._row_ref)
                 self._row_ref.append(0)
-                nr = np.zeros((max(4, 2 * self._rows.shape[0]) if r >= self._rows.shape[0] else self._rows.shape[0],
-                               self._rows.shape[1]), dtype=np.int64)
-                nr[:self._rows.shape[0]] = self._rows
-                self._rows = nr
+                if r >= self._rows.shape[0]:           # grow by doubling (copying only when full)
+                    nr = np.zeros((max(4, 2 * self._rows.shape[0]), self._rows.shape[1]), dtype=np.int64)
+                    nr[:self._rows.shape[0]] = self._rows
+                    self._rows = nr
             self._rows[r, :n] = ev
             self._row_key[key] = r
             self._row_keep[r] = (schedule, key)

@@ -165,3 +165,21 @@ def test_lockstep_large():
     n = int(os.environ["LANES_LOCKSTEP_N"])
     _lockstep(range(1, n + 1), 2)
     _lockstep(range(1, n // 4 + 1), 1)
+
+
+def test_packed_schedule_load_matches_list():
+    """A packed schedule (lanes.stim.schedule_packed) loads exactly like the
+    tuple list, and schedule rows are reused through the free list."""
+    from lanes import stim
+    from lanes.iss_vec import VecISS
+    from lanes.jobs import make_job
+    a, b = VecISS(16, max_cycles=16384), VecISS(16, max_cycles=16384)
+    for rnd in range(2):
+        for lane in range(16):
+            j = make_job((100 * rnd + lane + 1, 60, 3, 2, 16384))
+            a.load(lane, j.words, j.h2c, 0, 2, j.irq_mask, j.schedule)
+            b.load(lane, j.words, j.h2c, 0, 2, j.irq_mask, stim.schedule_packed(j.seed, 300_000, keep=16384))
+        a.run_until_done()
+        b.run_until_done()
+        for lane in range(16):
+            assert a.result(lane) == b.result(lane)
