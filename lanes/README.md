@@ -100,8 +100,9 @@ new variant in `whatif.py`).
 | M1 | generic-gate netlist on the CPU evaluator vs `cosim.common.iss_run`: seeds 1..8 one lane each; 64 seeds in 64 lanes | all match, every key incl. every pad edge (`tests/test_sim_cpu.py`) |
 | M2 | vectorised ISS vs scalar `Machine`, whole state every cycle | 256 two-thread + 64 one-thread seeds, 335,447 lane-cycles, identical; three adversarial reviews (every handler diffed, 7.5 M lane-cycles of directed lockstep, iss.py's uncovered paths exercised) found nothing |
 | M3 | 10,000 seeds, 4,096 CPU lanes, on the mini | 9,992 match; 8 mismatch (5 A1, 3 finding 15), all 8 reproduced with identical diffs by `test_cosim` on the RTL under Icarus |
-| M4 | Metal evaluator bit-identical to the CPU one; 100,000 seeds in one run | identical state every 16 cycles (`tests/test_sim_mlx.py`); 100,000 seeds in 97.6 s: 99,908 match, 92 mismatch (57 A1, 23 finding 15, 12 new, see below) |
-| M5 | the signoff netlist (30,734 gates from sg13cmos5l cells, 2,832 flops) | same start phase; same readout as the generic netlist lane for lane; Metal bit-identical to CPU on it; 100,000-seed runs below |
+| M4 | Metal evaluator bit-identical to the CPU one; 100,000 seeds in one run | identical state every 16 cycles (`tests/test_sim_mlx.py`); 100,000 seeds in 97.6 s: 99,908 match, 92 mismatch, all explained: 57 A1, 23 finding 15, 12 finding 16 (VERIFICATION.md section 8; 20 of them re-run on the RTL with `test_cosim`, identical diffs) |
+| M5 | the signoff netlist (30,734 gates from sg13cmos5l cells, 2,832 flops) | same start phase; Metal bit-identical to CPU on it; the same 100,000 seeds: the compared state equals the generic netlist's for every seed (per-seed digests), the same 92 mismatches with the same diffs |
+| M6 | the RTL mutation catalogue (`test/mutation/campaign.py`) and gate-level stuck-at faults at scale | 33 of the 45 mutants that change the netlist killed with ~4,094 programs each (the campaign's 6-seed co-simulation: 7); the survivors are host-side paths, r0 writes, reset timing, one equivalent mutant and two generator gaps. 4,096 stuck-at faults, one per 32-lane group of one netlist: 74.7% (generic) / 75.8% (signoff) detected with 256 programs each (VERIFICATION.md 4b) |
 
 Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
 
@@ -127,8 +128,13 @@ netlist lane (boot and post-halt window included).
   would be simulated as synchronous (none are used: every signoff flop's
   RESET_B is tied high).
 * The compared state of a finished lane is read after the launch or chunk in
-  which it finished; it is frozen once every thread has halted (nothing that
-  is compared can change after HALT), and the edge hash stops at the end of
-  the post-halt window.
+  which it finished (up to 255 cycles later on the GPU, 63 on the CPU). For
+  a matching program nothing compared changes after the last HALT, and the
+  edge hash stops at the end of the post-halt window; only the wording of an
+  A1 mismatch (a timed output still firing late) could depend on when it is
+  read. The M3 (CPU) and M4 (GPU) diffs of their common seeds are identical.
+* Every checked mismatch so far comes from the ISS or the generator; none
+  from the RTL. The netlist lanes agree with the RTL under Icarus on all 20
+  seeds re-run with `test_cosim`.
 * SCK = clk/2 is outside HOST.md's clk/6 limit (write-only traffic, checked
   functionally); `--half 3` gives a legal rate.

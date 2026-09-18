@@ -215,7 +215,11 @@ GPU (131,200 lanes). With 256 programs per fault **74.7% are detected on the
 generic netlist and 75.8% on the signoff netlist** (about 900 of them by a
 program that no longer halts); the curve is nearly flat after 128 programs
 (67% after 32), so the rest is out of reach of this harness rather than of
-more programs.
+more programs. By the registers their same-cycle fan-out reaches, the
+undetected faults of the generic run sit mostly in the host port (431; its
+read paths only show on MISO, which no lane compares), the serializers (306),
+the top-level glue registers (150), the timed-I/O unit (127) and the core
+(125); a fault is counted once for each module it reaches.
 
 ## 5. Coverage
 
