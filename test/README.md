@@ -121,7 +121,9 @@ receive timing and pad latency (`PROBE_*` variables); `cosim.test_watch_probe`
 sweeps the watcher (pin kind, condition, immediate and timed edges, gap
 before the wait, timeouts around the event time; `PROBE_*` variables);
 `cosim.test_ser_trace` prints a serializer unit's registers cycle by cycle in
-both models (`SEED`, `SER_UNIT`, `SER_ARM`).
+both models (`SEED`, `SER_UNIT`, `SER_ARM`). `python3 test/cosim/coverage.py`
+(no simulator) reports which mnemonics a seed range generates and retires on
+the ISS, and the outcomes of the conditional and blocking instructions.
 
 ## Running the harness self-tests (no simulator)
 

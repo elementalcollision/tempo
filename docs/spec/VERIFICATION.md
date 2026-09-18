@@ -101,7 +101,12 @@ instruction), `test_ser_probe.py` (serializer receive timing and pad
 latency sweeps), `test_watch_probe.py` (watcher sweeps: pin kind, condition,
 immediate and timed edges, gap before the wait, timeouts around the event
 time), `test_ser_trace.py` (cycle-by-cycle serializer registers of both
-models).
+models). `coverage.py` reports, for a seed range, the mnemonics the programs
+contain and retire on the ISS per thread, the blocked attempts of the
+blocking instructions, and the outcomes of the conditional ones (branches
+taken or not, waits ending by event or timeout, non-blocking FIFO ops
+succeeding or not, watcher conditions, serializer modes and word lengths);
+every mnemonic of the ISA is retired within 200 seeds.
 
 ## 4. Protocol peer models (L3)
 

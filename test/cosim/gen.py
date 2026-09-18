@@ -207,8 +207,10 @@ class Gen:
             self.emit(f"setp {m}")
         elif c < 0.6:
             self.emit(f"clrp {m}")
-        elif c < 0.8:
+        elif c < 0.75:
             self.emit(f"outp {self.reg()}, {m}")
+        elif c < 0.8:
+            self.emit(f"outpb {self.reg()}, {m}")     # bit 0 of rs broadcast to the masked pins
         elif c < 0.9:
             rd = self.reg()
             self.emit(f"inp {rd}")
@@ -235,8 +237,10 @@ class Gen:
             self.emit(f"setpt {rt}, {m}")
         elif c < 0.6:
             self.emit(f"clrpt {rt}, {m}")
-        elif c < 0.85:
+        elif c < 0.78:
             self.emit(f"outt {rs}, {rt}, {m}")
+        elif c < 0.85:
+            self.emit(f"outtb {rs}, {rt}, {m}")
         else:
             # timed input sample: PINS at TIME == rt (LATE when already passed)
             self.emit(f"int {rs}, {rt}")
@@ -601,8 +605,10 @@ class Gen:
 
     def forward_branch(self):
         lab = self.label()
-        op = self.r.choice(BRANCH + ["bbs", "bbc", "bz", "bnz"])
-        if op in ("bbs", "bbc"):
+        op = self.r.choice(BRANCH + ["bbs", "bbc", "bz", "bnz", "j"])
+        if op == "j":
+            self.emit(f"j {lab}")                    # the block below is skipped (dead code)
+        elif op in ("bbs", "bbc"):
             self.emit(f"{op} {self.reg()}, {self.r.randint(0, 31)}, {lab}")
         elif op in ("bz", "bnz"):
             self.emit(f"{op} {self.reg()}, {lab}")
@@ -634,7 +640,13 @@ class Gen:
 
     def call(self, subs):
         if subs:
-            self.emit(f"call {self.r.choice(subs)}")
+            sub = self.r.choice(subs)
+            if self.r.random() < 0.3:
+                rx = self.reg()
+                self.emit(f"li {rx}, ({sub} >> 2)")   # word address of the subroutine
+                self.emit(f"jalr r7, {rx}")           # indirect call; the subroutine's RET is JR r7
+            else:
+                self.emit(f"call {sub}")
 
     def generate(self):
         subs = [self.label() for _ in range(self.r.randint(0, 2))]
