@@ -365,7 +365,10 @@ class MlxLanes:
         L = self.L
         self.NT = NT = L // 32
         self.NS = NS = prog.dout_hi - prog.q_lo
-        self.post_cycles, self.max_cycles, self.half = post_cycles, max_cycles, half
+        if not 0 <= post_cycles < 2 ** 31 or not 0 < max_cycles:
+            raise ValueError("post_cycles must be in [0, 2**31) and max_cycles positive")
+        # the kernel compares with int32; a longer limit than 2**31 - 1 cycles means none
+        self.post_cycles, self.max_cycles, self.half = post_cycles, min(max_cycles, 2 ** 31 - 1), half
         self.K = K
         # boot waveform: ~420 cycles at half = 1 with 3 H2C words, scaling with half and the words;
         # stimulus: ~5 events per 31 cycles below the horizon (more only if many gaps are short)
@@ -507,12 +510,15 @@ class MlxLanes:
         return bool(((st == BOOT) | (st == RUN) | (st == POST)).any())
 
     def run_until_done(self, max_cycles=None):
+        """Step until no lane is live, or for at most max_cycles cycles (exactly,
+        as sim_cpu does); returns the cycles stepped."""
         n = 0
         while self.busy():
-            self.step(self.K)
-            n += self.K
-            if max_cycles is not None and n >= max_cycles:
+            k = self.K if max_cycles is None else min(self.K, max_cycles - n)
+            if k <= 0:
                 break
+            self.step(k)
+            n += k
         return n
 
     # ---- readout
@@ -527,8 +533,8 @@ class MlxLanes:
             elif net >= self.p.q_lo:
                 if (int(cur[net - self.p.q_lo, w]) >> b) & 1:
                     v |= 1 << i
-            elif net != 0:
-                raise ValueError(f"net {net} is not state")
+            elif net > 0:
+                raise ValueError(f"net {net} is not state")          # -1 (a lost net) reads 0, as in sim_cpu
         return v
 
     def _get(self, name, lane):

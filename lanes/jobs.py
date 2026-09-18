@@ -118,6 +118,7 @@ class Packet:
     uses: dict
     static: dict
     cov: object = None       # on the first packet of a chunk: the chunk's dynamic coverage
+    error: str = ""          # iss_status "error": why the program could not be built
 
 
 _ISS = {}
@@ -141,7 +142,12 @@ def run_chunk(args):
     from .readout import to_vector
     from .sim_cpu import pack_schedule
     seeds, length, h2c_words, threads, horizon, half, time0, L = args
-    jobs = [make_job((s, length, h2c_words, threads, horizon)) for s in seeds]
+    jobs, failed = [], []
+    for s in seeds:
+        try:
+            jobs.append(make_job((s, length, h2c_words, threads, horizon)))
+        except Exception as e:           # e.g. make_program's layout assertions at long --len
+            failed.append(Packet(s, threads, None, None, None, None, "error", 0, {}, {}, error=repr(e)))
     iss = _vec_iss(min(L, max(64, len(jobs))), horizon)
     iss.state[:] = IDLE
     iss.cov_retired[:] = 0
@@ -174,6 +180,7 @@ def run_chunk(args):
         pk.append(Packet(j.seed, j.threads, np.asarray(j.words, dtype=np.uint32),
                          host.boot_wave(j.h2c, j.irq_mask, j.threads, half), pack_schedule(j.schedule),
                          vec, status, cyc, j.uses, j.static))
+    pk += failed
     if pk:
         from .iss_vec import MNEMONICS
         pk[0].cov = {"mnemonics": MNEMONICS, "retired": iss.cov_retired.copy(), "blocked": iss.cov_blocked.copy()}

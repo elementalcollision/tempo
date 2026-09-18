@@ -68,7 +68,10 @@ def scalar_pair(prog, job, time0, post=64, half=1):
     """Scalar re-run of one seed with the whole schedule and full edge lists:
     (iss state, netlist state or None, diffs)."""
     sch = make_schedule(job.seed, MAX_CYCLES)
-    exp = cmp.from_iss_state(iss_run(job.words, job.h2c, time0, job.threads, sch, job.irq_mask))
+    try:
+        exp = cmp.from_iss_state(iss_run(job.words, job.h2c, time0, job.threads, sch, job.irq_mask))
+    except AssertionError as e:                  # iss_run asserts that every started thread halted
+        return None, None, [f"ISS did not halt within MAX_CYCLES ({e})"]
     nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=post, half=half, keep_events=True)
     nl.load(0, job.words, job.h2c, job.threads, job.irq_mask, sch)
     nl.run_until_done()
@@ -108,6 +111,8 @@ def main(argv=None):
     ap.add_argument("--save-vectors", default=None,
                     help="write every seed's netlist readout-vector digest here (.npz), to compare netlists")
     a = ap.parse_args(argv)
+    if a.lanes < 64 or a.lanes % 64:
+        ap.error("--lanes must be a positive multiple of 64")
     step = a.step or (256 if a.backend == "mlx" else 64)
 
     seeds = parse_seeds(a.seeds)
@@ -132,7 +137,7 @@ def main(argv=None):
     queue = collections.deque()
     lane_pk = [None] * L
     digests = {}
-    matched, mismatched, long_pk, net_timeouts = 0, [], [], []
+    matched, mismatched, long_pk, net_timeouts, errors = 0, [], [], [], []
     uses_total, static_total = collections.Counter(), collections.Counter()
     cov = {"retired": None, "blocked": None, "mnemonics": None}
     iss_cycles = 0
@@ -146,6 +151,10 @@ def main(argv=None):
     def take(pks):
         nonlocal iss_cycles
         for p in pks:
+            if p.iss_status == "error":
+                errors.append((p.seed, p.error))
+                print(f"seed {p.seed}: ERROR building the program: {p.error}", flush=True)
+                continue
             uses_total.update(p.uses)
             static_total.update(p.static)
             iss_cycles += p.iss_cycles
@@ -233,7 +242,11 @@ def main(argv=None):
               "with the whole schedule", flush=True)
     for p in long_all:
         job = make_job((p.seed, a.len, a.h2c, a.threads, None))
-        _, _, diffs = scalar_pair(prog, job, time0, a.post, a.half)
+        _, got, diffs = scalar_pair(prog, job, time0, a.post, a.half)
+        if a.save_vectors:
+            from .readout import to_vector
+            row = to_vector(got, job.threads) if got is not None else np.full(1, 0xFFFFFFFF, np.uint32)
+            digests[p.seed] = hashlib.blake2b(row.tobytes(), digest_size=8).digest()
         if diffs:
             mismatched.append((p.seed, diffs))
         else:
@@ -263,7 +276,8 @@ def main(argv=None):
         "seeds": len(seeds), "matched": matched, "mismatched": [s for s, _ in mismatched],
         "long": [p.seed for p in long_all],
         "netlist": a.netlist, "backend": a.backend, "lanes": L, "threads": a.threads, "len": a.len,
-        "post": a.post, "horizon": a.horizon, "half": a.half, "time0": time0, "workers": a.workers,
+        "post": a.post, "horizon": a.horizon, "half": a.half, "time0": time0, "workers": a.workers, "h2c": a.h2c,
+        "errors": [{"seed": s, "error": e} for s, e in errors],
         "wall_s": round(wall, 1), "programs_per_s": round(len(seeds) / wall, 1),
         "netlist_s": round(net_time, 1), "netlist_useful_lane_cycles": useful,
         "netlist_lane_cycles_per_s": round(rate), "netlist_raw_lane_cycles_per_s": round(net_cycles * L / max(net_time, 1e-9)),
@@ -292,11 +306,16 @@ def main(argv=None):
     if a.save_vectors:
         ks = np.array(sorted(digests), dtype=np.int64)
         np.savez_compressed(a.save_vectors, seeds=ks,
-                            digests=np.frombuffer(b"".join(digests[k] for k in ks), dtype=np.uint64))
+                            digests=np.frombuffer(b"".join(digests[k] for k in ks), dtype=np.uint64),
+                            long=np.array(sorted(p.seed for p in long_all), dtype=np.int64),
+                            errors=np.array(sorted(s for s, _ in errors), dtype=np.int64))
     if a.json:
         with open(a.json, "w") as f:
             json.dump(summary, f, indent=1, default=str)
-    return 0 if not mismatched else 1
+    if errors:
+        print(f"{len(errors)} seeds could not be built: {[s for s, _ in errors][:20]}")
+    # 2: some seed could not be run at all; 1: mismatches; 0: every seed matches
+    return 2 if errors else (1 if mismatched else 0)
 
 
 if __name__ == "__main__":

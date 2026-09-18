@@ -202,17 +202,44 @@ def _attrs(body):
     return out
 
 
+def _depths(body):
+    """Brace depth at every position of body (quoted strings skipped)."""
+    d = [0] * (len(body) + 1)
+    depth = 0
+    i = 0
+    n = len(body)
+    while i < n:
+        c = body[i]
+        d[i] = depth
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        elif c == '"':
+            j = body.find('"', i + 1)
+            j = n - 1 if j < 0 else j
+            for k in range(i, j + 1):
+                d[k] = depth
+            i = j
+        i += 1
+    d[n] = depth
+    return d
+
+
 def _groups(body, kind):
-    """(args, body) of every direct child group `kind (args) { ... }`."""
+    """(args, body) of every direct child group `kind (args) { ... }` (groups
+    nested deeper, e.g. the ff of a scan cell's test_cell, are not returned)."""
     out = []
     pat = re.compile(r"\b" + kind + r"\s*\(([^)]*)\)\s*\{")
+    depth = _depths(body)
     pos = 0
     while True:
         m = pat.search(body, pos)
         if not m:
             return out
         end = _find_block(body, m.start())
-        out.append((m.group(1).strip().strip('"'), body[m.end():end - 1]))
+        if depth[m.start()] == 0:
+            out.append((m.group(1).strip().strip('"'), body[m.end():end - 1]))
         pos = end
 
 

@@ -202,11 +202,15 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=8)
     a = ap.parse_args(argv)
     seeds = parse_seeds(a.seeds)
+    d = {}
     if a.json:
         d = json.load(open(a.json))
         seeds += d["mismatched"]
         a.netlist, a.threads, a.len, a.post = d.get("netlist", a.netlist), d.get("threads", a.threads), d.get("len", a.len), d.get("post", a.post)
-    tasks = [(s, a.len, a.h2c, a.threads, a.netlist, 0, a.post, 1) for s in seeds]
+        a.h2c = d.get("h2c", a.h2c)
+    time0 = d.get("time0", 0) if a.json else 0
+    half = d.get("half", 1) if a.json else 1
+    tasks = [(s, a.len, a.h2c, a.threads, a.netlist, time0, a.post, half) for s in seeds]
     with mp.get_context("spawn").Pool(a.workers) as pool:
         res = pool.map(classify_task, tasks)
     by = collections.defaultdict(list)
@@ -214,10 +218,12 @@ def main(argv=None):
         by[cause].append(seed)
         if cause == "new":
             print(f"seed {seed}: NEW: " + "; ".join(diffs))
+        elif cause == "base":
+            print(f"seed {seed}: mismatched in the lanes but not on the scalar re-run (a harness problem?)")
     for cause in [v[0] for v in VARIANTS] + ["new"]:
         if by[cause]:
             print(f"{cause}: {len(by[cause])} seeds: {sorted(by[cause])}")
-    return 0 if not by["new"] else 1
+    return 0 if not by["new"] and not by["base"] else 1
 
 
 if __name__ == "__main__":

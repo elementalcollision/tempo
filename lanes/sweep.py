@@ -36,18 +36,21 @@ def main(argv=None):
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     total = collections.Counter()
-    new_seeds = []
+    new_seeds, not_reproduced, errors = [], [], []
     t0 = time.perf_counter()
     for b in range(a.blocks):
         s0 = a.start + b * a.block
         s1 = s0 + a.block - 1
         tag = f"{a.netlist}_t{a.threads}_l{a.len}_{s0}-{s1}"
         js = out / f"{tag}.json"
-        lrun.main(["--seeds", f"{s0}-{s1}", "--netlist", a.netlist, "--backend", a.backend, "--lanes", str(a.lanes),
+        rc = lrun.main(["--seeds", f"{s0}-{s1}", "--netlist", a.netlist, "--backend", a.backend, "--lanes", str(a.lanes),
                    "--workers", str(a.workers), "--threads", str(a.threads), "--len", str(a.len),
                    "--triage", "0", "--json", str(js), "--out", str(out / tag)])
         d = json.loads(js.read_text())
-        tasks = [(s, a.len, 3, a.threads, a.netlist, d["time0"], d["post"], d["half"]) for s in d["mismatched"]]
+        if rc == 2:
+            errors.extend(d.get("errors", []))
+        tasks = [(s, a.len, d.get("h2c", 3), a.threads, a.netlist, d["time0"], d["post"], d["half"])
+                 for s in d["mismatched"]]
         causes = collections.Counter()
         if tasks:
             with mp.get_context("spawn").Pool(a.workers) as pool:
@@ -55,17 +58,20 @@ def main(argv=None):
                     causes[cause] += 1
                     if cause == "new":
                         new_seeds.append({"seed": seed, "threads": a.threads, "len": a.len, "diffs": diffs})
+                    elif cause == "base":        # mismatched in the lanes, matches scalar: a harness problem
+                        not_reproduced.append({"seed": seed, "threads": a.threads, "len": a.len})
         d["causes"] = dict(causes)
         js.write_text(json.dumps(d, indent=1, default=str))
         total["seeds"] += d["seeds"]
         total["matched"] += d["matched"]
         total.update({f"cause:{k}": v for k, v in causes.items()})
-        rep = {"blocks_done": b + 1, "total": dict(total), "new": new_seeds,
+        rep = {"blocks_done": b + 1, "total": dict(total), "new": new_seeds, "not_reproduced": not_reproduced,
+               "errors": errors,
                "hours": round((time.perf_counter() - t0) / 3600, 3)}
         (out / "sweep_report.json").write_text(json.dumps(rep, indent=1, default=str))
         print(f"== block {tag}: {d['matched']}/{d['seeds']} match, causes {dict(causes)}; "
               f"total {dict(total)}; {rep['hours']} h", flush=True)
-    return 0 if not new_seeds else 1
+    return 0 if not (new_seeds or not_reproduced or errors) else 1
 
 
 if __name__ == "__main__":

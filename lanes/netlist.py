@@ -83,6 +83,7 @@ class Graph:
         self.mem = None          # {port: [nets]}
         self.clock = None
         self.ybit = {}           # yosys bit id -> net
+        self.bound = set()       # cell output nets already bound to their value
 
     # ---- nets
     def new_net(self):
@@ -108,7 +109,11 @@ class Graph:
         return n
 
     def bind(self, out, net):
-        """Declare `out` (a cell output net) equal to `net`."""
+        """Declare `out` (a cell output net) equal to `net`. A net is driven by
+        one cell output only: binding it a second time is an error."""
+        if out in self.bound:
+            raise ValueError(f"net {out} has more than one driver")
+        self.bound.add(out)
         out, net = self.res(out), self.res(net)
         if out != net:
             if out in (C0, C1):
@@ -315,8 +320,9 @@ def _gen_flop(g, typ, c, warn):
         raise ValueError(f"unsupported flop type {typ}")
     rval = C1 if rv == "1" else C0
     if kind in ("DFF", "DFFE"):
-        # asynchronous reset: modelled as synchronous (identical when reset is held for whole cycles)
-        warn(f"{typ}: asynchronous reset simulated as synchronous")
+        # asynchronous reset modelled as synchronous: Q clears at the first edge
+        # with reset asserted, one cycle later than real hardware (not used by TEMPO)
+        warn(f"{typ}: asynchronous reset simulated as synchronous (Q clears one cycle late)")
         r = pol(I("R"), pols[1])
         dd = d if kind == "DFF" else g.mk("MUX", [q, d, pol(I("E"), epol)])
         return q, g.mk("MUX", [dd, rval, r])
@@ -520,7 +526,7 @@ def compile_json(path, top=TOP, lib=LIB, early=("uio_oe", "uio_out"), keep=(), v
             if ff[key] is not None:
                 cond = g.mk_expr(ff[key], env)
                 if cond != C0:
-                    warn(f"{typ}: asynchronous {key} simulated as synchronous")
+                    warn(f"{typ}: asynchronous {key} simulated as synchronous (one cycle late)")
                     d = g.mk("MUX", [d, val, cond])
         g.flops.append([q, d])
 
@@ -712,7 +718,8 @@ def compile_json(path, top=TOP, lib=LIB, early=("uio_oe", "uio_out"), keep=(), v
     if (prog.outputs and any((v < 0).any() for v in prog.outputs.values())):
         raise ValueError("an output port lost its driver")
     ops = collections.Counter(OPS[gr.op] for gr in prog.pre + prog.groups for _ in range(gr.hi - gr.lo))
-    prog.stats = {"flops": q_hi - q_lo, "gates": prog.n_gates, "levels": max([gr.level for gr in prog.groups] or [0]),
+    lost = sorted(n for n, v in prog.names.items() if (v < 0).any() and not n.startswith("$"))
+    prog.stats = {"names_with_lost_bits": len(lost), "flops": q_hi - q_lo, "gates": prog.n_gates, "levels": max([gr.level for gr in prog.groups] or [0]),
                   "pre_gates": sum(gr.hi - gr.lo for gr in prog.pre), "groups": len(prog.groups) + len(prog.pre),
                   "ops": dict(ops), "cells": dict(types), "warnings": sorted(set(msgs))}
     if verbose:
@@ -855,6 +862,7 @@ def load_program(which="generic", rebuild=False, **kw):
         if not _names.verify(prog, ref, READOUT_NAMES):
             raise RuntimeError("recovered names do not trace like the generic netlist")
         prog.stats["recovered_names"] = {k: [int(x) for x in v] for k, v in rec.items()}
+        prog.stats["recovered_ambiguous"] = {k: [int(x) for x in v] for k, v in getattr(_names.recover, "ambiguous", {}).items()}
     with open(pk, "wb") as f:
         pickle.dump(prog, f)
     for w in prog.stats["warnings"]:

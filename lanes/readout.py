@@ -44,7 +44,7 @@ def to_vector(st, threads):
 def from_vector(v, threads):
     v = [int(x) for x in v]
     st = {"regs": v[O_REGS:O_REGS + 7], "pout": v[O_POUT], "pincfg": v[O_PINCFG], "haltcode": v[O_HALT],
-          "flags": v[O_FLAGS], "status": v[O_STATUS], "c2h": v[O_C2H:O_C2H + v[O_C2HN]],
+          "flags": v[O_FLAGS], "status": v[O_STATUS], "c2h": v[O_C2H:O_C2H + min(v[O_C2HN], 4)],
           "pin_hash": v[O_HLO] | (v[O_HHI] << 32), "pin_count": v[O_CNT], "data": v[O_DATA:]}
     if threads == 2:
         st["regs1"] = v[O_REGS1:O_REGS1 + 7]

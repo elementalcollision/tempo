@@ -61,17 +61,26 @@ def recover(target, ref, names, seeds=range(1, 129), cycles=3000):
     for nm, b, net in const:
         out.setdefault(nm, {})[b] = net
     pk = _programs(seeds) if want else []
-    rsig = _signatures(ref, pk, [w[2] for w in want], cycles) if want else []
+    rsig = _signatures(ref, pk, [w[2] for w in want] + [0, 1], cycles) if want else []
+    const_sig = {int(x) for x in rsig[-2:]} if want else set()     # traces of a constant 0 / 1
+    rsig = rsig[:-2] if want else []
     tnets = np.arange(target.q_lo, target.q_hi)
     tsig = _signatures(target, pk, tnets, cycles) if want else []
     by = {}
     for i, s in enumerate(tsig):
         by.setdefault(int(s), []).append(int(tnets[i]))
+    ambiguous = {}
     for (nm, b, _), s in zip(want, rsig):
+        if int(s) in const_sig:
+            raise ValueError(f"{nm}[{b}]: constant in every recovery program, so its trace names no flop "
+                             "(recover with programs that toggle it)")
         cand = by.get(int(s), [])
         if not cand:
             raise ValueError(f"{nm}[{b}]: no flop of the target netlist has its trace")
+        if len(cand) > 1:          # duplicated flops trace alike; any of them carries the value
+            ambiguous[f"{nm}[{b}]"] = cand
         out.setdefault(nm, {})[b] = cand[0]
+    recover.ambiguous = ambiguous
     res = {}
     for nm, bits in out.items():
         cur = list(target.names.get(nm, []))
