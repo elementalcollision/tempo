@@ -6,6 +6,7 @@
 #
 #   lanes/remote.sh sync                        # this worktree -> ~/lanes/tempo on the mini
 #   lanes/remote.sh run NAME ARGS...            # python -m lanes.run ARGS in the background -> ~/lanes/NAME.log
+#                                               #   (LANES_FASTASM=0 in the environment is passed on)
 #   lanes/remote.sh log NAME                    # the run's log so far
 #   lanes/remote.sh fetch NAME                  # ~/lanes/NAME.json and the fail_seed files -> lanes/build/remote/NAME/
 set -euo pipefail
@@ -22,7 +23,7 @@ case "$cmd" in
     ;;
   run)
     name=$1; shift
-    $SSH "cd ~/lanes/tempo && (nohup ../venv/bin/python -m lanes.run --out ~/lanes/$name --json ~/lanes/$name.json $* > ~/lanes/$name.log 2>&1 < /dev/null &) && echo launched $name"
+    $SSH "cd ~/lanes/tempo && (nohup env ${LANES_FASTASM:+LANES_FASTASM=$LANES_FASTASM} ../venv/bin/python -m lanes.run --out ~/lanes/$name --json ~/lanes/$name.json $* > ~/lanes/$name.log 2>&1 < /dev/null &) && echo launched $name"
     ;;
   log)
     $SSH "tail -${2:-40} ~/lanes/$1.log"

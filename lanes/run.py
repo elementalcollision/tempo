@@ -9,11 +9,12 @@ the way test/cosim/test_cosim.py compares one program.
 Per seed (test/cosim/common.py): make_program(seed, len, ALL_OPS, h2c,
 threads, stim=True), the stimulus schedule of make_schedule(seed,
 MAX_CYCLES) (events before --horizon; lanes.stim reproduces it exactly),
-irq_mask_for(seed). Worker processes build each seed's program and run it on
-the vectorised ISS (lanes.iss_vec, started as cosim.common.iss_machine does at
-the calibrated start time, to the last HALT plus 2 cycles as
-cosim.common.iss_run does), and hand over a packet: the image, the boot
-waveform, the packed schedule and the ISS's readout vector (lanes.readout).
+irq_mask_for(seed). Long-lived worker processes (lanes.pipeline) build each
+seed's program and run it on their vectorised ISS (lanes.iss_vec, started as
+cosim.common.iss_machine does at the calibrated start time, to the last HALT
+plus 2 cycles as cosim.common.iss_run does), and hand over a packet: the
+image, the boot waveform, the packed schedule and the ISS's readout vector
+(lanes.readout).
 The main process keeps the netlist lanes (--backend cpu: lanes.sim_cpu, numpy;
 mlx: lanes.sim_mlx, Metal) full: each lane boots over the SPI host port,
 runs until every started thread has halted plus --post cycles, and its
@@ -32,7 +33,6 @@ import argparse
 import collections
 import hashlib
 import json
-import multiprocessing as mp
 import os
 import sys
 import time
@@ -42,7 +42,7 @@ import numpy as np
 from .paths import ROOT
 from . import compare as cmp
 from . import sim_cpu
-from .jobs import make_job, parse_seeds, run_chunk
+from .jobs import make_job, parse_seeds
 from .readout import from_vector
 from tools.tempo import asm, isa                                      # noqa: E402
 from cosim.common import MAX_CYCLES, PROBE_SRC, calibrate, iss_run    # noqa: E402
@@ -89,6 +89,21 @@ def make_engine(prog, lanes, backend, post, max_cycles, half, K):
                             horizon=max_cycles)
 
 
+def _sum_timing(ts):
+    """The workers' own time split (seconds summed over workers): building
+    programs, stepping the vectorised ISS, waiting for seeds, waiting for the
+    main process to take packets."""
+    ts = [t for t in ts if t]
+    if not ts:
+        return {}
+    out = {k: round(sum(t[k] for t in ts), 1) for k in ("total_s", "build_s", "iss_s", "wait_s", "put_s")}
+    out["built"] = sum(t["built"] for t in ts)
+    out["iss_lanes"] = ts[0]["lanes"]
+    out["build_ms_per_program"] = round(1e3 * out["build_s"] / max(out["built"], 1), 2)
+    out["iss_ms_per_program"] = round(1e3 * out["iss_s"] / max(out["built"], 1), 2)
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m lanes.run", description=__doc__.split("\n\n")[0])
     ap.add_argument("--seeds", default="1-64")
@@ -102,8 +117,10 @@ def main(argv=None):
     ap.add_argument("--horizon", type=int, default=16384, help="stimulus events kept per lane (TIME < horizon)")
     ap.add_argument("--half", type=int, default=1, help="SCK half period in core clocks")
     ap.add_argument("--step", type=int, default=None, help="netlist cycles between refills (default 64 cpu, 256 mlx)")
-    ap.add_argument("--chunk", type=int, default=2048, help="seeds per worker task")
-    ap.add_argument("--iss-lanes", type=int, default=1024, help="vectorised-ISS lanes per worker")
+    ap.add_argument("--chunk", type=int, default=256, help="seeds per worker request")
+    ap.add_argument("--iss-lanes", type=int, default=None,
+                    help="vectorised-ISS lanes per worker (default: seeds / (3 x workers), 256..4096)")
+    ap.add_argument("--iss-step", type=int, default=16, help="ISS cycles between refills in a worker")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--out", default=str(ROOT / "lanes" / "build" / "run"))
     ap.add_argument("--triage", type=int, default=20, help="mismatching seeds re-run scalar (0: none)")
@@ -127,12 +144,12 @@ def main(argv=None):
     eng = make_engine(prog, a.lanes, a.backend, a.post, a.horizon, a.half, step)
     L = eng.L
 
-    ctx = mp.get_context("spawn")
-    pool = ctx.Pool(a.workers)
-    tasks = [(seeds[i:i + a.chunk], a.len, a.h2c, a.threads, a.horizon, a.half, time0, a.iss_lanes)
-             for i in range(0, len(seeds), a.chunk)]
-    it = pool.imap_unordered(run_chunk, tasks)
-    n_tasks, got_tasks = len(tasks), 0
+    from .pipeline import Supply
+    iss_lanes = a.iss_lanes or int(min(4096, max(256, len(seeds) // (3 * a.workers))))
+    cfg = {"iss_lanes": iss_lanes, "horizon": a.horizon, "len": a.len, "h2c": a.h2c, "threads": a.threads,
+           "half": a.half, "time0": time0, "iss_step": a.iss_step}
+    supply = Supply(seeds, cfg, a.workers, chunk=a.chunk)
+    exhausted = False
 
     queue = collections.deque()
     lane_pk = [None] * L
@@ -140,6 +157,7 @@ def main(argv=None):
     matched, mismatched, long_pk, net_timeouts, errors = 0, [], [], [], []
     uses_total, static_total = collections.Counter(), collections.Counter()
     cov = {"retired": None, "blocked": None, "mnemonics": None}
+    worker_timing = []
     iss_cycles = 0
     net_time = 0.0
     net_cycles = 0          # cycles stepped (all lanes)
@@ -151,17 +169,19 @@ def main(argv=None):
     def take(pks):
         nonlocal iss_cycles
         for p in pks:
+            if p.iss_status == "cov":            # a worker's coverage, timing and category totals at its end
+                worker_timing.append(p.cov.get("timing"))
+                uses_total.update(p.cov.get("uses", {}))
+                static_total.update(p.cov.get("static", {}))
+                cov["mnemonics"] = p.cov["mnemonics"]
+                for k in ("retired", "blocked"):
+                    cov[k] = p.cov[k] if cov[k] is None else cov[k] + p.cov[k]
+                continue
             if p.iss_status == "error":
                 errors.append((p.seed, p.error))
                 print(f"seed {p.seed}: ERROR building the program: {p.error}", flush=True)
                 continue
-            uses_total.update(p.uses)
-            static_total.update(p.static)
             iss_cycles += p.iss_cycles
-            if p.cov is not None:
-                cov["mnemonics"] = p.cov["mnemonics"]
-                for k in ("retired", "blocked"):
-                    cov[k] = p.cov[k] if cov[k] is None else cov[k] + p.cov[k]
             if p.iss_status != "done":
                 long_pk.append(p)
             else:
@@ -171,16 +191,17 @@ def main(argv=None):
         st = eng.state
         busy = np.isin(st, LIVE)
         # stock the queue: block only when every lane is idle
-        while got_tasks < n_tasks:
-            if len(queue) >= L // 2 + 1:
+        while not exhausted and len(queue) < L // 2 + 1:
+            w0 = time.perf_counter()
+            items = supply.get(block=not busy.any() and not queue)
+            if not busy.any():
+                idle_wait += time.perf_counter() - w0
+            if items is None:
+                exhausted = True
                 break
-            try:
-                w0 = time.perf_counter()
-                take(it.next(timeout=None if (not busy.any() and not queue) else 0))
-                idle_wait += time.perf_counter() - w0 if not busy.any() else 0
-                got_tasks += 1
-            except mp.TimeoutError:
+            if not items:
                 break
+            take(items)
         free = [i for i in np.nonzero(~busy)[0] if lane_pk[i] is None]
         for lane in free:
             if not queue:
@@ -191,7 +212,7 @@ def main(argv=None):
         st = eng.state
         busy = np.isin(st, LIVE)
         if not busy.any():
-            if got_tasks >= n_tasks and not queue:
+            if exhausted and not queue:
                 break
             continue
         c0 = eng.cycle.copy()
@@ -232,8 +253,7 @@ def main(argv=None):
                   f"{useful / max(net_time, 1e-9) / 1e6:.1f} M lane-cycles/s ({useful / max(net_cycles * L, 1):.0%} "
                   f"of lanes busy), {n_settled / el:.0f} programs/s", flush=True)
 
-    pool.close()
-    pool.join()
+    supply.close()
 
     # the lanes that ran past the stimulus horizon (either side): the whole schedule, scalar
     long_all = long_pk + net_timeouts
@@ -283,6 +303,7 @@ def main(argv=None):
         "netlist_lane_cycles_per_s": round(rate), "netlist_raw_lane_cycles_per_s": round(net_cycles * L / max(net_time, 1e-9)),
         "lane_utilisation": round(useful / max(net_cycles * L, 1), 3), "main_waiting_for_workers_s": round(idle_wait, 1),
         "iss_lane_cycles": iss_cycles,
+        "workers_timing": _sum_timing(worker_timing),
         "categories": dict(sorted(uses_total.items())),
         "never_in_programs": [m for m in MN_NAMES if not static_total.get(m)],
         "never_retired": [m for m in MN_NAMES if coverage and not (coverage[m]["retired_t0"] + coverage[m]["retired_t1"])],
@@ -292,6 +313,11 @@ def main(argv=None):
     print(f"\n{matched}/{len(seeds)} seeds match, {len(mismatched)} mismatch"
           + (f" ({', '.join(str(s) for s, _ in mismatched[:30])})" if mismatched else "")
           + f"; wall {wall:.1f} s, {len(seeds) / wall:.1f} programs/s")
+    wt = summary["workers_timing"]
+    if wt:
+        print(f"workers ({a.workers} x {wt['iss_lanes']} ISS lanes): {wt['build_ms_per_program']} ms building and "
+              f"{wt['iss_ms_per_program']} ms of ISS per program; of {wt['total_s']} worker-s, {wt['build_s']} building, "
+              f"{wt['iss_s']} ISS, {wt['wait_s']} waiting for seeds, {wt['put_s']} waiting for the main process")
     print(f"netlist ({a.netlist}, {a.backend}, {L} lanes): {useful:,} useful lane-cycles in {net_time:.1f} s = "
           f"{rate / 1e6:.2f} M lane-cycles/s ({summary['lane_utilisation']:.0%} of lane-cycles useful; raw "
           f"{summary['netlist_raw_lane_cycles_per_s'] / 1e6:.2f} M); ISS {iss_cycles:,} lane-cycles in the workers")
