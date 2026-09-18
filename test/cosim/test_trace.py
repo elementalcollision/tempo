@@ -12,13 +12,14 @@ sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "test"))
 from tools.tempo import disasm as tdis
 from tempo_tb import SpiHost, CSR
 from tempo_tb.pins import PinBus
-from cosim.common import DATA_WORD0, DATA_WORDS, RUN_WORD, RUN_WORD2, MAX_CYCLES, ops_from_env, make_program, iss_machine
+from cosim.common import (DATA_WORD0, DATA_WORDS, RUN_WORD, RUN_WORD2, MAX_CYCLES, CSR_IRQ_MASK, ops_from_env,
+                          make_program, iss_machine, irq_mask_for)
 from cosim.stimulus import make_schedule, drive_schedule, STIM_PINS
 from cosim import test_cosim as tc
 
 
-def iss_trace(words, h2c, time0, threads=1, schedule=()):
-    m = iss_machine(words, h2c, time0, threads)
+def iss_trace(words, h2c, time0, threads=1, schedule=(), irq_mask=0):
+    m = iss_machine(words, h2c, time0, threads, irq_mask)
     tr = []; last = m.retired(0)
     i = 0
     for _ in range(300000):
@@ -51,6 +52,7 @@ async def test_trace(dut):
         pins.set_input(p, 0)
     await host.write_mem(DATA_WORD0 * 4, [0] * DATA_WORDS)
     await host.load_program(words, 0)
+    await host.write_csr(CSR_IRQ_MASK, irq_mask_for(seed))
     if h2c:
         await host.push(h2c)
     core = dut.user_project.u_top.u_core
@@ -69,7 +71,7 @@ async def test_trace(dut):
     if stim_task is not None:
         stim_task.kill()
     await ClockCycles(dut.clk, 4)
-    iss, m = iss_trace(words, h2c, time0, threads, schedule)
+    iss, m = iss_trace(words, h2c, time0, threads, schedule, irq_mask_for(seed))
     dut._log.info(f"seed {seed}: RTL commits={len(rtl)} ISS retired={len(iss)}")
     n = min(len(rtl), len(iss))
     for i in range(n):

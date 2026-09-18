@@ -28,6 +28,7 @@ from cosim.gen import Gen, ALL_OPS, FIFO_DEPTH, gen_kwargs   # noqa: E402
 from cosim.stimulus import make_schedule, iss_run_schedule, STIM_PINS   # noqa: E402,F401
 
 CSR_CTRL, CSR_STATUS, CSR_HALTCODE, CSR_POUT, CSR_PINCFG, CSR_FLAGS = 0x02, 0x03, 0x06, 0x09, 0x0A, 0x0B
+CSR_IRQ_MASK = 0x0C
 CSR_T0_R0 = 0x10
 DATA_WORD0, DATA_WORDS = 0x300, 256
 MAX_CYCLES = 300_000
@@ -37,8 +38,9 @@ CSR_T1_R0 = 0x18
 T1_ORG = 0x200                    # thread 1's reset PC (word address); its program must end below the data area
 COMPARE_KEYS = ("regs", "regs1", "pout", "pincfg", "haltcode", "haltcode1", "data", "c2h", "flags", "status", "pin_events")
 # Pad pins whose edges are compared: uio 0..7 (resolved level, pull-up when
-# released) and uo 10..15 (driven level); 8/9 are the host's MISO/IRQ.
-PAD_PINS = tuple(range(0, 8)) + tuple(range(10, 16))
+# released), the IRQ line (9, uo_out[1]) and uo 10..15 (driven level); 8 is
+# the host's MISO, driven by the SPI transactions the ISS does not model.
+PAD_PINS = tuple(range(0, 8)) + (9,) + tuple(range(10, 16))
 
 PROBE_SRC = (
     "        rdtime r1\n"
@@ -100,11 +102,19 @@ def make_program(seed, length, ops, h2c_words, threads=1, stim=False):
     return src, words, h2c, uses
 
 
-def iss_machine(words, h2c, time0, threads=1):
+def irq_mask_for(seed):
+    """The IRQ_MASK the harness writes before a seed's run (HOST.md CSR 0x0C:
+    flag bits, C2H non-empty, any halted), so the IRQ line follows the
+    program's IRQ instructions, pushes and halts on both sides."""
+    return random.Random(seed ^ 0x1234).getrandbits(10)
+
+
+def iss_machine(words, h2c, time0, threads=1, irq_mask=0):
     """An ISS loaded and started exactly as the RTL harness starts the DUT."""
     m = Machine()
     m.threads_used = threads
     m.load_words(words, 0)
+    m.write_csr(CSR_IRQ_MASK, irq_mask)
     # Pad baseline of the RTL harness (PinBus): ui_in[7:3] = 0, uio released
     # (pull-up 1, the Machine default), host SPI pins at their idle levels.
     for i in range(19, 24):
@@ -145,14 +155,15 @@ def iss_state(m):
     return st
 
 
-def iss_run(words, h2c, time0, threads=1, schedule=None):
-    m = iss_machine(words, h2c, time0, threads)
+def iss_run(words, h2c, time0, threads=1, schedule=None, irq_mask=0):
+    m = iss_machine(words, h2c, time0, threads, irq_mask)
     if schedule is not None:
         iss_run_schedule(m, schedule, MAX_CYCLES)
     else:
         m.run_until_halted(MAX_CYCLES)
     assert m.halted(0), "ISS: thread 0 did not halt"
     assert threads == 1 or m.halted(1), "ISS: thread 1 did not halt"
+    m.run(2)      # the pad edges the last HALT causes (the IRQ line's "any halted" source)
     return iss_state(m)
 
 

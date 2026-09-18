@@ -612,7 +612,10 @@ class Machine:
         return self._ext_drive[i]
 
     def _raw_pad_vector(self) -> int:
-        v = 0
+        # bit 9 is the IRQ line (uo_out[1]), combinational in the RTL from
+        # registered state (flags, C2H fill, halted), so its pad timing is a
+        # POUT write's; it is logged but never enters PINS (PINS[9] = POUT[9] = 0)
+        v = (1 if self.irq_line() else 0) << 9
         for i in range(8):
             v |= self._uio_pad_value(i) << i
         for i in range(10, 16):
@@ -627,7 +630,7 @@ class Machine:
         # uo pins: log the driven value. `pad_q` is this cycle's pad vector
         # (see _tick_peripherals), so an output written at TIME t is logged
         # at t + 1, exactly when the RTL's pad changes.
-        for i in list(range(8)) + list(range(10, 16)):
+        for i in list(range(8)) + list(range(9, 16)):
             v = (pad_q >> i) & 1
             if v != self._prev_drive[i]:
                 self._prev_drive[i] = v

@@ -93,11 +93,13 @@ pre-loaded H2C words and of the C2H depth that every FIFO op is charged to,
 times the iteration count inside a loop, so both threads use the blocking
 `POP`/`PUSH` too and always find their word or slot whatever the
 interleaving), and thread 1's registers and halt code are compared too. Output timing is
-compared as well: the harness watches all 14 pad pins through PinBus,
-anchors PinBus's cycle counter to the RTL's TIME once per run, and checks
-the complete list of pad edges (TIME, pin, level) against the ISS's pin
-log, so every immediate, timed and serializer-driven edge of every program
-has to land on the same cycle in both models. The harness
+compared as well: the harness watches all 14 pad pins and the IRQ line
+through PinBus, anchors PinBus's cycle counter to the RTL's TIME once per
+run, and checks the complete list of pad edges (TIME, pin, level) against
+the ISS's pin log, so every immediate, timed and serializer-driven edge of
+every program has to land on the same cycle in both models; a random
+`IRQ_MASK` is written per seed before the run, so the IRQ line follows the
+program's `IRQ` instructions, its pushes (C2H non-empty) and its halts. The harness
 (`test/cosim/test_cosim.py`, `common.py`) pre-loads the same words into H2C
 on both sides, runs the same pad model as the system tests (PinBus:
 loopback and pull-ups), calibrates the ISS start phase against the RTL once

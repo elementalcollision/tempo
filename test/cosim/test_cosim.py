@@ -5,7 +5,8 @@ Python ISS and on the RTL (loaded over the SPI host port), then compare the
 architectural state after HALT: r1..r7 of thread 0, POUT, PINCFG, HALTCODE,
 the data area (words 0x300..0x3FF), the C2H FIFO contents, FLAGS and STATUS,
 and the full list of pad edges (TIME, pin, level) seen by the PinBus pad model
-against the ISS's pin log, so output timing is checked cycle by cycle.
+against the ISS's pin log, so output timing is checked cycle by cycle; the
+IRQ line is one of the compared pads, under a random IRQ_MASK per seed.
 Both sides start with the same words pre-loaded into H2C, the same pad
 baseline (PinBus: uio loopback with pull-ups, ui_in[7:3] = 0) and, after a
 one-off calibration (common.py), the same TIME and thread-slot phase.
@@ -36,7 +37,7 @@ from tempo_tb.pins import PinBus                            # noqa: E402
 from cosim.common import (                                  # noqa: E402
     CSR_CTRL, CSR_STATUS, CSR_HALTCODE, CSR_POUT, CSR_PINCFG, CSR_FLAGS, CSR_T0_R0, CSR_T1_R0,
     DATA_WORD0, DATA_WORDS, MAX_CYCLES, RUN_WORD, RUN_WORD2, PROBE_SRC, PAD_PINS,
-    ops_from_env, make_program, iss_run, calibrate, compare, rtl_pin_events,
+    ops_from_env, make_program, iss_run, calibrate, compare, rtl_pin_events, irq_mask_for, CSR_IRQ_MASK,
 )
 from cosim.stimulus import make_schedule, drive_schedule, STIM_PINS   # noqa: E402
 
@@ -57,11 +58,12 @@ async def time_anchor(dut, pins):
     return int(dut.user_project.u_top.time_q.value) - pins.cycle
 
 
-async def run_rtl(dut, host, words, h2c, threads=1, pins=None, schedule=None):
+async def run_rtl(dut, host, words, h2c, threads=1, pins=None, schedule=None, irq_mask=0):
     # Match the ISS's zero-initialised memory: zero the data area the generator
     # may read before writing (real SRAM powers up random; sim memory is X).
     await host.write_mem(DATA_WORD0 * 4, [0] * DATA_WORDS)
     await host.load_program(words, 0)
+    await host.write_csr(CSR_IRQ_MASK, irq_mask)
     if h2c:
         await host.push(h2c)
     if pins is not None:
@@ -140,9 +142,10 @@ async def test_cosim(dut):
         for k, v in uses.items():
             uses_total[k] = uses_total.get(k, 0) + v
         schedule = make_schedule(seed, MAX_CYCLES) if stim else None
-        exp = iss_run(words, h2c, time0, threads, schedule)
+        irq_mask = irq_mask_for(seed)
+        exp = iss_run(words, h2c, time0, threads, schedule, irq_mask)
         await reset(dut)
-        got = await run_rtl(dut, host, words, h2c, threads, pins, schedule)
+        got = await run_rtl(dut, host, words, h2c, threads, pins, schedule, irq_mask)
         diffs = compare(exp, got)
         if diffs:
             path = ROOT / "test" / "cosim" / f"fail_seed{seed}.s"

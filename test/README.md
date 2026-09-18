@@ -114,7 +114,8 @@ make -C test COCOTB_TEST_MODULES=cosim.test_cosim COSIM_SEEDS=24
 
 Compared after HALT: both threads' registers and halt codes, POUT, PINCFG, the
 data words, the C2H contents, FLAGS, STATUS, and the full pad-edge log
-(TIME, pin, level) against the ISS's pin log. A mismatching seed's program is
+(TIME, pin, level) of the 14 pad pins and the IRQ line (under a random
+`IRQ_MASK` per seed) against the ISS's pin log. A mismatching seed's program is
 saved as `test/cosim/fail_seed<N>.s`.
 Triage: `SEED=<N> make -C test COCOTB_TEST_MODULES=cosim.test_trace` prints
 the first diverging instruction; `cosim.test_ser_probe` sweeps serializer
