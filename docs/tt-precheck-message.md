@@ -1,6 +1,6 @@
 # Draft message to Tiny Tapeout — cmos5l precheck and the IHP SRAM macro
 
-*(Discord or asic-competition@janestreet.com; drafted 2026-09-17, not sent.)*
+*(Drafted 2026-09-17; emailed to Tiny Tapeout on 2026-09-18, awaiting their answer.)*
 
 **Subject: ihp-sg13cmos5l precheck: two rules vs. the IHP SRAM macro (tt_um_elementalcollision_tempo)**
 
