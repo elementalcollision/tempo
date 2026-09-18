@@ -27,7 +27,10 @@ reference; the existing sweeps keep running as they are.
 | `readout.py` | The compared state of a lane as a fixed 284-word vector, extracted for thousands of lanes at once. |
 | `events.py` | The per-lane pad-edge fingerprint: a splitmix64 rolling hash of (TIME, pin, level) plus a count. |
 | `run.py` | The harness (below). |
-| `whatif.py` | Classifies a mismatching seed against the known causes (below). |
+| `whatif.py` | Classifies a mismatching seed against the known causes (below): ISS subclasses modelling findings 15 and 16, and a longer ISS post-halt window for the generator artefact A1. |
+| `sweep.py` | A long unattended run: blocks of seeds through `run.py`, every mismatch classified, a running report listing the seeds with a new cause. |
+| `mutation.py` | M6: every mutant of `test/mutation/campaign.py` synthesized to its own netlist and run against thousands of programs. |
+| `faults.py` | M6: parallel fault simulation: stuck-at faults at sampled gate outputs, one per 32-lane group of one netlist, all running the same programs. |
 | `trace.py` | One seed side by side: the scalar ISS's retired instructions and pad edges against the netlist's pad edges and any named RTL signal, cycle by cycle. |
 | `remote.sh` | Sync and run on the Mac mini (native macOS, `~/lanes`). |
 
@@ -84,10 +87,11 @@ keeping its edge list), which names the first differing edge.
 
 `whatif.py` then sorts mismatches by cause: re-run scalar, a seed that
 matches with a longer ISS post-halt window is **A1** (a generator artefact:
-a timed output still queued at HALT, see VERIFICATION.md), one that matches
-with the ISS subclass modelling **finding 15** is F15, and anything else is
-**new** and needs a human (`trace.py`, then `test/cosim` on the RTL to
-confirm).
+a timed output still queued at HALT, see VERIFICATION.md section 8), one that
+matches with the ISS subclass modelling **finding 15** or **16** is F15 or
+F16, and anything else is **new** and needs a human (`trace.py`, then
+`test/cosim` on the RTL to confirm, then a new entry in VERIFICATION.md and a
+new variant in `whatif.py`).
 
 ## Results (2026-09-18)
 

@@ -106,7 +106,9 @@ def main(argv=None):
     ap.add_argument("--backend", default="mlx", choices=["cpu", "mlx"])
     ap.add_argument("--lanes", type=int, default=16384)
     ap.add_argument("--workers", type=int, default=16)
-    ap.add_argument("--only", default="", help="mutant name prefix")
+    ap.add_argument("--only", default="", help="mutant names or name prefixes, comma separated")
+    ap.add_argument("--threads", type=int, default=2, help="1: single-thread programs (incl. serializer slave mode)")
+    ap.add_argument("--tag", default="", help="suffix of the report file")
     ap.add_argument("--max-cycles", type=int, default=12000, help="RUN cycles before a lane counts as hung")
     a = ap.parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -116,7 +118,7 @@ def main(argv=None):
     base = nlmod.load_program("generic")
     time0 = calibrate_start(base)[0]
     with mp.get_context("spawn").Pool(a.workers) as pool:
-        chunks = pool.map(run_chunk, [(seeds[i:i + 256], 60, 3, 2, 16384, 1, time0, 256)
+        chunks = pool.map(run_chunk, [(seeds[i:i + 256], 60, 3, a.threads, 16384, 1, time0, 256)
                                       for i in range(0, len(seeds), 256)])
     packets = [p for c in chunks for p in c if p.iss_status == "done"]
     iss = np.stack([p.iss for p in packets])
@@ -127,7 +129,7 @@ def main(argv=None):
     base_digest = _digest(base)
     rows = []
     for m in CATALOGUE:
-        if a.only and not m.name.startswith(a.only):
+        if a.only and not any(m.name.startswith(x) for x in a.only.split(",")):
             continue
         t = time.perf_counter()
         try:
@@ -136,7 +138,7 @@ def main(argv=None):
             row = {"mutant": m.name, "module": m.file, "fault": m.fault, "verdict": "error", "error": repr(e)}
             print(f"{m.name:24s} ERROR {e!r}", flush=True)
         rows.append(row)
-    _finish(rows, work, clean, seeds, t0)
+    _finish(rows, work, clean, seeds, t0, a)
     return 0
 
 
@@ -162,14 +164,14 @@ def _run_mutant(m, work, packets, iss, clean, base_digest, a):
         return row
 
 
-def _finish(rows, work, clean, seeds, t0):
+def _finish(rows, work, clean, seeds, t0, a):
     shutil.rmtree(work, ignore_errors=True)
     applicable = [r for r in rows if r["verdict"] in ("killed", "survived")]
     killed = [r for r in applicable if r["verdict"] == "killed"]
-    summary = {"seeds": len(seeds), "programs": int(clean.sum()), "rows": rows,
+    summary = {"seeds": len(seeds), "programs": int(clean.sum()), "threads": a.threads, "rows": rows,
                "applicable": len(applicable), "killed": len(killed),
                "wall_s": round(time.perf_counter() - t0, 1)}
-    (OUT / "mutation.json").write_text(json.dumps(summary, indent=1))
+    (OUT / f"mutation{a.tag}.json").write_text(json.dumps(summary, indent=1))
     print(f"\n{len(killed)}/{len(applicable)} mutants killed with {int(clean.sum())} programs each "
           f"({len(rows) - len(applicable)} not applicable to the netlist); {summary['wall_s']} s")
 

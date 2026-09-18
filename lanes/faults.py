@@ -29,6 +29,55 @@ OUT = ROOT / "lanes" / "build" / "faults"
 LIVE = (sim_cpu.BOOT, sim_cpu.RUN, sim_cpu.POST)
 
 
+def attribute(prog, sites):
+    """Count faults by the modules whose registers their same-cycle fan-out
+    reaches (u_top.u_host, u_top.u_core, ...; a fault counts once for each
+    module; "outputs only" if it reaches no register, "unnamed" if no reached
+    register has an RTL name)."""
+    import collections
+    users = collections.defaultdict(list)
+    for g in prog.pre + prog.groups:
+        for i in range(g.hi - g.lo):
+            out = g.lo + i
+            for arr in (g.a, g.b, g.s):
+                if arr is not None:
+                    users[int(arr[i])].append(out)
+    dflop = collections.defaultdict(list)
+    for k, d in enumerate(prog.d):
+        dflop[int(d)].append(prog.q_lo + k)
+    for port in ("A_ADDR", "A_DIN", "A_BM", "A_WEN", "A_REN", "A_MEN"):
+        for n in prog.mem.get(port, []):
+            dflop[int(n)].append("sram")
+    qname = {}
+    for nm, ns in prog.names.items():
+        for n in ns:
+            if prog.q_lo <= n < prog.q_hi and n not in qname:
+                qname[int(n)] = nm
+    out = collections.Counter()
+    for n in sites:
+        seen, stack, mods = {n}, [n], set()
+        while stack:
+            x = stack.pop()
+            for q in dflop.get(x, []):
+                if q == "sram":
+                    mods.add("u_top.u_mem (SRAM)")
+                elif q in qname:
+                    parts = qname[q].replace("$flatten\\", "").replace("\\", "").split(".")
+                    mods.add(".".join(parts[:2]) if len(parts) > 2 else "u_top (glue)")
+                else:
+                    mods.add("unnamed")
+            for u in users.get(x, []):
+                if u not in seen:
+                    seen.add(u)
+                    stack.append(u)
+        named = [m for m in mods if m != "unnamed"]
+        for m in named:
+            out[m] += 1
+        if not named:
+            out["unnamed" if mods else "outputs only"] += 1
+    return dict(out.most_common())
+
+
 def main(argv=None):
     from . import sim_mlx
     ap = argparse.ArgumentParser(prog="python -m lanes.faults")
@@ -93,7 +142,13 @@ def main(argv=None):
                "programs_per_fault": 32 * a.rounds, "detected": int(detected.sum()), "hung": int(hung.sum()),
                "curve": curve, "undetected_named": [(names[s], v) for s, v in und if s in names][:200],
                "undetected": len(und), "wall_s": round(time.perf_counter() - t0, 1)}
+    summary["undetected_by_module"] = attribute(prog, [s for s, _ in und])
+    summary["detected_by_module"] = attribute(prog, [int(sites[f // 2]) for f in np.nonzero(detected)[0]])
+    np.savez_compressed(OUT / f"faults_{a.netlist}.npz", sites=sites, detected=detected, hung=hung,
+                        first_round=first_round)
     (OUT / f"faults_{a.netlist}.json").write_text(json.dumps(summary, indent=1))
+    print("undetected faults by the registers they reach: "
+          + ", ".join(f"{k} {v}" for k, v in summary["undetected_by_module"].items()))
     print(f"\n{summary['detected']}/{nfault} stuck-at faults detected with {32 * a.rounds} programs "
           f"({summary['detected'] / nfault:.1%}; {summary['hung']} by a hang); curve {curve}; {summary['wall_s']} s")
     return 0

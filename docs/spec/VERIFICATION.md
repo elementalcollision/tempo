@@ -187,6 +187,36 @@ tests 93%, formal 100% of the modules they cover, firmware 29%, system 16%,
 co-simulation 16%; three unit tests and two arbiter properties were added
 to close the gaps it found; the one survivor is reset-release timing.
 
+At scale (`lanes/mutation.py`, 2026-09-18): the same catalogue against the
+lane-parallel co-simulation (section 3). Each mutant is synthesized to its
+own generic-gate netlist and runs the same 4,094 random two-thread programs
+on the GPU (a program kills it when the compared state differs from the ISS
+on a seed where the unmutated netlist matches, or when the lane does not
+halt). **33 of the 45 mutants that change the netlist are killed**, against 7
+of 46 by the campaign's co-simulation with 6 seeds (`mem_lane1_src` mutates
+the generic RAM, which the lanes replace by the SRAM macro); 32 with the
+two-thread programs and `ser_lead_polarity` with 4,091 single-thread
+programs (serializer slave mode is only generated with one thread). The
+number of programs that detect a killed mutant ranges from 17 of 4,094
+(`tio_int_stale`) to all of them. The 12 survivors are what this co-simulation
+cannot see by construction: host activity during a run (`fifo_pop_empty`,
+`fifo_no_rescue`, `sys_h2c_ovf_never`, the three arbiter mutants,
+`host_ctrl_swap`: the host only pre-loads and the state is read by name),
+writes to r0 (no program reads them back), reset-release timing
+(`top_rst_unsynced`), the proven-equivalent `fifo_tail_nowrap`, and two
+generator gaps: `core_lb_lane_swap` (a byte load of a word the program wrote
+itself is rare: loads read data words at random) and `core_to_on_all` (`BTO`
+and `BNTO` always follow the instruction that sets TO).
+
+Gate-level faults (`lanes/faults.py`): 4,096 stuck-at faults (stuck-at-0 and
+-1 on 2,048 random gate outputs) planted one per 32-lane group of one
+netlist, every group running the same programs as fault-free groups on the
+GPU (131,200 lanes). With 256 programs per fault **74.7% are detected on the
+generic netlist and 75.8% on the signoff netlist** (about 900 of them by a
+program that no longer halts); the curve is nearly flat after 128 programs
+(67% after 32), so the rest is out of reach of this harness rather than of
+more programs.
+
 ## 5. Coverage
 
 Functional coverage collected in cocotb (Python) for: opcode executed per
