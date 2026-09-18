@@ -117,6 +117,7 @@ class Packet:
     iss_cycles: int
     uses: dict
     static: dict
+    cov: object = None       # on the first packet of a chunk: the chunk's dynamic coverage
 
 
 _ISS = {}
@@ -143,6 +144,8 @@ def run_chunk(args):
     jobs = [make_job((s, length, h2c_words, threads, horizon)) for s in seeds]
     iss = _vec_iss(min(L, max(64, len(jobs))), horizon)
     iss.state[:] = IDLE
+    iss.cov_retired[:] = 0
+    iss.cov_blocked[:] = 0
     lane_job = [None] * iss.L
     out = {}
     todo = list(range(len(jobs)))
@@ -171,4 +174,7 @@ def run_chunk(args):
         pk.append(Packet(j.seed, j.threads, np.asarray(j.words, dtype=np.uint32),
                          host.boot_wave(j.h2c, j.irq_mask, j.threads, half), pack_schedule(j.schedule),
                          vec, status, cyc, j.uses, j.static))
+    if pk:
+        from .iss_vec import MNEMONICS
+        pk[0].cov = {"mnemonics": MNEMONICS, "retired": iss.cov_retired.copy(), "blocked": iss.cov_blocked.copy()}
     return pk

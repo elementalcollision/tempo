@@ -11,10 +11,12 @@ A mismatch is re-run scalar with the whole schedule: one CPU netlist lane
     F15    an ISS with finding 15's RTL behaviour (a word completing in the
            cycle a SIN pops the result register is dropped and sets overrun),
            window 2 and window long
+    F16    an ISS with findings 15 and 16 (the receive register assembled in
+           place at msb_first ? nbits-1-pos : pos, cleared only by the arm)
 
 The first variant that matches the netlist on every key names the cause;
 "new" means none does and the seed needs a human. tools/tempo/iss.py itself is
-not changed: F15Machine is a subclass used only here.
+not changed: F15Machine and F16Machine are subclasses used only here.
 """
 from __future__ import annotations
 
@@ -70,6 +72,29 @@ class F15Machine(Machine):
             s.rx_count = 0
 
 
+class F16Machine(F15Machine):
+    """Machine plus findings 15 and 16. 16: tempo_ser.v assembles a received
+    word in place: each committed bit overwrites bit msb_first ? nbits-1-pos
+    : pos of rx_shreg_q (msb_first read from the configuration in force at
+    the commit), and rx_shreg_q is cleared only when SIN arms the receiver
+    (h_sin clears rx_shift there too), not when a word completes; the
+    completed word is the whole register."""
+
+    def _ser_rx_push_bit(self, s, bit):
+        if not s.rx_armed:
+            return
+        widx = ((s.rx_nbits - 1 - s.rx_count) if s.msb_first else s.rx_count) & 31
+        s.rx_shift = ((s.rx_shift & ~(1 << widx)) | ((bit & 1) << widx)) & 0xFFFFFFFF
+        s.rx_count += 1
+        if s.rx_count >= s.rx_nbits:
+            if not s.rx_valid and getattr(s, "rx_pop_time", -1) != self.time:   # finding 15
+                s.rx_data = s.rx_shift
+                s.rx_valid = True
+            else:
+                s.rx_overrun = True
+            s.rx_count = 0
+
+
 def iss_run_with(cls, words, h2c, time0, threads, schedule, irq_mask, post=2):
     """cosim.common.iss_run with another Machine class and post-halt window."""
     m = cls()
@@ -91,7 +116,8 @@ def iss_run_with(cls, words, h2c, time0, threads, schedule, irq_mask, post=2):
     return cmp.from_iss_state(iss_state(m))
 
 
-VARIANTS = (("base", Machine, 2), ("A1", Machine, None), ("F15", F15Machine, 2), ("F15+A1", F15Machine, None))
+VARIANTS = (("base", Machine, 2), ("A1", Machine, None), ("F15", F15Machine, 2), ("F15+A1", F15Machine, None),
+            ("F16", F16Machine, 2), ("F16+A1", F16Machine, None))
 
 
 def classify(prog, job, time0=0, post=64, half=1):
@@ -162,7 +188,7 @@ def main(argv=None):
         by[cause].append(seed)
         if cause == "new":
             print(f"seed {seed}: NEW: " + "; ".join(diffs))
-    for cause in ("base", "A1", "F15", "F15+A1", "new"):
+    for cause in [v[0] for v in VARIANTS] + ["new"]:
         if by[cause]:
             print(f"{cause}: {len(by[cause])} seeds: {sorted(by[cause])}")
     return 0 if not by["new"] else 1

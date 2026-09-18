@@ -265,6 +265,8 @@ class VecISS:
         self._row_len = {}          # row -> number of events
 
         self.X = SimpleNamespace()
+        self.cov_retired = np.zeros(2 * NMN, dtype=np.int64)   # [mnemonic * 2 + thread]
+        self.cov_blocked = np.zeros(NMN, dtype=np.int64)
         self._handlers = [None] * NMN
         self._register_handlers()
         for i, h in enumerate(self._handlers):
@@ -595,6 +597,11 @@ class VecISS:
         self.t_ir_valid[le] = nd
         self.t_pc[le] = np.where(done, X.npc, pc)
         self.t_retired[le] += done
+        # coverage (coverage.py's retired per thread / blocked attempts); no state
+        key = mn[order] * 2 + X.t
+        self.cov_retired += np.bincount(key[done], minlength=2 * NMN)
+        if nd.any():
+            self.cov_blocked += np.bincount(mn[order][nd], minlength=NMN)
         self.t_step_arm[le] &= nd
         if nd.any():
             self.t_ir[le[nd]] = w[nd]

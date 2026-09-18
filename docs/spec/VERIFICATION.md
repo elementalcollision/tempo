@@ -121,6 +121,44 @@ taken or not, waits ending by event or timeout, non-blocking FIFO ops
 succeeding or not, watcher conditions, serializer modes and word lengths);
 every mnemonic of the ISA is retired within 200 seeds.
 
+### Lane-parallel co-simulation (`lanes/`, 2026-09-18)
+
+`lanes/` runs the same comparison at scale, one random program per lane.
+The chip's netlist is simulated bit-sliced (64 lanes per `uint64` on the CPU
+with numpy, 32 per `uint32` on the Apple GPU in one Metal kernel generated
+from the netlist and launched through MLX), next to a vectorised port of the
+ISS (`lanes/iss_vec.py`, identical to `iss.py` in every state field every
+cycle on 320 lockstep programs and 1,104 more in other configurations). Two
+netlists: the generic-gate netlist Yosys makes from the RTL (22,894
+primitive gates, 2,764 flops) and the signoff netlist
+`test/gate_level_netlist.v` (the sg13cmos5l cells with their liberty
+functions: 30,734 primitive gates, 2,832 flops), both with the SRAM macro as
+a per-lane array. A lane is loaded and run as `test_cosim.py` runs the DUT:
+the SRAM image written directly, reset, then `IRQ_MASK`, `PUSH` and `CTRL`
+over the real SPI host port, the seed's stimulus on ui_in[7:3], the PinBus
+pad model, the halt read from the core, 64 cycles recorded after the last
+`HALT`. It is compared on the same keys, with the pad edges as a per-lane
+hash. The start-phase probe gives the RTL harness's calibration
+(`align_start(0)`). A mismatch is re-run scalar (the scalar ISS against one
+netlist lane keeping its edge list) and classified against the known causes
+(`lanes/whatif.py`). All 20 mismatching seeds checked with `test_cosim` on
+the RTL under Icarus fail there with the same diff.
+
+* 10,000 seeds (two threads, all categories, stimulus, random `IRQ_MASK`),
+  4,096 CPU lanes, on the mini: 9,992 match; the 8 mismatches are 5 × A1 and
+  3 × finding 15 (section 8).
+* 100,000 seeds on the GPU in one run (98 s on the M5 Max): 99,908 match. The
+  92 mismatches are 57 × A1, 23 × finding 15 and 12 × finding 16.
+* The same 100,000 seeds on the signoff netlist: for every seed the compared
+  state (every field, and the pad-edge hash) equals the generic netlist's,
+  and the same 92 mismatches come out with the same diffs.
+* Throughput: the Metal evaluator does 6.8 / 17 / 50 / 82 M lane-cycles/s at
+  4K / 16K / 64K / 128K lanes, the numpy one 0.85 M at 4K lanes (the mini's
+  M4 Pro GPU: 12 M at 16K lanes). End to end the GPU harness checks about
+  1,000 programs/s (3.7 million an hour); building the programs in Python
+  (`make_program`, mostly the assembler) is the limit, not the simulation.
+* Mutation and fault simulation at scale: see section 4b.
+
 ## 4. Protocol peer models (L3)
 
 Independent implementations in Python, written from the protocol
@@ -310,3 +348,158 @@ Mac, 160 in the mini's VM (94,064 instruction words, 18,789 pad edges) and
 80 natively on the mini with 80-step programs (48,770 words, 10,692 pad
 edges), all matching.** Sweeps run on the mini with
 `scripts/remote_cosim.sh` (docs/RUNNER.md), in its VM or natively.
+
+### Findings of the lane-parallel sweeps (`lanes/`, 2026-09-18)
+
+The lane-parallel harness (section 3) ran 100,000 two-thread seeds
+(`make_program(seed, 60, ALL_OPS, 3, threads=2, stim=True)`, the stimulus
+schedule, `irq_mask_for(seed)`) on the generic-gate netlist and on the
+signoff netlist: 92 seeds mismatch, the same on both netlists, and every one
+checked (20 seeds, all causes) fails `test_cosim` on the RTL under Icarus
+with the same diff. Two causes are ISS modelling errors (the RTL is right,
+entries 15 and 16) and one is a generator artefact (A1, no model
+difference). `lanes/` does not change the ISS, the generator or ISA.md,
+which stay the reference of the existing sweeps; the entries give the change
+each would need, and `lanes/whatif.py` models 15, 16 and A1 so that later sweeps
+report only mismatches with a new cause (all 92 of the 100,000-seed run are
+explained by them).
+
+15. (lane-parallel netlist sweep, 23 of the 100,000 seeds) A `SIN` that pops
+    the receive result register in the same cycle as a new word
+    completing. The RTL tests "result register free" on the registered
+    `rx_result_valid_q` (`src/tempo_ser.v:468`), which is still 1 in the pop
+    cycle, so the new word takes the overrun branch (`tempo_ser.v:472-473`):
+    it is dropped, `overrun` is set and the pop clears `valid` at the clock
+    edge. The pop is `rx_pop_0 = is_sin && sel0 && rx_valid_0`
+    (`src/tempo_ser_block.v:93`), in the `SIN`'s execute cycle. The ISS
+    clears `rx_valid` inside `h_sin` (execute phase), and the same cycle's
+    `_ser_rx_push_bit` then finds the register free and keeps the word
+    without setting `overrun`. From then on the models hold different words,
+    and every later `SIN` returns a different value (seed 9294: `sin r3, 0,
+    22` returns 0x16 on the RTL, 0xf on the ISS). The RTL follows the spec:
+    ISA.md 4.7 moves a completed word to the result register "if it is free,
+    else dropped and `overrun` set", and its cycle-level rule that
+    `SCFG`/`SPER`/`SSTART`/`SSTOP`, a `SOUT` word and a `SIN` arm take effect
+    from the cycle after the instruction applies to the pop in the same way;
+    it is the serializer counterpart of item 13 (a consumer's clear takes
+    effect at the end of its cycle, and a coincident producer event sees the
+    old state and sets `overrun`). ISA.md's list should name the pop ("... and
+    an arming or a pop by `SIN` take effect from the cycle after the
+    instruction executes"). ISS change: record the cycle of the last pop and
+    treat the register as full for a word completing in that cycle
+    (`lanes/whatif.py`, `F15Machine`; timeline, clocked and Manchester
+    receive all go through the same completion path). Directed reproducer
+    (one thread; NRZ timeline receiver on pin 3, 1-bit words, period 4.5):
+
+        li r3, 0x10060
+        scfg 0, r3
+        li r3, 0x480        ; SPER 4.5
+        sper 0, r3
+        rdtime r3
+        addi r3, r3, 4
+        sstart 0, r3
+        sin r1, 0, 1        ; arm, pop word 1
+        sin r2, 0, 1        ; pop word 2
+        nop
+        nop
+        nop
+        sin r6, 0, 1        ; pops the waiting word in the cycle the next word completes
+        sstat r4, 0         ; RTL 0x10012 (overrun), ISS 0x10011
+        halt 1
+
+    With two or four NOPs the models agree. Seeds 4656 (SPI master loopback,
+    2-bit words), 7212 (timeline receive, 9-bit words; the dropped word
+    reaches the pads through `OUTP`) and 9294 (timeline, 5-bit words) were
+    the first three; with the ISS change each matches on every key, and seeds
+    1-1000 still match.
+16. (lane-parallel netlist sweep, 12 of the 100,000 seeds) An `SCFG` that
+    flips `msb_first` while an armed receiver is in the middle of a word.
+    The RTL does not shift received bits: `rx_shreg_q` holds each bit at a
+    fixed position (NOTES-ser.md S6, "an indexed mux, not a physical shift
+    register"). A committed bit replaces the one bit
+    `rx_widx = msb_first ? (rx_nbits_q - rx_pos_q) : rx_pos_q`
+    (`src/tempo_ser.v:249-251`; `rx_nbits_q` holds nbits-1), with
+    `msb_first = cfg_q[21]` read from the live configuration at each commit.
+    `rx_shreg_q` is cleared only when `SIN` arms the receiver
+    (`tempo_ser.v:459-463`); a completed word resets only `rx_pos_q`, and the
+    result register takes the whole merged register (`tempo_ser.v:464-470`).
+    The ISS (`_ser_rx_push_bit`) shifts left for MSB-first, ORs the bit in at
+    `rx_count` for LSB-first, masks the word to `nbits` and clears
+    `rx_shift` after every word. While the bit order stays the same for a
+    whole word every position 0..nbits-1 is written exactly once and the two
+    agree. After a mid-word flip the RTL writes the rest of the word from the
+    other end: positions that already hold bits of this word are
+    overwritten, positions no bit of this word reaches keep the previous
+    word's bits (or 0 after the arm); the ISS moves the bits already
+    received. Seed 74307: word 1 is all ones and `scfg 0, 0x3d802a` sets
+    `msb_first` at bit 13 of a 28-bit word, so bits 26..14 are never
+    rewritten; the next `SIN` returns 0x7ff8000 on the RTL and 0 on the ISS.
+    ISA.md 4.7 defines `msb_first` only as "bit order within a word", and its
+    cycle-level rules make reconfiguring an armed receiver legal (`SCFG`
+    takes effect from the next cycle, an armed receiver keeps sampling until
+    `SSTOP`), but it does not say what a bit-order change does to a word in
+    flight. The RTL implements the documented design (NOTES-ser.md S6), so
+    the ISS is the side to change; ISA.md 4.7 should state the rule ("the
+    k-th bit of a received word is written at index `msb_first ? nbits-1-k :
+    k` of a word register, with the `msb_first` in force at that bit; the
+    register is cleared by the arming `SIN` only, so after a mid-word change
+    of `msb_first` the bits already received stay where they are and
+    positions not written in the current word keep their previous value"),
+    or declare a mid-word bit-order change undefined and keep the generator
+    from producing it. ISS change: write each bit at that index, drop the
+    clear at word end and store the whole register as the word
+    (`lanes/whatif.py`, `F16Machine`, which includes finding 15). The
+    transmit side uses the same live index (`cont_idx`, `tempo_ser.v:201`)
+    while the ISS shifts `tx_shift` right for LSB-first, so a mid-word flip
+    on transmit may differ the same way; no seed has shown it and it has not
+    been checked. Directed reproducer (one thread; NRZ timeline receiver on
+    SER1, pin 0 driven by `POUT`, period 8.0):
+
+        li r1, 255
+        pincfg r1
+        clrp 1
+        li r1, 0x10000      ; rx_en, in_pin 0, NRZ timeline, LSB first
+        scfg 1, r1
+        li r1, 0x800        ; SPER 8.0
+        sper 1, r1
+        rdtime r1
+        addi r1, r1, 8
+        sstart 1, r1
+        sin r2, 1, 8        ; arm; word 1 = 0x00
+        setp 1              ; the first five bits of word 2 are 1
+        rdtime r4
+        waitt r4, 28
+        li r1, 0x210000     ; the same configuration with msb_first, no SSTOP
+        scfg 1, r1
+        clrp 1              ; the last three bits of word 2 are 0
+        sin r3, 1, 8        ; netlist 0x18, ISS 0xf8
+        halt 0
+
+    The five ones land LSB-first at indices 0..4; the netlist then writes
+    the three zeros at indices 2, 1, 0 (0x18), the ISS shifts 0x1f left three
+    times (0xf8). Seeds 10285, 11796, 24683, 26203, 42654, 44573, 59147,
+    64331, 67269, 74307, 86688 and 87067 mix timeline NRZ and Manchester
+    receives, both units, both directions of the flip, 17- to 32-bit words;
+    each is a unit left armed by an earlier `SIN` (no `SSTOP`) and then
+    reconfigured, usually from a subroutine, the same pattern as item 6. All
+    twelve fail `test_cosim` on the RTL under Icarus with the same register
+    diff; with the ISS change each matches on every key, and seeds 1-400 and
+    the finding-15 seeds still match.
+
+A1. (generator artefact, 57 of the 100,000 seeds; not a model difference) A
+    timed output (`SETPT`, `CLRPT`, `OUTT`) still queued at `HALT`, firing
+    after the ISS's window. `test/cosim/gen.py:23` says "timed outputs are
+    drained with a final `WAITT` before `HALT`", but `gen.py:719` decides
+    whether to emit the drain (`rdtime rt; waitt rt, 64`) from
+    `self.used_timed` when the main body ends, and the subroutines are
+    generated after the `halt` line (`gen.py:724-730`). A thread whose timed
+    outputs are all in subroutines gets no drain and halts with an output
+    queued 20-50 cycles ahead. `iss_run` stops two cycles after the last
+    `HALT` (`test/cosim/common.py:166`, `m.run(2)`), while the RTL harness
+    (and the netlist lane) keep recording until the STATUS poll sees the
+    halt, fire the output at its target TIME and show a different final
+    POUT, plus the pad edges one cycle later when a pin changes (seeds 1941,
+    3846, 6432, 7359, 8721 were the first). The unchanged ISS run 64 cycles
+    past the halt matches on every key in all 57. Fix: set `used_timed` while
+    generating the subroutines (or emit the drain unconditionally), or give
+    `iss_run` a post-halt window as long as the RTL's.

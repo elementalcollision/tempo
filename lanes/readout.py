@@ -70,7 +70,8 @@ class NetReader:
         n = prog.names
         self.p = prog
         self.regs = [[n.get(f"u_top.u_core.rf[{tid * 8 + r}]") for r in range(1, 8)] for tid in (0, 1)]
-        g = lambda k: np.asarray(n[k])  # noqa: E731
+        # a register synthesis removed (a mutant that never writes it) reads 0
+        g = lambda k: np.asarray(n[k]) if k in n else None  # noqa: E731
         self.f = {k: g(k) for k in ("u_top.pout_q", "u_top.pcfg_q", "u_top.haltcode", "u_top.flags_q",
                                     "u_top.run", "u_top.irq_mask", "u_top.h_h2c_level", "u_top.illegal",
                                     "u_top.u_tio.thr[0].late_r", "u_top.u_tio.thr[1].late_r", "u_top.sig_q",

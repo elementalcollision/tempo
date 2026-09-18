@@ -133,6 +133,7 @@ def main(argv=None):
     digests = {}
     matched, mismatched, long_pk, net_timeouts = 0, [], [], []
     uses_total, static_total = collections.Counter(), collections.Counter()
+    cov = {"retired": None, "blocked": None, "mnemonics": None}
     iss_cycles = 0
     net_time = 0.0
     net_cycles = 0          # cycles stepped (all lanes)
@@ -147,6 +148,10 @@ def main(argv=None):
             uses_total.update(p.uses)
             static_total.update(p.static)
             iss_cycles += p.iss_cycles
+            if p.cov is not None:
+                cov["mnemonics"] = p.cov["mnemonics"]
+                for k in ("retired", "blocked"):
+                    cov[k] = p.cov[k] if cov[k] is None else cov[k] + p.cov[k]
             if p.iss_status != "done":
                 long_pk.append(p)
             else:
@@ -246,6 +251,13 @@ def main(argv=None):
                   flush=True)
 
     rate = useful / max(net_time, 1e-9)
+    coverage = {}
+    if cov["mnemonics"] is not None:
+        mns = cov["mnemonics"]
+        for i, mn in enumerate(mns):
+            r0, r1 = int(cov["retired"][2 * i]), int(cov["retired"][2 * i + 1])
+            coverage[mn] = {"static": static_total.get(mn, 0), "retired_t0": r0, "retired_t1": r1,
+                            "blocked": int(cov["blocked"][i])}
     summary = {
         "seeds": len(seeds), "matched": matched, "mismatched": [s for s, _ in mismatched],
         "long": [p.seed for p in long_all],
@@ -258,6 +270,8 @@ def main(argv=None):
         "iss_lane_cycles": iss_cycles,
         "categories": dict(sorted(uses_total.items())),
         "never_in_programs": [m for m in MN_NAMES if not static_total.get(m)],
+        "never_retired": [m for m in MN_NAMES if coverage and not (coverage[m]["retired_t0"] + coverage[m]["retired_t1"])],
+        "coverage": coverage,
         "diffs": {s: d for s, d in mismatched}, "triage": triaged,
     }
     print(f"\n{matched}/{len(seeds)} seeds match, {len(mismatched)} mismatch"
@@ -269,6 +283,11 @@ def main(argv=None):
     print("category counts over all seeds: " + ", ".join(f"{k}={v}" for k, v in sorted(uses_total.items())))
     if summary["never_in_programs"]:
         print("mnemonics in no program: " + ", ".join(summary["never_in_programs"]))
+    if coverage:
+        ret = sum(v["retired_t0"] + v["retired_t1"] for v in coverage.values())
+        print(f"ISS coverage: {ret:,} instructions retired; never retired: "
+              + (", ".join(summary["never_retired"]) or "none") + "; blocked attempts: "
+              + ", ".join(f"{m}={v['blocked']}" for m, v in coverage.items() if v["blocked"]))
     if a.save_vectors:
         ks = np.array(sorted(digests), dtype=np.int64)
         np.savez_compressed(a.save_vectors, seeds=ks,

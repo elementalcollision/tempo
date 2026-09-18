@@ -130,15 +130,25 @@ def main(argv=None):
         if a.only and not m.name.startswith(a.only):
             continue
         t = time.perf_counter()
+        try:
+            row = _run_mutant(m, work, packets, iss, clean, base_digest, a)
+        except Exception as e:                      # report and go on with the next mutant
+            row = {"mutant": m.name, "module": m.file, "fault": m.fault, "verdict": "error", "error": repr(e)}
+            print(f"{m.name:24s} ERROR {e!r}", flush=True)
+        rows.append(row)
+    _finish(rows, work, clean, seeds, t0)
+    return 0
+
+
+def _run_mutant(m, work, packets, iss, clean, base_digest, a):
+        t = time.perf_counter()
         prog, _ = build(m, work)
         if prog is None:
-            rows.append({"mutant": m.name, "module": m.file, "fault": m.fault, "verdict": "not applied"})
-            continue
+            return {"mutant": m.name, "module": m.file, "fault": m.fault, "verdict": "not applied"}
         if _digest(prog) == base_digest:
-            rows.append({"mutant": m.name, "module": m.file, "fault": m.fault, "verdict": "netlist unchanged",
-                         "kills": 0, "programs": int(clean.sum())})
             print(f"{m.name:24s} netlist unchanged by the mutation", flush=True)
-            continue
+            return {"mutant": m.name, "module": m.file, "fault": m.fault, "verdict": "netlist unchanged",
+                    "kills": 0, "programs": int(clean.sum())}
         vec, cyc = run_programs(prog, packets, a.backend, a.lanes, a.max_cycles)
         kills = [p.seed for k, (p, v) in enumerate(zip(packets, vec))
                  if clean[k] and (v is None or not np.array_equal(v, iss[k]))]
@@ -147,19 +157,21 @@ def main(argv=None):
                "verdict": "killed" if kills else "survived", "kills": len(kills), "programs": int(clean.sum()),
                "hung": hung, "first": kills[:5], "seconds": round(time.perf_counter() - t, 1),
                "gates": prog.stats["gates"]}
-        rows.append(row)
         print(f"{m.name:24s} {row['verdict']:9s} {len(kills):5d}/{int(clean.sum())} programs"
               + (f" ({hung} hung)" if hung else "") + f", first seeds {kills[:3]}; {row['seconds']} s", flush=True)
+        return row
+
+
+def _finish(rows, work, clean, seeds, t0):
     shutil.rmtree(work, ignore_errors=True)
     applicable = [r for r in rows if r["verdict"] in ("killed", "survived")]
     killed = [r for r in applicable if r["verdict"] == "killed"]
-    summary = {"seeds": len(seeds), "programs": int(clean.sum()), "backend": a.backend, "rows": rows,
+    summary = {"seeds": len(seeds), "programs": int(clean.sum()), "rows": rows,
                "applicable": len(applicable), "killed": len(killed),
                "wall_s": round(time.perf_counter() - t0, 1)}
     (OUT / "mutation.json").write_text(json.dumps(summary, indent=1))
     print(f"\n{len(killed)}/{len(applicable)} mutants killed with {int(clean.sum())} programs each "
           f"({len(rows) - len(applicable)} not applicable to the netlist); {summary['wall_s']} s")
-    return 0
 
 
 if __name__ == "__main__":
