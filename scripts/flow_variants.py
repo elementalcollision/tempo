@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Write LibreLane config variants for a design-space exploration of the
+hardening flow: each variant is src/config_merged.json (the merged TT + user
+config that tt_tool.py --create-user-config produces) with a few knobs
+overridden, written to runs/variants/<name>.json. The flow is then run once
+per variant (locally, on the mini, or on a RunPod CPU pod: scripts/runpod_flow.sh)
+and the final metrics compared with scripts/... (see docs/RUNPOD.md).
+
+Usage: python3 scripts/flow_variants.py [--list] [--only name,name]
+"""
+import argparse
+import json
+import pathlib
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+BASE = ROOT / "src" / "config_merged.json"
+OUT = ROOT / "runs" / "variants"
+
+# name -> overrides. The baseline reproduces sprint-6h (the signoff run) and
+# is the control for a new machine: its final metrics must match bit for bit.
+VARIANTS = {
+    "base":        {},
+    "hold35":      {"PL_RESIZER_HOLD_SLACK_MARGIN": 0.35, "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.30},
+    "hold25":      {"PL_RESIZER_HOLD_SLACK_MARGIN": 0.25, "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.20},
+    "dens55":      {"PL_TARGET_DENSITY_PCT": 55},
+    "dens65":      {"PL_TARGET_DENSITY_PCT": 65},
+    "area2":       {"SYNTH_STRATEGY": "AREA 2"},
+    "delay1":      {"SYNTH_STRATEGY": "DELAY 1"},
+    "clk18":       {"CLOCK_PERIOD": 18},
+    "setup40":     {"PL_RESIZER_SETUP_SLACK_MARGIN": 0.3, "GRT_RESIZER_SETUP_SLACK_MARGIN": 0.4},
+    "dens55hold25": {"PL_TARGET_DENSITY_PCT": 55, "PL_RESIZER_HOLD_SLACK_MARGIN": 0.25, "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.20},
+}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--only", default="")
+    a = ap.parse_args()
+    if a.list:
+        for k, v in VARIANTS.items():
+            print(f"{k:14s} {json.dumps(v)}")
+        return
+    base = json.loads(BASE.read_text())
+    OUT.mkdir(parents=True, exist_ok=True)
+    names = [x for x in a.only.split(",") if x] or list(VARIANTS)
+    for name in names:
+        cfg = dict(base)
+        cfg.update(VARIANTS[name])
+        cfg["OPENROAD_THREADS"] = 4          # one flow = 4 threads (LibreLane 3.1.0.dev3 needs this explicit)
+        path = OUT / f"{name}.json"
+        path.write_text(json.dumps(cfg, indent=2) + "\n")
+        print(path)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,94 @@
+#!/bin/bash
+# Run LibreLane flow variants on a RunPod CPU pod (docs/RUNPOD.md).
+#
+#   scripts/runpod_flow.sh plan [vcpu] [flavor]      # what would be created and the hourly cost
+#   RUNPOD_YES=1 scripts/runpod_flow.sh create [vcpu] [flavor]   # create the pod (billable!), prints its id
+#   scripts/runpod_flow.sh info <pod-id>             # pod state, ssh endpoint
+#   scripts/runpod_flow.sh bootstrap <pod-id>        # nix + LibreLane + the cmos5l PDK on the pod (~10-15 min)
+#   scripts/runpod_flow.sh sync <pod-id>             # this tree -> /workspace/tempo (excluding runs/)
+#   scripts/runpod_flow.sh run <pod-id> v1 v2 ...    # start the variants (runs/variants/<v>.json) in parallel
+#   scripts/runpod_flow.sh status <pod-id>           # what each variant is doing
+#   scripts/runpod_flow.sh fetch <pod-id>            # bring back runs/variants-<pod>/<v>/{final,reports}
+#   scripts/runpod_flow.sh delete <pod-id>           # stop billing
+#
+# Pod: RunPod "runpod/base" CPU image (has sshd and the account's SSH key),
+# LibreLane installed with nix at bootstrap (binary cache, no build), the PDK
+# fetched exactly as the Tiny Tapeout action does (install_sg13cmos5l.sh).
+# The API key comes from ~/.runpod/config.toml (runpodctl's). Untested until
+# the first trial pod: expect to adjust the JSON field names in `info`.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+API=https://rest.runpod.io/v1
+IMAGE=${RUNPOD_IMAGE:-runpod/base:0.6.2-cpu}
+LIBRELANE_REV=${LIBRELANE_REV:-3.1.0.dev3}
+IHP_PDK_REV=2bbec755dc67ca3db0261c3d6163e15735d66710   # IHP-Open-PDK dev, 2026-09-08 (tt-gds-action@ihp-cmos5l)
+key() { python3 -c "import tomllib,os; print(tomllib.load(open(os.path.expanduser('~/.runpod/config.toml'),'rb'))['apikey'])"; }
+api() { curl -s -H "Authorization: Bearer $(key)" -H "Content-Type: application/json" "$@"; }
+# $/vCPU-hour: the API's "secure" list price per flavor; the console showed 32 vCPU / 64 GB at $1.12/h
+# (= $0.035/vCPU-h) on 2026-09-18, so RUNPOD_PRICE_PER_VCPU overrides the table.
+price() { if [ -n "${RUNPOD_PRICE_PER_VCPU:-}" ]; then echo "$RUNPOD_PRICE_PER_VCPU"; return; fi; case "$1" in cpu3c) echo 0.06;; cpu3g) echo 0.08;; cpu5c) echo 0.07;; cpu5g) echo 0.092;; *) echo "?";; esac; }
+cmd=${1:-}; shift || true
+case "$cmd" in
+  plan)
+    vcpu=${1:-32}; flavor=${2:-cpu5c}
+    echo "pod: $flavor, $vcpu vCPU, $((vcpu*2)) GB RAM (compute-optimised: 2 GB/vCPU), 80 GB container disk, image $IMAGE"
+    echo "cost: \$$(price $flavor)/vCPU-h -> \$$(python3 -c "print(round($vcpu*$(price $flavor),2))")/h; a 4-thread flow takes ~2 h on an M4, so $((vcpu/4)) flows in parallel"
+    echo "balance: $(runpodctl user -o json 2>/dev/null | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("clientBalance"))')"
+    ;;
+  create)
+    vcpu=${1:-32}; flavor=${2:-cpu5c}
+    [ "${RUNPOD_YES:-}" = "1" ] || { echo "refusing: set RUNPOD_YES=1 to create a billable pod"; exit 2; }
+    api -X POST "$API/pods" -d "{\"name\":\"tempo-flow\",\"computeType\":\"CPU\",\"cpuFlavorIds\":[\"$flavor\"],\"vcpuCount\":$vcpu,\"cloudType\":\"SECURE\",\"imageName\":\"$IMAGE\",\"containerDiskInGb\":80,\"volumeInGb\":0,\"ports\":[\"22/tcp\"],\"env\":{\"PDK_ROOT\":\"/workspace/pdk\"}}" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(json.dumps(d, indent=1)[:1500])'
+    ;;
+  info)
+    runpodctl pod get "$1" -o json
+    ;;
+  ssh-endpoint)
+    # prints "user@ip -p port" for the pod's 22/tcp mapping (field names to confirm on the first pod)
+    runpodctl pod get "$1" -o json | python3 -c '
+import sys, json
+d = json.load(sys.stdin); d = d if isinstance(d, dict) else d[0]
+ip = d.get("publicIp") or d.get("public_ip") or ""
+port = ""
+for m in d.get("portMappings") or d.get("ports") or []:
+    if isinstance(m, dict) and str(m.get("privatePort") or m.get("private_port")) == "22":
+        port = m.get("publicPort") or m.get("public_port")
+print(f"root@{ip} -p {port}" if ip and port else "no ssh endpoint yet: " + json.dumps(d)[:600])'
+    ;;
+  bootstrap)
+    ep=$($0 ssh-endpoint "$1"); set -- $ep
+    ssh -o StrictHostKeyChecking=accept-new "$1" "$2" "$3" bash -s <<EOS
+set -e
+export PDK_ROOT=/workspace/pdk
+if ! command -v nix >/dev/null; then curl -sSf -L https://install.determinate.systems/nix | sh -s -- install linux --no-confirm --init none; fi
+. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh 2>/dev/null || true
+nix profile install "github:librelane/librelane/$LIBRELANE_REV" --extra-substituters https://openlane.cachix.org --extra-trusted-public-keys "openlane.cachix.org-1:qqdwh+QMNGmZAuyeQJTH9ErW57OWSvdtuwfBKdS254E="
+mkdir -p \$PDK_ROOT && cd \$PDK_ROOT && git init -q && git fetch -q --depth 1 https://github.com/IHP-GmbH/IHP-Open-PDK.git $IHP_PDK_REV && git checkout -q FETCH_HEAD && echo "IHP-Open-PDK $IHP_PDK_REV" > ihp-sg13cmos5l/SOURCES
+librelane --version && echo BOOTSTRAP OK
+EOS
+    ;;
+  sync)
+    ep=$($0 ssh-endpoint "$1"); set -- $ep
+    rsync -az --delete --exclude runs/ --exclude .venv/ --exclude "**/sim_build/" --exclude tt_submission/ --exclude .git/ -e "ssh $2 $3" "$ROOT/" "$1:/workspace/tempo/"
+    ;;
+  run)
+    pod=$1; shift
+    ep=$($0 ssh-endpoint "$pod"); set -- "$ep" "$@"; e=$1; shift; set -- $e "$@"; host=$1; p1=$2; p2=$3; shift 3
+    for v in "$@"; do
+      ssh "$host" "$p1" "$p2" "cd /workspace/tempo && mkdir -p runs/$v && (nohup env PDK_ROOT=/workspace/pdk librelane --pdk ihp-sg13cmos5l --manual-pdk --pdk-root /workspace/pdk --run-tag $v --force-run-dir runs/$v runs/variants/$v.json > runs/$v.log 2>&1 &) && echo started $v"
+    done
+    ;;
+  status)
+    ep=$($0 ssh-endpoint "$1"); set -- $ep
+    ssh "$1" "$2" "$3" 'cd /workspace/tempo && for l in runs/*.log; do echo "== $l: $(grep -cE "^\[INFO\]|Starting step" $l) lines, last: $(tail -1 $l | cut -c1-120)"; done; ls runs/*/final/metrics.json 2>/dev/null'
+    ;;
+  fetch)
+    ep=$($0 ssh-endpoint "$1"); set -- $ep
+    mkdir -p "$ROOT/runs/variants-$1"
+    rsync -az --include "*/" --include "final/***" --include "reports/***" --include "*.log" --exclude "*" -e "ssh $2 $3" "$1:/workspace/tempo/runs/" "$ROOT/runs/variants-$1/"
+    ;;
+  delete)
+    api -X DELETE "$API/pods/$1" | head -c 300; echo
+    ;;
+  *) sed -n 2,14p "$0"; exit 2;;
+esac
