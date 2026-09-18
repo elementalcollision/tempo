@@ -13,10 +13,13 @@ A mismatch is re-run scalar with the whole schedule: one CPU netlist lane
            window 2 and window long
     F16    an ISS with findings 15 and 16 (the receive register assembled in
            place at msb_first ? nbits-1-pos : pos, cleared only by the arm)
+    F17    an ISS with findings 15-18 (17: the pad synchronizer settled at the
+           start as the RTL's is after the boot; 18: the 5-bit transmit position
+           counter of clocked modes)
 
 The first variant that matches the netlist on every key names the cause;
 "new" means none does and the seed needs a human. tools/tempo/iss.py itself is
-not changed: F15Machine and F16Machine are subclasses used only here.
+not changed: F15Machine, F16Machine and F17Machine are subclasses used only here.
 """
 from __future__ import annotations
 
@@ -95,6 +98,28 @@ class F16Machine(F15Machine):
             s.rx_count = 0
 
 
+class F17Machine(F16Machine):
+    """Machine plus findings 15-18. 17 (the ISS start state of the co-simulation):
+    tempo_tio.v's pad synchronizers and pins_prev reset only with rst and clock
+    through the host boot, so at the first instruction PINS and the edge-detect
+    register hold the settled pads (0x0200ff); the Machine starts them at 0.
+    Settled at align_start from the pad vector (bits [15:8] are POUT). 18: in
+    clocked modes the RTL's transmit position counter is 5 bits and wraps
+    after the 32nd bit of a 32-bit word (SSTAT tx_bits_left reads 32, 31, ...)."""
+
+    def align_start(self, time0):
+        super().align_start(time0)
+        v = self._raw_pad_vector() & 0xFF00FF
+        self._sync0 = v
+        self._sync1 = v
+        self._pins_tick = self.pins_q
+        self._pins_prev = self.pins_q
+
+    def _ser_tick_clocked(self, s, master):
+        super()._ser_tick_clocked(s, master)
+        s.tx_pos &= 31
+
+
 def iss_run_with(cls, words, h2c, time0, threads, schedule, irq_mask, post=2):
     """cosim.common.iss_run with another Machine class and post-halt window."""
     m = cls()
@@ -117,7 +142,8 @@ def iss_run_with(cls, words, h2c, time0, threads, schedule, irq_mask, post=2):
 
 
 VARIANTS = (("base", Machine, 2), ("A1", Machine, None), ("F15", F15Machine, 2), ("F15+A1", F15Machine, None),
-            ("F16", F16Machine, 2), ("F16+A1", F16Machine, None))
+            ("F16", F16Machine, 2), ("F16+A1", F16Machine, None),
+            ("F17", F17Machine, 2), ("F17+A1", F17Machine, None))
 
 
 def classify(prog, job, time0=0, post=64, half=1):

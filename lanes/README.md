@@ -27,7 +27,7 @@ reference; the existing sweeps keep running as they are.
 | `readout.py` | The compared state of a lane as a fixed 284-word vector, extracted for thousands of lanes at once. |
 | `events.py` | The per-lane pad-edge fingerprint: a splitmix64 rolling hash of (TIME, pin, level) plus a count. |
 | `run.py` | The harness (below). |
-| `whatif.py` | Classifies a mismatching seed against the known causes (below): ISS subclasses modelling findings 15 and 16, and a longer ISS post-halt window for the generator artefact A1. |
+| `whatif.py` | Classifies a mismatching seed against the known causes (below): ISS subclasses modelling findings 15 to 18, and a longer ISS post-halt window for the generator artefact A1. |
 | `sweep.py` | A long unattended run: blocks of seeds through `run.py`, every mismatch classified, a running report listing the seeds with a new cause. |
 | `mutation.py` | M6: every mutant of `test/mutation/campaign.py` synthesized to its own netlist and run against thousands of programs. |
 | `faults.py` | M6: parallel fault simulation: stuck-at faults at sampled gate outputs, one per 32-lane group of one netlist, all running the same programs. |
@@ -88,8 +88,8 @@ keeping its edge list), which names the first differing edge.
 `whatif.py` then sorts mismatches by cause: re-run scalar, a seed that
 matches with a longer ISS post-halt window is **A1** (a generator artefact:
 a timed output still queued at HALT, see VERIFICATION.md section 8), one that
-matches with the ISS subclass modelling **finding 15** or **16** is F15 or
-F16, and anything else is **new** and needs a human (`trace.py`, then
+matches with an ISS subclass modelling **findings 15**, **15-16** or
+**15-18** is F15, F16 or F17, and anything else is **new** and needs a human (`trace.py`, then
 `test/cosim` on the RTL to confirm, then a new entry in VERIFICATION.md and a
 new variant in `whatif.py`).
 
@@ -102,6 +102,7 @@ new variant in `whatif.py`).
 | M3 | 10,000 seeds, 4,096 CPU lanes, on the mini | 9,992 match; 8 mismatch (5 A1, 3 finding 15), all 8 reproduced with identical diffs by `test_cosim` on the RTL under Icarus |
 | M4 | Metal evaluator bit-identical to the CPU one; 100,000 seeds in one run | identical state every 16 cycles (`tests/test_sim_mlx.py`); 100,000 seeds in 97.6 s: 99,908 match, 92 mismatch, all explained: 57 A1, 23 finding 15, 12 finding 16 (VERIFICATION.md section 8; 20 of them re-run on the RTL with `test_cosim`, identical diffs) |
 | M5 | the signoff netlist (30,734 gates from sg13cmos5l cells, 2,832 flops) | same start phase; Metal bit-identical to CPU on it; the same 100,000 seeds: the compared state equals the generic netlist's for every seed (per-seed digests), the same 92 mismatches with the same diffs |
+| single-thread | 50,000 single-thread seeds (both serializer units in one thread, master/slave pairs), GPU | 49,933 match; 67 mismatch: 31 A1, 8 finding 15, 28 of new findings 17 (the ISS's cold pad synchronizer at the start of the co-simulation) and 18 (the RTL's 5-bit transmit position counter), 8 of them re-run on the RTL with identical diffs |
 | M6 | the RTL mutation catalogue (`test/mutation/campaign.py`) and gate-level stuck-at faults at scale | 33 of the 45 mutants that change the netlist killed with ~4,094 programs each (the campaign's 6-seed co-simulation: 7); the survivors are host-side paths, r0 writes, reset timing, one equivalent mutant and two generator gaps. 4,096 stuck-at faults, one per 32-lane group of one netlist: 74.7% (generic) / 75.8% (signoff) detected with 256 programs each (VERIFICATION.md 4b) |
 
 Throughput (M5 Max, 18 cores; the mini is an M4 Pro):

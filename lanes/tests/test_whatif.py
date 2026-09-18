@@ -80,3 +80,46 @@ def test_directed_reproducers(src, reg, netlist, iss, fixed):
     assert got["regs"][reg] == netlist
     assert whatif.iss_run_with(Machine, w, [], 0, 1, [], 0, 64)["regs"][reg] == iss
     assert cmp.compare(whatif.iss_run_with(getattr(whatif, fixed), w, [], 0, 1, [], 0, 64), got) == []
+
+
+F17_WATCH = "watch 0, 2\nli r3, 40\nwaite r2, r3\nrdstat r4\nhalt 0\n"
+F17_INP = "inp r1\ninp r2\nhalt 0\n"
+F18_SRC = """
+        li r1, 176226
+        scfg 0, r1
+        sstart 0, r0
+        li r2, 0x89ABCDEF
+        sout 0, r2, 32
+        nop
+        nop
+        li r4, 31
+L1:
+        setp 0x1000
+        clrp 0x1000
+        djnz r4, L1
+        nop
+        nop
+        sstat r3, 0
+        halt 0
+"""
+
+
+@pytest.mark.parametrize("src,reg,netlist,iss", [
+    (F17_WATCH, 1, 0x29, 0x2),        # 17: no phantom rising edge on a pulled-up pin at the first instruction
+    (F17_INP, 0, 0x200FF, 0x0),       # 17: PINS already settled at TIME 1
+    (F18_SRC, 2, 0x2014, 0x14),       # 18: tx_bits_left 32 after the 5-bit position counter wraps
+])
+def test_directed_reproducers_17_18(src, reg, netlist, iss):
+    from lanes import compare as cmp
+    from lanes import sim_cpu
+    from tools.tempo import asm
+    from tools.tempo.iss import Machine
+    prog = load_program("generic")
+    w = asm.assemble(src)
+    nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=64, keep_events=True)
+    nl.load(0, w, [], 1, 0, [])
+    nl.run_until_done()
+    got = nl.result(0)
+    assert got["regs"][reg] == netlist
+    assert whatif.iss_run_with(Machine, w, [], 0, 1, [], 0, 64)["regs"][reg] == iss
+    assert cmp.compare(whatif.iss_run_with(whatif.F17Machine, w, [], 0, 1, [], 0, 64), got) == []

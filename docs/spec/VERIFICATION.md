@@ -396,7 +396,15 @@ difference). `lanes/` does not change the ISS, the generator or ISA.md,
 which stay the reference of the existing sweeps; the entries give the change
 each would need, and `lanes/whatif.py` models 15, 16 and A1 so that later sweeps
 report only mismatches with a new cause (all 92 of the 100,000-seed run are
-explained by them).
+explained by them). A second run of 50,000 single-thread seeds
+(`threads=1`: both serializer units in one thread, including master/slave
+pairs through the uio loopback) gave 67 mismatches: 31 A1, 8 × entry 15, and
+28 with two more causes, entries 17 and 18, neither an error in a per-cycle
+rule of the ISS: 17 is the ISS's start state in the co-simulation, 18 a
+counter-width corner of the RTL. `F17Machine` models 15 to 18; with it all
+67 are explained, and seeds 1-400 with one and two threads still match.
+Eight of the 28 were re-run on the RTL with `test_cosim` (`COSIM_THREADS=1`)
+and fail there with the same diffs.
 
 15. (lane-parallel netlist sweep, 23 of the 100,000 seeds) A `SIN` that pops
     the receive result register in the same cycle as a new word
@@ -519,6 +527,122 @@ explained by them).
     twelve fail `test_cosim` on the RTL under Icarus with the same register
     diff; with the ISS change each matches on every key, and seeds 1-400 and
     the finding-15 seeds still match.
+
+17. (lane-parallel netlist sweep, 20 of the 50,000 single-thread seeds; not
+    an ISS rule error) The state of the pad synchronizers at the first
+    instruction. In the RTL, `uio_sync0/1`, `ui_sync0/1` and `pins_prev`
+    (`src/tempo_tio.v:109-139`) are cleared only by `rst`. They clock every
+    cycle through reset release, the host's SPI program load and the CTRL
+    write, and neither `run` nor `time_rst` touches them (`time_rst` clears
+    only `time_q`, `tempo_tio.v:98-107`). So at TIME 0 the netlist already has
+    `pins_q = 0x0200ff`: the uio pull-ups read 0xff and `ui[1]` (CS_n) reads 1.
+    The cosim and lanes ISS runs (`iss_run`, `iss_run_with`) start the
+    `Machine` as if the program came straight out of reset. Its `_sync0`,
+    `_sync1`, `_pins_tick` and `_pins_prev` are 0 (`tools/tempo/iss.py:268-271`),
+    so PINS reads 0 in TIME 0-1 and reaches the pads only at TIME 2. Only the
+    first instructions can see this, in two ways. An `INP` at TIME 1 reads 0
+    on the ISS and 0x200ff on the RTL (10 seeds). A rising-edge `WATCH` issued
+    by the first instruction on a pulled-up uio pin sees prev 0 and level 1 at
+    TIME 2 on the ISS, so it latches a phantom edge stamped 2 and `WAITE`
+    returns 2; the RTL sees no edge and the wait times out with `TO` set
+    (10 seeds; the later register, data and pin-event diffs follow from it).
+    ISA.md 1.4 defines PINS [7:0] and [23:16] as the pads through a 2-flop
+    synchronizer, and 4.6 compares this cycle's registered vector with the
+    previous one. Neither says that starting threads or restarting TIME
+    resets them, nor what they hold at the first instruction. The spec's
+    model of PINS as a delayed copy of the pads implies the RTL's behaviour:
+    a pin held high since long before the run reads 1 and has no rising
+    edge. The RTL is right. The fix belongs in the harness start state, not in
+    the ISS's per-cycle rules: `iss_machine`/`align_start` should preload
+    both synchronizer stages and `pins_prev` with the settled pad vector
+    (bits [15:8] are POUT). ISA.md 1.4 should say: "The PINS synchronizers
+    and the edge-detect register run continuously from reset; starting
+    threads or restarting TIME does not reset them, so at a thread's first
+    instruction PINS already reflects the pads." (`lanes/whatif.py`, `F17Machine.align_start`.) On the netlist harness `pins_prev` is still
+    0x0000ff during TIME 0, because CS_n reaches `pins_q` only one cycle
+    earlier. No program can see this: the earliest `WATCH` takes effect at
+    the end of TIME 1, and by then `pins_prev = pins_q = 0x0200ff`. Directed
+    reproducers (one thread, no stimulus, IRQ mask 0):
+
+        watch 0, 2          ; TIME 1: rising edge on uio[0] (pulled up, never moves)
+        li r3, 40
+        waite r2, r3        ; RTL 0x29 (timeout), ISS 0x2 (phantom edge)
+        rdstat r4           ; RTL 0x2 (TO), ISS 0x0
+        halt 0
+
+        inp r1              ; TIME 1: RTL 0x200ff, ISS 0x0
+        inp r2              ; TIME 3: 0x200ff on both
+        halt 0
+
+    With the settled start state the ISS gives the RTL's values in both.
+    Seeds 4728, 10701, 10793, 14003, 20600, 21659, 26608, 30918, 44040 and
+    45643 (first `INP`), and 13245, 13309, 14083, 20314, 24784, 26741, 40212,
+    44647, 45161 and 47133 (phantom edge). Each matches on every key with the
+    change, and seeds 1-400 (one and two threads) still match.
+18. (lane-parallel netlist sweep, 8 of the 50,000 single-thread seeds) The
+    `tx_bits_left` field of `SSTAT` for a 32-bit word in a clocked mode (SPI
+    master or external-clock slave), between the drive of its last bit and
+    the sample of that bit. The RTL's transmit position counter is 5 bits
+    (`reg [4:0] tx_pos_q`, `src/tempo_ser.v:78`). `tx_nbits_q` holds nbits-1,
+    and `adv_fire` requires `tx_pos_q <= tx_nbits_q` (`tempo_ser.v:229`),
+    which is always true when `tx_nbits_q` = 31. The clocked branch advances
+    the counter on every drive edge with no bound (`tempo_ser.v:436`, "done is
+    decided by sampling"). So the drive edge after the 32nd bit wraps
+    `tx_pos_q` from 31 to 0, and later drive edges, while the last bit is
+    still unsampled, advance it further. `tx_bits_left = tx_nbits_q -
+    tx_pos_q + 1` (`tempo_ser.v:499`) then reads 32, 31 and so on. The ISS's
+    `tx_pos` is an unbounded integer (`iss.py:1340-1342`) that stops at 32,
+    so it reads 0 (`iss.py:1121-1123`). The data line is the same on both
+    sides, because the ISS already indexes the word with `cont_idx & 31`
+    (item 7). Words shorter than 32 bits never reach the wrap, and both sides
+    report 0. The timeline path stops the counter at `tx_pos_q == tx_nbits_q`
+    (`tempo_ser.v:437`) and never overflows. ISA.md 4.7 lists `[15:8]
+    tx_bits_left` without a formula. The corner rule for this window (item 7)
+    defines only the data line, so the spec does not decide the case.
+    NOTES-ser.md S3 ("bit counters run 0..nbits-1 ..., status fields are
+    computed as nbits_m1 - pos + 1") implies a count down to 0. The RTL's 32
+    is therefore a 5-bit overflow, against the RTL's own design note, and not
+    an intended value. The RTL is signed off, so the precedent of item 14
+    applies: document the corner in ISA.md 4.7 ("in clocked modes, after the
+    last bit of a 32-bit word is driven and before it is sampled, further
+    drive edges wrap the position counter, and `tx_bits_left` reads 32, 31,
+    ...") and mask the ISS's `tx_pos` to 5 bits in the clocked tick
+    (`lanes/whatif.py`, `F17Machine._ser_tick_clocked`). If the RTL is changed
+    instead, widen `tx_pos_q` to 6 bits or stop `adv_fire` one past
+    `tx_nbits_q`. Either way `cont_idx` must stay 5 bits (the item 7
+    re-index). In every seed the unit is an external-clock slave whose master
+    sent fewer clock edges than the word needs or used a different cpol/cpha,
+    so the last bit is never sampled. The `SSTAT` value then reaches
+    registers, data memory, POUT and the pads through arithmetic, stores and
+    `OUTP` (seeds 18176 and 46982). Directed reproducer (one thread; SER0 as
+    an SPI slave, cpol 0, cpha 0, LSB first, out pin 2, in pin 3, clock on
+    uo[4] = POUT bit 12 toggled by software):
+
+        li r1, 176226        ; out_pin 2 | in_pin 3 | clk_pin 12 | tx_en | clk_src
+        scfg 0, r1
+        sstart 0, r0
+        li r2, 0x89ABCDEF
+        sout 0, r2, 32
+        nop
+        nop
+        li r4, 31
+    L1:
+        setp 0x1000          ; leading edge: sample
+        clrp 0x1000          ; trailing edge: drive the next bit
+        djnz r4, L1
+        nop
+        nop
+        sstat r3, 0          ; RTL 0x2014 (tx_bits_left 32), ISS 0x14 (0)
+        halt 0
+
+    After 31 edge pairs all 32 bits have been driven and 31 sampled. With 30
+    pairs the two agree (0x114). With a 31-bit word and 30 pairs, or a
+    16-bit word and 15 pairs, both report 0 (0x14). So in the same state the
+    RTL reads 0 for shorter words and 32 only for a 32-bit word. Seeds 3759,
+    4128, 18176, 22848, 35203, 37892, 41804 (a second drive edge re-advances
+    0 -> 1: `tx_bits_left` 31, `r5` 0x71f14 against 0x70014) and 46982
+    (data[32] 0x22800000 against 0x2800000). Each matches on every key with
+    the ISS change, and seeds 1-400 (one and two threads) still match.
 
 A1. (generator artefact, 57 of the 100,000 seeds; not a model difference) A
     timed output (`SETPT`, `CLRPT`, `OUTT`) still queued at `HALT`, firing
