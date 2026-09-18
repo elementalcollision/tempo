@@ -79,3 +79,58 @@ def schedule(seed, horizon, keep=None, pins=STIM_PINS):
     lv = np.concatenate(out_l)
     order = np.lexsort((lv, pn, t))
     return np.stack([t[order], pn[order], lv[order]], axis=1).astype(np.int64)
+
+
+def schedule_packed(seed, horizon, keep=None, pins=STIM_PINS):
+    """schedule(seed, horizon, keep) as packed uint32 events, t << 4 |
+    (pin - pins[0]) << 1 | level, in the same (t, pin) order, computed from
+    one block of raw draws (a few times faster than schedule())."""
+    keep = horizon if keep is None else keep
+    bg = _raw_stream(seed)
+    n = int(horizon * len(pins) / 29) + 2048          # expected draws (mean gap 31) with a margin
+    v = (bg.random_raw(n) >> 26).astype(np.int32)
+    acc = np.flatnonzero(v < MAX_GAP - MIN_GAP + 1)    # accepted gap draws (randint(2, 60): values 0..58)
+    pos = 0
+    out = []
+    for k in range(len(pins)):
+        while True:
+            # first draw of the pin: randint(1, max_gap), values 0..59
+            first = np.flatnonzero(v[pos:pos + 64] < MAX_GAP)
+            if first.size == 0 or acc.size == 0:
+                v, acc = _more(bg, v)
+                continue
+            j0 = pos + int(first[0])
+            t0 = 1 + int(v[j0])
+            if t0 >= horizon:
+                pos = j0 + 1
+                break
+            a0 = int(np.searchsorted(acc, j0 + 1))
+            # gaps needed to pass the horizon: at most (horizon - t0) / MIN_GAP, usually ~ (horizon - t0) / 31
+            need = min(acc.size - a0, (horizon - t0) // 24 + 64)
+            gaps = v[acc[a0:a0 + need]] + MIN_GAP
+            times = t0 + np.concatenate(([0], np.cumsum(gaps)))
+            m = int(np.searchsorted(times, horizon))         # events: times[:m], all < horizon
+            if m >= len(times):                              # not enough draws yet
+                if a0 + need < acc.size:
+                    need = acc.size - a0                      # use every accepted draw left
+                    gaps = v[acc[a0:a0 + need]] + MIN_GAP
+                    times = t0 + np.concatenate(([0], np.cumsum(gaps)))
+                    m = int(np.searchsorted(times, horizon))
+                if m >= len(times):
+                    v, acc = _more(bg, v)
+                    continue
+            pos = int(acc[a0 + m - 1]) + 1                    # m events consume m gap draws
+            kk = int(np.searchsorted(times[:m], keep))       # events kept: t < keep
+            t = times[:kk].astype(np.uint32)
+            lvl = (np.arange(kk, dtype=np.uint32) + 1) & 1
+            out.append((t << 4) | np.uint32(k << 1) | lvl)
+            break
+    if not out:
+        return np.zeros(0, np.uint32)
+    e = np.concatenate(out)
+    return e[np.argsort(e, kind="stable")]           # t first, then pin, then level: make_schedule's order
+
+
+def _more(bg, v):
+    v = np.concatenate([v, (bg.random_raw(max(8192, v.size // 4)) >> 26).astype(np.int32)])
+    return v, np.flatnonzero(v < MAX_GAP - MIN_GAP + 1)

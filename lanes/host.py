@@ -73,3 +73,31 @@ def boot_wave(h2c, irq_mask, threads, half=1, reset_cycles=5, settle_cycles=5):
             cyc.append(cyc[-1])
         w += cyc
     return np.array(w, dtype=np.uint8)
+
+
+def _txn_np(data, half, mosi):
+    bits = np.unpackbits(np.frombuffer(bytes(data), dtype=np.uint8))       # MSB first
+    m = bits * np.uint8(MOSI)
+    per_bit = np.stack([RST_N | m, RST_N | m | SCK], axis=1)                # [bits, 2]: SCK low, SCK high
+    body = np.repeat(per_bit, half, axis=1).reshape(-1)
+    last = int(m[-1]) if len(m) else (MOSI if mosi else 0)
+    head = np.full(half, RST_N | (MOSI if mosi else 0), np.uint8)
+    tail = np.concatenate([np.full(half, RST_N | last, np.uint8), np.full(half, RST_N | last | CS_N, np.uint8)])
+    cyc = np.concatenate([head, body.astype(np.uint8), tail])
+    if len(cyc) % 2:
+        cyc = np.concatenate([cyc, cyc[-1:]])
+    return cyc, last != 0
+
+
+def boot_wave_np(h2c, irq_mask, threads, half=1, reset_cycles=5, settle_cycles=5):
+    """boot_wave built with numpy (identical output, a fraction of the cost)."""
+    parts = [np.full(reset_cycles, IDLE & ~RST_N, np.uint8), np.full(settle_cycles, IDLE, np.uint8)]
+    txns = [bytes([CMD_WRITE_CSR, CSR_IRQ_MASK]) + struct.pack("<I", irq_mask & 0xFFFFFFFF)]
+    if len(h2c):
+        txns.append(bytes([CMD_PUSH]) + np.asarray(h2c, dtype="<u4").tobytes())
+    txns.append(bytes([CMD_WRITE_CSR, CSR_CTRL]) + struct.pack("<I", RUN_WORD2 if threads == 2 else RUN_WORD))
+    mosi = False
+    for t in txns:
+        cyc, mosi = _txn_np(t, half, mosi)
+        parts.append(cyc)
+    return np.concatenate(parts)
