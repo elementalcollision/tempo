@@ -6,9 +6,18 @@
 set -u
 cd /workspace/tempo || exit 1
 export PDK_ROOT=/workspace/pdk
-if ! command -v iverilog >/dev/null; then apt-get update -qq && apt-get install -y -qq iverilog make >/dev/null; fi
-if [ ! -x /workspace/glvenv/bin/cocotb-config ]; then python3 -m venv /workspace/glvenv && /workspace/glvenv/bin/pip -q install -r test/requirements.txt; fi
+# The runpod/base image is Ubuntu 20.04 (Python 3.8, Icarus 10.3): too old for cocotb 2 and pytest 8.
+# Icarus 12 comes from nix (already on the pod for LibreLane), Python 3.12 from uv.
+. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh 2>/dev/null || true
+if ! iverilog -V 2>/dev/null | head -1 | grep -qE "version 1[2-9]"; then nix profile install nixpkgs#iverilog >/dev/null 2>&1; fi
+command -v make >/dev/null || { apt-get update -qq && apt-get install -y -qq make >/dev/null; }
+if [ ! -x /workspace/glvenv/bin/cocotb-config ]; then
+  command -v uv >/dev/null || { curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null 2>&1; export PATH="$HOME/.local/bin:$PATH"; }
+  export PATH="$HOME/.local/bin:$PATH"
+  rm -rf /workspace/glvenv && uv venv -q --python 3.12 /workspace/glvenv && uv pip install -q --python /workspace/glvenv/bin/python -r test/requirements.txt
+fi
 . /workspace/glvenv/bin/activate
+iverilog -V | head -1; python --version; cocotb-config --version
 for v in "$@"; do
   (
     nl=runs/$v/final/nl/tt_um_elementalcollision_tempo.nl.v
