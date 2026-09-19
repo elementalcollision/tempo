@@ -33,6 +33,8 @@ the state by name) or TIMEOUT.
 """
 from __future__ import annotations
 
+import operator
+
 import numpy as np
 
 from . import events, host
@@ -90,6 +92,84 @@ def value_planes(vals, k=32):
     vals = np.ascontiguousarray(vals, dtype=np.uint32)
     bits = np.unpackbits(vals.view(np.uint8).reshape(-1, 4), axis=1, bitorder="little")   # [L, 32]
     return pack_lanes(np.ascontiguousarray(bits[:, :k].T))
+
+
+# ==========================================================================
+# batched loading (load_many)
+# ==========================================================================
+
+CLEAR_GAP = 8        # columns: a run of loaded words further apart than this gets its own masked AND
+
+_INT_DTYPES = frozenset(np.dtype(t) for t in (np.bool_, np.int8, np.int16, np.int32, np.int64,
+                                                np.uint8, np.uint16, np.uint32, np.uint64))
+
+
+def clear_lanes(planes, sel, gap=CLEAR_GAP):
+    """planes[:, l // 64] &= ~(1 << l % 64) for every lane l with sel[l]: planes is a writable
+    [rows, L/64] uint64 view of bit planes (lane l = bit l % 64 of column l // 64), sel an [L] bool.
+    The same result as one clear per lane, as one masked AND per run of nearby columns: a single column
+    is a strided walk through every row (a cache line per row, the cost of a per-lane clear), a run of
+    columns is streamed, and the columns between the loaded ones are ANDed with all ones."""
+    m = np.packbits(sel, bitorder="little").view("<u8").astype(np.uint64)     # bit l % 64 of word l // 64
+    cols = np.flatnonzero(m)
+    if not len(cols):
+        return
+    keep = ~m
+    brk = np.flatnonzero(np.diff(cols) > gap)
+    starts = [int(cols[0])] + (cols[brk + 1]).tolist()
+    ends = (cols[brk]).tolist() + [int(cols[-1])]
+    for a, b in zip(starts, ends):
+        v = planes[:, a:b + 1]
+        np.bitwise_and(v, keep[a:b + 1], out=v)
+
+
+_GET = {k: operator.attrgetter(k) for k in ("words", "wave", "sch", "threads", "seed")}
+_NDIM, _DTYPE = operator.attrgetter("ndim"), operator.attrgetter("dtype")
+
+
+def _rows(packets, field, limit):
+    """(arrays, lengths) of one packet field if every one is a 1-D integer ndarray (writing it into
+    an integer row cannot fail) of at most `limit` entries, else None."""
+    xs = list(map(_GET[field], packets))
+    if (set(map(type, xs)) != {np.ndarray} or set(map(_NDIM, xs)) != {1}
+            or not set(map(_DTYPE, xs)) <= _INT_DTYPES):
+        return None
+    n = list(map(len, xs))
+    if limit is not None and max(n) > limit:
+        return None
+    return xs, n
+
+
+def batch_plan(lanes, packets, L, mem_words, thr_dtype, wmax=None, emax=None):
+    """What load_many needs to put packets[i] into lanes[i] in one batch: (lanes as an int64 array,
+    the [L] bool selection, (arrays, lengths) of the images, waveforms and schedules, threads as an
+    array, the tags), or None when the loads must go through load_arrays one by one to have its
+    exact effect: a lane outside [0, L) or loaded twice (the order of the loads would matter), a
+    waveform or schedule longer than wmax / emax (load_arrays raises, after loading the earlier
+    lanes), an image longer than the SRAM, anything but 1-D integer arrays, threads outside
+    thr_dtype. Planning writes nothing."""
+    try:
+        k = len(packets)
+        ln = np.asarray(lanes)
+        if ln.shape != (k,) or ln.dtype not in _INT_DTYPES or ln.dtype == np.bool_:
+            return None
+        ln = ln.astype(np.int64)
+        if int(ln.min()) < 0 or int(ln.max()) >= L:
+            return None
+        sel = np.zeros(L, bool)
+        sel[ln] = True
+        if int(np.count_nonzero(sel)) != k:
+            return None
+        words, wave, sch = _rows(packets, "words", mem_words), _rows(packets, "wave", wmax), _rows(packets, "sch", emax)
+        if words is None or wave is None or sch is None:
+            return None
+        thr = np.array(list(map(_GET["threads"], packets)))
+        info = np.iinfo(thr_dtype)
+        if thr.dtype not in _INT_DTYPES or int(thr.min()) < info.min or int(thr.max()) > info.max:
+            return None
+        return ln, sel, words, wave, sch, thr, list(map(_GET["seed"], packets))
+    except Exception:            # whatever it is, load_arrays meets it (and raises) in order
+        return None
 
 
 # ==========================================================================
@@ -359,6 +439,65 @@ class NetlistLanes:
         self.tags[lane] = tag
         self.t[lane] = NO_TIME
         self.state[lane] = BOOT
+
+    def load_many(self, lanes, packets):
+        """load_arrays(lane, p.words, p.wave, p.sch, p.threads, p.seed) for each (lane, p) in order,
+        batched: the same state afterwards (lanes/tests/test_load_many.py compares every array). Loads
+        the batch does not cover (see batch_plan) take the per-lane path."""
+        if len(lanes) != len(packets):
+            raise ValueError(f"{len(lanes)} lanes for {len(packets)} packets")
+        if not len(packets):
+            return
+        plan = batch_plan(lanes, packets, self.L, self.sim.mem.shape[1], self.threads.dtype)
+        if plan is None:
+            for lane, p in zip(list(lanes), packets):
+                self.load_arrays(lane, p.words, p.wave, p.sch, p.threads, p.seed)
+            return
+        ln, sel, (words, nw), (waves, nv), (schs, ns), thr, seeds = plan
+        s = self.sim
+        clear_lanes(s.V[self.p.q_lo:self.p.dout_hi], sel)
+        s.mem[ln] = 0
+        # the waveform and schedule tables grow as the loads in order grow them (the fill is the same)
+        width = w0 = self.wave.shape[1]
+        for n in nv:
+            if n > width:
+                width = max(n, 2 * width)
+        if width > w0:
+            self.wave = np.concatenate([self.wave, np.zeros((self.L, width - w0), np.uint8)], 1)
+        width = e0 = self.sch_t.shape[1]
+        for n in ns:
+            if n + 1 > width:
+                width = max(n + 1, 2 * width)
+        if width > e0:
+            grow = width - e0
+            self.sch_t = np.concatenate([self.sch_t, np.full((self.L, grow), np.iinfo(np.int64).max, np.int64)], 1)
+            self.sch_pin = np.concatenate([self.sch_pin, np.zeros((self.L, grow), np.uint8)], 1)
+            self.sch_lvl = np.concatenate([self.sch_lvl, np.zeros((self.L, grow), np.uint8)], 1)
+        self.boot_len[ln] = nv
+        self.threads[ln] = thr
+        self.cycle[ln] = 0
+        self.run_cycles[ln] = 0
+        self.stim[ln] = 0
+        self.sch_t[ln] = np.iinfo(np.int64).max
+        mem, wave, sch_t, sch_pin, sch_lvl, tags = s.mem, self.wave, self.sch_t, self.sch_pin, self.sch_lvl, self.tags
+        for lane, w, a, v, b, sch, n, seed in zip(ln.tolist(), words, nw, waves, nv, schs, ns, seeds):
+            mem[lane, :a] = w
+            wave[lane, :b] = v
+            if n:
+                sch = np.asarray(sch, dtype=np.uint32)
+                sch_t[lane, :n] = sch >> 4
+                sch_pin[lane, :n] = (sch >> 1) & 7
+                sch_lvl[lane, :n] = sch & 1
+            tags[lane] = seed
+        self.sch_ptr[ln] = 0
+        self.sch_n[ln] = ns
+        self.h[ln] = 0
+        self.nev[ln] = 0
+        if self.keep_events:
+            for lane in ln.tolist():
+                self.ev_lists[lane] = []
+        self.t[ln] = NO_TIME
+        self.state[ln] = BOOT
 
     # ------------------------------------------------------------------ vectorised readout
     def bits(self, nets, lanes):

@@ -89,7 +89,15 @@ waveform, packed schedule, the ISS's readout vector). Each worker also
 re-assembles one program in 64 with `tools/tempo/asm.py` and fails the seed
 if the words differ: both simulators run the same words, so an assembler
 error would never show as a mismatch. The main process keeps the netlist
-lanes full and compares readout vectors in bulk. `LANES_FASTASM=0` in the
+lanes full and compares readout vectors in bulk. It loads the free lanes of
+each step in one `load_many` call: the engine's state afterwards is byte for
+byte that of `load_arrays` lane by lane (`tests/test_load_many.py`), but the
+flop-state clear (per lane a strided walk down a column of the double-buffered
+state, 5,592 rows on the GPU for the generic netlist, most of a load) becomes
+one masked AND per run of nearby 64-lane words, and the control fields one
+block write: 2 us instead of 20-29 us per program on the M5 Max at
+16,384-65,536 lanes. `LANES_LOAD_MANY=0` loads lane by lane (A/B runs), and
+`LANES_FASTASM=0` in the
 environment turns the fast assembler off. A lane that runs past the stimulus horizon is re-run
 at the end with the whole schedule. A mismatching seed is saved as
 `fail_seed<N>.s` and re-run scalar (scalar ISS against one CPU netlist lane

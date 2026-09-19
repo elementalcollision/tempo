@@ -30,13 +30,14 @@ the edge.
 from __future__ import annotations
 
 import hashlib
+import sys
 
 import numpy as np
 
 from . import host
 from .netlist import OPS, Program
 from .sim_cpu import (IDLE, BOOT, RUN, POST, DONE, TIMEOUT, NO_TIME, PAD_PINS, STIM_PINS, DATA_WORD0,
-                      DATA_WORDS, STATE_NAMES, pack_schedule)  # noqa: F401
+                      DATA_WORDS, STATE_NAMES, pack_schedule, batch_plan, clear_lanes)  # noqa: F401
 
 # control fields (ctl rows)
 F_STATE, F_CYCLE, F_BOOTLEN, F_T, F_RUNC, F_POSTL, F_THREADS, F_STIM, F_SPTR, F_SN, F_NEV = range(11)
@@ -457,6 +458,44 @@ class MlxLanes:
         c[F_SN, lane] = n
         self.hsh[lane] = 0
         self.tags[lane] = tag
+
+    def load_many(self, lanes, packets):
+        """load_arrays(lane, p.words, p.wave, p.sch, p.threads, p.seed) for each (lane, p) in order,
+        batched: the same buffers afterwards, byte for byte (lanes/tests/test_load_many.py). The per-lane
+        clear of the flop state walks a column of st through all 2 NS rows (a cache line each, most of a
+        load's cost); here every loaded lane's bit is cleared by one masked AND per run of nearby 64-lane
+        words, the control fields are written as one block, and only the image, waveform and schedule
+        rows are copied lane by lane. Loads the batch does not cover (sim_cpu.batch_plan: a repeated or
+        out-of-range lane, a waveform or schedule too long, ...) take the per-lane path, which raises
+        as load_arrays raises, with the same buffers behind."""
+        if len(lanes) != len(packets):
+            raise ValueError(f"{len(lanes)} lanes for {len(packets)} packets")
+        if not len(packets):
+            return
+        plan = batch_plan(lanes, packets, self.L, self.memv.shape[1], np.int32, self.wmax, self.emax)
+        if plan is None or sys.byteorder != "little":
+            for lane, p in zip(list(lanes), packets):
+                self.load_arrays(lane, p.words, p.wave, p.sch, p.threads, p.seed)
+            return
+        ln, sel, (words, nw), (waves, nv), (schs, ns), thr, seeds = plan
+        # st as [2 NS, NT / 2] uint64: lane l is bit l % 64 of column l // 64 (words 2j, 2j + 1 little-endian)
+        clear_lanes(self.st.reshape(2 * self.NS, self.NT).view(np.uint64), sel)
+        self.memv[ln] = 0
+        self.dout[ln] = 0
+        blk = np.zeros((NF, len(ln)), np.int32)
+        blk[F_STATE] = BOOT
+        blk[F_BOOTLEN] = nv
+        blk[F_T] = NO_TIME32
+        blk[F_THREADS] = thr
+        blk[F_SN] = ns
+        self.ctlv[:, ln] = blk
+        self.hsh[ln] = 0
+        memv, wavev, schv, tags = self.memv, self.wavev, self.schv, self.tags
+        for lane, w, a, v, b, s, n, seed in zip(ln.tolist(), words, nw, waves, nv, schs, ns, seeds):
+            memv[lane, :a] = w
+            wavev[lane, :b] = v
+            schv[lane, :n] = s
+            tags[lane] = seed
 
     def set_fault(self, k, word, stuck):
         """Force fault site k to `stuck` (0/1) in the 32 lanes of thread-word

@@ -50,6 +50,12 @@ from cosim.stimulus import make_schedule                               # noqa: E
 
 MN_NAMES = [d.mnemonic for d in isa.OPCODE_TABLE]
 LIVE = (sim_cpu.BOOT, sim_cpu.RUN, sim_cpu.POST)
+assert LIVE == tuple(range(sim_cpu.BOOT, sim_cpu.POST + 1))
+
+
+def _live(st):
+    """np.isin(st, LIVE) for the lane states (LIVE is the range BOOT..POST)."""
+    return (st >= sim_cpu.BOOT) & (st <= sim_cpu.POST)
 
 
 def calibrate_start(prog, half=1):
@@ -118,10 +124,15 @@ class Stream:
 
     and accumulating the run's statistics: netlist time and lane-cycles, the
     ISS's lane-cycles, and the workers' coverage, category counts and timing
-    (their final "cov" packets)."""
+    (their final "cov" packets).
+
+    Free lanes are loaded in one eng.load_many call per iteration (exactly
+    the per-lane load_arrays calls in lane order, batched); LANES_LOAD_MANY=0
+    in the environment loads them one by one instead (A/B runs)."""
 
     def __init__(self, eng, supply, step, total=None, digests=False):
         self.eng, self.supply, self.step, self.total, self.digests = eng, supply, step, total, digests
+        self.load_many = os.environ.get("LANES_LOAD_MANY", "1") != "0" and hasattr(eng, "load_many")
         self.L = eng.L
         self.useful = 0              # lane-cycles of live lanes
         self.net_time = 0.0
@@ -160,13 +171,13 @@ class Stream:
         tick = getattr(sink, "tick", None)
         queue = collections.deque()
         lane_pk = [None] * L
+        held = np.zeros(L, bool)         # lane_pk[i] is not None
         exhausted = False
         last_report = time.perf_counter()
         while True:
             if tick is not None:
                 tick()
-            st = eng.state
-            busy = np.isin(st, LIVE)
+            busy = _live(eng.state)
             # stock the queue: block only when every lane is idle
             while not exhausted and len(queue) < L // 2 + 1:
                 w0 = time.perf_counter()
@@ -179,15 +190,19 @@ class Stream:
                 if not items:
                     break
                 self._take(items, queue, sink)
-            free = [i for i in np.nonzero(~busy)[0] if lane_pk[i] is None]
-            for lane in free:
-                if not queue:
-                    break
-                p = queue.popleft()
-                eng.load_arrays(int(lane), p.words, p.wave, p.sch, p.threads, p.seed)
-                lane_pk[lane] = p
-            st = eng.state
-            busy = np.isin(st, LIVE)
+            # the free lanes in lane order, each taking the next packet in the queue
+            free = np.flatnonzero(~busy & ~held)[:len(queue)]
+            if len(free):
+                pks = [queue.popleft() for _ in range(len(free))]
+                if self.load_many:
+                    eng.load_many(free, pks)
+                else:
+                    for lane, p in zip(free.tolist(), pks):
+                        eng.load_arrays(lane, p.words, p.wave, p.sch, p.threads, p.seed)
+                for lane, p in zip(free.tolist(), pks):
+                    lane_pk[lane] = p
+                held[free] = True
+            busy = _live(eng.state)
             if not busy.any():
                 if exhausted and not queue:
                     break
@@ -200,12 +215,12 @@ class Stream:
             self.useful += int((eng.cycle - c0).sum())
             # harvest
             st = eng.state
-            fin = [int(i) for i in np.nonzero((st == sim_cpu.DONE) | (st == sim_cpu.TIMEOUT))[0]
-                   if lane_pk[i] is not None]
+            fin = np.flatnonzero(((st == sim_cpu.DONE) | (st == sim_cpu.TIMEOUT)) & held).tolist()
             if fin:
-                done = [i for i in fin if st[i] == sim_cpu.DONE]
-                for i in fin:
-                    if st[i] == sim_cpu.TIMEOUT:
+                st_fin = st[fin].tolist()
+                done = [i for i, s in zip(fin, st_fin) if s == sim_cpu.DONE]
+                for i, s in zip(fin, st_fin):
+                    if s == sim_cpu.TIMEOUT:
                         sink.net_timeout(lane_pk[i])
                 if done:
                     vec = eng.result_vectors(done)
@@ -213,7 +228,7 @@ class Stream:
                         for i, row in zip(done, vec):
                             sink.digest(lane_pk[i].seed, hashlib.blake2b(row.tobytes(), digest_size=8).digest())
                     iss = np.stack([lane_pk[i].iss for i in done])
-                    ok = (vec == iss).all(axis=1)
+                    ok = (vec == iss).all(axis=1).tolist()
                     for k, i in enumerate(done):
                         p = lane_pk[i]
                         if ok[k]:
@@ -226,6 +241,7 @@ class Stream:
                             sink.mismatched(p, diffs)
                 for i in fin:
                     lane_pk[i] = None
+                held[fin] = False
                 self.n_settled += len(fin)
             now = time.perf_counter()
             if now - last_report > 30:
