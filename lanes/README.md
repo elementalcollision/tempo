@@ -143,6 +143,7 @@ reproduce; 0, only known causes.
 | supply | 1,000,000 two-thread seeds (1-1,000,000) on the mini with the streaming supply (`pipeline.py`, `fastasm.py`) | 215 s: 998,905 match; 1,095 mismatches, all known causes (721 A1, 278 finding 15, 96 finding 16); seeds 1-100,000 give M4's 92 with the same diffs |
 | streamed sweep | 1,000,000 two-thread seeds (2,000,001-3,000,000) on the mini, `lanes/sweep.py --workers 10` | 236 s including classification (the per-block sweep: 458 s): 998,880 match; 1,120 mismatches, all known causes (791 A1, 259 finding 15, 70 finding 16), identical block by block to the per-block sweep |
 | fleet | 4,000,000 two-thread seeds (3,000,001-7,000,000) on the M5 Max (16 workers) and the mini (10 workers), `lanes/fleet.py` | 474 s including classification, 8,440 programs/s: 3,995,617 match; 4,383 mismatches, all known causes (3,055 A1, 1,040 finding 15, 288 finding 16) |
+| fleet, after the host-side speed-ups | 4,000,000 two-thread seeds (7,000,001-11,000,000), same machines | 389 s including classification, 10,293 programs/s (M5 Max 140-146 s per million, the mini 194 s): 3,995,667 match; 4,333 mismatches, all known causes (3,086 A1, 961 finding 15, 285 finding 16, 1 finding 15 + A1) |
 | M6 | the RTL mutation catalogue (`test/mutation/campaign.py`) and gate-level stuck-at faults at scale | 33 of the 45 mutants that change the netlist killed with ~4,094 programs each (the campaign's 6-seed co-simulation: 7); the survivors are host-side paths, r0 writes, reset timing, one equivalent mutant and two generator gaps. 4,096 stuck-at faults, one per 32-lane group of one netlist: 74.7% (generic) / 75.8% (signoff) detected with 256 programs each (VERIFICATION.md 4b) |
 
 Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
@@ -208,6 +209,26 @@ including classification (4,236 programs/s, 15 million an hour), against
 results block by block. Classification in the background costs the run a
 little CPU on the mini's 12 cores, so 10 workers do slightly better there than
 11 (236-240 s against 246 s).
+
+Host-side speed-ups (2026-09-19, each proven exact and adversarially
+reviewed). Loading the free lanes in one batch (`load_many`: one masked clear
+per run of nearby state words instead of a cache-missing column walk per
+lane) takes the main loop from ~25 to ~5 us per program. The workers' per-program
+work is cheaper: the stimulus schedule 0.38 -> 0.13 ms (Python's MT19937
+seeding reproduced directly, pin ends found from block sums, only the kept
+events accumulated; identical to `make_schedule` on ~2.4 million checks),
+the boot waveform from a cached template, cheaper VecISS lane resets; a
+program's build 0.78 -> 0.49 ms. Measured back to back on the mini, a million
+seeds with classification: 237.5 and 238.7 s before, 196.7 and 196.7 s after
+(5,084 programs/s), identical results; the M5 Max's 100,000-seed run 26.1 ->
+20.8 s. Lowering the workers' priority (`--nice`) made no measurable
+difference on the mini, and 32,768 lanes do not beat 16,384 there any more
+(199.5 s): the mini is now balanced at ~5,000 programs/s between its 10
+workers and its GPU loop. Across both machines (`lanes/fleet.py`) 4,000,000
+seeds take 389 s, 10,293 programs/s (37 million an hour); with only four
+segments the M5 Max finished ~100 s before the mini, so `--segment 5`
+balances such a run better. Run-to-run drift on the mini between sessions is
+~5%, so compare back to back.
 
 Worker build costs (2026-09-19, M5 Max, one worker, medians of alternating
 runs while other jobs shared the machine, so approximate). `schedule_packed`

@@ -182,6 +182,12 @@ the RTL under Icarus fail there with the same diff.
     the mini in 236 s including classification (the per-block sweep: 458 s),
     with identical results block by block: 998,880 match, 1,120 mismatches,
     all known causes (791 A1, 259 finding 15, 70 finding 16).
+  - Batched lane loading and cheaper per-program work in the workers (each
+    proven exact) take that to 196.7 s on the mini, and `lanes/fleet.py`
+    runs a sweep across the M5 Max and the mini: 8,000,000 further seeds
+    (3,000,001-11,000,000) in two 4M runs, 8,440 and then 10,293 programs/s
+    including classification, all 8,716 mismatches known causes (6,141 A1,
+    2,001 finding 15, 573 finding 16, 1 finding 15 + A1).
 * Mutation and fault simulation at scale: see section 4b.
 
 ## 4. Protocol peer models (L3)
