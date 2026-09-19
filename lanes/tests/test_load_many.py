@@ -53,8 +53,12 @@ def _eq(x, y):
 SCRATCH = {"pre", "main"}      # BitSim's gate groups: static indices and np.take scratch (written before read)
 
 
+NOT_STATE = {"load_fallbacks"}  # bookkeeping of the batched engine only
+
+
 def _same(a, b, where):
-    va, vb = vars(a), vars(b)
+    va = {k: v for k, v in vars(a).items() if k not in NOT_STATE}
+    vb = {k: v for k, v in vars(b).items() if k not in NOT_STATE}
     assert set(va) == set(vb), f"{where}: attributes differ"
     for k, x in va.items():
         if k not in SCRATCH:
@@ -77,10 +81,12 @@ def _load_many(eng, lanes, pks):
         calls.append(a[0])
         return orig(*a, **k)
     eng.load_arrays = counted
+    eng.LOAD_MANY_MIN = 0                     # batch even the small test batches
     try:
         eng.load_many(lanes, pks)
     finally:
         del eng.load_arrays
+        del eng.LOAD_MANY_MIN
     return bool(calls)
 
 
@@ -239,3 +245,16 @@ def test_run_main_same_both_ways(tmp_path, monkeypatch):
               "netlist_useful_lane_cycles"):
         assert a[k] == b[k], k
     assert sorted(a["mismatched"]) == sorted(b["mismatched"])
+
+
+def test_small_batches_go_lane_by_lane(prog, packets):
+    """Below LOAD_MANY_MIN a batch loads lane by lane (cheaper than the batch's fixed cost), and is
+    not counted as a fallback."""
+    from lanes import sim_cpu
+    eng = sim_cpu.NetlistLanes(prog, 2)
+    pks = packets[:3]
+    calls = []
+    orig = eng.load_arrays
+    eng.load_arrays = lambda *a, **k: (calls.append(a[0]), orig(*a, **k))
+    eng.load_many(np.array([3, 4, 5]), pks)
+    assert calls == [3, 4, 5] and eng.load_fallbacks == 0

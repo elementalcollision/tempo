@@ -168,7 +168,7 @@ def batch_plan(lanes, packets, L, mem_words, thr_dtype, wmax=None, emax=None):
         if thr.dtype not in _INT_DTYPES or int(thr.min()) < info.min or int(thr.max()) > info.max:
             return None
         return ln, sel, words, wave, sch, thr, list(map(_GET["seed"], packets))
-    except Exception:            # whatever it is, load_arrays meets it (and raises) in order
+    except (TypeError, ValueError, OverflowError, AttributeError):   # odd input: load_arrays meets it in order
         return None
 
 
@@ -347,6 +347,9 @@ class BitSim:
 class NetlistLanes:
     """L lanes of TEMPO on a compiled netlist (see the module docstring)."""
 
+    LOAD_MANY_MIN = 40       # smaller batches load lane by lane (load_many's fixed cost is ~13 us a call)
+    load_fallbacks = 0       # batches of at least LOAD_MANY_MIN that batch_plan sent lane by lane
+
     def __init__(self, prog: Program, W: int, post_cycles=64, max_cycles=300_000, half=1, sim=None,
                  keep_events=False):
         self.p = prog
@@ -403,6 +406,7 @@ class NetlistLanes:
         self.load_arrays(lane, words, wave, pack_schedule(schedule or [], horizon), threads, tag)
 
     def load_arrays(self, lane, words, wave, sch, threads, tag=None):
+        # load_many must leave exactly the state this does: a field added here goes there too
         """load() with the boot waveform and the packed schedule precomputed
         (lanes.jobs.Packet): sch is uint32 t << 4 | (pin - 19) << 1 | level."""
         s = self.sim
@@ -448,7 +452,10 @@ class NetlistLanes:
             raise ValueError(f"{len(lanes)} lanes for {len(packets)} packets")
         if not len(packets):
             return
-        plan = batch_plan(lanes, packets, self.L, self.sim.mem.shape[1], self.threads.dtype)
+        plan = None
+        if len(packets) >= self.LOAD_MANY_MIN:
+            plan = batch_plan(lanes, packets, self.L, self.sim.mem.shape[1], self.threads.dtype)
+            self.load_fallbacks += plan is None
         if plan is None:
             for lane, p in zip(list(lanes), packets):
                 self.load_arrays(lane, p.words, p.wave, p.sch, p.threads, p.seed)

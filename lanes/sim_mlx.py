@@ -435,7 +435,11 @@ class MlxLanes:
         self.load_arrays(lane, words, wave, pack_schedule(schedule if schedule is not None else [], horizon),
                          threads, tag)
 
+    LOAD_MANY_MIN = 40       # smaller batches load lane by lane (load_many's fixed cost is ~13 us a call)
+    load_fallbacks = 0       # batches of at least LOAD_MANY_MIN that batch_plan sent lane by lane
+
     def load_arrays(self, lane, words, wave, sch, threads, tag=None):
+        # load_many must leave exactly the state this does: a field added here goes there too
         w, b = divmod(lane, 32)
         bit = np.uint32(1 << b)
         self.stv[:, :, w] &= ~bit
@@ -472,8 +476,11 @@ class MlxLanes:
             raise ValueError(f"{len(lanes)} lanes for {len(packets)} packets")
         if not len(packets):
             return
-        plan = batch_plan(lanes, packets, self.L, self.memv.shape[1], np.int32, self.wmax, self.emax)
-        if plan is None or sys.byteorder != "little":
+        plan = None
+        if len(packets) >= self.LOAD_MANY_MIN and sys.byteorder == "little":
+            plan = batch_plan(lanes, packets, self.L, self.memv.shape[1], np.int32, self.wmax, self.emax)
+            self.load_fallbacks += plan is None
+        if plan is None:
             for lane, p in zip(list(lanes), packets):
                 self.load_arrays(lane, p.words, p.wave, p.sch, p.threads, p.seed)
             return

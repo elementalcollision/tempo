@@ -127,3 +127,14 @@ def test_packed_extension_paths(monkeypatch):
         h, keep, pins = _random_case(rng)
         assert stim.schedule_packed(s, h, keep, pins).tolist() == _expect(s, h, keep, pins), (s, h, keep, pins)
     assert calls["more"] > 100
+
+
+def test_packed_argument_types():
+    """numpy integer horizons/keeps (int16/uint16 would wrap in numpy arithmetic) and a float keep
+    (t < keep is t < ceil(keep)) give what Python ints give."""
+    import numpy as np
+    for seed in (77, 5, 123456):
+        ref = stim.schedule_packed(seed, 32767, keep=16384)
+        for dt in (np.uint16, np.int16, np.int32, np.int64):
+            assert np.array_equal(stim.schedule_packed(seed, dt(32767), keep=dt(16384)), ref)
+        assert np.array_equal(stim.schedule_packed(seed, 32767, keep=16383.5), ref)

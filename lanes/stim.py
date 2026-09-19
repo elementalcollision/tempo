@@ -23,6 +23,8 @@ init_by_array, so the state is set without building a Python Random and
 copying its 625-word state (checked against random.Random on first use; the
 copy is the fallback).
 """
+import math
+import operator
 import random
 import threading
 
@@ -252,7 +254,9 @@ def schedule_packed(seed, horizon, keep=None, pins=STIM_PINS):
     boundaries, then inside one block) and the kept events (t < keep: a
     cumulative sum over the few hundred draws before the time first reaches
     keep). The last pin's draws are only needed up to its kept events."""
-    keep = horizon if keep is None else keep
+    # Python ints: numpy int16/uint16 arithmetic would wrap silently; t < keep is t < ceil(keep)
+    horizon = operator.index(horizon)
+    keep = horizon if keep is None else (math.ceil(keep) if isinstance(keep, float) else operator.index(keep))
     lim = min(keep, horizon)                         # events kept: t < lim
     npins = len(pins)
     d = _Draws(_stream(seed), _n_draws(npins, horizon, lim))
