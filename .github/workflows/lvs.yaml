@@ -1,0 +1,124 @@
+name: lvs
+
+# Independent LVS of the sign-off GDS with RETRACE
+# (https://github.com/elementalcollision/retrace, docs/TEMPO_LVS.md there): a second,
+# independently built extractor reads the hardened GDS and checks it against this
+# design's own DEF, final netlist and LEF -- placements, net partition vs DEF and vs
+# nl.v, pin names and pin geometry vs the LEF, electrical sanity, cell geometry vs
+# the PDK -- and against RETRACE's KLayout-based extractor. Independent of LibreLane's
+# Magic/Netgen LVS.
+#
+# Runs after the gds job (called from gds.yaml, same run's GDS_logs artifact) or by
+# hand against an earlier hardening (workflow_dispatch). GitHub-hosted runner only:
+# see docs/RUNNER.md "Security note".
+
+on:
+  workflow_call:
+    inputs:
+      same_run:
+        description: 'use the GDS_logs artifact of the calling run'
+        type: boolean
+        default: true
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'gds run whose GDS_logs artifact to check (empty: the newest unexpired one)'
+        required: false
+        default: ''
+
+env:
+  # RETRACE is pinned to a reviewed commit; bump deliberately.
+  RETRACE_SHA: 2ff89c353341a3f676ec7ab9033db0f4e5c9931d
+  # Same IHP-Open-PDK revision as TinyTapeout/tt-gds-action@ihp-cmos5l installs.
+  IHP_PDK_REV: 2bbec755dc67ca3db0261c3d6163e15735d66710
+
+jobs:
+  lvs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: checkout repo (macro LEF)
+        uses: actions/checkout@v6
+
+      - name: checkout RETRACE
+        uses: actions/checkout@v6
+        with:
+          repository: elementalcollision/retrace
+          ref: ${{ env.RETRACE_SHA }}
+          path: retrace
+
+      - name: fetch IHP sg13cmos5l standard-cell LEF and GDS
+        run: |
+          git init -q ihp-pdk
+          git -C ihp-pdk sparse-checkout set ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lef ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/gds
+          git -C ihp-pdk fetch -q --depth 1 --filter=blob:none https://github.com/IHP-GmbH/IHP-Open-PDK.git "$IHP_PDK_REV"
+          git -C ihp-pdk checkout -q FETCH_HEAD
+          ls ihp-pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lef ihp-pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/gds
+
+      - name: find the gds run to check
+        if: ${{ !inputs.same_run }}
+        id: src
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id="${{ inputs.run_id }}"
+          if [ -z "$run_id" ]; then
+            run_id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=GDS_logs&per_page=20" \
+              --jq '[.artifacts[] | select(.expired == false)][0].workflow_run.id')
+          fi
+          test -n "$run_id" && test "$run_id" != "null"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "Checking GDS_logs of run $run_id" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: download GDS_logs (this run)
+        if: ${{ inputs.same_run }}
+        uses: actions/download-artifact@v8
+        with:
+          name: GDS_logs
+          path: .
+
+      - name: download GDS_logs (earlier run)
+        if: ${{ !inputs.same_run }}
+        uses: actions/download-artifact@v8
+        with:
+          name: GDS_logs
+          path: .
+          run-id: ${{ steps.src.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: install RETRACE dependencies
+        run: pip install gdstk shapely networkx pytest klayout
+
+      - name: LVS
+        working-directory: retrace
+        shell: bash  # explicit: runs with -eo pipefail, so a failing pytest fails the step through tee
+        env:
+          TEMPO_ROOT: ${{ github.workspace }}
+          IHP_PDK: ${{ github.workspace }}/ihp-pdk/ihp-sg13cmos5l
+        run: |
+          python -m tools.tempo.lvs | tee ../lvs_report.txt
+          python -m pytest -q -rs test/test_tempo.py | tee ../lvs_tests.txt
+          {
+            echo '### Independent LVS (RETRACE `'"${RETRACE_SHA:0:7}"'`)'
+            echo '```'
+            grep -E '^(extraction|\(a\)|\(b\)|\(c\)|\(d\)|\(d2\)|\(e\)|\(f\))' ../lvs_report.txt | cut -c1-200
+            tail -n 1 ../lvs_tests.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: upload LVS report
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lvs_report
+          path: |
+            lvs_report.txt
+            lvs_tests.txt

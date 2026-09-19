@@ -15,6 +15,7 @@ reference models.
 | L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, I2C slave (with clock stretching), later USB-LS host, 10BASE-T MAC receiver | `test/system/` |
 | L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
 | L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile); the flops are X-initialised during reset and the cell models get a 50 ps clock-to-Q (test/README.md) |
+| L5b Independent LVS | the sign-off GDS against its own DEF, netlist and LEF, with an extractor independent of LibreLane's Magic/Netgen | RETRACE (`github.com/elementalcollision/retrace`, pinned commit): placements, net partition vs DEF and vs `nl.v`, pin names and pin geometry vs LEF, electrical sanity, cell geometry vs the PDK, and a second (KLayout) extractor | `.github/workflows/lvs.yaml`, called by `gds.yaml` after the gds job; runnable by hand against an earlier run |
 | L6 Silicon | after tape-out | MicroPython host driver on TT demo board runs the same test vectors | `tools/tempo/host_rp2040.py` |
 
 ## 2. Formal properties (priority order)

@@ -26,6 +26,14 @@ jobs:
         with:
           pdk: ihp-sg13cmos5l
 
+  lvs:
+    # Independent LVS with RETRACE on the hardened GDS (.github/workflows/lvs.yaml).
+    needs: gds
+    uses: ./.github/workflows/lvs.yaml
+    permissions:
+      contents: read
+      actions: read
+
   precheck:
     needs: gds
     runs-on: ubuntu-24.04
