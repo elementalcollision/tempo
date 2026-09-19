@@ -64,6 +64,18 @@ console's GraphQL mutation `deployCpuPod(input: {instanceId: "cpu3c-8-16",
 ...})` is the reliable way to create a CPU pod of a given size; the REST
 `POST /v1/pods` reports the same shortage as a plain 500.
 
+## First batch (2026-09-18/19): results
+
+Four 8-vCPU pods (one cpu5c, three cpu3c: all that supply allowed), two flows
+each, ten variants in about seven hours for roughly $6.50. The x86 `base`
+control equals the local arm64 signoff run in 215 of 217 metrics, so the flow
+is deterministic across architectures. Winners: placement density 65 % and
+an 18 ns clock target, both closing everything with more margin than
+sprint-6h; losers: lower hold margins (fragile), higher hold margins (past
+the routability cliff), and both alternative synthesis strategies. Table and
+conclusions: `docs/spec/AREA.md`, "Flow exploration on RunPod". Prefer cpu5c
+pods: about 2 h 15 min per flow against about 5 h on the loaded cpu3c hosts.
+
 ## Variants (first batch)
 
 | name | knobs |

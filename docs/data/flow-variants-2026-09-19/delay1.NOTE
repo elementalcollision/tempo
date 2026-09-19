@@ -1,0 +1,1 @@
+delay1 (SYNTH_STRATEGY DELAY 1): stopped by hand on 2026-09-19 after 4 h 35 min in OpenROAD.RepairDesignPostGRT (1,785 global-routing passes, congestion warnings); utilisation 72.9 % after the first repair, above the 72.6 % routability cliff of sprint-6i. Negative result.

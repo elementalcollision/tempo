@@ -389,3 +389,54 @@ sprint-6h in all 215 shared final metrics; the CI gate-level test job
 passes on that build. GitHub-hosted runners keep the precheck, gate-level
 test and viewer jobs.
 
+
+
+## Flow exploration on RunPod (2026-09-18/19)
+
+Ten variants of the sprint-6h configuration, one knob (or two) changed each,
+run on RunPod CPU pods (`docs/RUNPOD.md`, `scripts/flow_variants.py`); every
+flow at 4 OpenROAD threads. Slack in ns; `6h` is the local signoff run.
+
+| run | knob | DRC | util | hold buf | setup slow | setup typ | hold fast | hold typ | result |
+|---|---|---|---|---|---|---|---|---|---|
+| 6h (local, arm64) | – | 0 | 71.2 % | 6 | +0.95 | +6.71 | +0.16 | +0.35 | signoff |
+| base (x86 pod) | none | 0 | 71.2 % | 6 | +0.95 | +6.71 | +0.16 | +0.35 | **identical to 6h in 215 of 217 metrics** |
+| dens55 | density 55 % | 0 | 70.9 % | 2 | +1.25 | +6.71 | +0.23 | +0.51 | closes, more margin |
+| dens65 | density 65 % | 0 | 70.8 % | 3 | +1.33 | +8.00 | +0.30 | +0.57 | closes, best hold margins |
+| clk18 | 18 ns clock target | 0 | 71.4 % | 4 | +0.28 @18 (≈ +2.3 @20) | +5.96 @18 | +0.16 | +0.39 | closes at 55 MHz, best setup margin |
+| setup40 | setup margins 0.3/0.4 | 0 | 71.2 % | 7 | +1.16 | +6.72 | +0.14 | +0.30 | closes, trades hold for setup |
+| hold25 | hold margins 0.25/0.20 | 0 | 70.2 % | 1 | +1.11 | +6.57 | +0.18 | +0.35 | closes |
+| dens55hold25 | both | 0 | 69.8 % | 2 | +1.31 | +7.99 | **−0.11** | +0.04 | **hold fails at the fast corner** |
+| hold35 | hold margins 0.35/0.30 | (1–2) | 72.0 % | – | – | – | – | – | routing pass 1 ended at the 64-iteration cap with 1 violation, pass 2 (after antenna repair) stuck at 2; stopped |
+| area2 | `SYNTH_STRATEGY` AREA 2 | 8 | – | – | – | – | – | – | 8 routing DRC errors, setup not repairable |
+| delay1 | `SYNTH_STRATEGY` DELAY 1 | – | 72.9 % | – | – | – | – | – | post-GRT repair not converged after 4 h 35 min (1,785 routing passes); stopped |
+
+What it settles:
+
+* **The flow is deterministic across CPU architectures**, not only across
+  machines and thread counts: the x86 `base` run equals the arm64 signoff run
+  in every timing, area and count metric (the two differing metrics are the
+  Magic DRC count, a deck that is now off, and the OpenROAD thread warning).
+  Variant differences are therefore effects of the knobs.
+* **Hold margins stay at 0.30/0.25.** Lower margins close in one placement
+  (hold25) and fail in another (dens55hold25, −0.11 ns at the fast corner), so
+  they are luck; higher margins (hold35) push utilisation to 72.0 % where the
+  router no longer converges cleanly (one violation left at the iteration
+  cap, then antenna repair and a second pass stuck at two), and 0.40/0.35
+  (sprint-6i, 72.6 %) never routed. The routability cliff is between 71.4 % and 72.0 %.
+* **The synthesis strategy stays at the default**: AREA 2 does not route
+  clean and DELAY 1 inflates the design past the cliff.
+* **There is margin to be had for free**: density 65 % (+1.33 ns setup slow,
+  +0.30 ns hold fast) and an 18 ns clock target (≈ +2.3 ns setup slow at
+  20 ns, hold unchanged) both close everything with more slack than the
+  signoff run; density 55 % also helps, so the response to density is not
+  monotonic and single-knob differences of about 0.3 ns should be read as
+  placement sensitivity, not as a trend.
+
+Open: a second batch around the two winners (65 % with the 18 ns target,
+densities 62/67/70), and the full re-validation (gate-level tests, precheck,
+CI) that any replacement of sprint-6h as the submission candidate needs.
+Runtime and cost: about 2 h 15 min per flow on a cpu5c pod and about 5 h on
+the older cpu3c pods (both with two flows per 8 vCPU); the trial and the
+batch together cost $7.22. The final metrics of every completed variant are
+kept in `docs/data/flow-variants-2026-09-19/`.
