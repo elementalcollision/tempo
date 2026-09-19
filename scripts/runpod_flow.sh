@@ -111,6 +111,7 @@ EOS
       mkdir -p "$ROOT/runs/variants-$pod/$v"
       for d in final reports; do rsync -az -e "ssh $2 $3 $4 $5" "$1:/workspace/tempo/runs/$v/$d/" "$ROOT/runs/variants-$pod/$v/$d/" 2>/dev/null || true; done
       rsync -az -e "ssh $2 $3 $4 $5" "$1:/workspace/tempo/runs/$v.log" "$ROOT/runs/variants-$pod/$v.log" 2>/dev/null || true
+      rsync -az -e "ssh $2 $3 $4 $5" "$1:/workspace/tempo/runs/$v.gl" "$ROOT/runs/variants-$pod/$v.gl" 2>/dev/null || true   # gate-level verdicts (pod_gl_test.sh)
     done
     ls "$ROOT"/runs/variants-$pod/*/final/metrics.json 2>/dev/null || echo "no final/metrics.json fetched: do not delete the pod yet"
     ;;
