@@ -23,10 +23,10 @@ for v in "$@"; do
     nl=runs/$v/final/nl/tt_um_elementalcollision_tempo.nl.v
     [ -f "$nl" ] || { echo "NO NETLIST" > runs/$v.gl; exit 0; }
     w=/workspace/gl_$v; rm -rf $w; mkdir -p $w
-    cp -r src test tools $w/ 2>/dev/null; cp "$nl" $w/test/gate_level_netlist.v
+    cp -r src test tools fw $w/ 2>/dev/null; cp "$nl" $w/test/gate_level_netlist.v   # fw/: the firmware tests assemble fw/examples/*.s
     cd $w
-    : > /workspace/tempo/runs/$v.gl
-    for mod in test_system test_firmware; do
+    [ -n "${GL_MODULES:-}" ] || : > /workspace/tempo/runs/$v.gl     # a partial rerun (GL_MODULES=...) appends
+    for mod in ${GL_MODULES:-test_system test_firmware}; do
       make -C test GATES=yes COCOTB_TEST_MODULES=$mod > gl_$mod.log 2>&1
       line=$(grep -E "TESTS=" gl_$mod.log | tail -1 | sed 's/.*\*\* //; s/ *\*\*.*//')
       if grep -qE "FAIL=0" gl_$mod.log && [ -n "$line" ]; then echo "PASS $mod $line" >> /workspace/tempo/runs/$v.gl; else echo "FAIL $mod $line" >> /workspace/tempo/runs/$v.gl; fi
