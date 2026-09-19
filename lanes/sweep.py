@@ -87,6 +87,14 @@ def classify_items(items, length, h2c_words, threads, netlist, time0, post, half
     return out
 
 
+def _classify_init(nice):
+    """A classification process: exit with the parent, run at the workers' niceness."""
+    from .pipeline import _exit_with_parent
+    _exit_with_parent()
+    if nice:
+        os.nice(nice)
+
+
 def _kill_pool(pool):
     """Abort: cancel what is queued and stop the classification processes now
     (shutdown alone would still wait at exit for a task that is running)."""
@@ -312,7 +320,6 @@ def main(argv=None):
 
 
 def _sweep(a, out):
-    from .pipeline import _exit_with_parent
     seeds = range(a.start, a.start + a.blocks * a.block)
     t0 = time.perf_counter()
     supply = sink = None
@@ -321,7 +328,7 @@ def _sweep(a, out):
 
         def pool():
             return cf.ProcessPoolExecutor(max_workers=a.classify_workers, mp_context=mp.get_context("spawn"),
-                                          initializer=_exit_with_parent)
+                                          initializer=_classify_init, initargs=(a.nice,))
         sink = _Blocks(a, time0, pool, out, t0)
         stream = lrun.Stream(eng, supply, step, total=len(seeds))
         stream.run(sink, t0)

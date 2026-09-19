@@ -371,6 +371,9 @@ def add_harness_args(ap):
                     help="vectorised-ISS lanes per worker (default: seeds / (3 x workers), 256..4096)")
     ap.add_argument("--iss-step", type=int, default=16, help="ISS cycles between refills in a worker")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    ap.add_argument("--nice", type=int, default=0,
+                    help="niceness of the supply workers (and a sweep's classification processes): above 0 "
+                         "the main loop that drives the netlist gets the CPU first")
 
 
 def start(a, seeds):
@@ -389,7 +392,7 @@ def start(a, seeds):
     eng = make_engine(prog, a.lanes, a.backend, a.post, a.horizon, a.half, step)
     iss_lanes = a.iss_lanes or int(min(4096, max(256, len(seeds) // (3 * a.workers))))
     cfg = {"iss_lanes": iss_lanes, "horizon": a.horizon, "len": a.len, "h2c": a.h2c, "threads": a.threads,
-           "half": a.half, "time0": time0, "iss_step": a.iss_step}
+           "half": a.half, "time0": time0, "iss_step": a.iss_step, "nice": a.nice}
     supply = Supply(seeds, cfg, a.workers, chunk=a.chunk)
     return prog, time0, eng, supply, step
 

@@ -161,6 +161,9 @@ def worker(cfg, task_conn, out_conn):
     """A long-lived worker: seed chunks from its own pipe task_conn (None
     ends), packets to its own pipe out_conn in batches (None after the last)."""
     _exit_with_parent()
+    if cfg.get("nice"):
+        import os
+        os.nice(cfg["nice"])
     from .iss_vec import VecISS, DONE, TIMEOUT, IDLE
     from .readout import to_vector
     L, horizon, length, h2c_words, threads, half, time0 = (cfg[k] for k in (
