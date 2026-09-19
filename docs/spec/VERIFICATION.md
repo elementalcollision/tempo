@@ -167,13 +167,21 @@ the RTL under Icarus fail there with the same diff.
   workers on large vectorised ISSs and `lanes/fastasm.py`, an assembler
   word-identical to `tools/tempo/asm.py` on 170,000 generated programs and
   1.3 million fuzzed ones, spot-checked against it in every run. With it:
-  - M4's 100,000 seeds take 33.6 s on the M5 Max instead of 97.6 s, with
+  - M4's 100,000 seeds take 26.6 s on the M5 Max instead of 97.6 s, with
     the same 92 mismatches and diffs.
   - A million seeds (1-1,000,000) take 215 s on the mini: 4,651
     programs/s, or 16.7 million an hour. All 1,095 mismatches are known
     causes (721 A1, 278 finding 15, 96 finding 16).
-  - Classifying the mismatches with scalar re-runs, 6.5 minutes on 16
-    cores, now takes longer than the run.
+  - Classification (`lanes/whatif.py`) re-runs mismatching seeds in the
+    lanes of one CPU netlist, each read out in the cycle it finishes: the
+    1,095 take 18 s instead of 390 s, with the same cause for every seed and
+    netlist results identical to one-lane re-runs (every compared field and
+    all 183,174 pad edges).
+  - `lanes/sweep.py` streams all its blocks through one pipeline and
+    classifies in the background: a million seeds (2,000,001-3,000,000) on
+    the mini in 236 s including classification (the per-block sweep: 458 s),
+    with identical results block by block: 998,880 match, 1,120 mismatches,
+    all known causes (791 A1, 259 finding 15, 70 finding 16).
 * Mutation and fault simulation at scale: see section 4b.
 
 ## 4. Protocol peer models (L3)

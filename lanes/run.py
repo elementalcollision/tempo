@@ -104,9 +104,258 @@ def _sum_timing(ts):
     return out
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(prog="python -m lanes.run", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--seeds", default="1-64")
+class Stream:
+    """The harness loop: keeps the netlist lanes full with the Supply's packets
+    and settles every seed exactly once, calling
+
+        sink.matched(p)              the lane's readout vector equals the ISS's
+        sink.mismatched(p, diffs)    it does not (diffs: lanes.compare.compare)
+        sink.long(p)                 the ISS ran past the stimulus horizon (never loaded)
+        sink.net_timeout(p)          the netlist lane did (TIMEOUT)
+        sink.error(seed, message)    the program could not be built
+        sink.digest(seed, digest)    the readout vector's 8-byte digest (digests=True)
+        sink.tick()                  once per loop iteration, if the sink has it
+
+    and accumulating the run's statistics: netlist time and lane-cycles, the
+    ISS's lane-cycles, and the workers' coverage, category counts and timing
+    (their final "cov" packets)."""
+
+    def __init__(self, eng, supply, step, total=None, digests=False):
+        self.eng, self.supply, self.step, self.total, self.digests = eng, supply, step, total, digests
+        self.L = eng.L
+        self.useful = 0              # lane-cycles of live lanes
+        self.net_time = 0.0
+        self.net_cycles = 0          # cycles stepped (all lanes)
+        self.idle_wait = 0.0
+        self.iss_cycles = 0
+        self.uses_total, self.static_total = collections.Counter(), collections.Counter()
+        self.cov = {"retired": None, "blocked": None, "mnemonics": None}
+        self.worker_timing = []
+        self.n_settled = self.n_matched = self.n_mismatched = 0
+
+    def _take(self, pks, queue, sink):
+        for p in pks:
+            if p.iss_status == "cov":            # a worker's coverage, timing and category totals at its end
+                self.worker_timing.append(p.cov.get("timing"))
+                self.uses_total.update(p.cov.get("uses", {}))
+                self.static_total.update(p.cov.get("static", {}))
+                self.cov["mnemonics"] = p.cov["mnemonics"]
+                for k in ("retired", "blocked"):
+                    self.cov[k] = p.cov[k] if self.cov[k] is None else self.cov[k] + p.cov[k]
+                continue
+            if p.iss_status == "error":
+                self.n_settled += 1
+                print(f"seed {p.seed}: ERROR building the program: {p.error}", flush=True)
+                sink.error(p.seed, p.error)
+                continue
+            self.iss_cycles += p.iss_cycles
+            if p.iss_status != "done":
+                self.n_settled += 1
+                sink.long(p)
+            else:
+                queue.append(p)
+
+    def run(self, sink, t_start):
+        eng, supply, step, L = self.eng, self.supply, self.step, self.L
+        tick = getattr(sink, "tick", None)
+        queue = collections.deque()
+        lane_pk = [None] * L
+        exhausted = False
+        last_report = time.perf_counter()
+        while True:
+            if tick is not None:
+                tick()
+            st = eng.state
+            busy = np.isin(st, LIVE)
+            # stock the queue: block only when every lane is idle
+            while not exhausted and len(queue) < L // 2 + 1:
+                w0 = time.perf_counter()
+                items = supply.get(block=not busy.any() and not queue)
+                if not busy.any():
+                    self.idle_wait += time.perf_counter() - w0
+                if items is None:
+                    exhausted = True
+                    break
+                if not items:
+                    break
+                self._take(items, queue, sink)
+            free = [i for i in np.nonzero(~busy)[0] if lane_pk[i] is None]
+            for lane in free:
+                if not queue:
+                    break
+                p = queue.popleft()
+                eng.load_arrays(int(lane), p.words, p.wave, p.sch, p.threads, p.seed)
+                lane_pk[lane] = p
+            st = eng.state
+            busy = np.isin(st, LIVE)
+            if not busy.any():
+                if exhausted and not queue:
+                    break
+                continue
+            c0 = eng.cycle.copy()
+            t0 = time.perf_counter()
+            eng.step(step)
+            self.net_time += time.perf_counter() - t0
+            self.net_cycles += step
+            self.useful += int((eng.cycle - c0).sum())
+            # harvest
+            st = eng.state
+            fin = [int(i) for i in np.nonzero((st == sim_cpu.DONE) | (st == sim_cpu.TIMEOUT))[0]
+                   if lane_pk[i] is not None]
+            if fin:
+                done = [i for i in fin if st[i] == sim_cpu.DONE]
+                for i in fin:
+                    if st[i] == sim_cpu.TIMEOUT:
+                        sink.net_timeout(lane_pk[i])
+                if done:
+                    vec = eng.result_vectors(done)
+                    if self.digests:
+                        for i, row in zip(done, vec):
+                            sink.digest(lane_pk[i].seed, hashlib.blake2b(row.tobytes(), digest_size=8).digest())
+                    iss = np.stack([lane_pk[i].iss for i in done])
+                    ok = (vec == iss).all(axis=1)
+                    for k, i in enumerate(done):
+                        p = lane_pk[i]
+                        if ok[k]:
+                            self.n_matched += 1
+                            sink.matched(p)
+                        else:
+                            diffs = cmp.compare(from_vector(iss[k], p.threads), from_vector(vec[k], p.threads))
+                            self.n_mismatched += 1
+                            print(f"seed {p.seed}: MISMATCH " + "; ".join(diffs), flush=True)
+                            sink.mismatched(p, diffs)
+                for i in fin:
+                    lane_pk[i] = None
+                self.n_settled += len(fin)
+            now = time.perf_counter()
+            if now - last_report > 30:
+                last_report = now
+                el = now - t_start
+                print(f"  {self.n_settled}/{self.total} seeds, {self.n_matched} match, {self.n_mismatched} mismatch; "
+                      f"netlist {self.useful / max(self.net_time, 1e-9) / 1e6:.1f} M lane-cycles/s "
+                      f"({self.useful / max(self.net_cycles * L, 1):.0%} of lanes busy), "
+                      f"{self.n_settled / el:.0f} programs/s", flush=True)
+
+
+class _Collect:
+    """run.main's sink: the lists its summary is built from."""
+
+    def __init__(self):
+        self.matched_n, self.mismatched_l, self.long_pk, self.net_timeouts, self.errors = 0, [], [], [], []
+        self.digests = {}
+
+    def matched(self, p):
+        self.matched_n += 1
+
+    def mismatched(self, p, diffs):
+        self.mismatched_l.append((p.seed, diffs))
+
+    def long(self, p):
+        self.long_pk.append(p)
+
+    def net_timeout(self, p):
+        self.net_timeouts.append(p)
+
+    def error(self, seed, message):
+        self.errors.append((seed, message))
+
+    def digest(self, seed, d):
+        self.digests[seed] = d
+
+
+def stream_stats(stream, wall, n_seeds):
+    """The run's throughput, the workers' timing, category counts and ISS
+    coverage, as run.main's summary (and lanes.sweep's report) records them."""
+    L = stream.L
+    useful, net_time = stream.useful, stream.net_time
+    cov = stream.cov
+    coverage = {}
+    if cov["mnemonics"] is not None:
+        for i, mn in enumerate(cov["mnemonics"]):
+            r0, r1 = int(cov["retired"][2 * i]), int(cov["retired"][2 * i + 1])
+            coverage[mn] = {"static": stream.static_total.get(mn, 0), "retired_t0": r0, "retired_t1": r1,
+                            "blocked": int(cov["blocked"][i])}
+    return {
+        "wall_s": round(wall, 1), "programs_per_s": round(n_seeds / wall, 1),
+        "netlist_s": round(net_time, 1), "netlist_useful_lane_cycles": useful,
+        "netlist_lane_cycles_per_s": round(useful / max(net_time, 1e-9)),
+        "netlist_raw_lane_cycles_per_s": round(stream.net_cycles * L / max(net_time, 1e-9)),
+        "lane_utilisation": round(useful / max(stream.net_cycles * L, 1), 3),
+        "main_waiting_for_workers_s": round(stream.idle_wait, 1),
+        "iss_lane_cycles": stream.iss_cycles,
+        "workers_timing": _sum_timing(stream.worker_timing),
+        "categories": dict(sorted(stream.uses_total.items())),
+        "never_in_programs": [m for m in MN_NAMES if not stream.static_total.get(m)],
+        "never_retired": [m for m in MN_NAMES
+                          if coverage and not (coverage[m]["retired_t0"] + coverage[m]["retired_t1"])],
+        "coverage": coverage,
+    }
+
+
+def print_stream_stats(st, a):
+    """The lines run.main prints after its verdict line, from stream_stats."""
+    wt = st["workers_timing"]
+    if wt:
+        print(f"workers ({a.workers} x {wt['iss_lanes']} ISS lanes): {wt['build_ms_per_program']} ms building and "
+              f"{wt['iss_ms_per_program']} ms of ISS per program; of {wt['total_s']} worker-s, {wt['build_s']} building, "
+              f"{wt['iss_s']} ISS, {wt['wait_s']} waiting for seeds, {wt['put_s']} waiting for the main process")
+    print(f"netlist ({a.netlist}, {a.backend}, {a.lanes} lanes): {st['netlist_useful_lane_cycles']:,} useful lane-cycles "
+          f"in {st['netlist_s']:.1f} s = {st['netlist_lane_cycles_per_s'] / 1e6:.2f} M lane-cycles/s "
+          f"({st['lane_utilisation']:.0%} of lane-cycles useful; raw {st['netlist_raw_lane_cycles_per_s'] / 1e6:.2f} M); "
+          f"ISS {st['iss_lane_cycles']:,} lane-cycles in the workers")
+    print("category counts over all seeds: " + ", ".join(f"{k}={v}" for k, v in st["categories"].items()))
+    if st["never_in_programs"]:
+        print("mnemonics in no program: " + ", ".join(st["never_in_programs"]))
+    coverage = st["coverage"]
+    if coverage:
+        ret = sum(v["retired_t0"] + v["retired_t1"] for v in coverage.values())
+        print(f"ISS coverage: {ret:,} instructions retired; never retired: "
+              + (", ".join(st["never_retired"]) or "none") + "; blocked attempts: "
+              + ", ".join(f"{m}={v['blocked']}" for m, v in coverage.items() if v["blocked"]))
+
+
+class sigterm_as_exit:
+    """SIGTERM (a plain kill) raises SystemExit in the main thread, so the
+    cleanup of an exception runs (workers stopped, reports written) instead of
+    the process vanishing and leaving its workers behind."""
+
+    def __enter__(self):
+        import signal
+        import threading
+        self.old = None
+        if threading.current_thread() is threading.main_thread():
+            def term(signum, frame):
+                raise SystemExit(128 + signum)
+            self.old = signal.signal(signal.SIGTERM, term)
+        return self
+
+    def __exit__(self, et, e, tb):
+        import signal
+        if self.old is not None:
+            signal.signal(signal.SIGTERM, self.old)
+        return False
+
+
+class aborting:
+    """Around a run: any exception (or SIGTERM, under sigterm_as_exit) stops
+    the program supply's workers before it propagates, so nothing is left
+    running or hanging at exit."""
+
+    def __init__(self, supply):
+        self.supply = supply
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, et, e, tb):
+        if et is not None:
+            print(f"aborting ({et.__name__}): stopping the program supply", flush=True)
+            self.supply.terminate()
+        return False
+
+
+def add_harness_args(ap):
+    """The options run.main and lanes.sweep share."""
     ap.add_argument("--lanes", type=int, default=4096, help="netlist lanes (multiple of 64)")
     ap.add_argument("--netlist", default="generic", choices=["generic", "signoff"])
     ap.add_argument("--backend", default="cpu", choices=["cpu", "mlx"])
@@ -122,6 +371,38 @@ def main(argv=None):
                     help="vectorised-ISS lanes per worker (default: seeds / (3 x workers), 256..4096)")
     ap.add_argument("--iss-step", type=int, default=16, help="ISS cycles between refills in a worker")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+
+
+def start(a, seeds):
+    """Load the netlist, calibrate the start phase, build the netlist engine and
+    start the program supply for `seeds`: (prog, time0, eng, supply, step)."""
+    from .netlist import load_program
+    from .pipeline import Supply
+    if a.lanes < 64 or a.lanes % 64:
+        raise SystemExit("--lanes must be a positive multiple of 64")
+    step = a.step or (256 if a.backend == "mlx" else 64)
+    prog = load_program(a.netlist)
+    time0, probe = calibrate_start(prog, a.half)
+    print(f"netlist {a.netlist}: {prog.stats['gates']} gates, {prog.stats['flops']} flops, "
+          f"{prog.stats['levels']} levels; start-phase probe {tuple(probe)} -> ISS align_start({time0}); "
+          f"{a.backend}, {a.lanes} lanes, {a.workers} workers", flush=True)
+    eng = make_engine(prog, a.lanes, a.backend, a.post, a.horizon, a.half, step)
+    iss_lanes = a.iss_lanes or int(min(4096, max(256, len(seeds) // (3 * a.workers))))
+    cfg = {"iss_lanes": iss_lanes, "horizon": a.horizon, "len": a.len, "h2c": a.h2c, "threads": a.threads,
+           "half": a.half, "time0": time0, "iss_step": a.iss_step}
+    supply = Supply(seeds, cfg, a.workers, chunk=a.chunk)
+    return prog, time0, eng, supply, step
+
+
+def main(argv=None):
+    with sigterm_as_exit():
+        return _main(argv)
+
+
+def _main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m lanes.run", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--seeds", default="1-64")
+    add_harness_args(ap)
     ap.add_argument("--out", default=str(ROOT / "lanes" / "build" / "run"))
     ap.add_argument("--triage", type=int, default=20, help="mismatching seeds re-run scalar (0: none)")
     ap.add_argument("--json", default=None, help="write the summary as JSON here")
@@ -130,130 +411,24 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.lanes < 64 or a.lanes % 64:
         ap.error("--lanes must be a positive multiple of 64")
-    step = a.step or (256 if a.backend == "mlx" else 64)
 
     seeds = parse_seeds(a.seeds)
     os.makedirs(a.out, exist_ok=True)
-    from .netlist import load_program
     t_start = time.perf_counter()
-    prog = load_program(a.netlist)
-    time0, probe = calibrate_start(prog, a.half)
-    print(f"netlist {a.netlist}: {prog.stats['gates']} gates, {prog.stats['flops']} flops, "
-          f"{prog.stats['levels']} levels; start-phase probe {tuple(probe)} -> ISS align_start({time0}); "
-          f"{a.backend}, {a.lanes} lanes, {a.workers} workers", flush=True)
-    eng = make_engine(prog, a.lanes, a.backend, a.post, a.horizon, a.half, step)
+    prog, time0, eng, supply, step = start(a, seeds)
     L = eng.L
-
-    from .pipeline import Supply
-    iss_lanes = a.iss_lanes or int(min(4096, max(256, len(seeds) // (3 * a.workers))))
-    cfg = {"iss_lanes": iss_lanes, "horizon": a.horizon, "len": a.len, "h2c": a.h2c, "threads": a.threads,
-           "half": a.half, "time0": time0, "iss_step": a.iss_step}
-    supply = Supply(seeds, cfg, a.workers, chunk=a.chunk)
-    exhausted = False
-
-    queue = collections.deque()
-    lane_pk = [None] * L
-    digests = {}
-    matched, mismatched, long_pk, net_timeouts, errors = 0, [], [], [], []
-    uses_total, static_total = collections.Counter(), collections.Counter()
-    cov = {"retired": None, "blocked": None, "mnemonics": None}
-    worker_timing = []
-    iss_cycles = 0
-    net_time = 0.0
-    net_cycles = 0          # cycles stepped (all lanes)
-    useful = 0              # lane-cycles of live lanes
-    idle_wait = 0.0
-    last_report = time.perf_counter()
-    n_settled = 0
-
-    def take(pks):
-        nonlocal iss_cycles
-        for p in pks:
-            if p.iss_status == "cov":            # a worker's coverage, timing and category totals at its end
-                worker_timing.append(p.cov.get("timing"))
-                uses_total.update(p.cov.get("uses", {}))
-                static_total.update(p.cov.get("static", {}))
-                cov["mnemonics"] = p.cov["mnemonics"]
-                for k in ("retired", "blocked"):
-                    cov[k] = p.cov[k] if cov[k] is None else cov[k] + p.cov[k]
-                continue
-            if p.iss_status == "error":
-                errors.append((p.seed, p.error))
-                print(f"seed {p.seed}: ERROR building the program: {p.error}", flush=True)
-                continue
-            iss_cycles += p.iss_cycles
-            if p.iss_status != "done":
-                long_pk.append(p)
-            else:
-                queue.append(p)
-
-    while True:
-        st = eng.state
-        busy = np.isin(st, LIVE)
-        # stock the queue: block only when every lane is idle
-        while not exhausted and len(queue) < L // 2 + 1:
-            w0 = time.perf_counter()
-            items = supply.get(block=not busy.any() and not queue)
-            if not busy.any():
-                idle_wait += time.perf_counter() - w0
-            if items is None:
-                exhausted = True
-                break
-            if not items:
-                break
-            take(items)
-        free = [i for i in np.nonzero(~busy)[0] if lane_pk[i] is None]
-        for lane in free:
-            if not queue:
-                break
-            p = queue.popleft()
-            eng.load_arrays(int(lane), p.words, p.wave, p.sch, p.threads, p.seed)
-            lane_pk[lane] = p
-        st = eng.state
-        busy = np.isin(st, LIVE)
-        if not busy.any():
-            if exhausted and not queue:
-                break
-            continue
-        c0 = eng.cycle.copy()
-        t0 = time.perf_counter()
-        eng.step(step)
-        net_time += time.perf_counter() - t0
-        net_cycles += step
-        useful += int((eng.cycle - c0).sum())
-        # harvest
-        st = eng.state
-        fin = [int(i) for i in np.nonzero((st == sim_cpu.DONE) | (st == sim_cpu.TIMEOUT))[0] if lane_pk[i] is not None]
-        if fin:
-            done = [i for i in fin if st[i] == sim_cpu.DONE]
-            for i in fin:
-                if st[i] == sim_cpu.TIMEOUT:
-                    net_timeouts.append(lane_pk[i])
-            if done:
-                vec = eng.result_vectors(done)
-                if a.save_vectors:
-                    for i, row in zip(done, vec):
-                        digests[lane_pk[i].seed] = hashlib.blake2b(row.tobytes(), digest_size=8).digest()
-                iss = np.stack([lane_pk[i].iss for i in done])
-                ok = (vec == iss).all(axis=1)
-                matched += int(ok.sum())
-                for k in np.nonzero(~ok)[0]:
-                    p = lane_pk[done[k]]
-                    diffs = cmp.compare(from_vector(iss[k], p.threads), from_vector(vec[k], p.threads))
-                    mismatched.append((p.seed, diffs))
-                    print(f"seed {p.seed}: MISMATCH " + "; ".join(diffs), flush=True)
-            for i in fin:
-                lane_pk[i] = None
-            n_settled += len(fin)
-        now = time.perf_counter()
-        if now - last_report > 30:
-            last_report = now
-            el = now - t_start
-            print(f"  {n_settled}/{len(seeds)} seeds, {matched} match, {len(mismatched)} mismatch; netlist "
-                  f"{useful / max(net_time, 1e-9) / 1e6:.1f} M lane-cycles/s ({useful / max(net_cycles * L, 1):.0%} "
-                  f"of lanes busy), {n_settled / el:.0f} programs/s", flush=True)
-
+    sink = _Collect()
+    stream = Stream(eng, supply, step, total=len(seeds), digests=bool(a.save_vectors))
+    with aborting(supply):
+        stream.run(sink, t_start)
     supply.close()
+    matched, mismatched, long_pk, net_timeouts, errors = (sink.matched_n, sink.mismatched_l, sink.long_pk,
+                                                           sink.net_timeouts, sink.errors)
+    digests = sink.digests
+    # every seed settles exactly once; short only if a supply worker died (supply.dead)
+    unsettled = len(seeds) - (matched + len(mismatched) + len(long_pk) + len(net_timeouts) + len(errors))
+    if unsettled:
+        print(f"{unsettled} seeds never settled: program supply workers died {supply.dead}", flush=True)
 
     # the lanes that ran past the stimulus horizon (either side): the whole schedule, scalar
     long_all = long_pk + net_timeouts
@@ -284,51 +459,22 @@ def main(argv=None):
             print(f"triage seed {seed}: " + ("; ".join(td) if td else "no difference on the scalar re-run"),
                   flush=True)
 
-    rate = useful / max(net_time, 1e-9)
-    coverage = {}
-    if cov["mnemonics"] is not None:
-        mns = cov["mnemonics"]
-        for i, mn in enumerate(mns):
-            r0, r1 = int(cov["retired"][2 * i]), int(cov["retired"][2 * i + 1])
-            coverage[mn] = {"static": static_total.get(mn, 0), "retired_t0": r0, "retired_t1": r1,
-                            "blocked": int(cov["blocked"][i])}
     summary = {
         "seeds": len(seeds), "matched": matched, "mismatched": [s for s, _ in mismatched],
         "long": [p.seed for p in long_all],
         "netlist": a.netlist, "backend": a.backend, "lanes": L, "threads": a.threads, "len": a.len,
         "post": a.post, "horizon": a.horizon, "half": a.half, "time0": time0, "workers": a.workers, "h2c": a.h2c,
         "errors": [{"seed": s, "error": e} for s, e in errors],
-        "wall_s": round(wall, 1), "programs_per_s": round(len(seeds) / wall, 1),
-        "netlist_s": round(net_time, 1), "netlist_useful_lane_cycles": useful,
-        "netlist_lane_cycles_per_s": round(rate), "netlist_raw_lane_cycles_per_s": round(net_cycles * L / max(net_time, 1e-9)),
-        "lane_utilisation": round(useful / max(net_cycles * L, 1), 3), "main_waiting_for_workers_s": round(idle_wait, 1),
-        "iss_lane_cycles": iss_cycles,
-        "workers_timing": _sum_timing(worker_timing),
-        "categories": dict(sorted(uses_total.items())),
-        "never_in_programs": [m for m in MN_NAMES if not static_total.get(m)],
-        "never_retired": [m for m in MN_NAMES if coverage and not (coverage[m]["retired_t0"] + coverage[m]["retired_t1"])],
-        "coverage": coverage,
+        **stream_stats(stream, wall, len(seeds)),
         "diffs": {s: d for s, d in mismatched}, "triage": triaged,
     }
+    if unsettled:
+        summary["unsettled"] = unsettled
+        summary["dead_workers"] = supply.dead
     print(f"\n{matched}/{len(seeds)} seeds match, {len(mismatched)} mismatch"
           + (f" ({', '.join(str(s) for s, _ in mismatched[:30])})" if mismatched else "")
           + f"; wall {wall:.1f} s, {len(seeds) / wall:.1f} programs/s")
-    wt = summary["workers_timing"]
-    if wt:
-        print(f"workers ({a.workers} x {wt['iss_lanes']} ISS lanes): {wt['build_ms_per_program']} ms building and "
-              f"{wt['iss_ms_per_program']} ms of ISS per program; of {wt['total_s']} worker-s, {wt['build_s']} building, "
-              f"{wt['iss_s']} ISS, {wt['wait_s']} waiting for seeds, {wt['put_s']} waiting for the main process")
-    print(f"netlist ({a.netlist}, {a.backend}, {L} lanes): {useful:,} useful lane-cycles in {net_time:.1f} s = "
-          f"{rate / 1e6:.2f} M lane-cycles/s ({summary['lane_utilisation']:.0%} of lane-cycles useful; raw "
-          f"{summary['netlist_raw_lane_cycles_per_s'] / 1e6:.2f} M); ISS {iss_cycles:,} lane-cycles in the workers")
-    print("category counts over all seeds: " + ", ".join(f"{k}={v}" for k, v in sorted(uses_total.items())))
-    if summary["never_in_programs"]:
-        print("mnemonics in no program: " + ", ".join(summary["never_in_programs"]))
-    if coverage:
-        ret = sum(v["retired_t0"] + v["retired_t1"] for v in coverage.values())
-        print(f"ISS coverage: {ret:,} instructions retired; never retired: "
-              + (", ".join(summary["never_retired"]) or "none") + "; blocked attempts: "
-              + ", ".join(f"{m}={v['blocked']}" for m, v in coverage.items() if v["blocked"]))
+    print_stream_stats(summary, a)
     if a.save_vectors:
         ks = np.array(sorted(digests), dtype=np.int64)
         np.savez_compressed(a.save_vectors, seeds=ks,
@@ -341,7 +487,7 @@ def main(argv=None):
     if errors:
         print(f"{len(errors)} seeds could not be built: {[s for s, _ in errors][:20]}")
     # 2: some seed could not be run at all; 1: mismatches; 0: every seed matches
-    return 2 if errors else (1 if mismatched else 0)
+    return 2 if (errors or unsettled) else (1 if mismatched else 0)
 
 
 if __name__ == "__main__":

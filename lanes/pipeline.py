@@ -22,7 +22,6 @@ totals once, on its final "cov" packet (the harness only reports totals).
 from __future__ import annotations
 
 import collections
-import queue as queue_mod
 import random
 import time
 
@@ -140,9 +139,28 @@ class Built:
         self.static = static_counts(self.words)
 
 
-def worker(cfg, task_q, out_q):
-    """A long-lived worker: seed chunks from task_q (None ends), packets to
-    out_q in batches (None after the last)."""
+def _exit_with_parent():
+    """A worker blocked in a pipe (waiting for seeds, or for the main
+    process to take a batch) would outlive a main process killed by SIGTERM
+    or SIGKILL; this thread ends it when the parent goes."""
+    import multiprocessing as mp
+    import multiprocessing.connection
+    import os
+    import threading
+    parent = mp.parent_process()
+    if parent is None:
+        return
+
+    def watch():
+        multiprocessing.connection.wait([parent.sentinel])
+        os._exit(1)
+    threading.Thread(target=watch, name="lanes-parent-watch", daemon=True).start()
+
+
+def worker(cfg, task_conn, out_conn):
+    """A long-lived worker: seed chunks from its own pipe task_conn (None
+    ends), packets to its own pipe out_conn in batches (None after the last)."""
+    _exit_with_parent()
     from .iss_vec import VecISS, DONE, TIMEOUT, IDLE
     from .readout import to_vector
     L, horizon, length, h2c_words, threads, half, time0 = (cfg[k] for k in (
@@ -165,9 +183,9 @@ def worker(cfg, task_q, out_q):
             if not pending:
                 w0 = time.perf_counter()
                 try:
-                    item = task_q.get(block=(busy == 0), timeout=None if busy == 0 else 0)
-                except queue_mod.Empty:
-                    break
+                    if busy and not task_conn.poll(0):
+                        break
+                    item = task_conn.recv()
                 finally:
                     tm["wait_s"] += time.perf_counter() - w0
                 if item is None:
@@ -216,18 +234,19 @@ def worker(cfg, task_q, out_q):
             busy -= 1
         if len(batch) >= cfg.get("batch", 64):
             p0 = time.perf_counter()
-            out_q.put(batch)
+            out_conn.send(batch)
             tm["put_s"] += time.perf_counter() - p0
             batch = []
     if batch:
-        out_q.put(batch)
+        out_conn.send(batch)
     # the worker's whole coverage, once, on an empty marker packet
     tm["total_s"] = time.perf_counter() - t_start
     tm["lanes"] = L
-    out_q.put([Packet(-1, threads, None, None, None, None, "cov", 0, {}, {}, cov={**_cov(iss), "timing": tm,
+    out_conn.send([Packet(-1, threads, None, None, None, None, "cov", 0, {}, {}, cov={**_cov(iss), "timing": tm,
                                                                                 "uses": dict(uses_total),
                                                                                 "static": dict(static_total)})])
-    out_q.put(None)
+    out_conn.send(None)
+    out_conn.close()
 
 
 def _cov(iss):
@@ -240,58 +259,126 @@ class Supply:
     yield packet batches (get(block) -> a list, [] if none is ready, None
     when every worker has finished).
 
-    A reader thread drains the workers' queue continuously into a bounded
-    buffer. Without it the pipe is read only between netlist steps: a worker's
-    batch (about 1 MB) moves through the pipe only while the main process is
-    reading, so most of the lanes went unfilled for lack of packets that were
-    already built (workers blocked in put)."""
+    Each worker has its own pipe for seeds and its own pipe for packets, so a
+    worker that dies (OOM kill, crash), even in the middle of sending a 1 MB
+    batch, only closes its own pipes: the reader sees end of file there,
+    records the worker in .dead (its seeds in flight are lost, and the
+    callers report them), and every other worker goes on. A reader thread
+    receives the batches into a bounded buffer as they come (read only
+    between netlist steps, most lanes went unfilled) and keeps each worker
+    holding about iss_lanes + chunk seeds, counting the packets that come back."""
 
     def __init__(self, seeds, cfg, workers, chunk=256, buffered=None):
         import multiprocessing as mp
         import threading
         ctx = mp.get_context("spawn")
-        self.task_q = ctx.Queue()
-        self.out_q = ctx.Queue(maxsize=4 * workers + 8)
-        for i in range(0, len(seeds), chunk):
-            self.task_q.put(list(seeds[i:i + chunk]))
+        # seed chunks are made as needed, so a sweep over millions of seeds
+        # (a range) is never materialised at once
+        self._chunks = (list(seeds[i:i + chunk]) for i in range(0, len(seeds), chunk))
+        self._limit = cfg["iss_lanes"] + chunk        # seeds a worker holds (in its ISS and queued)
+        self.procs, self._task, self._out = [], [], []
         for _ in range(workers):
-            self.task_q.put(None)
-        self.procs = [ctx.Process(target=worker, args=(cfg, self.task_q, self.out_q), daemon=True)
-                      for _ in range(workers)]
-        for p in self.procs:
+            r_task, w_task = ctx.Pipe(duplex=False)
+            r_out, w_out = ctx.Pipe(duplex=False)
+            p = ctx.Process(target=worker, args=(cfg, r_task, w_out), daemon=True)
             p.start()
+            r_task.close()                # the worker holds these ends alone, so its death is EOF here
+            w_out.close()
+            self.procs.append(p)
+            self._task.append(w_task)
+            self._out.append(r_out)
         self.workers = workers
+        self.dead = []                    # workers that exited without finishing
+        self._held = [0] * workers        # seeds sent to a worker whose packets have not come back
+        self._fed = [False] * workers     # the worker has its final None
+        self._exhausted = False
         self.buffered = buffered or 4 * workers + 8     # batches held in the main process
         self._buf = collections.deque()
         self._cv = threading.Condition()
         self._done = False
         self._error = None
+        for i in range(workers):
+            self._top_up(i)
         self._reader = threading.Thread(target=self._drain, name="lanes-supply", daemon=True)
         self._reader.start()
         self.t0 = time.perf_counter()
 
-    def _drain(self):
+    def _top_up(self, i):
+        """Send worker i seed chunks until it holds about _limit seeds; once
+        the seeds run out, every worker gets its final None."""
+        while not self._fed[i] and not self._exhausted and self._held[i] < self._limit:
+            c = next(self._chunks, None)
+            if c is None:
+                self._exhausted = True
+                break
+            if not self._send(i, c):
+                return
+            self._held[i] += len(c)
+        if self._exhausted:
+            for j in range(self.workers):
+                if not self._fed[j]:
+                    self._fed[j] = True
+                    self._send(j, None)
+
+    def _send(self, i, item):
         try:
-            running = self.workers
-            while running:
-                item = self.out_q.get()
-                if item is None:
-                    running -= 1
-                    continue
-                with self._cv:
-                    while len(self._buf) >= self.buffered:
-                        self._cv.wait()
-                    self._buf.append(item)
-                    self._cv.notify_all()
+            self._task[i].send(item)
+            return True
+        except (BrokenPipeError, EOFError, OSError):   # the worker is gone; its reader side reports it
+            self._fed[i] = True
+            return False
+
+    def _drain(self):
+        from multiprocessing.connection import wait
+        try:
+            live = dict(enumerate(self._out))          # worker -> packet pipe still open
+            while live:
+                conns = {c: i for i, c in live.items()}
+                sents = {self.procs[i].sentinel: i for i in live}
+                for obj in wait(list(conns) + list(sents), timeout=5.0):
+                    i = conns.get(obj, sents.get(obj))
+                    if i not in live:
+                        continue
+                    exited = obj in sents
+                    while True:                # an exited worker's pipe holds only whole messages and EOF
+                        try:
+                            item = live[i].recv()
+                        except (EOFError, OSError):
+                            self._lost(i)
+                            del live[i]
+                            break
+                        if item is None:       # the worker finished
+                            live.pop(i).close()
+                            break
+                        self._held[i] -= sum(1 for p in item if p.seed >= 0)
+                        self._top_up(i)
+                        self._put(item)
+                        if not exited:
+                            break
         except BaseException as e:              # surfaced by get()
             self._error = e
         with self._cv:
             self._done = True
             self._cv.notify_all()
 
+    def _lost(self, i):
+        p = self.procs[i]
+        p.join(timeout=2)
+        self.dead.append({"pid": p.pid, "exitcode": p.exitcode, "seeds_lost": self._held[i]})
+        self._fed[i] = True
+        print(f"program supply: worker {p.pid} exited with code {p.exitcode} before finishing; "
+              f"the {self._held[i]} seeds it held are lost", flush=True)
+
+    def _put(self, item):
+        with self._cv:
+            while len(self._buf) >= self.buffered:
+                self._cv.wait()
+            self._buf.append(item)
+            self._cv.notify_all()
+
     def get(self, block):
         """A batch of packets, [] if none is ready (block=False), None when
-        every worker has finished."""
+        every worker has finished (or died: see .dead)."""
         with self._cv:
             while not self._buf and not self._done:
                 if not block:
@@ -306,5 +393,13 @@ class Supply:
         return None
 
     def close(self):
+        for p in self.procs:
+            p.join(timeout=5)
+
+    def terminate(self):
+        """Abort: stop the workers now (after an exception or a signal)."""
+        for p in self.procs:
+            if p.is_alive():
+                p.terminate()
         for p in self.procs:
             p.join(timeout=5)

@@ -24,13 +24,13 @@ reference; the existing sweeps keep running as they are.
 | `iss_vec.py` | `tools/tempo/iss.py` ported to arrays of shape [L]; lockstep-identical to the scalar `Machine`. `iss_lockstep.py` checks that and benchmarks it. |
 | `stim.py` | `stimulus.make_schedule` reproduced bit for bit with numpy's MT19937 (0.6 ms instead of 8 ms per seed); `schedule_packed` goes straight to the packed event format both simulators load (0.5 ms). |
 | `fastasm.py` | An assembler for the language `test/cosim/gen.py` emits, word-identical to `tools/tempo/asm.py` (0.07 ms instead of 1.3 ms per two-thread program): per-line actions cached by text, one pass, fix-ups at the end. Anything outside its subset, and anything asm.py rejects, raises `Unsupported` and the caller falls back to asm.py. |
-| `pipeline.py` | The harness's program supply: long-lived worker processes, each building programs (`make_program` with `fastasm`, `schedule_packed`, the boot waveform, static counts) into one large vectorised ISS whose lanes are refilled as programs finish, and a reader thread in the main process that drains their packets continuously. |
+| `pipeline.py` | The harness's program supply: long-lived worker processes, each building programs (`make_program` with `fastasm`, `schedule_packed`, the boot waveform, static counts) into one large vectorised ISS whose lanes are refilled as programs finish, and a reader thread in the main process that hands out seeds and drains the packets continuously. Each worker has its own seed and packet pipes, so a worker that dies (even mid-send) costs only the seeds it held, which are reported; workers exit with their parent. |
 | `jobs.py` | A seed's program as `test/cosim` builds it (`fast_make_program`: `common.make_program` with one assembly instead of two, identical output) and the per-chunk worker task (packets for a list of seeds) that `names.py`, `whatif.py` and the tests use. |
 | `readout.py` | The compared state of a lane as a fixed 284-word vector, extracted for thousands of lanes at once. |
 | `events.py` | The per-lane pad-edge fingerprint: a splitmix64 rolling hash of (TIME, pin, level) plus a count. |
 | `run.py` | The harness (below). |
-| `whatif.py` | Classifies a mismatching seed against the known causes (below): ISS subclasses modelling findings 15 to 18, and a longer ISS post-halt window for the generator artefact A1. |
-| `sweep.py` | A long unattended run: blocks of seeds through `run.py`, every mismatch classified, a running report listing the seeds with a new cause. |
+| `whatif.py` | Classifies a mismatching seed against the known causes (below): ISS subclasses modelling findings 15 to 18, and a longer ISS post-halt window for the generator artefact A1. `classify_many` re-runs up to 256 seeds in the lanes of one CPU netlist, each read out in the cycle it finishes (exactly what a one-lane run reads). |
+| `sweep.py` | A long unattended run: every block of seeds streams through one program supply and one netlist loop (`run.Stream`), mismatches are classified in the background as they come, one JSON report per block and a running report listing the seeds with a new cause. |
 | `mutation.py` | M6: every mutant of `test/mutation/campaign.py` synthesized to its own netlist and run against thousands of programs. |
 | `faults.py` | M6: parallel fault simulation: stuck-at faults at sampled gate outputs, one per 32-lane group of one netlist, all running the same programs. |
 | `trace.py` | One seed side by side: the scalar ISS's retired instructions and pad edges against the netlist's pad edges and any named RTL signal, cycle by cycle. |
@@ -72,6 +72,7 @@ python -m lanes.run --seeds 1-10000 --lanes 4096                                
 python -m lanes.run --seeds 1-100000 --lanes 16384 --backend mlx --workers 16   # GPU (M5 Max; 11 workers on the mini)
 python -m lanes.run ... --netlist signoff                                       # the signoff netlist
 python -m lanes.whatif --json run.json                                          # classify its mismatches
+python -m lanes.sweep --start 2000001 --blocks 10 --workers 10                  # 1M seeds, classified (mini: ~4 min)
 python -m lanes.trace --seed 4656 --from 380 --to 400 --signals u_top.pout_q   # one seed, side by side
 lanes/remote.sh sync && lanes/remote.sh run m3 --seeds 1-10000 --lanes 4096     # on the mini
 python -m pytest lanes/tests                                                    # ~2 min
@@ -98,7 +99,24 @@ a timed output still queued at HALT, see VERIFICATION.md section 8), one that
 matches with an ISS subclass modelling **findings 15**, **15-16** or
 **15-18** is F15, F16 or F17, and anything else is **new** and needs a human (`trace.py`, then
 `test/cosim` on the RTL to confirm, then a new entry in VERIFICATION.md and a
-new variant in `whatif.py`).
+new variant in `whatif.py`). The re-run's netlist side is ~95% of the cost, and
+a CPU netlist cycle costs about as much for 64 lanes as for one, so seeds are
+classified in chunks sharing one netlist (`classify_many`): the 1,095
+mismatches of a million seeds take 18 s instead of 390 s on 16 cores, with the
+same cause for every seed and identical netlist results (every compared field
+and all 183,174 recorded pad edges) to the one-lane runs.
+
+`sweep.py` runs a sweep as one stream: all blocks go through one program
+supply and one netlist loop, so the pipeline fills and drains once, not once
+per block; mismatches go to a small process pool 64 at a time while the run
+goes on; a block's report is written once its seeds have settled and their
+classifications are back. Failures stay loud: a classification that fails is
+retried seed by seed and a seed that still fails is reported with its diffs; a
+supply worker that dies is reported and its blocks are written "incomplete"
+with what they found; SIGTERM or an exception stops every worker (none is left
+running) and marks the report "aborted". Exit status 2 means some seed could
+not be built, run or classified; 1, a new cause or a mismatch that does not
+reproduce; 0, only known causes.
 
 ## Results (2026-09-18)
 
@@ -113,6 +131,7 @@ new variant in `whatif.py`).
 | sweep | 1,000,000 two-thread seeds (300,001-1,300,000), GPU, `lanes/sweep.py` | 19 minutes including classification: 998,866 match; 1,134 mismatches, all known causes (756 A1, 282 finding 15, 96 finding 16) |
 | sweep | 500,000 single-thread seeds (100,001-600,000), GPU | 11 minutes: 499,419 match; 581 mismatches, all known causes (253 A1, 257 findings 17/18, 58 finding 15, 13 finding 16) |
 | supply | 1,000,000 two-thread seeds (1-1,000,000) on the mini with the streaming supply (`pipeline.py`, `fastasm.py`) | 215 s: 998,905 match; 1,095 mismatches, all known causes (721 A1, 278 finding 15, 96 finding 16); seeds 1-100,000 give M4's 92 with the same diffs |
+| streamed sweep | 1,000,000 two-thread seeds (2,000,001-3,000,000) on the mini, `lanes/sweep.py --workers 10` | 236 s including classification (the per-block sweep: 458 s): 998,880 match; 1,120 mismatches, all known causes (791 A1, 259 finding 15, 70 finding 16), identical block by block to the per-block sweep |
 | M6 | the RTL mutation catalogue (`test/mutation/campaign.py`) and gate-level stuck-at faults at scale | 33 of the 45 mutants that change the netlist killed with ~4,094 programs each (the campaign's 6-seed co-simulation: 7); the survivors are host-side paths, r0 writes, reset timing, one equivalent mutant and two generator gaps. 4,096 stuck-at faults, one per 32-lane group of one netlist: 74.7% (generic) / 75.8% (signoff) detected with 256 programs each (VERIFICATION.md 4b) |
 
 Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
@@ -140,7 +159,7 @@ End to end with the streaming supply (`pipeline.py`, `fastasm.py`;
 
 | Run | Before | Now |
 |---|---|---|
-| M4's run on the M5 Max: 100,000 seeds, 16,384 lanes, 16 workers | 97.6 s, 1,024 programs/s | 33.6 s, 2,979 programs/s; the same 92 mismatches, diffs and category counts |
+| M4's run on the M5 Max: 100,000 seeds, 16,384 lanes, 16 workers | 97.6 s, 1,024 programs/s | 26.6 s, 3,759 programs/s; the same 92 mismatches, diffs and category counts (first measured as 33.6 s while a stray process held a core) |
 | 1,000,000 seeds on the mini: 16,384 lanes, 11 workers | (the M5 Max's million-seed sweep: 19 minutes including classification) | 215 s, 4,651 programs/s (16.7 million an hour), lanes 85% busy, plus 6.5 minutes to classify; 1,095 mismatches, all known causes (721 A1, 278 finding 15, 96 finding 16); seeds 1-100,000 give M4's 92 with the same diffs |
 
 What changed, per two-thread program:
@@ -163,14 +182,21 @@ balance the 16,384-lane GPU at ~5,000 programs/s. More GPU lanes do not
 help: the workers become the limit and each GPU step takes longer, which
 lengthens the end-of-run tail (100,000 seeds on the mini: 2,644 programs/s
 at 32,768 lanes, 2,365 at 65,536). On the M5 Max the 16 workers set the pace
-(2.2 ms building and 1.5 ms of ISS per program there). A 100,000-seed run
+(1.5 ms building and 1.1 ms of ISS per program there). A 100,000-seed run
 spends ~20 of its ~35 s filling and draining the pipeline. The first packets
 arrive after ~6 s, and the last long programs keep the GPU stepping at
 ~1,000 cycles/s. Long runs are the efficient unit.
-Classifying mismatches (`whatif.py`, scalar re-runs) now takes longer than
-finding them: ~4.6 CPU-seconds per mismatching seed, or 6.5 minutes on 16
-cores for the 1,095 of a million seeds. That is the next limit for
-`sweep.py`.
+
+Sweeps (2026-09-19). Classifying the mismatches with one scalar netlist
+lane per seed took longer than finding them (6.5 minutes on 16 cores for the
+1,095 of a million seeds), and `sweep.py` ran each 100,000-seed block as its
+own run, paying the pipeline's fill and drain every time. With batched
+classification and the streamed sweep, a million seeds on the mini take 236 s
+including classification (4,236 programs/s, 15 million an hour), against
+458 s for the per-block sweep with batched classification, with identical
+results block by block. Classification in the background costs the run a
+little CPU on the mini's 12 cores, so 10 workers do slightly better there than
+11 (236-240 s against 246 s).
 
 ## Limits and choices
 
