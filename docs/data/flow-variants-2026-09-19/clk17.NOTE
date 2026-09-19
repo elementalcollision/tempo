@@ -1,0 +1,1 @@
+clk17 (CLOCK_PERIOD 17 at 60 % density): stopped by hand on 2026-09-19 in detailed routing (iteration 43 of 64, 4 violations left, converging slowly from 306); superseded by dens65clk17, which routes clean at the same clock target.

@@ -1,0 +1,2 @@
+PASS test_system TESTS=6 PASS=6 FAIL=0 SKIP=0                3352020.00         169.52      19773.33
+PASS test_firmware TESTS=11 PASS=11 FAIL=0 SKIP=0                  17692720.01        1031.49      17152.64

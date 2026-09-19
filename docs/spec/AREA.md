@@ -433,10 +433,44 @@ What it settles:
   monotonic and single-knob differences of about 0.3 ns should be read as
   placement sensitivity, not as a trend.
 
-Open: a second batch around the two winners (65 % with the 18 ns target,
-densities 62/67/70), and the full re-validation (gate-level tests, precheck,
-CI) that any replacement of sprint-6h as the submission candidate needs.
+### Second batch (2026-09-19): around the two winners
+
+Eight variants at once on one 32-vCPU cpu5c pod. Setup slack is given at the
+variant's own clock target and, for the clock variants, re-timed at the real
+20 ns clock (post-layout STA on the same extracted layout,
+`scripts/pod_sta.sh`).
+
+| run | knobs | DRC | util | setup slow @ target | setup slow @ 20 ns | hold fast | hold typ | result |
+|---|---|---|---|---|---|---|---|---|
+| 6h (signoff) | 60 %, 20 ns | 0 | 71.2 % | +0.95 | +0.95 | +0.16 | +0.35 | reference |
+| **dens65clk17** | 65 %, 17 ns | 0 | 71.0 % | +0.80 | **+3.80** | +0.21 | +0.45 | closes at 58.8 MHz; validated, see below |
+| dens65clk18 | 65 %, 18 ns | 0 | 70.9 % | +0.57 | +2.57 | +0.21 | +0.47 | closes; gate-level tests pass |
+| dens65clk19 | 65 %, 19 ns | 0 | 70.9 % | +1.09 | +2.09 | +0.23 | +0.52 | closes; gate-level tests pass |
+| dens55clk18 | 55 %, 18 ns | 0 | 71.0 % | +0.83 | about +2.8 | +0.12 | +0.32 | closes, hold thinner than 6h; gate-level tests pass |
+| dens62 | 62 % | 0 | 70.9 % | +0.81 | +0.81 | +0.21 | +0.45 | closes; gate-level tests pass |
+| dens67 | 67 % | 0 | 70.9 % | +0.39 | +0.39 | +0.25 | +0.52 | closes, thin setup; gate-level tests pass |
+| dens70 | 70 % | – | 71.0 % | – | – | – | – | local congestion: repair not converged after 3 h 16 min; stopped |
+| clk17 | 60 %, 17 ns | (4) | – | – | – | – | – | detailed routing at 4 violations by iteration 43; stopped, superseded by dens65clk17 |
+
+**dens65clk17 is a validated candidate to replace sprint-6h**, with every
+step of the validation run on the pod: all 72 flow steps clean (routing DRC 0,
+antenna 0, LVS 0); at the real 20 ns clock setup +11.11 / +8.65 / +3.80 ns
+and hold +0.21 / +0.45 / +0.86 ns at fast / typ / slow, TNS 0 (four times the
+signoff run's slow-corner setup margin and about 30 % more fast-corner hold);
+its netlist passes the gate-level system tests (6 of 6) and firmware tests
+(11 of 11) (`scripts/pod_gl_test.sh`); and the Tiny Tapeout precheck of its
+GDS (`scripts/pod_precheck.sh`) gives the same table as sprint-6h: foundry
+DRC and all geometry checks pass, the same two SRAM-macro checks fail
+(36 LEF pin errors, layers (25,0) and (16,0)). The density axis alone stays
+jagged (62 %: +0.81, 65 %: +1.33, 67 %: +0.39 ns), so the clock target is
+the knob that buys margin reliably: over-constraining the implementation to
+17 ns makes the repair steps work harder on exactly the paths that limit
+20 ns operation. Adopting it means `PL_TARGET_DENSITY_PCT: 65` and
+`CLOCK_PERIOD: 17` in `src/config.json` (info.yaml's 50 MHz unchanged), a CI
+tag run for the bit-identical rebuild, and a new submission; that decision is
+open.
 Runtime and cost: about 2 h 15 min per flow on a cpu5c pod and about 5 h on
 the older cpu3c pods (both with two flows per 8 vCPU); the trial and the
-batch together cost $7.22. The final metrics of every completed variant are
+first batch together cost $7.22, the second batch (flows, gate-level tests,
+re-timing and precheck, 3 h 50 min of one 32-vCPU pod) $4.27. The final metrics of every completed variant are
 kept in `docs/data/flow-variants-2026-09-19/`.

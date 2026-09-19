@@ -76,7 +76,21 @@ the routability cliff), and both alternative synthesis strategies. Table and
 conclusions: `docs/spec/AREA.md`, "Flow exploration on RunPod". Prefer cpu5c
 pods: about 2 h 15 min per flow against about 5 h on the loaded cpu3c hosts.
 
-## Second batch (2026-09-19)
+## Second batch (2026-09-19): results
+
+All eight flows on one 32-vCPU cpu5c pod in about 3 h 50 min including the
+validation, $4.27. Six variants close; `dens65clk17` (65 % density, 17 ns
+clock target) is the best: at the real 20 ns clock +3.80 ns setup at the slow
+corner and +0.21 ns hold at the fast corner, against +0.95 / +0.16 for
+sprint-6h. Its whole validation ran on the pod too: gate-level system and
+firmware tests (`scripts/pod_gl_test.sh`: Icarus from nix, Python 3.12 from
+uv, because the base image is Ubuntu 20.04), the re-timing at 20 ns
+(`scripts/pod_sta.sh`: `--with-initial-state <rcx>/state_out.json --only
+OpenROAD.STAPostPNR`), and the Tiny Tapeout precheck
+(`scripts/pod_precheck.sh`: KLayout and Magic from nix), which gives the same
+table as sprint-6h. Table and conclusions: `docs/spec/AREA.md`.
+
+## Second batch (2026-09-19): plan
 
 Around the first batch's two winners: `dens65clk18`, `dens65clk19`,
 `dens65clk17`, `dens55clk18`, `clk17`, and densities 62, 67 and 70 %, all

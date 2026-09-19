@@ -1,0 +1,1 @@
+dens70 (PL_TARGET_DENSITY_PCT 70): stopped by hand on 2026-09-19 after 3 h 16 min, still in the post-GRT repair stages (2,687 global-routing passes, the router dropping NDRs on clock nets for congestion); utilisation 71.0 % at that point, below the routability cliff, so the problem is local congestion from the dense placement. Negative result.
