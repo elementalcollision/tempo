@@ -210,6 +210,26 @@ _SER_FIELDS = [(f.name, getattr(SerState(0), f.name)) for f in fields(SerState)
 _SER_EXTRA = [(p + "_v", False) for p in _SER_PEND] + [(p, 0) for p in _SER_PEND]
 
 
+def _ext_loaded():
+    """The ext word load() writes (computed once)."""
+    ext = 0xFFFFFF
+    for i in range(19, 24):
+        ext &= ~(1 << i)
+    ext &= ~(1 << 16)
+    ext |= 1 << 17
+    ext &= ~(1 << 18)
+    return ext
+
+
+_EXT_LOADED = _ext_loaded()
+
+# per-lane int64 fields that load() sets to 0 (the others: ext and the schedule pointers)
+_LANE_ZEROED = ("time", "slot_phase", "pout", "dir", "od", "sync0", "sync1", "pins_tick", "pins_prev",
+                "prev_drive", "pinlog_len", "pin_count", "signals", "host_flags", "irq_mask", "scratch",
+                "c2h_head", "c2h_n", "h2c_head", "h2c_n", "time0", "threads_used", "cycles",
+                "run_cycles", "post_count")
+
+
 def _dtype_of(default):
     return np.bool_ if isinstance(default, bool) else np.int64
 
@@ -228,23 +248,29 @@ class VecISS:
         self._arange = np.arange(L, dtype=np.int64)
         self._arange2 = np.arange(N2, dtype=np.int64)
 
+        # Every [2L] thread field (t_<name>) and serializer field (s_<name>) is a
+        # row of one [n, 2L] block per prefix and dtype, and the per-lane fields
+        # that load() zeroes are rows of one [n, L] block, so resetting a lane
+        # (_reset_lane) is one assignment per block instead of one per field.
+        self._field_blocks = []                   # (block, defaults as a column)
+        for prefix, flds in (("t_", _TH_FIELDS + _TH_EXTRA), ("s_", _SER_FIELDS + _SER_EXTRA)):
+            for dt in (np.bool_, np.int64):
+                sel = [(name, dflt) for name, dflt in flds if _dtype_of(dflt) is dt]
+                blk = np.zeros((len(sel), N2), dtype=dt)
+                for i, (name, _) in enumerate(sel):
+                    setattr(self, prefix + name, blk[i])
+                self._field_blocks.append((blk, np.array([dflt for _, dflt in sel], dtype=dt)[:, None]))
         # ---- threads
-        for name, dflt in _TH_FIELDS + _TH_EXTRA:
-            setattr(self, "t_" + name, np.zeros(N2, dtype=_dtype_of(dflt)))
         self.t_regs = np.zeros((N2, 8), dtype=np.int64)
         self.t_toq_t = np.zeros((N2, 2), dtype=np.int64)
         self.t_toq_val = np.zeros((N2, 2), dtype=np.int64)
         self.t_toq_mask = np.zeros((N2, 2), dtype=np.int64)
         self.t_toq_enq = np.zeros((N2, 2), dtype=np.int64)
-        # ---- serializers
-        for name, dflt in _SER_FIELDS + _SER_EXTRA:
-            setattr(self, "s_" + name, np.zeros(N2, dtype=_dtype_of(dflt)))
         # ---- lanes
-        for name in ("time", "slot_phase", "pout", "dir", "od", "ext", "sync0", "sync1", "pins_tick",
-                     "pins_prev", "prev_drive", "pinlog_len", "pin_count", "signals", "host_flags", "irq_mask",
-                     "scratch", "c2h_head", "c2h_n", "h2c_head", "h2c_n", "time0", "threads_used",
-                     "cycles", "run_cycles", "post_count",
-                     "sched_row", "sched_ptr", "sched_end", "sched_next_t"):
+        self._lane_block = np.zeros((len(_LANE_ZEROED), L), dtype=np.int64)
+        for i, name in enumerate(_LANE_ZEROED):
+            setattr(self, name, self._lane_block[i])
+        for name in ("ext", "sched_row", "sched_ptr", "sched_end", "sched_next_t"):
             setattr(self, name, np.zeros(L, dtype=np.int64))
         self.illegal = np.zeros(L, dtype=np.bool_)
         self.h2c_ovf = np.zeros(L, dtype=np.bool_)
@@ -279,23 +305,12 @@ class VecISS:
 
     def _reset_lane(self, lane):
         t0, t1 = 2 * lane, 2 * lane + 1
-        for name, dflt in _TH_FIELDS + _TH_EXTRA:
-            a = getattr(self, "t_" + name)
-            a[t0] = dflt
-            a[t1] = dflt
+        for blk, dflt in self._field_blocks:        # every t_ and s_ field of both threads / units: its default
+            blk[:, t0:t1 + 1] = dflt
         self.t_pc[t1] = 0x200
         for a in (self.t_regs, self.t_toq_t, self.t_toq_val, self.t_toq_mask, self.t_toq_enq):
-            a[t0] = 0
-            a[t1] = 0
-        for name, dflt in _SER_FIELDS + _SER_EXTRA:
-            a = getattr(self, "s_" + name)
-            a[t0] = dflt
-            a[t1] = dflt
-        for name in ("time", "slot_phase", "pout", "dir", "od", "sync0", "sync1", "pins_tick", "pins_prev",
-                     "prev_drive", "pinlog_len", "pin_count", "signals", "host_flags", "irq_mask", "scratch",
-                     "c2h_head", "c2h_n", "h2c_head", "h2c_n", "time0", "threads_used", "cycles",
-                     "run_cycles", "post_count"):
-            getattr(self, name)[lane] = 0
+            a[t0:t1 + 1] = 0
+        self._lane_block[:, lane] = 0                # every _LANE_ZEROED field
         self.ext[lane] = 0xFFFFFF
         self.illegal[lane] = False
         self.h2c_ovf[lane] = False
@@ -325,10 +340,16 @@ class VecISS:
         r = self._row_key.get(key)
         if r is None or self._row_keep.get(r, (None,))[0] is not schedule:
             if isinstance(schedule, np.ndarray):
-                # packed events (lanes.stim.schedule_packed): t << 4 | (pin - 19) << 1 | level
+                # packed events (lanes.stim.schedule_packed): t << 4 | (pin - 19) << 1 | level, to
+                # t << 8 | pin << 1 | level, whose low byte is the packed low 4 bits + (19 << 1)
                 e = schedule.astype(np.int64)
                 t = e >> 4
-                ev = ((t << 8) | ((((e >> 1) & 7) + 19) << 1) | (e & 1))[t <= horizon]
+                inside = t <= horizon
+                e &= 15
+                e += 19 << 1
+                t <<= 8
+                t |= e
+                ev = t if inside.all() else t[inside]
             else:
                 ev = [(t << 8) | ((p & 0x1F) << 1) | (1 if v else 0) for (t, p, v) in schedule if t <= horizon]
             n = len(ev)
@@ -364,16 +385,12 @@ class VecISS:
         self._reset_lane(lane)
         self.threads_used[lane] = threads
         w = np.asarray(words, dtype=np.int64) & M32
-        if len(w):
+        if len(w) > 1024:
             self.mem[lane, np.arange(len(w)) & 1023] = w
+        elif len(w):
+            self.mem[lane, :len(w)] = w
         self.irq_mask[lane] = irq_mask & 0x3FF
-        ext = 0xFFFFFF
-        for i in range(19, 24):
-            ext &= ~(1 << i)
-        ext &= ~(1 << 16)
-        ext |= 1 << 17
-        ext &= ~(1 << 18)
-        self.ext[lane] = ext
+        self.ext[lane] = _EXT_LOADED
         assert len(h2c) <= 4, "H2C pre-load exceeds the FIFO depth"
         for i, x in enumerate(h2c):
             self.h2c[lane, i] = x & M32

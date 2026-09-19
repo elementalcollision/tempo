@@ -183,3 +183,46 @@ def test_packed_schedule_load_matches_list():
         b.run_until_done()
         for lane in range(16):
             assert a.result(lane) == b.result(lane)
+
+
+def _lane_state(vec, lane):
+    """Every per-lane and per-thread array of `vec` at `lane`, and its schedule row."""
+    out = {}
+    for k, x in vars(vec).items():
+        if isinstance(x, np.ndarray) and not k.startswith("_"):
+            if x.shape[:1] == (vec.L,):
+                out[k] = x[lane].tolist()
+            elif x.shape[:1] == (2 * vec.L,):
+                out[k] = x[2 * lane:2 * lane + 2].tolist()
+    r = int(vec.sched_row[lane])
+    out["schedule"] = vec._rows[r, :int(vec.sched_end[lane])].tolist() if r >= 0 else None
+    return out
+
+
+def test_reload_resets_every_field():
+    """A lane loaded after other programs ran in it (and in its neighbours) is
+    in exactly the state of a lane loaded fresh, field by field, and runs the
+    same; thread / serializer fields are rows of shared blocks (_reset_lane)."""
+    from lanes import stim
+    from lanes.jobs import make_job
+    L = 6
+    dirty, fresh = V.VecISS(L, max_cycles=16384), V.VecISS(L, max_cycles=16384)
+    for rnd in range(3):
+        for lane in range(L):
+            j = make_job((1000 * rnd + lane + 7, 60, 3, 2 - (lane % 2), 16384))
+            dirty.load(lane, j.words, j.h2c, 0, j.threads, j.irq_mask, stim.schedule_packed(j.seed, 300_000,
+                                                                                            keep=16384))
+        dirty.run_until_done()
+    names = _lane_state(fresh, 0)
+    assert len(names) > 140 and {"t_pc", "t_crc_width", "s_msb_first", "s_tx_hold_time", "time", "ext"} <= set(names)
+    for lane, (seed, threads, time0) in enumerate([(5, 2, 0), (6, 1, 1), (7, 2, 5), (8, 1, 0), (9, 2, 3), (10, 2, 0)]):
+        j = make_job((seed, 60, 3, threads, 16384))
+        sch = stim.schedule_packed(seed, 300_000, keep=16384)
+        dirty.load(lane, j.words, j.h2c, time0, threads, j.irq_mask, sch)
+        fresh.load(lane, j.words, j.h2c, time0, threads, j.irq_mask, sch)
+        assert _lane_state(dirty, lane) == _lane_state(fresh, lane)
+    dirty.run_until_done()
+    fresh.run_until_done()
+    for lane in range(L):
+        assert dirty.result(lane) == fresh.result(lane)
+        assert _lane_state(dirty, lane) == _lane_state(fresh, lane)

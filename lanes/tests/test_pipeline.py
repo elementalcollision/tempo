@@ -12,6 +12,20 @@ from lanes.jobs import run_chunk
 from cosim.common import make_program, ALL_OPS
 
 
+def test_static_counts_match_isa_decode():
+    """static_counts names words as isa.decode does (jobs.make_job's counts), for programs and random words."""
+    import random
+    from tools.tempo import isa
+    rng = random.Random(9)
+    cases = [pipeline._uint32(pipeline.make_program(s, 60, ALL_OPS, 3, 2 - s % 2, True)[1]) for s in range(1, 150)]
+    cases += [np.array([rng.getrandbits(32) if rng.random() < 0.7 else 0 for _ in range(rng.randint(0, 300))],
+                       dtype=np.uint32) for _ in range(400)]
+    for w in cases:
+        exp = collections.Counter(isa.decode(int(x)).mnemonic for x in w if x)
+        got = pipeline.static_counts(w)
+        assert got == dict(exp) and all(type(v) is int for v in got.values())
+
+
 @pytest.mark.parametrize("threads", [1, 2])
 def test_make_program_identical(threads):
     for seed in list(range(1, 200)) + [99_999, 1_234_567]:

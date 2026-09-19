@@ -21,6 +21,7 @@ totals once, on its final "cov" packet (the harness only reports totals).
 """
 from __future__ import annotations
 
+import array
 import collections
 import random
 import time
@@ -105,18 +106,35 @@ _MN = None
 
 def static_counts(words):
     """{mnemonic: count} of the nonzero words, as isa.decode names them
-    (undefined encodings count as NOP)."""
+    (undefined encodings count as NOP), in the order of first mnemonic index."""
     global _MN
     from .iss_vec import DECODE_TABLE, MNEMONICS
     if _MN is None:
         _MN = [m if not m.startswith("ILL_") else "NOP" for m in MNEMONICS]
-    w = words[words != 0].astype(np.int64)
+    w = words[words != 0]
     ids = DECODE_TABLE[((w >> 22) & 0x3F0) | ((w >> 16) & 0xF)]
-    c = collections.Counter()
-    for i, n in enumerate(np.bincount(ids, minlength=len(_MN))):
-        if n:
-            c[_MN[i]] += int(n)
-    return dict(c)
+    n = np.bincount(ids, minlength=len(_MN))
+    nz = np.flatnonzero(n)
+    c = {}
+    for i, k in zip(nz.tolist(), n[nz].tolist()):
+        m = _MN[i]
+        c[m] = c.get(m, 0) + k
+    return c
+
+
+_U32 = next((c for c in "IL" if array.array(c).itemsize == 4), None)     # array.array's uint32 typecode
+
+
+def _uint32(words):
+    """np.asarray(words, dtype=np.uint32) for the assembler's list of words,
+    through array.array (a quarter of the cost; anything it refuses goes the
+    numpy way)."""
+    if _U32 is not None and type(words) is list:
+        try:
+            return np.array(array.array(_U32, words), dtype=np.uint32)
+        except (TypeError, OverflowError, ValueError):
+            pass
+    return np.asarray(words, dtype=np.uint32)
 
 
 class Built:
@@ -132,7 +150,7 @@ class Built:
             if list(words) != list(ref):
                 raise AssertionError(f"lanes.fastasm disagrees with tools.tempo.asm on seed {seed}")
         self.seed, self.threads, self.h2c, self.uses = seed, threads, h2c, uses
-        self.words = np.asarray(words, dtype=np.uint32)
+        self.words = _uint32(words)
         self.irq_mask = irq_mask_for(seed)
         self.sch = stim.schedule_packed(seed, MAX_CYCLES, keep=horizon)
         self.wave = host.boot_wave_np(h2c, self.irq_mask, threads, half)

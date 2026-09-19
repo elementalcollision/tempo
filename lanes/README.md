@@ -22,7 +22,7 @@ reference; the existing sweeps keep running as they are.
 | `sim_mlx.py` | The same, as one generated Metal kernel (`mx.fast.metal_kernel`) that runs K cycles of every lane per launch with the lane machinery on the device; state buffers are MLX arrays updated in place and shared with numpy (unified memory). Bit-identical to `sim_cpu`. |
 | `host.py` | The host side of a lane's boot as a per-cycle waveform: reset, `WRITE_CSR IRQ_MASK`, `PUSH` of the pre-loaded H2C words, `WRITE_CSR CTRL` (run + time_rst), SPI mode 0 exactly as `test/tempo_tb/spi_host.py` drives it. |
 | `iss_vec.py` | `tools/tempo/iss.py` ported to arrays of shape [L]; lockstep-identical to the scalar `Machine`. `iss_lockstep.py` checks that and benchmarks it. |
-| `stim.py` | `stimulus.make_schedule` reproduced bit for bit with numpy's MT19937 (0.6 ms instead of 8 ms per seed); `schedule_packed` goes straight to the packed event format both simulators load (0.5 ms). |
+| `stim.py` | `stimulus.make_schedule` reproduced bit for bit with numpy's MT19937 (0.6 ms instead of 8 ms per seed); `schedule_packed` goes straight to the packed event format both simulators load (0.13 ms on the M5 Max): the generator is seeded with MT19937's `init_by_array` as `random.seed` does it (no Python `Random` state copied), and each pin's last draw is found in running sums of the gaps kept at block boundaries, so only the kept events are cumulated. |
 | `fastasm.py` | An assembler for the language `test/cosim/gen.py` emits, word-identical to `tools/tempo/asm.py` (0.07 ms instead of 1.3 ms per two-thread program): per-line actions cached by text, one pass, fix-ups at the end. Anything outside its subset, and anything asm.py rejects, raises `Unsupported` and the caller falls back to asm.py. |
 | `pipeline.py` | The harness's program supply: long-lived worker processes, each building programs (`make_program` with `fastasm`, `schedule_packed`, the boot waveform, static counts) into one large vectorised ISS whose lanes are refilled as programs finish, and a reader thread in the main process that hands out seeds and drains the packets continuously. Each worker has its own seed and packet pipes, so a worker that dies (even mid-send) costs only the seeds it held, which are reported; workers exit with their parent. |
 | `jobs.py` | A seed's program as `test/cosim` builds it (`fast_make_program`: `common.make_program` with one assembly instead of two, identical output) and the per-chunk worker task (packets for a list of seeds) that `names.py`, `whatif.py` and the tests use. |
@@ -178,7 +178,7 @@ What changed, per two-thread program:
 | | Before | Now |
 |---|---|---|
 | Assembly | asm.py twice, 1.3-1.7 ms | `fastasm`, 0.07 ms |
-| Stimulus schedule | 0.84 ms | `schedule_packed`, 0.54 ms |
+| Stimulus schedule | 0.84 ms | `schedule_packed`, 0.54 ms; since 2026-09-19 0.13 ms (M5 Max, 0.38 ms before; see below) |
 | Program generation (`gen.py`, unchanged) | 0.85 ms | 0.85 ms, now the largest single cost |
 | Vectorised ISS | 1,024 lanes per chunk of seeds, then idle waiting for the chunk's slowest program | 4,096 lanes per worker, refilled as programs finish: 0.56 ms per program (mini) |
 
@@ -208,6 +208,33 @@ including classification (4,236 programs/s, 15 million an hour), against
 results block by block. Classification in the background costs the run a
 little CPU on the mini's 12 cores, so 10 workers do slightly better there than
 11 (236-240 s against 246 s).
+
+Worker build costs (2026-09-19, M5 Max, one worker, medians of alternating
+runs while other jobs shared the machine, so approximate). `schedule_packed`
+went from 0.38 ms to 0.13 ms per seed: the generator is seeded with numpy's
+`init_by_array` (reusing one MT19937 per thread) instead of copying a Python
+`Random`'s state into a new one, and each pin's last draw is found from
+running sums of the gaps at every 128th draw plus one 128-draw cumulative
+sum, where it had cumulated all ~10,000 gaps of every pin. Only the kept
+events (t < 16,384) are cumulated, the last pin's draws stop at its kept
+events, and the events are ordered by a radix sort on t. About 45 us of the
+remaining 0.13 ms is MT19937 itself (~42,000 draws). The boot waveform is a
+cached bit-timing template with the data bits placed on MOSI (20 us to 2 us),
+static counts loop only over the mnemonics present (13 to 7 us), the words
+go through `array.array` (8 to 2 us), and `VecISS.load` resets a lane with
+one assignment per block of fields (the thread and serializer fields are rows
+of four blocks; 28 to 11 us). `Built` went from 0.78 ms to 0.49 ms and one
+worker (4,096 ISS lanes, 12,000 two-thread seeds) from 730 to 951
+programs/s; the ISS (0.44 ms per program) and `gen.py` (~0.25 ms) are now
+most of what is left. Exactness: 248,001 seeds (1-100,000, 100,000 random
+below 2^63, seeds around 2^31, 2^32, 2^63 and 2^64, negative seeds, keys of up
+to 7 words, random horizons and keeps including keep > horizon and horizons
+before the first event, and 20,000 seeds with the fallback paths forced) give
+`make_schedule`'s events and the previous implementation's arrays exactly;
+the worker's packets and coverage totals for 12,000 seeds hash identically
+before and after; a VecISS lockstep against the previous one (3,000 programs
+in reused lanes, every state array after every load and step) is identical;
+`tests/test_stim.py` carries a 2,700-seed version.
 
 ## Limits and choices
 

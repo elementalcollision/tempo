@@ -75,29 +75,53 @@ def boot_wave(h2c, irq_mask, threads, half=1, reset_cycles=5, settle_cycles=5):
     return np.array(w, dtype=np.uint8)
 
 
-def _txn_np(data, half, mosi):
-    bits = np.unpackbits(np.frombuffer(bytes(data), dtype=np.uint8))       # MSB first
-    m = bits * np.uint8(MOSI)
-    per_bit = np.stack([RST_N | m, RST_N | m | SCK], axis=1)                # [bits, 2]: SCK low, SCK high
-    body = np.repeat(per_bit, half, axis=1).reshape(-1)
-    last = int(m[-1]) if len(m) else (MOSI if mosi else 0)
-    head = np.full(half, RST_N | (MOSI if mosi else 0), np.uint8)
-    tail = np.concatenate([np.full(half, RST_N | last, np.uint8), np.full(half, RST_N | last | CS_N, np.uint8)])
-    cyc = np.concatenate([head, body.astype(np.uint8), tail])
-    if len(cyc) % 2:
-        cyc = np.concatenate([cyc, cyc[-1:]])
-    return cyc, last != 0
+def _boot_template(nbytes, half, reset_cycles, settle_cycles):
+    """boot_wave's cycles for transactions of nbytes[i] bytes, without the
+    data: (the pads with MOSI low, uint8; where each cycle's MOSI comes from,
+    intp: 0 low, 1 + i the i-th data bit, MSB first), cycle for cycle as
+    transaction() and the even-length padding make them."""
+    base = [IDLE & ~RST_N] * reset_cycles + [IDLE] * settle_cycles
+    src = [0] * (reset_cycles + settle_cycles)
+    last = 0                                     # MOSI keeps its last bit between transactions
+    bit = 0
+    for nb in nbytes:
+        cb = [RST_N] * half                      # CS_n asserted
+        cs = [last] * half
+        for _ in range(8 * nb):
+            bit += 1
+            cb += [RST_N] * half + [RST_N | SCK] * half      # MOSI valid, SCK low; SCK high
+            cs += [bit] * (2 * half)
+        if nb:
+            last = bit
+        cb += [RST_N] * half + [RST_N | CS_N] * half         # SCK low; CS_n deasserted
+        cs += [last] * (2 * half)
+        if len(cb) % 2:
+            cb.append(cb[-1])
+            cs.append(cs[-1])
+        base += cb
+        src += cs
+    return np.array(base, dtype=np.uint8), np.array(src, dtype=np.intp)
+
+
+_TEMPLATES = {}
 
 
 def boot_wave_np(h2c, irq_mask, threads, half=1, reset_cycles=5, settle_cycles=5):
-    """boot_wave built with numpy (identical output, a fraction of the cost)."""
-    parts = [np.full(reset_cycles, IDLE & ~RST_N, np.uint8), np.full(settle_cycles, IDLE, np.uint8)]
-    txns = [bytes([CMD_WRITE_CSR, CSR_IRQ_MASK]) + struct.pack("<I", irq_mask & 0xFFFFFFFF)]
-    if len(h2c):
-        txns.append(bytes([CMD_PUSH]) + np.asarray(h2c, dtype="<u4").tobytes())
-    txns.append(bytes([CMD_WRITE_CSR, CSR_CTRL]) + struct.pack("<I", RUN_WORD2 if threads == 2 else RUN_WORD))
-    mosi = False
-    for t in txns:
-        cyc, mosi = _txn_np(t, half, mosi)
-        parts.append(cyc)
-    return np.concatenate(parts)
+    """boot_wave built with numpy (identical output, a fraction of the cost):
+    the bit timing depends only on the number of H2C words, so it is built
+    once (_boot_template) and each call only places the data bits on MOSI."""
+    nh = len(h2c)
+    key = (nh, half, reset_cycles, settle_cycles)
+    tpl = _TEMPLATES.get(key)
+    if tpl is None:
+        tpl = _TEMPLATES[key] = _boot_template([6, 1 + 4 * nh, 6] if nh else [6, 6], half, reset_cycles,
+                                               settle_cycles)
+    base, src = tpl
+    data = bytes([CMD_WRITE_CSR, CSR_IRQ_MASK]) + struct.pack("<I", irq_mask & 0xFFFFFFFF)
+    if nh:
+        data += bytes([CMD_PUSH]) + np.asarray(h2c, dtype="<u4").tobytes()
+    data += bytes([CMD_WRITE_CSR, CSR_CTRL]) + struct.pack("<I", RUN_WORD2 if threads == 2 else RUN_WORD)
+    bits = np.zeros(1 + 8 * len(data), dtype=np.uint8)
+    bits[1:] = np.unpackbits(np.frombuffer(data, dtype=np.uint8))   # MSB first
+    bits *= MOSI
+    return base | bits[src]
