@@ -3,6 +3,7 @@
 #
 #   scripts/runpod_flow.sh plan [vcpu] [flavor]      # what would be created and the hourly cost
 #   RUNPOD_YES=1 scripts/runpod_flow.sh create [vcpu] [flavor]   # create the pod (billable!), prints its id
+#   RUNPOD_YES=1 scripts/runpod_flow.sh create-gql <flavor>-<vcpu>-<ram> [name]   # same through the console API (reliable for sizes)
 #   scripts/runpod_flow.sh info <pod-id>             # pod state, ssh endpoint
 #   scripts/runpod_flow.sh bootstrap <pod-id>        # nix + LibreLane + the cmos5l PDK on the pod (~10-15 min)
 #   scripts/runpod_flow.sh sync <pod-id>             # this tree -> /workspace/tempo (excluding runs/)
@@ -40,6 +41,21 @@ case "$cmd" in
     vcpu=${1:-32}; flavor=${2:-cpu5c}
     [ "${RUNPOD_YES:-}" = "1" ] || { echo "refusing: set RUNPOD_YES=1 to create a billable pod"; exit 2; }
     api -X POST "$API/pods" -d "{\"name\":\"tempo-flow\",\"computeType\":\"CPU\",\"cpuFlavorIds\":[\"$flavor\"],\"vcpuCount\":$vcpu,\"cloudType\":\"SECURE\",\"imageName\":\"$IMAGE\",\"containerDiskInGb\":40,\"volumeInGb\":${RUNPOD_VOLUME_GB:-120},\"ports\":[\"22/tcp\"],\"env\":{\"PDK_ROOT\":\"/workspace/pdk\"}}" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(json.dumps(d, indent=1)[:1500])'
+    ;;
+  create-gql)
+    # scripts/runpod_flow.sh create-gql <instanceId> [name]: the console's GraphQL mutation, the reliable way to get
+    # a CPU pod of a given size (instanceId = <flavor>-<vcpu>-<ramGB>, e.g. cpu5c-32-64). Prints the pod id or the error code.
+    inst=$1; name=${2:-tempo-flow}
+    [ "${RUNPOD_YES:-}" = "1" ] || { echo "refusing: set RUNPOD_YES=1 to create a billable pod"; exit 2; }
+    q=$(python3 -c "
+import json
+m = 'mutation { deployCpuPod(input: { name: \"$name\", imageName: \"$IMAGE\", cloudType: SECURE, startSsh: true, containerDiskInGb: ${RUNPOD_DISK_GB:-80}, ports: \"22/tcp\", dockerArgs: \"\", instanceId: \"$inst\", env: [{key: \"PDK_ROOT\", value: \"/workspace/pdk\"}] }) { id machineId costPerHr } }'
+print(json.dumps({'query': m}))")
+    curl -s -m 40 -H "Content-Type: application/json" -H "Authorization: Bearer $(key)" https://api.runpod.io/graphql -d "$q" | python3 -c '
+import sys, json
+d = json.loads(sys.stdin.read(), strict=False)
+pod = (d.get("data") or {}).get("deployCpuPod")
+print(json.dumps(pod) if pod else "ERROR " + str(((d.get("errors") or [{}])[0].get("extensions") or {}).get("code")) + ": " + str((d.get("errors") or [{}])[0].get("message"))[:100])'
     ;;
   info)
     runpodctl pod get "$1" -o json

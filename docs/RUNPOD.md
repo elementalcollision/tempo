@@ -76,6 +76,16 @@ the routability cliff), and both alternative synthesis strategies. Table and
 conclusions: `docs/spec/AREA.md`, "Flow exploration on RunPod". Prefer cpu5c
 pods: about 2 h 15 min per flow against about 5 h on the loaded cpu3c hosts.
 
+## Second batch (2026-09-19)
+
+Around the first batch's two winners: `dens65clk18`, `dens65clk19`,
+`dens65clk17`, `dens55clk18`, `clk17`, and densities 62, 67 and 70 %, all
+eight at once on one 32-vCPU cpu5c pod ($1.12/h; `create-gql cpu5c-32-64`
+found capacity this time). The variants that close are then put through the
+gate-level system and firmware tests on the pod as well
+(`scripts/pod_gl_test.sh`: the TT gl_test job, one copy of the tree per
+variant), so the validation of a candidate no longer loads a local machine.
+
 ## Variants (first batch)
 
 | name | knobs |

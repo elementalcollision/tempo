@@ -30,7 +30,17 @@ VARIANTS = {
     "clk18":       {"CLOCK_PERIOD": 18},
     "setup40":     {"PL_RESIZER_SETUP_SLACK_MARGIN": 0.3, "GRT_RESIZER_SETUP_SLACK_MARGIN": 0.4},
     "dens55hold25": {"PL_TARGET_DENSITY_PCT": 55, "PL_RESIZER_HOLD_SLACK_MARGIN": 0.25, "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.20},
+    # second batch (2026-09-19): around the two winners of the first, density 65 % and the 18 ns clock target
+    "dens62":      {"PL_TARGET_DENSITY_PCT": 62},
+    "dens67":      {"PL_TARGET_DENSITY_PCT": 67},
+    "dens70":      {"PL_TARGET_DENSITY_PCT": 70},
+    "dens65clk18": {"PL_TARGET_DENSITY_PCT": 65, "CLOCK_PERIOD": 18},
+    "dens65clk19": {"PL_TARGET_DENSITY_PCT": 65, "CLOCK_PERIOD": 19},
+    "dens55clk18": {"PL_TARGET_DENSITY_PCT": 55, "CLOCK_PERIOD": 18},
+    "clk17":       {"CLOCK_PERIOD": 17},
+    "dens65clk17": {"PL_TARGET_DENSITY_PCT": 65, "CLOCK_PERIOD": 17},
 }
+BATCH2 = ["dens65clk18", "dens67", "dens62", "dens70", "dens65clk19", "dens55clk18", "clk17", "dens65clk17"]
 
 
 def main():
