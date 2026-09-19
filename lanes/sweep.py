@@ -49,12 +49,13 @@ def main(argv=None):
         d = json.loads(js.read_text())
         if rc == 2:
             errors.extend(d.get("errors", []))
-        tasks = [(s, a.len, d.get("h2c", 3), a.threads, a.netlist, d["time0"], d["post"], d["half"])
-                 for s in d["mismatched"]]
+        tasks = whatif.chunk_tasks(d["mismatched"], a.workers, a.len, d.get("h2c", 3), a.threads, a.netlist,
+                                   d["time0"], d["post"], d["half"])
         causes = collections.Counter()
         if tasks:
             with mp.get_context("spawn").Pool(a.workers) as pool:
-                for seed, cause, diffs in pool.imap_unordered(whatif.classify_task, tasks):
+                for seed, cause, diffs in (r for chunk in pool.imap_unordered(whatif.classify_chunk_task, tasks)
+                                           for r in chunk):
                     causes[cause] += 1
                     if cause == "new":
                         new_seeds.append({"seed": seed, "threads": a.threads, "len": a.len, "diffs": diffs})

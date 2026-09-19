@@ -123,3 +123,60 @@ def test_directed_reproducers_17_18(src, reg, netlist, iss):
     assert got["regs"][reg] == netlist
     assert whatif.iss_run_with(Machine, w, [], 0, 1, [], 0, 64)["regs"][reg] == iss
     assert cmp.compare(whatif.iss_run_with(whatif.F17Machine, w, [], 0, 1, [], 0, 64), got) == []
+
+
+def _one_lane(prog, job, sch):
+    from lanes import sim_cpu
+    nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=64, keep_events=True)
+    nl.load(0, job.words, job.h2c, job.threads, job.irq_mask, sch)
+    nl.run_until_done()
+    st = int(nl.state[0])
+    return st, (nl.result(0) if st == sim_cpu.DONE else None)
+
+
+def test_classify_many_matches_classify():
+    """Batched classification gives classify's verdict and diffs, seed by seed."""
+    prog = load_program("generic")
+    jobs = [make_job((s, 60, 3, 2, None)) for s in (1941, 4656, 10285, 5)]
+    assert whatif.classify_many(prog, jobs) == [whatif.classify(prog, j) for j in jobs]
+
+
+def test_netlist_results_lanes_independent():
+    """A lane of the batched netlist reads exactly what a one-lane run reads,
+    whatever lane (and 64-lane word) it sits in and whatever runs beside it:
+    generated two-thread seeds and the single-thread directed reproducers of
+    findings 15, 17 and 18, placed in the second and third words."""
+    from types import SimpleNamespace
+    from cosim.common import MAX_CYCLES
+    from cosim.stimulus import make_schedule
+    from tools.tempo import asm
+    prog = load_program("generic")
+    cases = []
+    for s in (1941, 4656, 10285):
+        cases.append((make_job((s, 60, 3, 2, None)), make_schedule(s, MAX_CYCLES)))
+    for src in (F15_SRC, F17_WATCH, F17_INP, F18_SRC):
+        cases.append((SimpleNamespace(words=asm.assemble(src), h2c=[], threads=1, irq_mask=0), []))
+    filler = make_job((5, 60, 3, 2, None))
+    fsch = make_schedule(5, MAX_CYCLES)
+    jobs, schs, where = [filler] * 64, [fsch] * 64, []
+    for k, (job, sch) in enumerate(cases):
+        if k == 4:                              # the rest start in the third word
+            jobs, schs = jobs + [filler] * (128 - len(jobs)), schs + [fsch] * (128 - len(schs))
+        where.append(len(jobs))
+        jobs.append(job)
+        schs.append(sch)
+    got = whatif.netlist_results(prog, jobs, schs)
+    for (job, sch), i in zip(cases, where):
+        assert got[i] == _one_lane(prog, job, sch), f"lane {i}"
+    assert got[0] == got[63] == _one_lane(prog, filler, fsch)
+
+
+def test_chunk_tasks():
+    seeds = list(range(1000, 1700))
+    for workers in (1, 3, 16, 1000):
+        tasks = whatif.chunk_tasks(seeds, workers, 60, 3, 2, "generic", 0, 64, 1)
+        assert [s for t in tasks for s in t[0]] == seeds
+        assert all(1 <= len(t[0]) <= whatif.BATCH for t in tasks)
+        if len(seeds) <= workers * whatif.BATCH:         # one round: no more chunks than workers
+            assert len(tasks) <= workers
+    assert whatif.chunk_tasks([], 16, 60, 3, 2, "generic", 0, 64, 1) == []

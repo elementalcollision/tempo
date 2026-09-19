@@ -20,8 +20,16 @@ A mismatch is re-run scalar with the whole schedule: one CPU netlist lane
 The first variant that matches the netlist on every key names the cause;
 "new" means none does and the seed needs a human. tools/tempo/iss.py itself is
 not changed: F15Machine, F16Machine and F17Machine are subclasses used only here.
+
+The netlist lane is ~95% of the cost of classifying a seed (a scalar netlist
+cycle costs about as much for 64 lanes as for one), so classify_many runs up
+to BATCH seeds in the lanes of one CPU netlist and reads each lane out in the
+cycle it finishes: exactly the state classify's one-lane run reads, since the
+lanes of sim_cpu are independent bit positions (tests/test_whatif.py).
 """
 from __future__ import annotations
+
+import numpy as np
 
 from .paths import ROOT  # noqa: F401
 from . import compare as cmp
@@ -146,17 +154,11 @@ VARIANTS = (("base", Machine, 2), ("A1", Machine, None), ("F15", F15Machine, 2),
             ("F17", F17Machine, 2), ("F17+A1", F17Machine, None))
 
 
-def classify(prog, job, time0=0, post=64, half=1):
-    """(cause, diffs of the base comparison): cause is the first variant of
-    VARIANTS that matches the netlist ("base" means no mismatch on the
-    scalar re-run), or "new"."""
-    sch = make_schedule(job.seed, MAX_CYCLES)
-    nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=post, half=half, keep_events=True)
-    nl.load(0, job.words, job.h2c, job.threads, job.irq_mask, sch)
-    nl.run_until_done()
-    if nl.state[0] != sim_cpu.DONE:
-        return "new", [f"netlist lane ended in {sim_cpu.STATE_NAMES[nl.state[0]]}"]
-    got = nl.result(0)
+BATCH = 256          # seeds per CPU netlist in classify_many (4 x 64 lanes)
+
+
+def _verdict(job, sch, got, time0, post):
+    """(cause, diffs of the base comparison) for a netlist result `got`."""
     base = None
     for name, cls, p in VARIANTS:
         exp = iss_run_with(cls, job.words, job.h2c, time0, job.threads, sch, job.irq_mask, post if p is None else p)
@@ -168,19 +170,93 @@ def classify(prog, job, time0=0, post=64, half=1):
     return "new", base
 
 
+def classify(prog, job, time0=0, post=64, half=1):
+    """(cause, diffs of the base comparison): cause is the first variant of
+    VARIANTS that matches the netlist ("base" means no mismatch on the
+    scalar re-run), or "new"."""
+    sch = make_schedule(job.seed, MAX_CYCLES)
+    nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=post, half=half, keep_events=True)
+    nl.load(0, job.words, job.h2c, job.threads, job.irq_mask, sch)
+    nl.run_until_done()
+    if nl.state[0] != sim_cpu.DONE:
+        return "new", [f"netlist lane ended in {sim_cpu.STATE_NAMES[nl.state[0]]}"]
+    return _verdict(job, sch, nl.result(0), time0, post)
+
+
+def netlist_results(prog, jobs, schedules, post=64, half=1):
+    """The netlist side of classify for many jobs at once: job i in lane i of
+    one CPU netlist, stepped a cycle at a time, and read out in the cycle it
+    finishes (as classify's run_until_done reads its one lane). A list of
+    (final state, result or None)."""
+    n = len(jobs)
+    nl = sim_cpu.NetlistLanes(prog, max(1, (n + 63) // 64), post_cycles=post, half=half, keep_events=True)
+    for i, (job, sch) in enumerate(zip(jobs, schedules)):
+        nl.load(i, job.words, job.h2c, job.threads, job.irq_mask, sch)
+    out = [None] * n
+    open_ = np.ones(n, bool)
+    while open_.any():
+        nl.step(1)
+        st = nl.state[:n]
+        for i in np.nonzero(open_ & (st != sim_cpu.BOOT) & (st != sim_cpu.RUN) & (st != sim_cpu.POST))[0]:
+            i = int(i)
+            out[i] = (int(st[i]), nl.result(i) if st[i] == sim_cpu.DONE else None)
+            open_[i] = False
+    return out
+
+
+def classify_many(prog, jobs, time0=0, post=64, half=1):
+    """classify for each job (a list of (cause, diffs), in order), the netlist
+    lanes run BATCH at a time."""
+    out = []
+    for k in range(0, len(jobs), BATCH):
+        part = jobs[k:k + BATCH]
+        schs = [make_schedule(job.seed, MAX_CYCLES) for job in part]
+        for job, sch, (state, got) in zip(part, schs, netlist_results(prog, part, schs, post, half)):
+            if state != sim_cpu.DONE:
+                out.append(("new", [f"netlist lane ended in {sim_cpu.STATE_NAMES[state]}"]))
+            else:
+                out.append(_verdict(job, sch, got, time0, post))
+    return out
+
+
 _PROG = {}
+
+
+def _prog(netlist):
+    from .netlist import load_program
+    if netlist not in _PROG:
+        _PROG[netlist] = load_program(netlist)
+    return _PROG[netlist]
 
 
 def classify_task(args):
     """Worker: (seed, cause, diffs) for one mismatching seed."""
     from .jobs import make_job
-    from .netlist import load_program
     seed, length, h2c_words, threads, netlist, time0, post, half = args
-    if netlist not in _PROG:
-        _PROG[netlist] = load_program(netlist)
     job = make_job((seed, length, h2c_words, threads, None))
-    cause, diffs = classify(_PROG[netlist], job, time0, post, half)
+    cause, diffs = classify(_prog(netlist), job, time0, post, half)
     return seed, cause, diffs
+
+
+def classify_chunk_task(args):
+    """Worker: [(seed, cause, diffs)] for a list of mismatching seeds, their
+    netlist lanes run together (classify_many)."""
+    from .jobs import make_job
+    seeds, length, h2c_words, threads, netlist, time0, post, half = args
+    jobs = [make_job((s, length, h2c_words, threads, None)) for s in seeds]
+    res = classify_many(_prog(netlist), jobs, time0, post, half)
+    return [(s, cause, diffs) for s, (cause, diffs) in zip(seeds, res)]
+
+
+def chunk_tasks(seeds, workers, length, h2c_words, threads, netlist, time0, post, half):
+    """classify_chunk_task arguments: the seeds in about `workers` chunks of at
+    most BATCH (one netlist each)."""
+    seeds = list(seeds)
+    if not seeds:
+        return []
+    size = max(1, min(BATCH, -(-len(seeds) // max(1, workers))))
+    return [(seeds[i:i + size], length, h2c_words, threads, netlist, time0, post, half)
+            for i in range(0, len(seeds), size)]
 
 
 def main(argv=None):
@@ -210,9 +286,9 @@ def main(argv=None):
         a.h2c = d.get("h2c", a.h2c)
     time0 = d.get("time0", 0) if a.json else 0
     half = d.get("half", 1) if a.json else 1
-    tasks = [(s, a.len, a.h2c, a.threads, a.netlist, time0, a.post, half) for s in seeds]
+    tasks = chunk_tasks(seeds, a.workers, a.len, a.h2c, a.threads, a.netlist, time0, a.post, half)
     with mp.get_context("spawn").Pool(a.workers) as pool:
-        res = pool.map(classify_task, tasks)
+        res = [r for chunk in pool.imap_unordered(classify_chunk_task, tasks) for r in chunk]
     by = collections.defaultdict(list)
     for seed, cause, diffs in res:
         by[cause].append(seed)
