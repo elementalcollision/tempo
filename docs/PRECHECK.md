@@ -93,6 +93,45 @@ layout; the local `tt/` checkout (da63c99, 2026-03-28) and
 until `tt/` is updated. The Pin check (36 errors) is unaffected and is the
 open question with Tiny Tapeout.
 
+## 2026-09-21 — passing the Pin check without a waiver (hedge)
+
+As a hedge against a late or negative answer from Tiny Tapeout, three
+waiver-free fixes were researched and prototyped, and the two on the current
+(rotated) floorplan were hardened in full with the CI's LibreLane image and
+the dens65clk17 settings (local runs, not yet in the repo).
+
+What the rule and the chip need (tt-support-tools `ihp-sg13cmos5l`,
+`precheck/pin_check.py`, unchanged upstream; tt-multiplexer `ihp-sg13cmos5l`):
+the power pins of the project LEF are merged per layer into maximal
+rectangles, and each must be Metal4, at least 2.1 um wide, and reach within
+10 um of both the bottom and the top tile edge. There is no exemption. The
+chip's TopMetal1 rails get TopVia1 only where they cross a LEF power pin
+shape, so project metal that is not a pin gets no direct connection.
+
+| | A1: partial stripes un-pinned | C: no stripes over the SRAM |
+|---|---|---|
+| change | a `pdngen` wrapper in `pdn_cfg.tcl` removes the pin boxes of the 17 partial Metal4 shapes per net; the wires stay (18 full-height pins per net) | stripes only west of the SRAM column plus one full-height pair east of it; the SRAM ring fed through the Metal1 rails (19 full-height pins per net) |
+| full TT precheck, current upstream tools | **all 9 checks pass** | **all 9 checks pass** |
+| routing DRC / Netgen LVS / IHP antenna deck | 0 / match / 0 | 0 / match / 0 |
+| RETRACE LVS (0091088) | 20 passed, 1 skipped | 20 passed, 1 skipped |
+| netlist vs dens65clk17 | proven equivalent (3,046/3,046) | proven equivalent (3,046/3,046); gate-level 6/6 + 11/11 |
+| slack at 20 ns: setup fast/typ/slow | +11.12 / +8.65 / +3.78 | +11.32 / +8.85 / +3.59 |
+| hold fast/typ/slow | +0.21 / +0.45 / +0.86 | +0.21 / +0.50 / +0.96 |
+| SRAM supply droop, worst-case SRAM power (3.64 mW) | 24.5 mV (bar 25) | **6.9 mV** (dens65clk17 today: 10.0) |
+| worst Metal1 rail, % of the DC limit | 76 % (bar 80) | **19 %** |
+| other | half-stripes get no direct TopMetal1 feed | 25 slow-corner max-slew warnings (17 before), 0.2 ns less slow-corner setup |
+
+IR/EM model: static PSM with sources at the chip's TopMetal1 rail crossings
+over the LEF power pins, the SRAM at 61.88 pJ per access every cycle; STA does
+not include IR drop. **C is the better fix**: every power shape is a real pin,
+and its power delivery beats the current layout's; A1 keeps the layout but
+sits at the edge of the IR/EM bar. A third option, continuous stripes through
+an unrotated SRAM (the method of other cmos5l SRAM projects), was prototyped
+to the Pin check only and kept in reserve: it gives up the rotated floorplan
+and needs a custom LibreLane plugin and a waived overlap check. Normalised
+GDS hashes of the local builds: A1 1506166cef6e0e67, C da2f004d33660ca0; a CI
+build of the same configuration is expected to match.
+
 ## Why the two failures happen, and what they mean
 
 1. **Layer check.** GDS 16/0 is `DigiBnd.drawing` and 25/0 is `SRAM.drawing`,
