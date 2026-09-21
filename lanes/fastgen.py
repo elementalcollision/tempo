@@ -834,21 +834,34 @@ def run_check(seeds, length=60, ops=ALL_OPS, h2c=3, threads=2, stim_on=True, pro
     return total, diffs
 
 
-def bench(n=2000, length=60, h2c=3, threads=2, stim_on=True, start=1):
-    """Per-program microseconds: fastgen (list, numpy array), the old fast path
-    (pipeline.make_program: gen.py + fastasm), gen.py alone, the reference
-    (gen.py + tools.tempo.asm)."""
+def bench(n=2000, length=60, h2c=3, threads=2, stim_on=True, start=1, reps=5):
+    """Per-program microseconds, the median over reps interleaved repetitions
+    (each on its own block of n seeds, the methods in rotating order): fastgen
+    (list words, numpy words, the bare C call), the old fast path
+    (pipeline.make_program: gen.py + fastasm), gen.py alone, and the reference
+    (gen.py + tools.tempo.asm; blocks of max(100, n // 10) seeds)."""
+    import statistics
     import time
     from . import pipeline
-    seeds = range(start, start + n)
     lib = _get()
+    methods = {}
+    if lib is not None:
+        ws, res_p = _bufs(lib)[3:]
+        flags = _flags(ALL_OPS)
+        stim = 1 if stim_on else 0
+        methods["fastgen, C call only"] = lambda s: lib.fg_make_program(s, None, None, length, flags, h2c, threads,
+                                                                        stim, ws, res_p, None, 0)
+        methods["fastgen.make_program (numpy words)"] = lambda s: _make(lib, s, length, ALL_OPS, h2c, threads,
+                                                                        stim_on, True)
+        methods["fastgen.make_program (list words)"] = lambda s: _make(lib, s, length, ALL_OPS, h2c, threads,
+                                                                       stim_on)
+    methods["pipeline.make_program (gen.py + fastasm)"] = lambda s: pipeline.make_program(s, length, ALL_OPS, h2c,
+                                                                                          threads, stim_on)
+    methods["gen.py alone"] = lambda s: _ref_src(s, length, ALL_OPS, h2c, threads, stim_on)
+    methods["reference (gen.py + tools.tempo.asm)"] = lambda s: reference_program(s, length, ALL_OPS, h2c, threads,
+                                                                                  stim_on)
 
     def t(fn, seeds):
-        for s in list(seeds)[:50]:            # warm caches (fastasm's line cache, the C library)
-            try:
-                fn(s)
-            except AssertionError:
-                pass
         t0 = time.perf_counter()
         for s in seeds:
             try:
@@ -857,25 +870,18 @@ def bench(n=2000, length=60, h2c=3, threads=2, stim_on=True, start=1):
                 pass
         return (time.perf_counter() - t0) / len(seeds) * 1e6
 
-    def gen_only(s):
-        _ref_src(s, length, ALL_OPS, h2c, threads, stim_on)
-
-    res = {}
-    if lib is not None:
-        res["fastgen (list words)"] = t(lambda s: _make(lib, s, length, ALL_OPS, h2c, threads, stim_on), seeds)
-        res["fastgen (numpy words)"] = t(lambda s: _make(lib, s, length, ALL_OPS, h2c, threads, stim_on, True),
-                                         seeds)
-        ws, res_p = _bufs(lib)[3:]
-        flags = _flags(ALL_OPS)
-        res["fastgen C call only"] = t(lambda s: lib.fg_make_program(s, None, None, length, flags, h2c, threads,
-                                                                     1 if stim_on else 0, ws, res_p, None, 0), seeds)
-    res["pipeline.make_program (gen.py + fastasm)"] = t(
-        lambda s: pipeline.make_program(s, length, ALL_OPS, h2c, threads, stim_on), seeds)
-    res["gen.py only"] = t(gen_only, seeds)
-    m = max(200, n // 10)
-    res["reference (gen.py + tools.tempo.asm)"] = t(
-        lambda s: reference_program(s, length, ALL_OPS, h2c, threads, stim_on), range(start, start + m))
-    return res
+    names = list(methods)
+    for name in names:                         # warm up (fastasm's line cache, the library)
+        t(methods[name], range(start, start + 50))
+    times = {name: [] for name in names}
+    s0 = start + 50
+    for rep in range(reps):
+        order = names[rep % len(names):] + names[:rep % len(names)]
+        for name in order:
+            m = n if not name.startswith("reference") else max(100, n // 10)
+            times[name].append(t(methods[name], range(s0, s0 + m)))
+        s0 += n
+    return {name: statistics.median(v) for name, v in times.items()}
 
 
 def main(argv=None):
@@ -893,7 +899,8 @@ def main(argv=None):
     ap.add_argument("--chunk", type=int, default=1000)
     ap.add_argument("--max-diffs", type=int, default=5)
     ap.add_argument("--bench", action="store_true", help="per-program times of the C path and the Python paths")
-    ap.add_argument("--n", type=int, default=2000, help="--bench: seeds timed")
+    ap.add_argument("--n", type=int, default=2000, help="--bench: seeds per block")
+    ap.add_argument("--reps", type=int, default=5, help="--bench: interleaved blocks per method")
     ap.add_argument("--info", action="store_true", help="availability and the library's path")
     a = ap.parse_args(argv)
     if a.info or not (a.check or a.bench):
@@ -901,8 +908,10 @@ def main(argv=None):
         if not (a.check or a.bench):
             return 0 if available() else 1
     if a.bench:
-        for k, v in bench(a.n, a.len, a.h2c, a.threads, not a.no_stim).items():
-            print(f"{k:45s} {v:9.1f} us/program")
+        print(f"per-program time, median of {a.reps} interleaved blocks of {a.n} seeds (threads={a.threads} "
+              f"len={a.len} h2c={a.h2c}):")
+        for k, v in bench(a.n, a.len, a.h2c, a.threads, not a.no_stim, reps=a.reps).items():
+            print(f"  {k:45s} {v:9.1f} us")
     if a.check:
         seeds = parse_seeds(a.check)
         ops = parse_ops(a.ops)
