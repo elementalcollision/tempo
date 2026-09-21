@@ -183,3 +183,166 @@ def test_chunk_tasks():
         if len(seeds) <= workers * whatif.BATCH:         # one round: no more chunks than workers
             assert len(tasks) <= workers
     assert whatif.chunk_tasks([], 16, 60, 3, 2, "generic", 0, 64, 1) == []
+
+
+# --------------------------------------------------------------------------
+# verdict(): each Machine class run once; vector_verdict(): from a readout vector
+
+def _cases():
+    """(name, job, whole schedule): the generated seeds and the directed
+    reproducers above, as classify sees them."""
+    from types import SimpleNamespace
+    from tools.tempo import asm
+    out = []
+    for s in (1941, 4656, 10285, 5):
+        job = make_job((s, 60, 3, 2, None))
+        out.append((str(s), job, job.schedule))
+    for name, src in (("F15_SRC", F15_SRC), ("F16_SRC", F16_SRC), ("F17_WATCH", F17_WATCH), ("F17_INP", F17_INP),
+                      ("F18_SRC", F18_SRC)):
+        out.append((name, SimpleNamespace(seed=None, words=asm.assemble(src), h2c=[], threads=1, irq_mask=0), []))
+    return out
+
+
+CAUSES = {"1941": "A1", "4656": "F15", "10285": "F16", "5": "base",
+          "F15_SRC": "F15", "F16_SRC": "F16", "F17_WATCH": "F17", "F17_INP": "F17", "F18_SRC": "F17"}
+DELAYS = (0, 63, 255)                  # cycles after DONE: the CPU backend's worst harvest delay, the GPU's
+
+
+@pytest.fixture(scope="module")
+def stepped():
+    """The cases in the lanes of one CPU netlist (--post 64), stepped a cycle at
+    a time: each lane's result in the cycle it reaches DONE (with its edge
+    list: what classify reads) and its readout vectors (result_vectors) at
+    DONE + DELAYS."""
+    from lanes import sim_cpu
+    prog = load_program("generic")
+    cases = _cases()
+    n = len(cases)
+    nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=64, keep_events=True)
+    for i, (_, job, sch) in enumerate(cases):
+        nl.load(i, job.words, job.h2c, job.threads, job.irq_mask, sch)
+    got, vecs, done_at, t = [None] * n, [{} for _ in range(n)], [None] * n, 0
+    while any(len(v) < len(DELAYS) for v in vecs):
+        nl.step(1)
+        t += 1
+        assert not (nl.state[:n] == sim_cpu.TIMEOUT).any()
+        for i in range(n):
+            if done_at[i] is None and nl.state[i] == sim_cpu.DONE:
+                done_at[i], got[i] = t, nl.result(i)
+            if done_at[i] is not None and t - done_at[i] in DELAYS:
+                vecs[i][t - done_at[i]] = nl.result_vectors([i])[0]
+    return [(name, job, sch, g, v) for (name, job, sch), g, v in zip(cases, got, vecs)]
+
+
+def _perturbed(got):
+    """A result no variant matches (one data word flipped): the verdict tries all eight."""
+    bad = dict(got)
+    bad["data"] = [got["data"][0] ^ 1] + list(got["data"][1:])
+    return bad
+
+
+@pytest.mark.parametrize("post", [1, 2, 64])
+def test_verdict_shares_runs_exactly(stepped, post):
+    """verdict() gives _verdict's cause and diffs (one ISS run per variant) on
+    every case, and on a perturbed result that makes it try all eight
+    variants; it runs each Machine class once (a post-halt window below 2
+    gets a run of its own)."""
+    for name, job, sch, got, _ in stepped:
+        for g in (got, _perturbed(got)):
+            runs = whatif.IssRuns(job, sch, 0, post)
+            v = whatif.verdict(job, sch, g, 0, post, runs)
+            assert v == whatif._verdict(job, sch, g, 0, post), (name, post)
+        assert v[0] == "new"
+        assert runs.runs == (8 if post < 2 else 4)
+    if post == 64:
+        assert {name: whatif.verdict(job, sch, got, 0, 64)[0] for name, job, sch, got, _ in stepped} == CAUSES
+
+
+def test_iss_runs_snapshot_then_continue(stepped):
+    """IssRuns' halt + 2 state (read from a copy) and the state after going on
+    to halt + 64 equal separate iss_run_with runs, for every Machine class,
+    edge lists included."""
+    for name, job, sch, _, _ in stepped:
+        for cls in (whatif.Machine, whatif.F15Machine, whatif.F16Machine, whatif.F17Machine):
+            runs = whatif.IssRuns(job, sch, 0, 64)
+            for w in (2, 64):
+                assert runs.state(cls, w) == whatif.iss_run_with(cls, job.words, job.h2c, 0, job.threads, sch,
+                                                                 job.irq_mask, w), (name, cls.__name__, w)
+            assert runs.runs == 1
+
+
+def test_vector_verdict_after_done(stepped):
+    """The readout vector of a finished lane is to_vector of its result, and
+    stays so 63 and 255 cycles after DONE; vector_verdict on it gives
+    classify's cause (the verdict on the result read at DONE), with the diffs
+    of that result without its edge list (the pad edges as hash and count)."""
+    from lanes import compare as cmp
+    from lanes.readout import from_vector, to_vector
+    for name, job, sch, got, vecs in stepped:
+        v0 = to_vector(got, job.threads)
+        for d in DELAYS:
+            assert (vecs[d] == v0).all(), (name, d)
+        exp = whatif.verdict(job, sch, from_vector(v0, job.threads), 0, 64)
+        assert exp[0] == whatif.verdict(job, sch, got, 0, 64)[0] == CAUSES[name]
+        for d in DELAYS:
+            assert whatif.vector_verdict(job, vecs[d], job.threads, 0, 64, sch) == exp, (name, d)
+        base = whatif.iss_run_with(whatif.Machine, job.words, job.h2c, 0, job.threads, sch, job.irq_mask, 2)
+        assert exp[1] == cmp.compare(base, from_vector(v0, job.threads))
+
+
+def test_verdict_tuple():
+    """classify's Verdict equals, unpacks and pickles as the plain (cause, diffs), with .got beside it."""
+    import pickle
+    v = whatif.Verdict("A1", ["x"], {"pout": 1})
+    assert v == ("A1", ["x"]) and tuple(v) == ("A1", ["x"]) and v.got == {"pout": 1}
+    cause, diffs = v
+    assert (cause, diffs) == ("A1", ["x"])
+    w = pickle.loads(pickle.dumps(v))
+    assert w == v and w.got == v.got and whatif.Verdict("new", []).got is None
+
+
+def test_readout_settles_after_done():
+    """The guard under --classify vector: in the harness's default
+    configuration (two threads, len 60, 3 H2C words, the stimulus, --post 64,
+    half 1, the generic netlist), a lane's readout vector at DONE equals the
+    one 255 cycles later (the GPU backend harvests up to 255 cycles after
+    DONE, the CPU backend up to 63), for 2,048 seeds. A generator or netlist
+    change that lets compared state change after DONE (a timed output queued
+    more than ~60 cycles past the last HALT, say) fails here."""
+    import numpy as np
+    from lanes import sim_cpu
+    from lanes.pipeline import Built
+    prog = load_program("generic")
+    nl = sim_cpu.NetlistLanes(prog, 16, post_cycles=64, max_cycles=16384)
+    todo = list(range(40001, 42049))[::-1]
+    lane_seed = [None] * nl.L
+    done_at = np.full(nl.L, -1, np.int64)
+    v0, changed, checked, timeouts, now = {}, [], 0, [], 0
+
+    def fill(lanes):
+        for i in lanes:
+            lane_seed[i] = todo.pop() if todo else None
+            if lane_seed[i] is not None:
+                b = Built(lane_seed[i], 60, 3, 2, 16384, 1)
+                nl.load_arrays(i, b.words, b.wave, b.sch, 2, b.seed)
+    fill(range(nl.L))
+    while any(s is not None for s in lane_seed):
+        nl.step(1)
+        now += 1
+        st = nl.state
+        new = [i for i in np.flatnonzero((st == sim_cpu.DONE) & (done_at < 0)).tolist() if lane_seed[i] is not None]
+        if new:
+            v0.update(zip(new, nl.result_vectors(new)))
+            done_at[new] = now
+        ripe = np.flatnonzero((done_at >= 0) & (now - done_at == 255)).tolist()
+        for i, v in zip(ripe, nl.result_vectors(ripe) if ripe else []):
+            checked += 1
+            if not np.array_equal(v, v0.pop(i)):
+                changed.append(lane_seed[i])
+        done_at[ripe] = -1
+        tmo = [i for i in np.flatnonzero(st == sim_cpu.TIMEOUT).tolist() if lane_seed[i] is not None]
+        timeouts += [lane_seed[i] for i in tmo]
+        if ripe or tmo:
+            fill(ripe + tmo)
+    assert changed == [], f"readout changed after DONE in seeds {changed[:20]}"
+    assert checked + len(timeouts) == 2048 and checked >= 2000

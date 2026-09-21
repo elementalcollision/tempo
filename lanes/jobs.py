@@ -98,6 +98,17 @@ def make_job(args):
     return Job(seed, threads, words, h2c, irq_mask_for(seed), sch, horizon or MAX_CYCLES, uses, dict(static), src)
 
 
+def whole_schedule(job):
+    """The seed's whole stimulus schedule, make_schedule(seed, MAX_CYCLES):
+    job.schedule when the job carries all of it (make_job without a horizon;
+    the same events as [t, pin, level] lists, lanes/tests/test_stim.py), so
+    the classifier does not draw it a second time; else make_schedule."""
+    if getattr(job, "horizon", 0) >= MAX_CYCLES and getattr(job, "schedule", None) is not None:
+        return job.schedule
+    from cosim.stimulus import make_schedule                           # noqa: E402
+    return make_schedule(job.seed, MAX_CYCLES)
+
+
 
 
 # ==========================================================================

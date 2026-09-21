@@ -26,18 +26,34 @@ cycle costs about as much for 64 lanes as for one), so classify_many runs up
 to BATCH seeds in the lanes of one CPU netlist and reads each lane out in the
 cycle it finishes: exactly the state classify's one-lane run reads, since the
 lanes of sim_cpu are independent bit positions (tests/test_whatif.py).
+
+The eight variants use four Machine classes, each at halt + 2 and at halt +
+post, so verdict() runs each class once (IssRuns): to halt + 2, where the
+state is read from a copy (iss_state pops C2H and reads STATUS), then on to
+halt + post. iss_run_with applies no stimulus after the halt and Machine.run
+is a plain cycle loop, so this is exactly the separate runs of _verdict (the
+reference, kept for the tests), at about 60% of their cost.
+
+vector_verdict() gives the verdict for a netlist readout vector
+(lanes.readout) instead of a CPU re-run: lanes.sweep --classify vector uses the
+vector a lane was harvested with (the pad edges then only as hash and count,
+so a pin_events diff loses its first differing edge; the cause is the same).
 """
 from __future__ import annotations
+
+import copy
 
 import numpy as np
 
 from .paths import ROOT  # noqa: F401
 from . import compare as cmp
 from . import sim_cpu
+from .jobs import whole_schedule
+from .readout import from_vector
 from tools.tempo.iss import Machine          # noqa: E402
 from cosim.common import (CSR_IRQ_MASK, CSR_CTRL, RUN_WORD, RUN_WORD2, MAX_CYCLES,   # noqa: E402
                           iss_state)
-from cosim.stimulus import iss_run_schedule, make_schedule                              # noqa: E402
+from cosim.stimulus import iss_run_schedule                                             # noqa: E402
 
 
 def _mask32(v):
@@ -128,8 +144,10 @@ class F17Machine(F16Machine):
         s.tx_pos &= 31
 
 
-def iss_run_with(cls, words, h2c, time0, threads, schedule, irq_mask, post=2):
-    """cosim.common.iss_run with another Machine class and post-halt window."""
+def _iss_to_halt(cls, words, h2c, time0, threads, schedule, irq_mask):
+    """A `cls` machine started as cosim.common.iss_machine starts one, run with
+    the schedule to the halt of every started thread (iss_run_schedule: no
+    stimulus is applied after that)."""
     m = cls()
     m.threads_used = threads
     m.load_words(words, 0)
@@ -145,6 +163,12 @@ def iss_run_with(cls, words, h2c, time0, threads, schedule, irq_mask, post=2):
     m.align_start(time0)
     m.time0 = time0
     iss_run_schedule(m, schedule, MAX_CYCLES)
+    return m
+
+
+def iss_run_with(cls, words, h2c, time0, threads, schedule, irq_mask, post=2):
+    """cosim.common.iss_run with another Machine class and post-halt window."""
+    m = _iss_to_halt(cls, words, h2c, time0, threads, schedule, irq_mask)
     m.run(post)
     return cmp.from_iss_state(iss_state(m))
 
@@ -158,7 +182,8 @@ BATCH = 256          # seeds per CPU netlist in classify_many (4 x 64 lanes)
 
 
 def _verdict(job, sch, got, time0, post):
-    """(cause, diffs of the base comparison) for a netlist result `got`."""
+    """(cause, diffs of the base comparison) for a netlist result `got`, one
+    ISS run per variant: the reference verdict() is tested against."""
     base = None
     for name, cls, p in VARIANTS:
         exp = iss_run_with(cls, job.words, job.h2c, time0, job.threads, sch, job.irq_mask, post if p is None else p)
@@ -170,17 +195,100 @@ def _verdict(job, sch, got, time0, post):
     return "new", base
 
 
+class IssRuns:
+    """The ISS states the variants of VARIANTS compare with, for one job and
+    post-halt window, each Machine class run to the halt once. A class's
+    windows are read in VARIANTS order (2, then post): the machine runs to
+    halt + 2, that state is read from a copy (iss_state changes the machine:
+    it pops C2H and reads STATUS, which clears h2c_ovf), and the machine goes
+    on to halt + post. m.run(a) then m.run(b) is m.run(a + b), and no stimulus
+    is applied after the halt, so every state equals iss_run_with's for the
+    same window (lanes/tests/test_whatif.py). A window shorter than one read
+    already (post < 2) gets a run of its own. States are computed on demand
+    and kept."""
+
+    def __init__(self, job, sch, time0, post):
+        self.job, self.sch, self.time0, self.post = job, sch, time0, post
+        self.windows = {}
+        for _, cls, p in VARIANTS:
+            self.windows.setdefault(cls, set()).add(post if p is None else p)
+        self.states = {}                  # (cls, window) -> state
+        self.at = {}                      # cls -> (machine, cycles past the halt), kept for a later window
+        self.runs = 0                     # machines run to the halt
+
+    def state(self, cls, w):
+        key = (cls, w)
+        if key in self.states:
+            return self.states[key]
+        m, t = self.at.pop(cls, (None, 0))
+        if m is None or w < t:
+            j = self.job
+            m, t = _iss_to_halt(cls, j.words, j.h2c, self.time0, j.threads, self.sch, j.irq_mask), 0
+            self.runs += 1
+        m.run(w - t)
+        later = [x for x in self.windows[cls] if x > w and (cls, x) not in self.states]
+        if later:                         # read a copy; the machine goes on to the later window
+            self.states[key] = cmp.from_iss_state(iss_state(copy.deepcopy(m)))
+            self.at[cls] = (m, w)
+        else:
+            self.states[key] = cmp.from_iss_state(iss_state(m))
+        return self.states[key]
+
+
+def verdict(job, sch, got, time0, post, runs=None):
+    """_verdict's (cause, diffs of the base comparison) for a netlist result
+    `got` (a lanes.compare dict), each Machine class run once (IssRuns;
+    `runs` to reuse the states of an earlier verdict of the same job, sch,
+    time0 and post)."""
+    runs = runs if runs is not None else IssRuns(job, sch, time0, post)
+    base = None
+    for name, cls, p in VARIANTS:
+        d = cmp.compare(runs.state(cls, post if p is None else p), got)
+        if base is None:
+            base = d
+        if not d:
+            return name, base
+    return "new", base
+
+
+def vector_verdict(job, vec, threads, time0=0, post=64, sch=None):
+    """verdict() for a netlist readout vector (lanes.readout, e.g. the one a
+    lane of the main run was harvested with) instead of a CPU re-run's result.
+    The cause is what verdict() gives for the state the vector holds;
+    compare() then sees the pad edges only as hash and count, so a
+    pin_events difference is worded without its first differing edge."""
+    sch = whole_schedule(job) if sch is None else sch
+    return verdict(job, sch, from_vector(vec, threads), time0, post)
+
+
+class Verdict(tuple):
+    """What classify and classify_many return: the tuple (cause, diffs of the
+    base comparison), as always, with the netlist state it was reached from
+    as an attribute, .got (a lanes.compare dict; None when the netlist lane
+    did not finish). It equals and unpacks as the plain tuple; lanes.sweep
+    compares .got with the readout vector the lane was harvested with."""
+
+    def __new__(cls, cause, diffs, got=None):
+        v = super().__new__(cls, (cause, diffs))
+        v.got = got
+        return v
+
+    def __reduce__(self):
+        return Verdict, (self[0], self[1], self.got)
+
+
 def classify(prog, job, time0=0, post=64, half=1):
     """(cause, diffs of the base comparison): cause is the first variant of
     VARIANTS that matches the netlist ("base" means no mismatch on the
-    scalar re-run), or "new"."""
-    sch = make_schedule(job.seed, MAX_CYCLES)
+    scalar re-run), or "new". A Verdict (.got: the netlist result)."""
+    sch = whole_schedule(job)
     nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=post, half=half, keep_events=True)
     nl.load(0, job.words, job.h2c, job.threads, job.irq_mask, sch)
     nl.run_until_done()
     if nl.state[0] != sim_cpu.DONE:
-        return "new", [f"netlist lane ended in {sim_cpu.STATE_NAMES[nl.state[0]]}"]
-    return _verdict(job, sch, nl.result(0), time0, post)
+        return Verdict("new", [f"netlist lane ended in {sim_cpu.STATE_NAMES[nl.state[0]]}"])
+    got = nl.result(0)
+    return Verdict(*verdict(job, sch, got, time0, post), got)
 
 
 def netlist_results(prog, jobs, schedules, post=64, half=1):
@@ -205,17 +313,17 @@ def netlist_results(prog, jobs, schedules, post=64, half=1):
 
 
 def classify_many(prog, jobs, time0=0, post=64, half=1):
-    """classify for each job (a list of (cause, diffs), in order), the netlist
-    lanes run BATCH at a time."""
+    """classify for each job (a list of (cause, diffs), in order: Verdicts),
+    the netlist lanes run BATCH at a time."""
     out = []
     for k in range(0, len(jobs), BATCH):
         part = jobs[k:k + BATCH]
-        schs = [make_schedule(job.seed, MAX_CYCLES) for job in part]
+        schs = [whole_schedule(job) for job in part]
         for job, sch, (state, got) in zip(part, schs, netlist_results(prog, part, schs, post, half)):
             if state != sim_cpu.DONE:
-                out.append(("new", [f"netlist lane ended in {sim_cpu.STATE_NAMES[state]}"]))
+                out.append(Verdict("new", [f"netlist lane ended in {sim_cpu.STATE_NAMES[state]}"]))
             else:
-                out.append(_verdict(job, sch, got, time0, post))
+                out.append(Verdict(*verdict(job, sch, got, time0, post), got))
     return out
 
 
