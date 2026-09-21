@@ -374,6 +374,11 @@ class aborting:
         return False
 
 
+# the default vectorised-ISS lanes per worker at most: 8,192 amortizes a VecISS cycle's fixed cost over twice
+# the lanes of 4,096 (a million-seed sweep on the mini 168 s against 173-182 s, ~40 MB more per worker)
+ISS_LANES_MAX = 8192
+
+
 def add_harness_args(ap):
     """The options run.main and lanes.sweep share."""
     ap.add_argument("--lanes", type=int, default=4096, help="netlist lanes (multiple of 64)")
@@ -388,7 +393,7 @@ def add_harness_args(ap):
     ap.add_argument("--step", type=int, default=None, help="netlist cycles between refills (default 64 cpu, 256 mlx)")
     ap.add_argument("--chunk", type=int, default=256, help="seeds per worker request")
     ap.add_argument("--iss-lanes", type=int, default=None,
-                    help="vectorised-ISS lanes per worker (default: seeds / (3 x workers), 256..4096)")
+                    help=f"vectorised-ISS lanes per worker (default: seeds / (3 x workers), 256..{ISS_LANES_MAX})")
     ap.add_argument("--iss-step", type=int, default=16, help="ISS cycles between refills in a worker")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--nice", type=int, default=0,
@@ -414,7 +419,7 @@ def start(a, seeds):
           f"{a.backend}, {a.lanes} lanes, {a.workers} workers", flush=True)
     eng = make_engine(prog, a.lanes, a.backend, a.post, a.horizon, a.half, step)
     n = len(seeds) if hasattr(seeds, "__len__") else None             # a SeedSource may not know
-    iss_lanes = a.iss_lanes or (4096 if n is None else int(min(4096, max(256, n // (3 * a.workers)))))
+    iss_lanes = a.iss_lanes or (ISS_LANES_MAX if n is None else int(min(ISS_LANES_MAX, max(256, n // (3 * a.workers)))))
     cfg = {"iss_lanes": iss_lanes, "horizon": a.horizon, "len": a.len, "h2c": a.h2c, "threads": a.threads,
            "half": a.half, "time0": time0, "iss_step": a.iss_step, "nice": a.nice}
     supply = Supply(seeds, cfg, a.workers, chunk=a.chunk)
