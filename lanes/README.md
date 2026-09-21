@@ -19,7 +19,7 @@ reference; the existing sweeps keep running as they are.
 | `liberty.py` | Liberty reader: pin directions, `function` strings, `ff` groups. Mux cells are recognised by truth table and stay muxes. |
 | `names.py` | Recovers names the signoff netlist lost (placement renamed the POUT[15:10] flops) by matching per-flop simulation traces against the generic netlist, then re-checks them on fresh programs. |
 | `sim_cpu.py` | Bit-sliced numpy evaluator (`BitSim`) and the lane machinery (`NetlistLanes`): power-on state, SRAM image, the SPI boot, the stimulus schedule, the PinBus pad model, the edge hash, halt detection, the post-halt window, readout by net name. |
-| `sim_mlx.py` | The same, as one generated Metal kernel (`mx.fast.metal_kernel`) that runs K cycles of every lane per launch with the lane machinery on the device; state buffers are MLX arrays updated in place and shared with numpy (unified memory). Bit-identical to `sim_cpu`. |
+| `sim_mlx.py` | The same, as one generated Metal kernel (`mx.fast.metal_kernel`) that runs K cycles of every lane per launch with the lane machinery on the device; state buffers are MLX arrays updated in place and shared with numpy (unified memory). A threadgroup is 16 SIMD groups over the same 32 words: each evaluates its share of the logic (the flops' next-state cones partitioned between them) and the lane machinery runs one lane per thread (see "Metal kernel" below). Bit-identical to `sim_cpu`. |
 | `host.py` | The host side of a lane's boot as a per-cycle waveform: reset, `WRITE_CSR IRQ_MASK`, `PUSH` of the pre-loaded H2C words, `WRITE_CSR CTRL` (run + time_rst), SPI mode 0 exactly as `test/tempo_tb/spi_host.py` drives it. |
 | `iss_vec.py` | `tools/tempo/iss.py` ported to arrays of shape [L]; lockstep-identical to the scalar `Machine`. `iss_lockstep.py` checks that and benchmarks it. |
 | `stim.py` | `stimulus.make_schedule` reproduced bit for bit with numpy's MT19937 (0.6 ms instead of 8 ms per seed); `schedule_packed` goes straight to the packed event format both simulators load (0.13 ms on the M5 Max): the generator is seeded with MT19937's `init_by_array` as `random.seed` does it (no Python `Random` state copied), and each pin's last draw is found in running sums of the gaps kept at block boundaries, so only the kept events are cumulated. |
@@ -77,7 +77,7 @@ python -m lanes.sweep --start 2000001 --blocks 10 --workers 10                  
 python -m lanes.fleet --start 3000001 --blocks 40                               # 4M seeds on this Mac and the mini (~7 min)
 python -m lanes.trace --seed 4656 --from 380 --to 400 --signals u_top.pout_q   # one seed, side by side
 lanes/remote.sh sync && lanes/remote.sh run m3 --seeds 1-10000 --lanes 4096     # on the mini
-python -m pytest lanes/tests                                                    # ~2 min
+python -m pytest lanes/tests                                                    # ~5 min
 ```
 
 Worker processes (`pipeline.py`) build each seed's program
@@ -152,7 +152,7 @@ Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
 | | lane-cycles/s |
 |---|---|
 | numpy evaluator, generic netlist, 4,096 lanes | 0.85 M (signoff 0.79 M) |
-| Metal evaluator, generic netlist, 4,096 / 16,384 / 65,536 / 131,072 lanes | 6.8 M / 17.3 M / 50 M / 81.5 M |
+| Metal evaluator, generic netlist, 4,096 / 16,384 / 32,768 / 65,536 / 131,072 lanes | 63 M / 176 M / 265 M / 252 M / 227 M (until 2026-09-21: 6.7 M / 17 M / 27 M / 48 M / 78 M) |
 | vectorised ISS, 4,096 lanes, one core | 3.0-3.3 M |
 | scalar ISS, one core | 0.05 M |
 
@@ -267,6 +267,54 @@ the worker's packets and coverage totals for 12,000 seeds hash identically
 before and after; a VecISS lockstep against the previous one (3,000 programs
 in reused lanes, every state array after every load and step) is identical;
 `tests/test_stim.py` carries a 2,700-seed version.
+
+Metal kernel (2026-09-21, M5 Max; medians of interleaved runs in fresh
+processes while other jobs shared the machine, so approximate). The kernel ran
+one thread per 32-lane word through all 22,894 gates as straight-line code
+(28,646 lines; per cycle 2,796 scalar state loads and 2,764 stores). A
+256-cycle step took about as long for 1 live lane as for all (0.25 against
+0.27 s at 16,384 lanes) and grew only slowly with lanes (0.18 / 0.27 / 0.32 /
+0.35 s at 4,096 / 16,384 / 32,768 / 65,536): latency, not work. The
+threadgroup size did not matter (32 to 512 threads: 0.27 to 0.32 s), the lane
+machinery alone took 0.004 s, and pointing every state load at 8 cache-resident
+rows (wrong results, timing only) cut the step to 0.096 s: the kernel waited
+on its state loads, with only 16 SIMD groups in flight at 16,384 lanes and
+~1,000 values live in the one thread. Now:
+
+* a threadgroup is 16 SIMD groups over the same 32 words; the logic is split
+  into 16 blocks by partitioning the roots (every flop's D and the outputs the
+  machinery reads) so that each block's union of cones is small: greedy by
+  decreasing cone, weighing a state word read as 2 gates, then single-root
+  moves that cut the duplicated work within 1.1 times the largest block
+  (16 blocks evaluate 32,500 gates for the 22,894); the lane machinery runs one
+  lane per thread, the input and read-register planes by `simd_ballot`;
+* during a launch the state lives in a working copy in which each block's
+  flops are grouped by fours (by the blocks that read them), so blocks read and
+  write it as uint4 quads: ~2,000 quad loads and ~700 quad stores per cycle per
+  threadgroup instead of ~9,000 scalar loads; the launch copies the current
+  half of `st` in and the last half back, so the host's layout and code are
+  unchanged.
+
+Step time at 16,384 lanes went 0.27 -> 0.070 s (16 blocks) -> 0.062 (lane
+machinery per lane) -> 0.035 (weighing state reads, loads hoisted) -> 0.025
+(uint4 quads, hoisting no longer helps) -> 0.024 (moves). Final, against the
+old kernel: 16,384 lanes 0.247 -> 0.0238 s per 256-cycle step (17 -> 176 M
+lane-cycles/s), 32,768 lanes 0.306 -> 0.0317 s (27 -> 265 M), one live lane
+of 16,384 0.231 -> 0.0213 s; 4,096 / 65,536 / 131,072 lanes 9.4x / 5.2x /
+2.9x. `run.main` on seeds 1-20,000 (16,384 lanes, 12 workers): 14.8 -> 9.7 s
+wall (netlist 13.1 -> 6.3 s), and on 1-100,000 (16 workers) 21.2-23.5 -> 18.4-18.8
+s, now bound by the workers; every summary field and every per-seed readout
+digest identical, as are `lanes.faults` reports (512 sites, 2 rounds) and
+the signoff netlist's state (Metal against numpy every 32 cycles). Where a
+step goes now: pointing the loads at cache-resident quads leaves 0.010 s,
+dropping the lane machinery 0.021, the barriers 0.022; one threadgroup alone
+takes 0.018 s (its 16 SIMD groups share one core, each two to three times
+slower than alone), 32 of them 0.032. Tried and dropped: 16 lanes per thread
+(ushort; slower), 8 / 12 / 20 / 24 / 32 SIMD groups (slower than 16), staging
+the most shared quads in threadgroup memory, prefetching loads further ahead,
+a register-pressure scheduler for the blocks, `max_total_threads_per_threadgroup`,
+another MUX form (no change). The first launch compiles the kernel (~8 s; Metal
+caches it for later processes).
 
 ## Limits and choices
 

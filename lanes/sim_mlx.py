@@ -16,16 +16,16 @@ read and written by the host through a zero-copy numpy view (unified memory):
     wave  uint8  [L][WMAX]    per-lane boot waveform (lanes.host)
     sch   uint32 [L][EMAX]    per-lane stimulus events, t << 4 | pin << 1 | level
     prev  uint32 [15][NT]     pad levels of the previous cycle
-    wk    uint4  [2][NQ][NT]  the kernel's own copy of st during a launch (Comb's layout)
+    wk    uint4  [2][NQ][NT]  the kernel's copy of the flops of st during a launch (Comb's layout)
 
 A threadgroup is PARTS SIMD groups (32 threads each) over the same 32 words
 (1,024 lanes): the logic of a cycle is split into PARTS straight-line blocks
 (Comb: the flops' next-state cones partitioned between the SIMD groups, the
 gates two blocks share evaluated in both), and the lane machinery runs one lane
-per thread. A launch copies the current half of st into wk, in which the flops
-each block stores are grouped by fours so that a block reads and writes the
-state with uint4 loads and stores, runs K cycles there and copies the last
-half back into st.
+per thread. A launch copies the current half of st into wk (the flops, each
+block's grouped by fours so that a block reads and writes them with uint4
+loads and stores) and threadgroup memory (the read register and the previous
+pad levels), runs K cycles there and copies the last half back into st.
 
 A cycle does exactly what lanes.sim_cpu.NetlistLanes._cycle does (the two are
 compared bit for bit by lanes/tests/test_sim_mlx.py): stimulus and boot
@@ -250,16 +250,17 @@ class Comb:
     partition() gave it (flop D's, and the outputs the lane machinery reads,
     stored to the XO threadgroup slots), each gate a local in depth-first
     order; gates shared by the cones of two blocks are evaluated in both.
-    Inputs come from the XI threadgroup slots.
+    Inputs come from the XI threadgroup slots, the SRAM read register from
+    the XD threadgroup slots (it stays there during a launch).
 
-    The state (flops, then the SRAM read register) is held during a launch in
-    `quads`: work row i is word i % 4 of the uint4 at quad i // 4 (per 32-lane
-    word: [quad][word][4] uint32). rows[i] is the state row (index into
-    [q_lo, dout_hi)) at work row i, or -1 for padding. The flops each block
-    stores are laid out together, padded to whole quads, so a block stores
-    whole uint4's (`nwq[q * NW]`) and reads a quad with one uint4 load
-    (`crq[q * NW]`) at its first use.
-    Within a block's flops, rows read by the same blocks sit together.
+    The flops are held during a launch in the working layout: work row i is
+    word i % 4 of the uint4 at quad i // 4 (per 32-lane word: [quad][word][4]
+    uint32; nq quads). rows[i] is the flop (state row, index into [q_lo,
+    q_hi)) at work row i, or -1 for padding; wpos is the inverse. The flops
+    each block stores are laid out together, padded to whole quads, so a
+    block stores whole uint4's (`nwq[q * NW]`) and reads a quad with one uint4
+    load (`crq[q * NW]`) at its first use. Within a block's flops, rows read by
+    the same blocks sit together.
 
     fault_sites: combinational nets whose value is forced per thread (32-lane
     word) through the `flt` input, (v & flt[2k]) | flt[2k+1], right where it
@@ -421,8 +422,9 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
     32 lanes per uint32 word. A threadgroup is `parts` SIMD groups over the
     same 32 words, 1,024 lanes (thread j of every SIMD group: word 32 g + j).
     The launch first copies the current half of `st` ([2][NS][NW], the host's
-    layout) into the working layout `wk` ([2][nq][NW] uint4, Comb), runs K
-    cycles there and copies the last half back. Per cycle:
+    layout) into the working layout `wk` ([2][nq][NW] uint4, Comb; the flops)
+    and the XD threadgroup slots (the read register), and `prev` into XP, runs
+    K cycles there and copies the last half back. Per cycle:
 
       1. inputs: every thread steps the stimulus and boot waveform of its lanes
          (lane 32 c + j of the threadgroup for its chunks c = sg, sg + parts, ...)
@@ -432,8 +434,10 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
       3. per lane again: pads and edge hash, TIME, SRAM, the read-register
          planes (ballots), the lane state machine.
 
-    with a threadgroup barrier (threadgroup and device memory) before and
-    after 2. A lane is handled by the same thread in 1 and 3."""
+    with a threadgroup barrier before 2 (threadgroup memory: 2 reads the
+    flops written before the barrier after the previous 2) and one after it
+    (threadgroup and device memory). A lane is handled by the same thread in 1
+    and 3, a word's pad levels by the same SIMD group."""
     cb = gen_comb(prog, fault_sites, parts, alpha)
     n = prog.names
     q_lo = prog.q_lo
