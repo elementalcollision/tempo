@@ -247,7 +247,8 @@ class Stream:
             if now - last_report > 30:
                 last_report = now
                 el = now - t_start
-                print(f"  {self.n_settled}/{self.total} seeds, {self.n_matched} match, {self.n_mismatched} mismatch; "
+                print(f"  {self.n_settled}" + (f"/{self.total}" if self.total else "")
+                      + f" seeds, {self.n_matched} match, {self.n_mismatched} mismatch; "
                       f"netlist {self.useful / max(self.net_time, 1e-9) / 1e6:.1f} M lane-cycles/s "
                       f"({self.useful / max(self.net_cycles * L, 1):.0%} of lanes busy), "
                       f"{self.n_settled / el:.0f} programs/s", flush=True)
@@ -400,13 +401,17 @@ def start(a, seeds):
     if a.lanes < 64 or a.lanes % 64:
         raise SystemExit("--lanes must be a positive multiple of 64")
     step = a.step or (256 if a.backend == "mlx" else 64)
+    if os.nice(0) > 0:          # zsh runs "&" jobs at nice 5 (BG_NICE): throughput suffers on a busy machine
+        print(f"warning: running at nice {os.nice(0)}; the main loop and the workers lose the CPU to other "
+              "programs (zsh: setopt NO_BG_NICE, or start the job from bash)", flush=True)
     prog = load_program(a.netlist)
     time0, probe = calibrate_start(prog, a.half)
     print(f"netlist {a.netlist}: {prog.stats['gates']} gates, {prog.stats['flops']} flops, "
           f"{prog.stats['levels']} levels; start-phase probe {tuple(probe)} -> ISS align_start({time0}); "
           f"{a.backend}, {a.lanes} lanes, {a.workers} workers", flush=True)
     eng = make_engine(prog, a.lanes, a.backend, a.post, a.horizon, a.half, step)
-    iss_lanes = a.iss_lanes or int(min(4096, max(256, len(seeds) // (3 * a.workers))))
+    n = len(seeds) if hasattr(seeds, "__len__") else None             # a SeedSource may not know
+    iss_lanes = a.iss_lanes or (4096 if n is None else int(min(4096, max(256, n // (3 * a.workers)))))
     cfg = {"iss_lanes": iss_lanes, "horizon": a.horizon, "len": a.len, "h2c": a.h2c, "threads": a.threads,
            "half": a.half, "time0": time0, "iss_step": a.iss_step, "nice": a.nice}
     supply = Supply(seeds, cfg, a.workers, chunk=a.chunk)
@@ -422,7 +427,7 @@ def _main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m lanes.run", description=__doc__.split("\n\n")[0])
     ap.add_argument("--seeds", default="1-64")
     add_harness_args(ap)
-    ap.add_argument("--out", default=str(ROOT / "lanes" / "build" / "run"))
+    ap.add_argument("--out", default=str(ROOT / "lanes" / "build" / "run.noindex"))    # .noindex: Spotlight skips it
     ap.add_argument("--triage", type=int, default=20, help="mismatching seeds re-run scalar (0: none)")
     ap.add_argument("--json", default=None, help="write the summary as JSON here")
     ap.add_argument("--save-vectors", default=None,

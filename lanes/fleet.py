@@ -1,26 +1,33 @@
-"""One sweep over several machines: the seed range is cut into segments of
-whole blocks, and each machine runs lanes.sweep on the next segment whenever
-it is free (so a slower machine simply takes fewer); the segments' reports are
-fetched and merged into one.
+"""One sweep over several machines, streamed: each machine runs a single
+long lanes.sweep that takes whole blocks as the fleet hands them out, so every
+machine's pipeline fills and drains once per run (not once per segment) and a
+slower machine simply takes fewer blocks. The machines' reports are fetched
+and merged into one.
 
-    python -m lanes.fleet --start 3000001 --blocks 40 [--block 100000] [--segment 10]
-                          [--host local:16] [--host mini:10] [--out lanes/build/fleet/NAME]
+    python -m lanes.fleet --start 3000001 --blocks 40 [--block 100000] [--ahead 3]
+                          [--host local:16] [--host mini:10] [--out lanes/build/fleet.noindex/NAME]
                           [-- SWEEP OPTIONS...]
 
-A host is "local" (this machine) or an ssh target ("mini" is the Mac mini of
+A host is "local" (this machine; local2, local3 ... for more sweeps here) or an ssh target ("mini" is the Mac mini of
 lanes/remote.sh), with its worker count. A remote host runs the tree that
 lanes/remote.sh sync put in ~/lanes/tempo (synced at the start unless
---no-sync) with ~/lanes/venv, into ~/lanes/fleet/<run>/, and its segment
-directories are copied back when they finish. Options after "--" go to every
-lanes.sweep (e.g. --lanes 16384 --classify-workers 4).
+--no-sync) with ~/lanes/venv, into ~/lanes/fleet.noindex/<run>/<host>/, copied
+back at the end (".noindex": Spotlight does not index the thousands of report
+files). Options after "--" go to every lanes.sweep (e.g. --lanes 32768).
+
+Blocks go to a host as files in its sweep's --assign-dir (lanes.sweep
+AssignedBlocks), each host kept --ahead blocks ahead of the blocks it has
+recorded (two near the end, so the hosts finish close together); when every
+block is handed out, each host gets "done", finishes and exits.
 
 The merged fleet_report.json has the totals, every new / not reproduced /
-error / classification-error seed with its segment, the incomplete blocks,
-summed coverage and categories, and each segment's host, wall time and rate.
-Exit status as lanes.sweep: 2 if any segment failed or reported an error or
-an incomplete block, else 1 if any seed has a new cause or does not
-reproduce, else 0. SIGTERM or Ctrl-C stops every running segment (each sweep
-then writes its report, marked aborted) and merges what there is.
+error / classification-error seed with its host, the incomplete blocks,
+summed coverage and categories, and each host's blocks, wall time and rate.
+Exit status as lanes.sweep: 2 if a host failed or reported an error or an
+incomplete block, else 1 if any seed has a new cause or does not reproduce,
+else 0. A host that fails keeps the blocks it had (reported incomplete, or
+missing); the others go on with the rest. SIGTERM or Ctrl-C stops every host
+(each sweep writes its report, marked aborted) and merges what there is.
 """
 from __future__ import annotations
 
@@ -37,26 +44,48 @@ from pathlib import Path
 from .paths import ROOT
 
 MINI = os.environ.get("REMOTE_HOST", "davidgraham@100.127.197.66")
-SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+       "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/lanes-fleet-%C", "-o", "ControlPersist=120"]
 
 
-class Local:
-    """A segment on this machine."""
-
+class Host:
     def __init__(self, name, workers):
         self.name, self.workers = name, workers
+        self.assigned = []                # block indices handed to this host
+        self.recorded = 0                 # blocks its sweep has recorded (from its sweep_report.json)
+        self.nfile = 0
+        self.done_sent = False
+        self.rc = None
+        self.failed = False
 
-    def start(self, seg, argv, out):
-        out.mkdir(parents=True, exist_ok=True)
+
+class Local(Host):
+    """A host on this machine."""
+
+    def start(self, argv, out):
+        self.out = out
+        (out / "assign").mkdir(parents=True, exist_ok=True)
         log = open(out / "sweep.log", "w")
         self.p = subprocess.Popen([sys.executable, "-m", "lanes.sweep", *argv, "--workers", str(self.workers),
-                                   "--out", str(out)], stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
+                                   "--assign-dir", str(out / "assign"), "--out", str(out)],
+                                  stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
         log.close()
 
-    def poll(self):
-        return self.p.poll()                   # None while running, else the exit status
+    def put(self, name, text):
+        tmp = self.out / "assign" / f".{name}.tmp"
+        tmp.write_text(text)
+        os.replace(tmp, self.out / "assign" / name)
+        return True
 
-    def fetch(self, out):
+    def status(self):
+        """(exit status or None while running, blocks recorded or None if unknown)."""
+        try:
+            done = json.loads((self.out / "sweep_report.json").read_text()).get("blocks_done")
+        except (OSError, ValueError):
+            done = None
+        return self.p.poll(), done
+
+    def fetch(self):
         pass
 
     def stop(self):
@@ -68,63 +97,92 @@ class Local:
                 self.p.kill()
 
 
-class Remote:
-    """A segment on an ssh host, in ~/lanes/tempo with ~/lanes/venv."""
+class Remote(Host):
+    """A host over ssh, in ~/lanes/tempo with ~/lanes/venv."""
 
     def __init__(self, name, target, workers, run):
-        self.name, self.target, self.workers, self.run = name, target, workers, run
+        super().__init__(name, workers)
+        self.target, self.run = target, run
         self.misses = 0
 
-    def _ssh(self, cmd, timeout=60):
-        return subprocess.run([*SSH, self.target, cmd], capture_output=True, text=True, timeout=timeout)
+    def _ssh(self, cmd, timeout=60, input=None):
+        return subprocess.run([*SSH, self.target, cmd], capture_output=True, text=True, timeout=timeout,
+                              input=input)
 
-    def start(self, seg, argv, out):
-        self.rdir = f"lanes/fleet/{self.run}/{out.name}"
+    def start(self, argv, out):
+        self.out = out
+        self.rdir = f"lanes/fleet.noindex/{self.run}/{self.name}"
         cmd = (f"../venv/bin/python -m lanes.sweep {' '.join(shlex.quote(x) for x in argv)} "
-               f"--workers {self.workers} --out ~/{self.rdir}")
-        r = self._ssh(f"mkdir -p ~/{self.rdir} && cd ~/lanes/tempo && (nohup bash -c "
+               f"--workers {self.workers} --assign-dir ~/{self.rdir}/assign --out ~/{self.rdir}")
+        r = self._ssh(f"mkdir -p ~/{self.rdir}/assign && cd ~/lanes/tempo && (nohup bash -c "
                       f"{shlex.quote(cmd + f' > ~/{self.rdir}/sweep.log 2>&1; echo $? > ~/{self.rdir}/rc')} "
                       f"< /dev/null > /dev/null 2>&1 &) && echo started")
         if "started" not in r.stdout:
-            raise RuntimeError(f"{self.name}: could not start the segment: {r.stderr.strip()}")
+            raise RuntimeError(f"{self.name}: could not start the sweep: {r.stderr.strip()}")
 
-    def poll(self):
+    def put(self, name, text):
+        a = f"~/{self.rdir}/assign"
+        for _ in range(5):                     # an ssh hiccup must not lose a block: retry
+            try:
+                r = self._ssh(f"cat > {a}/.{name}.tmp && mv {a}/.{name}.tmp {a}/{name} && echo ok",
+                              timeout=60, input=text)
+                if "ok" in r.stdout:
+                    return True
+            except subprocess.TimeoutExpired:
+                pass
+            time.sleep(2)
+        return False
+
+    def status(self):
         try:
             # [l]anes: the pattern must not match the shell that runs this very pgrep
             r = self._ssh(f"cat ~/{self.rdir}/rc 2>/dev/null || (pgrep -f '[l]anes.sweep.*{self.rdir}' "
-                          f">/dev/null && echo running || echo gone)", timeout=30)
+                          f">/dev/null && echo running || echo gone); echo @@; "
+                          f"cat ~/{self.rdir}/sweep_report.json 2>/dev/null", timeout=30)
         except subprocess.TimeoutExpired:
-            return None
-        out = r.stdout.strip()
-        if r.returncode == 255 or not out:     # ssh itself failed: try again later
-            return None
-        if out == "running":
-            self.misses = 0
-            return None
-        if out == "gone":                      # neither running nor finished (the host rebooted?)
-            self.misses += 1
-            return -1 if self.misses >= 3 else None
+            return None, None
+        if r.returncode == 255 or "@@" not in r.stdout:      # ssh itself failed: try again later
+            return None, None
+        head, _, rep = r.stdout.partition("@@")
         try:
-            return int(out)
+            done = json.loads(rep).get("blocks_done")
         except ValueError:
-            return None
+            done = None
+        head = head.strip()
+        if head == "running":
+            self.misses = 0
+            return None, done
+        if head == "gone":                     # neither running nor finished (the host rebooted?)
+            self.misses += 1
+            return (-1 if self.misses >= 3 else None), done
+        try:
+            return int(head), done
+        except ValueError:
+            return None, done
 
-    def fetch(self, out):
-        subprocess.run(["rsync", "-az", f"{self.target}:{self.rdir}/", f"{out}/"], check=False)
+    def fetch(self):
+        subprocess.run(["rsync", "-az", "-e", " ".join(SSH), f"{self.target}:{self.rdir}/", f"{self.out}/"],
+                       check=False)
 
     def stop(self):
-        self._ssh(f"pkill -TERM -f '[l]anes.sweep.*{self.rdir}'; sleep 5", timeout=90)
+        try:
+            self._ssh(f"pkill -TERM -f '[l]anes.sweep.*{self.rdir}'; sleep 5", timeout=90)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def merge(segments, wall):
-    """The fleet report from the segments' sweep_report.json files."""
+    """The fleet report from the hosts' (or segments') sweep_report.json files."""
     total = collections.Counter()
     lists = {k: [] for k in ("new", "not_reproduced", "errors", "classify_errors")}
     incomplete, categories, rows = {}, collections.Counter(), []
     coverage = {}
     for s in segments:
         rep_file = Path(s["out"]) / "sweep_report.json"
-        rep = json.loads(rep_file.read_text()) if rep_file.exists() else None
+        try:
+            rep = json.loads(rep_file.read_text()) if rep_file.exists() else None
+        except ValueError:
+            rep = None
         row = {"host": s["host"], "start": s["start"], "blocks": s["blocks"], "rc": s.get("rc"),
                "out": str(s["out"]), "run_s": s.get("run_s")}
         if rep is None:
@@ -136,7 +194,7 @@ def merge(segments, wall):
         total.update(rep.get("total", {}))
         for k in lists:
             for x in rep.get(k, []):
-                lists[k].append({**x, "segment": s["out"].name if hasattr(s["out"], "name") else s["out"]})
+                lists[k].append({**x, "segment": Path(s["out"]).name})
         incomplete.update(rep.get("incomplete_blocks", {}))
         categories.update(rep.get("categories", {}))
         for mn, v in rep.get("coverage", {}).items():
@@ -162,14 +220,18 @@ def main(argv=None):
     ap.add_argument("--start", type=int, required=True)
     ap.add_argument("--blocks", type=int, required=True)
     ap.add_argument("--block", type=int, default=100_000)
-    ap.add_argument("--segment", type=int, default=10, help="blocks per segment (one lanes.sweep run)")
+    ap.add_argument("--ahead", type=int, default=3,
+                    help="blocks each host is kept ahead of the blocks it has recorded (2 near the end)")
     ap.add_argument("--host", action="append", default=None,
                     help="local:WORKERS, mini:WORKERS or user@host:WORKERS (repeatable; default local:16 mini:10)")
     ap.add_argument("--no-sync", action="store_true", help="do not run lanes/remote.sh sync first")
+    ap.add_argument("--poll", type=float, default=3.0, help="seconds between looks at the hosts")
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
+    if a.blocks < 1 or a.block < 1 or a.ahead < 1:
+        ap.error("--blocks, --block and --ahead must be positive")
     run = time.strftime("fleet_%Y%m%d_%H%M%S")
-    out = Path(a.out or ROOT / "lanes" / "build" / "fleet" / run)
+    out = Path(a.out or ROOT / "lanes" / "build" / "fleet.noindex" / run)
     run = out.name
     out.mkdir(parents=True, exist_ok=True)
     hosts = []
@@ -177,88 +239,123 @@ def main(argv=None):
         name, _, w = spec.rpartition(":")
         if not name or not w.isdigit():
             ap.error(f"--host {spec}: expected NAME:WORKERS")
-        if name == "local":
-            hosts.append(Local("local", int(w)))
+        if name.startswith("local"):             # local, local2, ...: sweeps on this machine
+            hosts.append(Local(name, int(w)))
         else:
             target = MINI if name == "mini" else name
             if not a.no_sync:
                 subprocess.run(["bash", str(ROOT / "lanes" / "remote.sh"), "sync"], check=True,
                                env={**os.environ, "REMOTE_HOST": target})
             hosts.append(Remote(name, target, int(w), run))
+    if len({h.name for h in hosts}) != len(hosts):
+        ap.error("host names must be distinct")
 
-    todo = collections.deque()
-    for b0 in range(0, a.blocks, a.segment):
-        nb = min(a.segment, a.blocks - b0)
-        todo.append({"start": a.start + b0 * a.block, "blocks": nb, "block": a.block})
-    segments, running = [], {}
+    queue = collections.deque(range(a.blocks))
+    sweep_argv = ["--start", str(a.start), "--blocks", str(a.blocks), "--block", str(a.block), *extra]
     t0 = time.perf_counter()
-    print(f"fleet {run}: {a.blocks * a.block} seeds from {a.start} in {len(todo)} segments on "
+    print(f"fleet {run}: {a.blocks * a.block} seeds from {a.start} in {a.blocks} blocks, streamed to "
           + ", ".join(f"{h.name} ({h.workers} workers)" for h in hosts), flush=True)
 
-    def launch(h):
-        seg = todo.popleft()
-        seg["host"] = h.name
-        seg["out"] = out / f"{h.name}_{seg['start']}-{seg['start'] + seg['blocks'] * seg['block'] - 1}"
-        sweep_argv = ["--start", str(seg["start"]), "--blocks", str(seg["blocks"]), "--block", str(seg["block"]),
-                      *extra]
-        seg["t0"] = time.perf_counter()
-        try:
-            h.start(seg, sweep_argv, seg["out"])
-        except Exception as e:                 # the host is unusable: its segment goes to the others
-            print(f"  {h.name}: {e}; not using this host", flush=True)
-            hosts.remove(h)
-            todo.appendleft({k: seg[k] for k in ("start", "blocks", "block")})
-            if not hosts:
-                raise RuntimeError("no host left to run the sweep") from e
-            return
-        running[h.name] = (h, seg)
-        segments.append(seg)
-        print(f"  {h.name}: seeds {seg['start']}.. ({seg['blocks']} blocks) started", flush=True)
+    def assign(h, n):
+        while n > 0 and queue:
+            b = queue.popleft()
+            h.nfile += 1
+            if not h.put(f"assign-{h.nfile:06d}.json", json.dumps({"blocks": [b]})):
+                print(f"  {h.name}: cannot hand out block {b}; not using this host any more", flush=True)
+                queue.appendleft(b)
+                h.failed = True
+                return
+            h.assigned.append(b)
+            n -= 1
+
+    def finish(h, rc):
+        h.rc = rc
+        h.run_s = round(time.perf_counter() - t0, 1)
+        if not h.done_sent:
+            h.failed = True
+        h.fetch()
+        print(f"  {h.name}: {'finished' if not h.failed else 'STOPPED EARLY'}, exit {rc}, {h.run_s} s, "
+              f"{len(h.assigned)} blocks", flush=True)
 
     from .run import sigterm_as_exit
     try:
         with sigterm_as_exit():
-            while todo or running:
-                for h in list(hosts):
-                    if h.name not in running and todo:
-                        launch(h)
-                time.sleep(5)
-                for name, (h, seg) in list(running.items()):
-                    rc = h.poll()
-                    if rc is None:
+            for h in list(hosts):
+                try:
+                    h.start(sweep_argv, out / h.name)
+                except Exception as e:           # the host is unusable: the others take its share
+                    print(f"  {h.name}: {e}; not using this host", flush=True)
+                    hosts.remove(h)
+            if not hosts:
+                raise RuntimeError("no host could start its sweep")
+            for h in hosts:
+                assign(h, a.ahead)
+            last = 0.0
+            while any(h.rc is None for h in hosts):
+                time.sleep(a.poll)
+                active = [h for h in hosts if h.rc is None and not h.failed]
+                for h in [h for h in hosts if h.rc is None]:
+                    rc, done = h.status()
+                    if done is not None:
+                        h.recorded = done
+                    if rc is not None:
+                        finish(h, rc)
                         continue
-                    seg["rc"], seg["run_s"] = rc, round(time.perf_counter() - seg["t0"], 1)
-                    h.fetch(seg["out"])
-                    del running[name]
-                    rep = seg["out"] / "sweep_report.json"
-                    tot = json.loads(rep.read_text()).get("total") if rep.exists() else None
-                    print(f"  {h.name}: seeds {seg['start']}.. done, exit {rc}, {seg['run_s']} s; {tot}", flush=True)
+                    if h.failed or h.done_sent:
+                        continue
+                    want = a.ahead if len(queue) > len(active) * a.ahead else min(a.ahead, 2)
+                    assign(h, want - (len(h.assigned) - h.recorded))
+                if not queue:
+                    for h in hosts:
+                        if h.rc is None and not h.done_sent and not h.failed:
+                            h.done_sent = h.put("done", "")
+                if not any(h.rc is None and not h.failed for h in hosts) and queue:
+                    raise RuntimeError(f"every host stopped with {len(queue)} blocks not handed out")
+                if time.perf_counter() - last > 60:
+                    last = time.perf_counter()
+                    print(f"  {len(queue)} blocks to hand out; "
+                          + ", ".join(f"{h.name} {h.recorded}/{len(h.assigned)} recorded" for h in hosts),
+                          flush=True)
     except BaseException as e:
-        print(f"fleet aborting ({type(e).__name__}): stopping the running segments", flush=True)
-        for h, seg in running.values():
-            h.stop()
-            h.fetch(seg["out"])
-            seg["rc"] = "aborted"
-        rep = merge(segments, time.perf_counter() - t0)
+        print(f"fleet aborting ({type(e).__name__}): stopping the hosts", flush=True)
+        for h in hosts:
+            if h.rc is None:
+                h.stop()
+                h.fetch()
+                h.rc = "aborted"
+        rep = merge(_rows(hosts, a, out), time.perf_counter() - t0)
         rep["aborted"] = f"{type(e).__name__}: {e}"
-        (out / "fleet_report.json").write_text(json.dumps(rep, indent=1, default=str))
+        rep["not_handed_out"] = list(queue)
+        _write(out / "fleet_report.json", rep)
         raise
     wall = time.perf_counter() - t0
-    rep = merge(segments, wall)
-    (out / "fleet_report.json").write_text(json.dumps(rep, indent=1, default=str))
-    per_host = collections.defaultdict(float)
-    for r in rep["segments"]:
-        per_host[r["host"]] += (r.get("total") or {}).get("seeds", 0)
+    rep = merge(_rows(hosts, a, out), wall)
+    rep["seeds"] = a.blocks * a.block
+    if queue:
+        rep["not_handed_out"] = list(queue)
+    _write(out / "fleet_report.json", rep)
     print(f"fleet: {rep['total'].get('seeds', 0)} of {rep['seeds']} seeds in {wall:.1f} s "
           f"({rep['programs_per_s']} programs/s, classification included; "
-          + ", ".join(f"{h} {int(n)}" for h, n in per_host.items()) + f"); {rep['total']}; new {len(rep['new'])}, "
-          f"not reproduced {len(rep['not_reproduced'])}, errors {len(rep['errors'])}, classification errors "
-          f"{len(rep['classify_errors'])}, incomplete blocks {len(rep['incomplete_blocks'])}", flush=True)
-    bad = any(s.get("rc") not in (0, 1) for s in segments) or rep["errors"] or rep["classify_errors"] \
-        or rep["incomplete_blocks"] or rep["total"].get("seeds", 0) != rep["seeds"]
+          + ", ".join(f"{h.name} {len(h.assigned)} blocks" for h in hosts) + f"); {rep['total']}; new "
+          f"{len(rep['new'])}, not reproduced {len(rep['not_reproduced'])}, errors {len(rep['errors'])}, "
+          f"classification errors {len(rep['classify_errors'])}, incomplete blocks {len(rep['incomplete_blocks'])}",
+          flush=True)
+    bad = any(h.failed or h.rc not in (0, 1) for h in hosts) or rep["errors"] or rep["classify_errors"] \
+        or rep["incomplete_blocks"] or queue or rep["total"].get("seeds", 0) != rep["seeds"]
     if bad:
         return 2
     return 1 if (rep["new"] or rep["not_reproduced"]) else 0
+
+
+def _rows(hosts, a, out):
+    return [{"host": h.name, "start": a.start, "blocks": len(h.assigned), "block": a.block, "out": out / h.name,
+             "rc": h.rc, "run_s": getattr(h, "run_s", None)} for h in hosts]
+
+
+def _write(path, obj):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=1, default=str))
+    os.replace(tmp, path)
 
 
 if __name__ == "__main__":

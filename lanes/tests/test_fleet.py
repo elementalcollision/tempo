@@ -1,25 +1,59 @@
-"""lanes.fleet: segments handed to hosts as they free up, reports merged.
-(The ssh host path is exercised by hand against the Mac mini; here: local.)"""
+"""lanes.fleet: blocks streamed to long-running sweeps, reports merged; the
+sweep's assignment-driven seed source. (The ssh host path is exercised by hand
+against the Mac mini; here: two sweeps on this machine.)"""
 import json
 
-from lanes import fleet
+from lanes import fleet, sweep
 
 
-def test_fleet_local_segments(tmp_path):
-    rc = fleet.main(["--start", "1921", "--blocks", "3", "--block", "32", "--segment", "2", "--host", "local:2",
-                     "--out", str(tmp_path), "--", "--backend", "cpu", "--lanes", "64", "--iss-lanes", "64",
-                     "--classify-workers", "1"])
+def test_fleet_streams_blocks_to_two_hosts(tmp_path):
+    rc = fleet.main(["--start", "1921", "--blocks", "4", "--block", "32", "--ahead", "1", "--poll", "0.5",
+                     "--host", "local:2", "--host", "local2:2", "--out", str(tmp_path), "--",
+                     "--backend", "cpu", "--lanes", "64", "--iss-lanes", "64", "--classify-workers", "1"])
     assert rc == 0
     rep = json.loads((tmp_path / "fleet_report.json").read_text())
-    assert rep["seeds"] == 96 and rep["total"] == {"seeds": 96, "matched": 95, "cause:A1": 1}
-    assert [(s["start"], s["blocks"], s["rc"]) for s in rep["segments"]] == [(1921, 2, 0), (1985, 1, 0)]
+    assert rep["seeds"] == 128 and rep["total"] == {"seeds": 128, "matched": 127, "cause:A1": 1}
+    assert sorted(r["host"] for r in rep["segments"]) == ["local", "local2"]
+    assert sum(r["blocks"] for r in rep["segments"]) == 4 and all(r["rc"] == 0 for r in rep["segments"])
     assert rep["new"] == [] and rep["errors"] == [] and rep["incomplete_blocks"] == {}
-    assert rep["coverage"] and rep["categories"]
-    assert (tmp_path / "local_1921-1984" / "generic_t2_l60_1921-1952.json").exists()
+    blocks = sorted(p.name for p in tmp_path.glob("local*/generic_t2_l60_*.json"))
+    assert blocks == sorted(f"generic_t2_l60_{1921 + 32 * b}-{1921 + 32 * b + 31}.json" for b in range(4))
+
+
+def test_assigned_blocks_source(tmp_path):
+    src = sweep.AssignedBlocks(tmp_path, 1000, 10)
+    assert src.next_chunk(4) == []                          # nothing assigned yet
+    (tmp_path / "assign-000001.json").write_text(json.dumps({"blocks": [2]}))
+    src.next_poll = 0
+    assert src.next_chunk(4) == [1020, 1021, 1022, 1023]
+    assert src.next_chunk(8) == [1024, 1025, 1026, 1027, 1028, 1029]   # a chunk never crosses a block
+    (tmp_path / "assign-000002.json").write_text(json.dumps({"blocks": [0]}))
+    (tmp_path / "done").write_text("")
+    src.next_poll = 0
+    assert src.next_chunk(20) == list(range(1000, 1010))
+    src.next_poll = 0
+    assert src.next_chunk(4) is None and src.assigned == [2, 0]
+
+
+def test_sweep_from_assignment_files(tmp_path):
+    """A sweep fed by assignment files records exactly the assigned blocks."""
+    d = tmp_path / "assign"
+    d.mkdir()
+    (d / "assign-000001.json").write_text(json.dumps({"blocks": [1]}))
+    (d / "assign-000002.json").write_text(json.dumps({"blocks": [0]}))
+    (d / "done").write_text("")
+    rc = sweep.main(["--start", "1921", "--blocks", "5", "--block", "32", "--assign-dir", str(d), "--backend", "cpu",
+                     "--lanes", "64", "--workers", "1", "--iss-lanes", "64", "--classify-workers", "1",
+                     "--out", str(tmp_path)])
+    assert rc == 0
+    rep = json.loads((tmp_path / "sweep_report.json").read_text())
+    assert rep["blocks_done"] == 2 and rep["total"] == {"seeds": 64, "matched": 63, "cause:A1": 1}
+    assert sorted(p.name for p in tmp_path.glob("generic_*.json")) == ["generic_t2_l60_1921-1952.json",
+                                                                      "generic_t2_l60_1953-1984.json"]
 
 
 def test_merge_reports_problems(tmp_path):
-    """A segment without a report, a new cause and an incomplete block all reach the fleet report."""
+    """A host without a report, a new cause and an incomplete block all reach the fleet report."""
     a, b = tmp_path / "a", tmp_path / "b"
     a.mkdir()
     b.mkdir()
@@ -29,7 +63,7 @@ def test_merge_reports_problems(tmp_path):
         "coverage": {"ADD": {"static": 2, "retired_t0": 1, "retired_t1": 0, "blocked": 0},
                      "SIN": {"static": 0, "retired_t0": 0, "retired_t1": 0, "blocked": 0}}}))
     segs = [{"host": "h", "start": 1, "blocks": 1, "block": 10, "out": a, "rc": 1},
-            {"host": "h", "start": 11, "blocks": 1, "block": 10, "out": b, "rc": -1}]
+            {"host": "h2", "start": 1, "blocks": 1, "block": 10, "out": b, "rc": -1}]
     rep = fleet.merge(segs, 2.0)
     assert rep["seeds"] == 20 and rep["total"] == {"seeds": 10, "matched": 9}
     assert rep["new"][0]["seed"] == 5 and rep["new"][0]["segment"] == "a"

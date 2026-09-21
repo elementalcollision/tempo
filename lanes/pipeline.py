@@ -206,6 +206,11 @@ def worker(cfg, task_conn, out_conn):
                 try:
                     if busy and not task_conn.poll(0):
                         break
+                    if not busy and batch and not task_conn.poll(0):
+                        # about to wait for seeds with nothing running: send what is finished first,
+                        # or a block the fleet is waiting on could never complete
+                        out_conn.send(batch)
+                        batch = []
                     item = task_conn.recv()
                 finally:
                     tm["wait_s"] += time.perf_counter() - w0
@@ -275,6 +280,24 @@ def _cov(iss):
     return {"mnemonics": MNEMONICS, "retired": iss.cov_retired.copy(), "blocked": iss.cov_blocked.copy()}
 
 
+class SeedRange:
+    """A seed sequence (e.g. a range) as a SeedSource: next_chunk(n) gives the
+    next n seeds, None when they are all given out."""
+
+    def __init__(self, seeds):
+        self.seeds, self.pos = seeds, 0
+
+    def __len__(self):
+        return len(self.seeds)
+
+    def next_chunk(self, n):
+        if self.pos >= len(self.seeds):
+            return None
+        c = list(self.seeds[self.pos:self.pos + n])
+        self.pos += n
+        return c
+
+
 class Supply:
     """The main process's end: start the workers, hand out seed chunks, and
     yield packet batches (get(block) -> a list, [] if none is ready, None
@@ -294,8 +317,10 @@ class Supply:
         import threading
         ctx = mp.get_context("spawn")
         # seed chunks are made as needed, so a sweep over millions of seeds
-        # (a range) is never materialised at once
-        self._chunks = (list(seeds[i:i + chunk]) for i in range(0, len(seeds), chunk))
+        # (a range) is never materialised at once; a source (SeedSource) may
+        # also have none yet and more later (lanes.fleet hands out blocks)
+        self._source = seeds if hasattr(seeds, "next_chunk") else SeedRange(seeds)
+        self._chunk = chunk
         self._limit = cfg["iss_lanes"] + chunk        # seeds a worker holds (in its ISS and queued)
         self.procs, self._task, self._out = [], [], []
         for _ in range(workers):
@@ -328,9 +353,11 @@ class Supply:
         """Send worker i seed chunks until it holds about _limit seeds; once
         the seeds run out, every worker gets its final None."""
         while not self._fed[i] and not self._exhausted and self._held[i] < self._limit:
-            c = next(self._chunks, None)
+            c = self._source.next_chunk(self._chunk)
             if c is None:
                 self._exhausted = True
+                break
+            if not len(c):                         # none yet: tried again on the next packet or timeout
                 break
             if not self._send(i, c):
                 return
@@ -356,7 +383,11 @@ class Supply:
             while live:
                 conns = {c: i for i, c in live.items()}
                 sents = {self.procs[i].sentinel: i for i in live}
-                for obj in wait(list(conns) + list(sents), timeout=5.0):
+                ready = wait(list(conns) + list(sents), timeout=1.0)
+                if not ready and not self._exhausted:   # idle workers wait for seeds a source may now have
+                    for i in live:
+                        self._top_up(i)
+                for obj in ready:
                     i = conns.get(obj, sents.get(obj))
                     if i not in live:
                         continue
