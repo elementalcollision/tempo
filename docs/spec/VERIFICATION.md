@@ -217,6 +217,21 @@ the RTL under Icarus fail there with the same diff.
     it was verified against. A million-seed sweep on the mini went from
     187 to 118 s (8,480 programs/s), identical block by block. The workers
     now wait for the main process.
+  - Classification from the lane (2026-09-21, `lanes/sweep.py --classify`):
+    a mismatching seed can be classified from the readout vector its lane
+    was harvested with instead of a CPU netlist re-run. Nothing compared
+    changes after a lane is DONE (the core halted, the host port idle, the
+    last queued timed output fired within ~49 cycles of the last HALT, inside
+    the 64-cycle window): 0 changes to DONE+300 in 44,865 lanes, and the
+    GPU's harvested vector equals the re-run's DONE vector for every seed
+    compared. The re-run still decides "base" and "new", seeds whose inputs
+    digest differs from the rebuilt seed's or that reached the stimulus
+    horizon, and a 1-in-16 sample checked word by word (a disagreement fails
+    the sweep). The recorded results are identical in the three modes
+    (`cpu`, `vector`, `both`, the default for now): on 300,000 GPU seeds, 347
+    mismatches, 0 disagreements. Classification CPU per mismatching seed:
+    152 ms before, 129 ms re-run (each ISS class run once), ~30 ms from the
+    vector at sweep scale.
 * Mutation and fault simulation at scale: see section 4b.
 
 ## 4. Protocol peer models (L3)

@@ -30,8 +30,8 @@ reference; the existing sweeps keep running as they are.
 | `readout.py` | The compared state of a lane as a fixed 284-word vector, extracted for thousands of lanes at once. |
 | `events.py` | The per-lane pad-edge fingerprint: a splitmix64 rolling hash of (TIME, pin, level) plus a count. |
 | `run.py` | The harness (below). |
-| `whatif.py` | Classifies a mismatching seed against the known causes (below): ISS subclasses modelling findings 15 to 18, and a longer ISS post-halt window for the generator artefact A1. `classify_many` re-runs up to 256 seeds in the lanes of one CPU netlist, each read out in the cycle it finishes (exactly what a one-lane run reads). |
-| `sweep.py` | A long unattended run: every block of seeds streams through one program supply and one netlist loop (`run.Stream`), mismatches are classified in the background as they come, one JSON report per block and a running report listing the seeds with a new cause. |
+| `whatif.py` | Classifies a mismatching seed against the known causes (below): ISS subclasses modelling findings 15 to 18, and a longer ISS post-halt window for the generator artefact A1; `verdict` runs each of the four Machine classes once for both its windows (halt + 2 read from a copy, then on to halt + post), exactly the separate runs. `classify_many` re-runs up to 256 seeds in the lanes of one CPU netlist, each read out in the cycle it finishes (exactly what a one-lane run reads); `vector_verdict` classifies from a lane's readout vector instead. |
+| `sweep.py` | A long unattended run: every block of seeds streams through one program supply and one netlist loop (`run.Stream`), mismatches are classified in the background as they come, one JSON report per block and a running report listing the seeds with a new cause. `--classify vector\|cpu\|both` says whether a verdict comes from the readout vector the lane was harvested with or from a CPU re-run (below). |
 | `fleet.py` | One sweep over several machines (this one and the mini over ssh), streamed: each machine runs one long `lanes.sweep` that takes whole blocks as the fleet hands them out (`--assign-dir`), kept a few blocks ahead, so every pipeline fills and drains once per run and a slower machine takes fewer blocks; the reports are fetched and merged. |
 | `mutation.py` | M6: every mutant of `test/mutation/campaign.py` synthesized to its own netlist and run against thousands of programs. |
 | `faults.py` | M6: parallel fault simulation: stuck-at faults at sampled gate outputs, one per 32-lane group of one netlist, all running the same programs. |
@@ -78,7 +78,7 @@ python -m lanes.sweep --start 2000001 --blocks 10 --workers 10                  
 python -m lanes.fleet --start 3000001 --blocks 40                               # 4M seeds on this Mac and the mini (~7 min)
 python -m lanes.trace --seed 4656 --from 380 --to 400 --signals u_top.pout_q   # one seed, side by side
 lanes/remote.sh sync && lanes/remote.sh run m3 --seeds 1-10000 --lanes 4096     # on the mini
-python -m pytest lanes/tests                                                    # ~5 min
+python -m pytest lanes/tests                                                    # ~5.5 min
 ```
 
 Worker processes (`pipeline.py`) build each seed's program
@@ -134,6 +134,57 @@ with what they found; SIGTERM or an exception stops every worker (none is left
 running) and marks the report "aborted". Exit status 2 means some seed could
 not be built, run or classified; 1, a new cause or a mismatch that does not
 reproduce; 0, only known causes.
+
+Classifying from the lane (`sweep.py --classify`, 2026-09-21). The re-run
+used to be the netlist state the variants are tried against, but the lane
+of the main run already holds that state: `run.Stream` hands the sink, with
+each mismatch, the readout vector it compared, the lane's cycles to DONE
+and a digest of the image, boot waveform and packed schedule it ran, and
+`whatif.vector_verdict` tries the variants against the vector.
+- **Why it is exact.** Nothing compared changes once a lane is DONE. The
+  core is halted and the host port idle; the edge hash stops at DONE; the
+  one writer left, the timed-output queue (POUT), fires at most ~49 cycles
+  after the last HALT (gen.py queues at most 48 ahead; seen at most 41),
+  inside the 64-cycle window. Measured: 0 changes from DONE to DONE+300 in
+  44,865 lanes (two and one thread, 8,192 of them with the stimulus kept
+  toggling and recorded), 0 at DONE+63 and DONE+255 in 50,000 more. The
+  vector the GPU harvests equals the CPU re-run's DONE vector for every seed
+  compared (20,380 in the investigation, the 347 GPU mismatches below), and
+  every mismatching seed classified both ways got the same cause (550 in the
+  investigation, 453 here).
+  `tests/test_whatif.py` keeps a 2,048-seed guard (DONE equals DONE+255),
+  so a generator change that lets compared state move after DONE fails.
+- **Modes.** `cpu`: the re-run for every seed, as before. `both` (the
+  default until the vector path has run at scale): the re-run is recorded
+  for every seed and the vector verdict checked against it. `vector`: the
+  vector verdict is recorded; the re-run still decides "base" and "new" (so
+  they mean what they always meant, and "new" keeps its first differing
+  edge), a lane whose inputs digest differs from the rebuilt seed's
+  (reported), a lane whose cycles reached `--horizon` (below it the lane
+  applied only the stimulus events the cut schedule keeps: TIME < cycles),
+  and any failure of the vector path; and 1 seed in 16, chosen by a hash of
+  the seed, is re-run as a check, up to 256 in one netlist, off the block's
+  path. A check compares the lane's vector word for word with the re-run's
+  readout, and the causes; a disagreement or a digest mismatch exits 2. The
+  vector modes need `--post 64`; with less the sweep falls back to `cpu`.
+  The recorded fields are the same in every mode; a "classify" summary
+  beside them (block reports, `sweep_report.json`, the fleet report) counts
+  the paths and lists every disagreement.
+- **Evidence.** `tests/test_sweep.py`: the three modes give the same block
+  reports; flipped words in a lane's vector come out as before (a matching
+  seed not reproduced) and as disagreements. 300,000 GPU seeds
+  (2,000,001-2,300,000, M5 Max, 3 workers): the same block reports in all
+  three modes, 347 mismatches, 0 disagreements in 347 checks (`both`) and 24
+  (`vector`); 58.0 s `cpu`, 55.7 s `vector`, 69.6 s `both` (the workers set
+  the pace here).
+- **Cost.** Classification CPU per mismatching seed (M5 Max, shared; the 106
+  of 2,000,001-2,100,000, chunks of 64 as the sweep sends them): 152 ms
+  before, 129 ms with `--classify cpu` (one ISS run per class, the schedule
+  from the job), 147 ms `both`, 51 ms `vector`. Of that, 24 ms is the vector
+  path (rebuild 6 ms, digest 0.6 ms, ISS variants 17 ms) and 3.3 s the one
+  check batch of 10 sampled seeds; a batch of 64 costs ~90 ms a seed, so at
+  sweep scale `vector` is ~30 ms per mismatching seed (36 ms on the 347 GPU
+  mismatches, their 24 samples in one batch).
 
 ## Results (2026-09-18)
 
@@ -502,11 +553,13 @@ every seed, as the tree of 2026-09-19.
   would be simulated as synchronous (none are used: every signoff flop's
   RESET_B is tied high).
 * The compared state of a finished lane is read after the launch or chunk in
-  which it finished (up to 255 cycles later on the GPU, 63 on the CPU). For
-  a matching program nothing compared changes after the last HALT, and the
-  edge hash stops at the end of the post-halt window; only the wording of an
-  A1 mismatch (a timed output still firing late) could depend on when it is
-  read. The M3 (CPU) and M4 (GPU) diffs of their common seeds are identical.
+  which it finished (up to 255 cycles later on the GPU, 63 on the CPU).
+  Nothing compared changes after DONE (above: the core halted, the host port
+  idle, the stimulus pins held at their last level and their edges no longer
+  recorded, the last timed output fired inside the 64-cycle window), so
+  neither the verdicts nor the wording of a mismatch depend on when it is
+  read; `--classify vector` relies on it and needs `--post 64`. The M3 (CPU)
+  and M4 (GPU) diffs of their common seeds are identical.
 * Every checked mismatch so far comes from the ISS or the generator; none
   from the RTL. The netlist lanes agree with the RTL under Icarus on all 20
   seeds re-run with `test_cosim`.
