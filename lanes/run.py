@@ -104,6 +104,7 @@ def _sum_timing(ts):
         return {}
     out = {k: round(sum(t[k] for t in ts), 1) for k in ("total_s", "build_s", "iss_s", "wait_s", "put_s")}
     out["built"] = sum(t["built"] for t in ts)
+    out["built_by_fastgen"] = sum(t.get("fastgen", 0) for t in ts)      # the rest came from gen.py (fallback)
     out["iss_lanes"] = ts[0]["lanes"]
     out["build_ms_per_program"] = round(1e3 * out["build_s"] / max(out["built"], 1), 2)
     out["iss_ms_per_program"] = round(1e3 * out["iss_s"] / max(out["built"], 1), 2)

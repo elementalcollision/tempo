@@ -151,6 +151,9 @@ def _uint32(words):
     return np.asarray(words, dtype=np.uint32)
 
 
+BUILT_BY = collections.Counter()      # programs this process built, by source: "fastgen" / "gen.py"
+
+
 def build_program(seed, length, h2c_words, threads, asm_check=0):
     """(words, h2c, uses) of make_program(seed, length, ALL_OPS, h2c_words,
     threads, stim_on=True), or its AssertionError: from lanes.fastgen when it
@@ -176,12 +179,14 @@ def build_program(seed, length, h2c_words, threads, asm_check=0):
                 _check_fastgen(seed, length, h2c_words, threads, fast, err)
             if err is not None:
                 raise err
+            BUILT_BY["fastgen"] += 1
             return fast[1], fast[2], fast[3]
     src, words, h2c, uses = make_program(seed, length, ALL_OPS, h2c_words, threads, True)
     if check and fastasm is not None:
         ref = tasm.assemble(src)
         if list(words) != list(ref):
             raise AssertionError(f"lanes.fastasm disagrees with tools.tempo.asm on seed {seed}")
+    BUILT_BY["gen.py"] += 1
     return words, h2c, uses
 
 
@@ -328,6 +333,8 @@ def worker(cfg, task_conn, out_conn):
     # the worker's whole coverage, once, on an empty marker packet
     tm["total_s"] = time.perf_counter() - t_start
     tm["lanes"] = L
+    tm["fastgen"] = BUILT_BY["fastgen"]           # programs that came from lanes.fastgen (the rest: gen.py)
+    tm["gen_py"] = BUILT_BY["gen.py"]
     out_conn.send([Packet(-1, threads, None, None, None, None, "cov", 0, {}, {}, cov={**_cov(iss), "timing": tm,
                                                                                 "uses": dict(uses_total),
                                                                                 "static": dict(static_total)})])
