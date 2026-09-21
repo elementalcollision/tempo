@@ -77,6 +77,22 @@ workflow now that hardening itself takes 2 h on the mini.
 Consequence for the badges: the `gds` workflow stays red on the precheck
 job alone; its `gds` and `gl_test` jobs pass.
 
+## 2026-09-21 — the Layer check is fixed upstream
+
+tt-support-tools commit `cfa06ba` on the `ihp-sg13cmos5l` branch
+(2026-09-17 18:16 UTC, PR #187, "fix(precheck): allow SRAM and DigiBnd
+layers in SG13CMOS5L precheck") adds `SRAM.drawing` (25/0) and
+`DigiBnd.drawing` (16/0) to the valid cmos5l layers in
+`precheck/tech_data.py`: exactly the two layers of our Layer-check failure,
+and the one-line fix proposed below. It landed after the `v0.2-signoff` tag
+run (so every table above predates it) and a day before our message to
+Tiny Tapeout went out. The CI precheck action checks out that branch, so
+the next tag run's precheck should pass the Layer check for any SRAM
+layout; the local `tt/` checkout (da63c99, 2026-03-28) and
+`scripts/pod_precheck.sh`, which uses it, still report the old failure
+until `tt/` is updated. The Pin check (36 errors) is unaffected and is the
+open question with Tiny Tapeout.
+
 ## Why the two failures happen, and what they mean
 
 1. **Layer check.** GDS 16/0 is `DigiBnd.drawing` and 25/0 is `SRAM.drawing`,

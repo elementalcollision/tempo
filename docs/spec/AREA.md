@@ -269,7 +269,7 @@ test; the fallback is 0.40 / 0.35.
 | LVS (Netgen) | clean |
 | setup slack @ 20 ns: fast / typ / slow | +9.86 / +6.71 / **+0.95 ns** (TNS 0) |
 | hold slack: fast / typ / slow | **+0.16 / +0.35 / +0.71 ns** (0 violations, TNS 0) |
-| max slew / cap violations (slow / typ) | 16 / 3 (SRAM output nets, as in every run) |
+| max slew / cap violations | slew 16 (slow) / 3 (typ) / 0 (fast): logic pins (fanout199/200, `_34775_`, ...) and, at the slow corner, the SRAM's `A_BM[24..31]` inputs; cap 3 at every corner |
 | utilisation | 71.2% (10,658 timing-repair buffers; 2,832 flops) |
 | IR drop worst / power | 0.35 mV / 11.7 mW |
 
@@ -402,7 +402,7 @@ flow at 4 OpenROAD threads. Slack in ns; `6h` is the local signoff run.
 | 6h (local, arm64) | – | 0 | 71.2 % | 6 | +0.95 | +6.71 | +0.16 | +0.35 | signoff |
 | base (x86 pod) | none | 0 | 71.2 % | 6 | +0.95 | +6.71 | +0.16 | +0.35 | **identical to 6h in 215 of 217 metrics** |
 | dens55 | density 55 % | 0 | 70.9 % | 2 | +1.25 | +6.71 | +0.23 | +0.51 | closes, more margin |
-| dens65 | density 65 % | 0 | 70.8 % | 3 | +1.33 | +8.00 | +0.30 | +0.57 | closes, best hold margins |
+| dens65 | density 65 % | 0 | 70.8 % | 3 | +1.32 | +8.00 | +0.30 | +0.57 | closes, best hold margins |
 | clk18 | 18 ns clock target | 0 | 71.4 % | 4 | +0.28 @18 (≈ +2.3 @20) | +5.96 @18 | +0.16 | +0.39 | closes at 55 MHz, best setup margin |
 | setup40 | setup margins 0.3/0.4 | 0 | 71.2 % | 7 | +1.16 | +6.72 | +0.14 | +0.30 | closes, trades hold for setup |
 | hold25 | hold margins 0.25/0.20 | 0 | 70.2 % | 1 | +1.11 | +6.57 | +0.18 | +0.35 | closes |
@@ -426,7 +426,7 @@ What it settles:
   (sprint-6i, 72.6 %) never routed. The routability cliff is between 71.4 % and 72.0 %.
 * **The synthesis strategy stays at the default**: AREA 2 does not route
   clean and DELAY 1 inflates the design past the cliff.
-* **There is margin to be had for free**: density 65 % (+1.33 ns setup slow,
+* **There is margin to be had for free**: density 65 % (+1.32 ns setup slow,
   +0.30 ns hold fast) and an 18 ns clock target (≈ +2.3 ns setup slow at
   20 ns, hold unchanged) both close everything with more slack than the
   signoff run; density 55 % also helps, so the response to density is not
@@ -436,7 +436,7 @@ What it settles:
 ### Second batch (2026-09-19): around the two winners
 
 Eight variants at once on one 32-vCPU cpu5c pod. Setup slack is given at the
-variant's own clock target and, for the clock variants, re-timed at the real
+variant's own clock target and, for the three 65 % clock variants, re-timed at the real
 20 ns clock (post-layout STA on the same extracted layout,
 `scripts/pod_sta.sh`).
 
@@ -446,7 +446,7 @@ variant's own clock target and, for the clock variants, re-timed at the real
 | **dens65clk17** | 65 %, 17 ns | 0 | 71.0 % | +0.80 | **+3.80** | +0.21 | +0.45 | closes at 58.8 MHz; validated, see below |
 | dens65clk18 | 65 %, 18 ns | 0 | 70.9 % | +0.57 | +2.57 | +0.21 | +0.47 | closes; gate-level tests pass |
 | dens65clk19 | 65 %, 19 ns | 0 | 70.9 % | +1.09 | +2.09 | +0.23 | +0.52 | closes; gate-level tests pass |
-| dens55clk18 | 55 %, 18 ns | 0 | 71.0 % | +0.83 | about +2.8 | +0.12 | +0.32 | closes, hold thinner than 6h; gate-level tests pass |
+| dens55clk18 | 55 %, 18 ns | 0 | 71.0 % | +0.83 | ≈ +2.8 (not re-timed) | +0.12 | +0.31 | closes, hold thinner than 6h; gate-level tests pass |
 | dens62 | 62 % | 0 | 70.9 % | +0.81 | +0.81 | +0.21 | +0.45 | closes; gate-level tests pass |
 | dens67 | 67 % | 0 | 70.9 % | +0.39 | +0.39 | +0.25 | +0.52 | closes, thin setup; gate-level tests pass |
 | dens70 | 70 % | – | 71.0 % | – | – | – | – | local congestion: repair not converged after 3 h 16 min; stopped |
@@ -462,7 +462,7 @@ its netlist passes the gate-level system tests (6 of 6) and firmware tests
 GDS (`scripts/pod_precheck.sh`) gives the same table as sprint-6h: foundry
 DRC and all geometry checks pass, the same two SRAM-macro checks fail
 (36 LEF pin errors, layers (25,0) and (16,0)). The density axis alone stays
-jagged (62 %: +0.81, 65 %: +1.33, 67 %: +0.39 ns), so the clock target is
+jagged (62 %: +0.81, 65 %: +1.32, 67 %: +0.39 ns), so the clock target is
 the knob that buys margin reliably: over-constraining the implementation to
 17 ns makes the repair steps work harder on exactly the paths that limit
 20 ns operation. Adopting it means `PL_TARGET_DENSITY_PCT: 65` and
@@ -474,3 +474,98 @@ the older cpu3c pods (both with two flows per 8 vCPU); the trial and the
 first batch together cost $7.22, the second batch (flows, gate-level tests,
 re-timing and precheck, 3 h 50 min of one 32-vCPU pod) $4.27. The final metrics of every completed variant are
 kept in `docs/data/flow-variants-2026-09-19/`.
+
+### Further checks on dens65clk17 (2026-09-21)
+
+Independent checks before the adoption decision, each by a separate checker
+with the material findings re-derived by a second one; the reusable ones are
+in `scripts/layout_check/`.
+
+* **Numbers audited.** Every figure in this section was recomputed from the
+  raw run files. The four slips found (dens65 +1.32, not +1.33; dens55clk18
+  typ hold +0.31, and its 20 ns value is an extrapolation, not a re-timing)
+  are corrected above; none concerns dens65clk17. The 20 ns re-timing really
+  ran at 20 ns: register-to-register slack rises by exactly 3.000 ns at every
+  corner, the I/O-limited fast and typ corners by 2.4 ns (I/O delay is 20 % of
+  the period: 3.4 → 4.0 ns, the same 4.0 ns as sprint-6h's signoff STA), and
+  power scales by 17/20. The SDC stored in `dens65clk17_sta20/final/sdc`
+  still reads 17 ns because STAPostPNR does not write one; the step evaluated
+  LibreLane's base.sdc at 20 ns.
+* **Independent LVS (RETRACE, the CI's L5b)**, run locally with the CI's
+  pinned tools; sprint-6h as the control reproduces the CI result exactly.
+  The candidate: 62,186 of 62,186 placements matched, 35,447 net groups agree
+  with the DEF and with nl.v, 0 of 581 pin rectangles misplaced, 0 undriven
+  or multiply driven nets, 55 of 55 cells identical to the PDK, the KLayout
+  extractor agrees net for net. **But the CI lvs job would fail on it**:
+  RETRACE's `test/test_tempo.py` asserts `len(d2) == 52`, sprint-6h's number
+  of standard-cell masters, and the candidate uses 56 (it adds `a21o_2`,
+  `and2_2`, `and3_2`, `and4_2`, `mux2_2` and drops `or3_2`), at both the old
+  pin 2ff89c3 and the current d3a46a6. The count has to come from the DEF
+  (and `RETRACE_SHA` be bumped) before an adoption tag run.
+* **Netlist equivalence.** Yosys proves the candidate's routed netlist
+  equivalent to sprint-6h's at all 3,046 compare points (2,832 flops matched
+  by instance name, 190 SRAM input bits through a registering stand-in,
+  24 output bits; `scripts/layout_check/netlist_equiv.sh`, under 2 min),
+  and in both netlists all 2,833 clock sinks reach `clk` through buffers only
+  (`clkpol.py`). Everything verified at gate level on sprint-6h therefore
+  carries over, independently of the gate-level simulations, which are
+  zero-delay functional runs (timing evidence is STA only, as for sprint-6h).
+* **Antenna, foundry deck.** The IHP antenna deck, which the Tiny Tapeout
+  precheck does not run, finds 0 violations in 23 rule categories on both
+  layouts (`run_drc.py --antenna_only` from the PDK's
+  `libs.tech/klayout/tech/drc`, in the LibreLane image, about 2 min each).
+  Worth having, since the candidate carries 109 antenna diodes against 164.
+* **What got worse.** Per-corner STA at 20 ns, re-run locally on both
+  layouts: nothing that matters at 50 MHz. Every setup category is better at
+  every corner (slow corner: reg→reg 0.95 → 3.91, input→reg 1.28 → 4.29,
+  reg→SRAM 1.75 → 4.06, SRAM→reg 3.11 → 3.80 ns, now the critical path,
+  `A_DOUT[31]` → `u_a[29]`), and the worst hold is better at every corner.
+  The regressions: one max-cap violation instead of three, but larger
+  (`net109`, a `buf_1` driving a 2.5 mm decode net, 0.449 pF against 0.300;
+  paths through it have ≥ 3.9 ns setup slack); a new slow-corner slew
+  violation on the SRAM's `A_REN` (0.630 ns against the liberty's 0.595 ns
+  table limit, so its checks are slightly extrapolated, as for the `A_BM`
+  pins in both layouts; `A_REN` setup 5.76 ns, hold 0.46 ns); more endpoints
+  near, not below, the worst hold (fast corner, below 0.30 ns: 6 → 12); and
+  60 of the 76 SRAM input pins have less hold margin (the lowest is still
+  0.40 ns). Routed wirelength is 12 % shorter, vias 4 % fewer, power at
+  20 ns 0.9 % lower.
+* **`CLOCK_PERIOD: 17` on Tiny Tapeout's side.** Nothing in tt-support-tools
+  or tt-gds-action (precheck, stats, datasheet, gl_test, shuttle assembly)
+  reads `CLOCK_PERIOD` or compares it with `clock_hz`; TT supplies no SDC for
+  IHP, so LibreLane's base.sdc applies (period from `CLOCK_PERIOD`, I/O delays
+  20 % of it); chip-level STA uses TT's own constraints with stand-ins for
+  the user projects; TT's own tinyQV projects constrain below their
+  info.yaml clock. The visible consequence: the CI summary,
+  `tt_submission/stats/metrics.csv` and `resolved.json` of an adopted build
+  show the 17 ns figures (slow-corner setup +0.80 ns, 13.7 mW), not the 20 ns
+  ones. A clean 17 ns signoff implies a clean 20 ns one, since every 20 ns
+  check is looser or equal.
+* **Precheck.** The candidate's table equals sprint-6h's with the tools at
+  da63c99; upstream has since fixed the Layer check (`docs/PRECHECK.md`), so
+  a tag run's precheck will differ from both in that row.
+* **Comparing builds.** A raw GDS hash differs between identical builds (the
+  write time is in every BGNLIB/BGNSTR record);
+  `scripts/layout_check/gdsnorm.py` zeroes those stamps. All sprint-6h
+  copies (arm64 local, CI, x86 pods) give one normalised hash,
+  41f5ae42e64d83bd; the candidate's pod build is 3df5c51f2bf289f6 (nl.v sha1
+  c82493ca). A CI build of the candidate that matches these carries all the
+  evidence above; one that does not needs the 20 ns re-timing, RETRACE and
+  the equivalence check rerun on the CI artefact (about 15 min locally).
+* **Robustness of the settings.** A 17 ns target has routed in one of two
+  tries (clk17 at 60 % did not), 18 ns in three of three. If Tiny Tapeout's
+  answer on the Pin check forces a re-harden (a floorplan or PDN change,
+  `docs/PRECHECK.md`), only the settings carry over, not this layout, and
+  18 ns is the safer fallback.
+
+Adoption, in order: fix the RETRACE master count and bump `RETRACE_SHA`;
+keep a rollback copy of sprint-6h (`tt_submission/`, `runs/wokwi` and
+`test/gate_level_netlist.v` are gitignored and get overwritten; the
+`v0.2-signoff` CI artefacts expire on 2026-12-16); set
+`PL_TARGET_DENSITY_PCT: 65` and `CLOCK_PERIOD: 17` (with a note that 17 ns
+is an implementation over-constraint) in `src/config.json` and check that the
+regenerated `config_merged.json` is identical to
+`src/variant-dens65clk17.json`; commit and tag (the tag run also republishes the public
+viewer); compare the CI build with the pod's as above; refresh the local
+submission copies from the tag run and update the docs; submit through the
+Tiny Tapeout portal.
