@@ -502,6 +502,16 @@ def test_op_table_matches_isa():
     assert seen == 88
 
 
+def test_sigsetjmp_only_where_c_allows_it():
+    """C11 7.13.1.1p4 (and POSIX for sigsetjmp): the call is the whole controlling
+    expression, or compared with a constant as that whole expression; not assigned."""
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", fastgen.SRC.read_text(), flags=re.S)
+    calls = [line.strip() for line in code.splitlines() if "sigsetjmp" in line]
+    assert len(calls) >= 4
+    for c in calls:
+        assert re.fullmatch(r"if \(sigsetjmp\(\w+(\.\w+)?, 0\) != 0\)( \{)?", c), c
+
+
 # --------------------------------------------------------------------------
 # the supply: Built and packets with and without fastgen
 # --------------------------------------------------------------------------

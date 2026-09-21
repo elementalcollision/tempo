@@ -29,7 +29,8 @@
  * be assembled into the 1024-word memory anyway); the only recursion (a TO
  * branch inside a TO branch's body) is capped at MAXDEPTH levels the same way.  Errors inside generation or
  * encoding unwind with siglongjmp to the API entry (sigsetjmp(jb, 0): no
- * signal-mask syscall); no heap is used.
+ * signal-mask syscall; the error code travels in fg_jmp_t.code, so that
+ * sigsetjmp only appears as C11 7.13.1.1p4 allows); no heap is used.
  */
 #include <setjmp.h>
 #include <stddef.h>
@@ -73,13 +74,24 @@ typedef struct {
     int32_t index;
 } mt_t;
 
+/* where errors unwind to: `if (sigsetjmp(j.jb, 0) != 0) ... j.code ...` at an
+ * API entry (code is volatile: set after the sigsetjmp, read after the jump) */
+typedef struct {
+    sigjmp_buf jb;
+    volatile int code;
+} fg_jmp_t;
+
 typedef struct {
     mt_t mt;
-    sigjmp_buf *jb;            /* where a raising call unwinds to */
+    fg_jmp_t *jb;              /* where a raising call unwinds to */
     int fail_code;             /* the code it unwinds with */
 } rng_t;
 
-__attribute__((noreturn)) static void fg_fail(sigjmp_buf *jb, int code) { siglongjmp(*jb, code); }
+__attribute__((noreturn)) static void fg_fail(fg_jmp_t *jb, int code)
+{
+    jb->code = code;
+    siglongjmp(jb->jb, 1);
+}
 
 static void mt_init_genrand(mt_t *s, uint32_t seed)
 {
@@ -1399,7 +1411,7 @@ static void generate(gen_t *g)
 }
 
 /* Gen.__init__ (no draws); the options were validated by the caller */
-static void gen_init(gen_t *g, const fg_opts_t *o, sigjmp_buf *jb)
+static void gen_init(gen_t *g, const fg_opts_t *o, fg_jmp_t *jb)
 {
     g->o = *o;
     g->r.jb = jb;
@@ -1640,7 +1652,7 @@ static int li_words(uint32_t *w, int rd, int64_t v, int size)
             fg_fail(jb, FG_UNSUPPORTED);            \
     } while (0)
 
-static uint32_t encode_line(const line_t *l, int64_t pc, const int32_t *laddr, int nlabel, sigjmp_buf *jb)
+static uint32_t encode_line(const line_t *l, int64_t pc, const int32_t *laddr, int nlabel, fg_jmp_t *jb)
 {
     const opdef_t *d = &OPDEF[l->op];
     const int64_t v[4] = {l->a, l->b, l->c, l->d};
@@ -1738,7 +1750,7 @@ static uint32_t encode_line(const line_t *l, int64_t pc, const int32_t *laddr, i
 /* One generator's lines at word address org (asm.py: pass 1 sizes and places
  * labels, "program exceeds memory size" past 1024 words; pass 2 encodes).
  * Writes at most MEM_WORDS - org words to out; returns the word count. */
-static int encode_gen(enc_t *e, const gen_t *g, int org, uint32_t *out, sigjmp_buf *jb)
+static int encode_gen(enc_t *e, const gen_t *g, int org, uint32_t *out, fg_jmp_t *jb)
 {
     CHK(g->nlabel <= MAXLINES && g->nlines <= MAXLINES);
     for (int i = 0; i <= g->nlabel; i++)
@@ -1872,8 +1884,7 @@ FG_EXPORT int32_t fg_make_program(int64_t seed, const uint32_t *keys, const int3
                                   int32_t stim, void *workspace, fg_result_t *out, char *text, int64_t textcap)
 {
     ws_t *ws = ws_of(workspace);
-    sigjmp_buf jb;
-    int code;
+    fg_jmp_t jb;
     out->status = FG_UNSUPPORTED;
     out->err_value = 0;
     out->nwords = 0;
@@ -1881,9 +1892,9 @@ FG_EXPORT int32_t fg_make_program(int64_t seed, const uint32_t *keys, const int3
     out->nuses = 0;
     out->enc_status = FG_UNSUPPORTED;
     out->ntext = 0;
-    if ((code = sigsetjmp(jb, 0)) != 0) {
-        out->status = code;
-        return code;
+    if (sigsetjmp(jb.jb, 0) != 0) {
+        out->status = jb.code;
+        return jb.code;
     }
     const int64_t lim = (int64_t)1 << 62;
     if (length <= -lim || length >= lim || h2c_words < 0 || h2c_words > FG_H2C_MAX)
@@ -2075,17 +2086,16 @@ FG_EXPORT int32_t fg_gen_text(const fg_opts_t *opts, const uint32_t *key, int32_
                               void *workspace, fg_result_t *out, char *text, int64_t textcap)
 {
     ws_t *ws = ws_of(workspace);
-    sigjmp_buf jb;
-    int code;
+    fg_jmp_t jb;
     out->status = FG_UNSUPPORTED;
     out->nwords = 0;
     out->n0 = 0;
     out->nuses = 0;
     out->ntext = 0;
     out->enc_status = FG_UNSUPPORTED;
-    if ((code = sigsetjmp(jb, 0)) != 0) {
-        out->status = code;
-        return code;
+    if (sigsetjmp(jb.jb, 0) != 0) {
+        out->status = jb.code;
+        return jb.code;
     }
     if (!opts_ok(opts) || nkey < 0)
         fg_fail(&jb, FG_UNSUPPORTED);
@@ -2108,9 +2118,9 @@ FG_EXPORT int32_t fg_gen_text(const fg_opts_t *opts, const uint32_t *key, int32_
     if (g->nlabel > 0 && !label_prefix_ok(prefix))
         return FG_OK;                           /* enc_status stays FG_UNSUPPORTED */
     {
-        sigjmp_buf jb2;
-        if ((code = sigsetjmp(jb2, 0)) != 0) {
-            out->enc_status = code;
+        fg_jmp_t jb2;
+        if (sigsetjmp(jb2.jb, 0) != 0) {
+            out->enc_status = jb2.code;
             return FG_OK;
         }
         int n = encode_gen(&ws->e, g, 0, out->words, &jb2);
@@ -2178,11 +2188,11 @@ FG_EXPORT int32_t fg_seed_states(const uint32_t *keys, const int32_t *klen, int3
 __attribute__((noinline)) static int64_t rng_run_script(rng_t *r, const int64_t *script, int64_t nscript,
                                                         int64_t *out, int64_t outcap)
 {
-    sigjmp_buf jb;
+    fg_jmp_t jb;
     int64_t no = 0;
     r->jb = &jb;
     r->fail_code = FG_RAISES;
-    if (sigsetjmp(jb, 0) != 0)
+    if (sigsetjmp(jb.jb, 0) != 0)
         return -FG_RAISES;
     int64_t i = 0;
 #define NEED(k)                          \
