@@ -109,6 +109,21 @@ def whole_schedule(job):
     return make_schedule(job.seed, MAX_CYCLES)
 
 
+def inputs_digest(words, wave, sch):
+    """A short digest (16 hex digits) of everything a netlist lane is given:
+    the program image, the boot waveform and the packed stimulus schedule
+    (a Packet's words, wave and sch). lanes.sweep compares it with its own
+    rebuild of the seed before it classifies from the lane's readout vector."""
+    import hashlib
+    import numpy as np
+    h = hashlib.blake2b(digest_size=8)
+    for a, dt in ((words, "<u4"), (wave, "u1"), (sch, "<u4")):
+        a = np.ascontiguousarray(a, dtype=dt).ravel()
+        h.update(len(a).to_bytes(8, "little"))
+        h.update(a.tobytes())
+    return h.hexdigest()
+
+
 
 
 # ==========================================================================

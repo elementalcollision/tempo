@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import collections
 import hashlib
+import inspect
 import json
 import os
 import sys
@@ -42,7 +43,7 @@ import numpy as np
 from .paths import ROOT
 from . import compare as cmp
 from . import sim_cpu
-from .jobs import make_job, parse_seeds
+from .jobs import inputs_digest, make_job, parse_seeds
 from .readout import from_vector
 from tools.tempo import asm, isa                                      # noqa: E402
 from cosim.common import MAX_CYCLES, PROBE_SRC, calibrate, iss_run    # noqa: E402
@@ -111,12 +112,29 @@ def _sum_timing(ts):
     return out
 
 
+def _takes_net(fn):
+    """Whether a sink's mismatched() takes the third argument (net)."""
+    try:
+        inspect.signature(fn).bind(None, None, None)
+    except (TypeError, ValueError):              # ValueError: no signature to inspect; call it the old way
+        return False
+    return True
+
+
 class Stream:
     """The harness loop: keeps the netlist lanes full with the Supply's packets
     and settles every seed exactly once, calling
 
         sink.matched(p)              the lane's readout vector equals the ISS's
-        sink.mismatched(p, diffs)    it does not (diffs: lanes.compare.compare)
+        sink.mismatched(p, diffs, net)  it does not (diffs: lanes.compare.compare);
+                                     net, what a classifier needs to work from the
+                                     lane instead of re-running it: {"vec": the
+                                     lane's readout vector (a copy), "threads",
+                                     "cycles": the lane's cycles from its load to
+                                     DONE, "inputs": jobs.inputs_digest of the
+                                     image, boot waveform and packed schedule it
+                                     ran}. A sink whose mismatched() takes only
+                                     (p, diffs) is called that way.
         sink.long(p)                 the ISS ran past the stimulus horizon (never loaded)
         sink.net_timeout(p)          the netlist lane did (TIMEOUT)
         sink.error(seed, message)    the program could not be built
@@ -170,6 +188,7 @@ class Stream:
     def run(self, sink, t_start):
         eng, supply, step, L = self.eng, self.supply, self.step, self.L
         tick = getattr(sink, "tick", None)
+        net_arg = _takes_net(sink.mismatched)
         queue = collections.deque()
         lane_pk = [None] * L
         held = np.zeros(L, bool)         # lane_pk[i] is not None
@@ -233,6 +252,7 @@ class Stream:
                             sink.digest(lane_pk[i].seed, hashlib.blake2b(row.tobytes(), digest_size=8).digest())
                     iss = np.stack([lane_pk[i].iss for i in done])
                     ok = (vec == iss).all(axis=1).tolist()
+                    cyc = None
                     for k, i in enumerate(done):
                         p = lane_pk[i]
                         if ok[k]:
@@ -242,7 +262,14 @@ class Stream:
                             diffs = cmp.compare(from_vector(iss[k], p.threads), from_vector(vec[k], p.threads))
                             self.n_mismatched += 1
                             print(f"seed {p.seed}: MISMATCH " + "; ".join(diffs), flush=True)
-                            sink.mismatched(p, diffs)
+                            if not net_arg:
+                                sink.mismatched(p, diffs)
+                                continue
+                            if cyc is None:              # a DONE lane's cycle count stays as it was at DONE
+                                cyc = np.asarray(eng.cycle)
+                            sink.mismatched(p, diffs, {"vec": vec[k].copy(), "threads": p.threads,
+                                                       "cycles": int(cyc[i]),
+                                                       "inputs": inputs_digest(p.words, p.wave, p.sch)})
                 for i in fin:
                     lane_pk[i] = None
                 held[fin] = False
@@ -268,7 +295,7 @@ class _Collect:
     def matched(self, p):
         self.matched_n += 1
 
-    def mismatched(self, p, diffs):
+    def mismatched(self, p, diffs, net=None):
         self.mismatched_l.append((p.seed, diffs))
 
     def long(self, p):
