@@ -316,11 +316,10 @@ class Comb:
                 elif is_state(x):
                     reads[p] |= 1 << (x - q_lo)
         readers = [sum(1 << p for p in range(parts) if (reads[p] >> r) & 1) for r in range(ns)]
-        # the working layout: each block's flops (by the blocks that read them), then the read register
+        # the working layout of the flops: each block's (by the blocks that read them), padded to quads
         rows = []
-        for p in range(parts + 1):
-            mine = [k for k in range(nfl) if asg[k] == p] if p < parts else list(range(nfl, ns))
-            mine.sort(key=lambda r: (readers[r], r))
+        for p in range(parts):
+            mine = sorted((k for k in range(nfl) if asg[k] == p), key=lambda r: (readers[r], r))
             rows += mine + [-1] * (-len(mine) % 4)
         self.rows = rows
         self.nq = len(rows) // 4
@@ -339,6 +338,8 @@ class Comb:
                     return innames[n][0]
                 if n in uio:
                     return f"I_uio{uio[n]}"
+                if n >= prog.dout_lo and is_state(n):
+                    return f"XD[{n - prog.dout_lo}][j]"
                 if is_state(n):
                     q, c = divmod(wpos[n - q_lo], 4)
                     if q not in loaded:
@@ -448,6 +449,8 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
     trst = int(n["u_top.time_rst"][0]) - q_lo
     ndout = prog.dout_hi - prog.dout_lo
     dout0 = prog.dout_lo - q_lo
+    if ndout > 32:
+        raise ValueError("a read register wider than 32 bits")
     nc = -(-32 // parts)                  # lane chunks (32 lanes) per SIMD group
     tgs = 32 * parts
     body = []
@@ -476,6 +479,7 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
     B(f"threadgroup uint XO[{N_XO}][32];")
     B(f"bool LV[{nc}], RC[{nc}];")
     B("threadgroup uint XP[15][32];")                      # pad levels of the previous cycle (prev)
+    B(f"threadgroup uint XD[{ndout}][32];")                 # the SRAM read register planes
     # ---- the current half into the working layout (SIMD group s: quads s, s + parts, ...)
     B("if (valid) {")
     B("  device const uint* src = S + (PAR & 1u) * NS * NW + w;")
@@ -489,6 +493,8 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
     B(f"for (uint ci = 0; ci < {nc}u; ++ci) {{")
     B(f"  const uint c = sg + ci * {parts}u;")
     B("  if (c < 32u && j < 15u && g * 32u + c < NW) XP[j][c] = PV[j * NW + g * 32u + c];")
+    B(f"  if (c < 32u && j < {ndout}u && g * 32u + c < NW) "
+      f"XD[j][c] = S[(PAR & 1u) * NS * NW + ({dout0}u + j) * NW + g * 32u + c];")
     B("}")
     B("threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);")
     B("for (uint k = 0; k < K; ++k) {")
@@ -531,7 +537,9 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
     B("      XI[5][c] = m5; XI[6][c] = m6; XI[7][c] = m7; XI[8][c] = m8;")
     B("    }")
     B("  }")
-    B("  threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);")
+    # the logic reads the inputs and the read register from threadgroup memory, and the state its
+    # quads were stored into before the barrier after the previous cycle's logic
+    B("  threadgroup_barrier(mem_flags::mem_threadgroup);")
     # ---- 2. the logic, one block per SIMD group
     B("  {")
     B("  device const uint4* crq = reinterpret_cast<device const uint4*>(cur) + wr;")
@@ -620,8 +628,7 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
     B("    {")
     B("      uint mine = 0;")
     B(f"      for (uint i = 0; i < {ndout}u; ++i) {{ const uint m = ballot((dv >> i) & 1u); if (i == b) mine = m; }}")
-    B(f"      if (lok && b < {ndout}u) {{ const uint pq = DQ[b]; "
-      "nxt[((pq >> 2) * NW + wg) * 4u + (pq & 3u)] = mine; }")
+    B(f"      if (b < {ndout}u) XD[b][c] = mine;")
     B("    }")
     B("  }")
     B("}")
@@ -630,6 +637,8 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
     B(f"for (uint ci = 0; ci < {nc}u; ++ci) {{")
     B(f"  const uint c = sg + ci * {parts}u;")
     B("  if (c < 32u && j < 15u && g * 32u + c < NW) PV[j * NW + g * 32u + c] = XP[j][c];")
+    B(f"  if (c < 32u && j < {ndout}u && g * 32u + c < NW) "
+      f"S[((PAR + K) & 1u) * NS * NW + ({dout0}u + j) * NW + g * 32u + c] = XD[j][c];")
     B("}")
     B("if (valid) {")
     B("  device const uint4* src = reinterpret_cast<device const uint4*>(WK) + ((PAR + K) & 1u) * NQ * NW + w;")
@@ -651,8 +660,7 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
                        (("F_STATE", F_STATE), ("F_CYCLE", F_CYCLE), ("F_BOOTLEN", F_BOOTLEN), ("F_T", F_T),
                         ("F_RUNC", F_RUNC), ("F_POSTL", F_POSTL), ("F_THREADS", F_THREADS), ("F_STIM", F_STIM),
                         ("F_SPTR", F_SPTR), ("F_SN", F_SN), ("F_NEV", F_NEV)))
-    tabs = (f"constant int WROW[{len(rows)}] = {{{', '.join(str(r) for r in rows)}}};\n"
-            f"constant ushort DQ[{ndout}] = {{{', '.join(str(wpos[dout0 + i]) for i in range(ndout))}}};\n")
+    tabs = f"constant int WROW[{len(rows)}] = {{{', '.join(str(r) for r in rows)}}};\n"
     return _HELPERS + consts + "\n" + tabs, "\n".join(body), cb
 
 
