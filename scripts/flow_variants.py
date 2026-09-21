@@ -17,8 +17,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 BASE = ROOT / "src" / "config_merged.json"
 OUT = ROOT / "src"          # next to config_merged.json: its dir:: paths (pdn_cfg.tcl, sources) resolve from here
 
-# name -> overrides. The baseline reproduces sprint-6h (the signoff run) and
-# is the control for a new machine: its final metrics must match bit for bit.
+# name -> overrides. The baseline reproduces the current signoff and is the
+# control for a new machine: its final metrics must match bit for bit. That
+# was sprint-6h for the 2026-09-18/19 batches; since the adoption of
+# v0.3-signoff (2026-09-21) a regenerated config_merged.json carries its
+# settings (density 65 %, CLOCK_PERIOD 17) and points at its pdn_cfg.tcl, so
+# "base" should reproduce v0.3-signoff (not yet run on a pod) and every
+# override applies on top of it (docs/RUNPOD.md). Regenerate
+# config_merged.json after changing config.json or pdn_cfg.tcl.
 VARIANTS = {
     "base":        {},
     "hold35":      {"PL_RESIZER_HOLD_SLACK_MARGIN": 0.35, "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.30},

@@ -80,15 +80,19 @@ formal properties 100% of the modules they cover, firmware 29%, system 16%,
 co-simulation 16%); it found and closed three test gaps and two gaps in the
 arbiter proof, and its one survivor is the reset synchronizer's release
 timing, which only static timing can see. The hardening flow is the official
-Tiny Tapeout LibreLane flow, run locally in Docker; the signoff run
-(`v0.2-signoff`) closes hold and setup at every corner at 50 MHz with routing
-DRC and LVS clean, its routed netlist passes all 17 system and firmware tests
-at gate level, and the Tiny Tapeout precheck passes the foundry DRC with two
-SRAM-macro rule questions open with Tiny Tapeout (`docs/PRECHECK.md`). The
-same flow runs in CI on a self-hosted runner on a Mac mini
+Tiny Tapeout LibreLane flow, run locally in Docker; the current signoff
+(`v0.3-signoff`, which replaced `v0.2-signoff` on 2026-09-21) closes hold and
+setup at every corner at 50 MHz (implemented against a 17 ns target: +3.59 ns
+slow-corner setup slack at 20 ns) with routing DRC and LVS clean, its routed
+netlist passes all 17 system and firmware tests at gate level, and the Tiny
+Tapeout precheck passes all 9 checks locally, the Pin check thanks to a power
+grid with no stripes over the SRAM (`docs/PRECHECK.md`, `docs/spec/AREA.md`).
+The same flow runs in CI on a self-hosted runner on a Mac mini
 (`docs/RUNNER.md`), because GitHub-hosted runners cannot finish it inside
-their 6-hour job cap; the CI build reproduces the local signoff bit for bit
-(every final metric identical) and the CI gate-level test job passes. Two
+their 6-hour job cap; the CI build reproduces the local signoff exactly (same
+timestamp-normalised GDS hash, byte-identical netlist and LEF, every shared
+final metric equal), the CI LVS and gate-level test jobs pass, and the CI
+precheck passes all 9 checks: the GDS workflow is green end to end. Two
 notes for anyone reusing the configuration: LibreLane 3.1.0.dev3 runs
 OpenROAD single-threaded unless `OPENROAD_THREADS` is set (upstream issue
 librelane#1039), and Magic's cmos5l DRC deck is switched off in favour of

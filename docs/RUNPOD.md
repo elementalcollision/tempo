@@ -24,7 +24,20 @@ batch of ten variants about $5, x86 speed still to be measured.
 1. `scripts/flow_variants.py` writes `src/variant-<name>.json`: the merged
    TT config (`src/config_merged.json`, from `tt_tool.py --create-user-config
    --ihp`) with a few knobs overridden; `base` is the control and must
-   reproduce sprint-6h's final metrics bit for bit on the new machine.
+   reproduce the current signoff's final metrics bit for bit on the new
+   machine. That was sprint-6h for the two batches below; since the adoption
+   of `v0.3-signoff` (2026-09-21) a regenerated `config_merged.json` carries
+   its settings (65 % density, 17 ns) and points at its `src/pdn_cfg.tcl`
+   (option C, `docs/PRECHECK.md`), so `base` should reproduce `v0.3-signoff`
+   (not yet run on a pod). Regenerate `config_merged.json` and the
+   `variant-*.json` files after every change to `src/config.json` or
+   `src/pdn_cfg.tcl` (stale ones mix old settings with the current power
+   grid); to rerun the sprint-6h control, restore both files from the tag
+   first (`git checkout v0.2-signoff -- src/config.json src/pdn_cfg.tcl`;
+   nothing else in `src/` changed between that tag and the adoption),
+   regenerate `config_merged.json`, run the control, then
+   `git checkout HEAD -- src/config.json src/pdn_cfg.tcl` and regenerate
+   again, so the old files never get committed.
 2. `plan` prints the pod spec and cost; `RUNPOD_YES=1 ... create` makes the
    pod through the REST API (`POST /v1/pods`, `computeType: CPU`,
    `cpuFlavorIds`, `vcpuCount`), from RunPod's `runpod/base` CPU image, which
@@ -104,7 +117,7 @@ variant), so the validation of a candidate no longer loads a local machine.
 
 | name | knobs |
 |---|---|
-| base | sprint-6h as is (control) |
+| base | sprint-6h as is (control; since 2026-09-21 `v0.3-signoff`, see the recipe) |
 | hold35 / hold25 | hold margins 0.35/0.30 and 0.25/0.20 (6h has 0.30/0.25; 6i's 0.40/0.35 did not route) |
 | dens55 / dens65 | placement density 55 / 65 % (6h: 60 %) |
 | area2 / delay1 | `SYNTH_STRATEGY` AREA 2 / DELAY 1 |

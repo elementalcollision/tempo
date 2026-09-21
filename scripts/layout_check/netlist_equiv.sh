@@ -10,7 +10,8 @@
 #   scripts/layout_check/netlist_equiv.sh <gold.nl.v> <gate.nl.v> [workdir]
 #
 # 2026-09-21: sprint-6h vs dens65clk17: 3046 of 3046 proven (2832 flops, 190
-# SRAM input bits, 24 output bits), 1 min 47 s on this Mac.
+# SRAM input bits, 24 output bits), 1 min 47 s on this Mac. Also 2026-09-21:
+# dens65clk17 vs the option-C build (v0.3-signoff): 3046 of 3046 proven.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 gold=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")

@@ -1,5 +1,11 @@
 # Tiny Tapeout precheck status (ihp-sg13cmos5l)
 
+Current (2026-09-21): the submission layout is `v0.3-signoff`, whose power
+grid (option C of the hedge below) passes the Pin check without a waiver;
+with the Layer check fixed upstream it passes all 9 checks locally, and the CI precheck of its tag run passes
+too, 9 of 9 (the last dated section). The
+sections below are the log in date order.
+
 `tt/precheck/precheck.py` (tt-support-tools branch `ihp-sg13cmos5l`, commit
 da63c99) run on the sprint-0 GDS on 2026-09-16, with KLayout 0.30.9 from the
 LibreLane container (the Mac has only the Python module; a wrapper script
@@ -90,15 +96,18 @@ Tiny Tapeout went out. The CI precheck action checks out that branch, so
 the next tag run's precheck should pass the Layer check for any SRAM
 layout; the local `tt/` checkout (da63c99, 2026-03-28) and
 `scripts/pod_precheck.sh`, which uses it, still report the old failure
-until `tt/` is updated. The Pin check (36 errors) is unaffected and is the
-open question with Tiny Tapeout.
+until `tt/` is updated. The Pin check (36 errors) is unaffected; the question
+to Tiny Tapeout about it is still unanswered, but it no longer blocks the
+submission since option C of the next section, adopted in `v0.3-signoff`,
+passes it without a waiver.
 
 ## 2026-09-21 — passing the Pin check without a waiver (hedge)
 
 As a hedge against a late or negative answer from Tiny Tapeout, three
 waiver-free fixes were researched and prototyped, and the two on the current
 (rotated) floorplan were hardened in full with the CI's LibreLane image and
-the dens65clk17 settings (local runs, not yet in the repo).
+the dens65clk17 settings (local runs). Option C was adopted in commit
+42399f0 and tagged `v0.3-signoff` (next section).
 
 What the rule and the chip need (tt-support-tools `ihp-sg13cmos5l`,
 `precheck/pin_check.py`, unchanged upstream; tt-multiplexer `ihp-sg13cmos5l`):
@@ -117,20 +126,47 @@ shape, so project metal that is not a pin gets no direct connection.
 | netlist vs dens65clk17 | proven equivalent (3,046/3,046) | proven equivalent (3,046/3,046); gate-level 6/6 + 11/11 |
 | slack at 20 ns: setup fast/typ/slow | +11.12 / +8.65 / +3.78 | +11.32 / +8.85 / +3.59 |
 | hold fast/typ/slow | +0.21 / +0.45 / +0.86 | +0.21 / +0.50 / +0.96 |
-| SRAM supply droop, worst-case SRAM power (3.64 mW) | 24.5 mV (bar 25) | **6.9 mV** (dens65clk17 today: 10.0) |
+| SRAM supply droop, worst-case SRAM power (3.64 mW) | 24.5 mV (bar 25) | **6.9 mV** (dens65clk17: 10.0) |
 | worst Metal1 rail, % of the DC limit | 76 % (bar 80) | **19 %** |
 | other | half-stripes get no direct TopMetal1 feed | 25 slow-corner max-slew warnings (17 before), 0.2 ns less slow-corner setup |
 
 IR/EM model: static PSM with sources at the chip's TopMetal1 rail crossings
 over the LEF power pins, the SRAM at 61.88 pJ per access every cycle; STA does
 not include IR drop. **C is the better fix**: every power shape is a real pin,
-and its power delivery beats the current layout's; A1 keeps the layout but
+and its power delivery beats the dens65clk17 layout's; A1 keeps the layout but
 sits at the edge of the IR/EM bar. A third option, continuous stripes through
 an unrotated SRAM (the method of other cmos5l SRAM projects), was prototyped
 to the Pin check only and kept in reserve: it gives up the rotated floorplan
 and needs a custom LibreLane plugin and a waived overlap check. Normalised
 GDS hashes of the local builds: A1 1506166cef6e0e67, C da2f004d33660ca0; a CI
-build of the same configuration is expected to match.
+build of the same configuration is expected to match (the `v0.3-signoff` tag
+run did, next section).
+
+## 2026-09-21 — the CI precheck on `v0.3-signoff`
+
+Option C was adopted in commit 42399f0 (`src/pdn_cfg.tcl`, with the
+dens65clk17 settings in `src/config.json`) and tagged `v0.3-signoff`; the
+signoff numbers are in `docs/spec/AREA.md`, "Adopted: v0.3-signoff". The tag
+run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696)
+built the local option-C layout exactly: normalised GDS hash
+da2f004d33660ca0 on both, the submission's `.v` and `.lef` byte-identical to
+the local nl.v and LEF, all 207 shared final metrics equal. The local 9-of-9
+result above therefore applies to the submission GDS. Its `precheck` job
+(Tiny Tapeout's `tt-gds-action/precheck@ihp-cmos5l` on the `ihp-sg13cmos5l`
+branch, which carries the Layer-check fix `cfa06ba`) passed, the whole workflow with
+it, for the first time:
+
+| Check | Result |
+|---|---|
+| KLayout pin label overlapping drawing | pass |
+| KLayout SG13CMOS5L DRC | pass (2 h 9 min on the hosted runner) |
+| KLayout zero area | pass |
+| KLayout Checks | pass |
+| Pin check | pass |
+| Boundary check | pass |
+| Layer check | pass |
+| Cell name check | pass |
+| Analog pin check | pass |
 
 ## Why the two failures happen, and what they mean
 
@@ -158,6 +194,11 @@ build of the same configuration is expected to match.
    and gate-level jobs pass; see the 2026-09-17 section).
 
 ## Options (to be settled with Tiny Tapeout before the January deadline)
+
+*(Written before the hedge. Superseded on 2026-09-21: the Layer check is
+fixed upstream, and `v0.3-signoff` passes the Pin check with option C of the
+hedge, a working variant of "Drop the stripes that would cross the macro"
+below. Kept as the record.)*
 
 * **Ask TT** (Discord / asic-competition@janestreet.com) whether the pin
   check will accept macro-interrupted stripes on CMOS5L (each half-stripe

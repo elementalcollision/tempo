@@ -4,7 +4,7 @@ The `gds` job of `.github/workflows/gds.yaml` runs on a self-hosted GitHub
 Actions runner because GitHub-hosted runners cannot finish the LibreLane
 hardening inside their 6-hour job cap (the private-repository 2-core runner
 needs ~7 h; the measurements are in `docs/spec/AREA.md`, "CI hardening
-runtime"). The `precheck`, `gl_test` and `viewer` jobs only consume the
+runtime"). The `lvs`, `precheck`, `gl_test` and `viewer` jobs only consume the
 hardening artifacts and stay on GitHub-hosted runners.
 
 ## Where it is
@@ -65,10 +65,20 @@ does the same.
 
 * `gds`: passes on the runner (2026-09-17: 2 h 8 min on the main dispatch,
   2 h 7 min on the `v0.2-signoff` tag run, output identical to the local
-  sprint-6h signoff both times).
-* `precheck`: fails on the two known SRAM-macro checks (`docs/PRECHECK.md`)
-  until Tiny Tapeout settles them; everything else in it passes.
-* `viewer`: **fails until GitHub Pages is enabled** for the repository
+  sprint-6h signoff both times; 2026-09-21: 2 h 21 min on the `v0.3-signoff`
+  tag run, run 35644092696, output identical to the local option-C
+  hardening, normalised GDS hash da2f004d33660ca0).
+* `lvs`: RETRACE (pinned in `lvs.yaml`, 0091088) passes on the
+  `v0.3-signoff` build: 62,262 of 62,262 placements, 20 passed, 1 skipped.
+* `precheck`: failed up to `v0.2-signoff` on the two known SRAM-macro checks
+  (`docs/PRECHECK.md`), everything else passing. Since then the Layer check
+  is fixed upstream and `v0.3-signoff`'s power grid passes the Pin check
+  (9 of 9 locally); on the `v0.3-signoff` tag run it passed, 9 of 9, and
+  with it the whole workflow.
+* `gl_test`: passes (system tests 6/6 on the `v0.2-signoff` and
+  `v0.3-signoff` tag runs).
+* `viewer`: passes since 2026-09-17 (on the `v0.3-signoff` tag run it
+  republished the viewer with the v0.3 layout); before that it **failed until GitHub Pages was enabled** for the repository
   ("Ensure GitHub Pages has been enabled", HTTP 404 from
   `actions/deploy-pages`). The job only publishes the 3D layout viewer and
   has no bearing on the submission artifact. Enabling Pages (Settings →

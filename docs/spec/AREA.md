@@ -279,12 +279,14 @@ turned the four -23 ps fast-corner endpoints of sprint-5c into +162 ps of
 margin, at the cost of ~2,700 more buffers (utilisation 65% → 71%) and
 0.47 ns of slow-corner setup slack (+1.42 → +0.95 ns; still 50 MHz with
 margin, and the 0.25 ns clock uncertainty plus 5% derate remain on top).
-This is the submission candidate: `src/config.json` now carries these
-margins, `runs/wokwi` is this run, and the Tiny Tapeout submission and
-precheck below are built from it. Sprint-6i (margins 0.40 / 0.35, local)
+This was the submission candidate (tag `v0.2-signoff`) until `v0.3-signoff`
+replaced it on 2026-09-21 ("Adopted: v0.3-signoff" below): `src/config.json`
+carried these margins (it still does), `runs/wokwi` was this run (kept as
+`runs/sprint6h`), and the Tiny Tapeout submission and precheck below were
+built from it. Sprint-6i (margins 0.40 / 0.35, local)
 was the fallback measurement; it did not route (next section). Gate-level simulation of this netlist
-passes all 6 system and 11 firmware tests; the Tiny Tapeout precheck on the
-submission GDS passes the foundry DRC with the two known SRAM-macro rule
+passes all 6 system and 11 firmware tests; the Tiny Tapeout precheck on its
+submission GDS (`v0.2-signoff`) passes the foundry DRC with the two known SRAM-macro rule
 failures unchanged (`docs/PRECHECK.md`).
 
 ### Sprint-6i — hold margins 0.40 / 0.35 (2026-09-16, local, stopped at routing iteration 47 of 64)
@@ -467,8 +469,9 @@ the knob that buys margin reliably: over-constraining the implementation to
 17 ns makes the repair steps work harder on exactly the paths that limit
 20 ns operation. Adopting it means `PL_TARGET_DENSITY_PCT: 65` and
 `CLOCK_PERIOD: 17` in `src/config.json` (info.yaml's 50 MHz unchanged), a CI
-tag run for the bit-identical rebuild, and a new submission; that decision is
-open.
+tag run for the bit-identical rebuild, and a new submission; that decision was
+open until `v0.3-signoff` (2026-09-21, below), which adopted these settings
+together with a new power grid.
 Runtime and cost: about 2 h 15 min per flow on a cpu5c pod and about 5 h on
 the older cpu3c pods (both with two flows per 8 vCPU); the trial and the
 first batch together cost $7.22, the second batch (flows, gate-level tests,
@@ -580,3 +583,74 @@ regenerated `config_merged.json` is identical to
 viewer); compare the CI build with the pod's as above; refresh the local
 submission copies from the tag run and update the docs; submit through the
 Tiny Tapeout portal.
+
+## Adopted: v0.3-signoff (2026-09-21)
+
+Commit 42399f0 on main, tagged `v0.3-signoff`, is the current signoff and
+submission. It takes the dens65clk17 settings together with option C of
+`docs/PRECHECK.md` for the power grid. The adoption steps above were
+followed (the regenerated `config_merged.json` equals the tested option-C
+configuration apart from the PDN script's file name), with the local option-C
+hardening, not the pod's dens65clk17 build, as the reference for the CI
+build:
+
+* `src/config.json`: `PL_TARGET_DENSITY_PCT: 65` and `CLOCK_PERIOD: 17`,
+  with a note that 17 ns is an implementation over-constraint (info.yaml's
+  50 MHz is unchanged); the hold margins stay at 0.30 / 0.25.
+* `src/pdn_cfg.tcl`: Metal4 stripes only west of the SRAM column plus one
+  full-height pair east of it, the SRAM ring fed through the Metal1 rails,
+  so every VPWR/VGND pin spans the full tile height and the Pin check passes
+  without a waiver.
+
+**CI tag run** [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696):
+the `gds` job passed on the mini's self-hosted runner (19:19:30 → 21:40:26
+UTC, 2 h 21 min); the `lvs` job (RETRACE 0091088) passed: 62,262 of 62,262
+placements matched, 35,478 net groups agree with the DEF and with nl.v,
+55 masters with 0 pin mismatches, 0 of 572 pin rectangles misplaced, 0
+undriven or multiply driven nets, supplies ok, 54 of 54 cells identical to
+the PDK, pytest 20 passed, 1 skipped; `gl_test` passed (system 6/6); the
+`viewer` job passed, so the public layout viewer now shows v0.3; `precheck`
+passed all 9 checks (the foundry DRC took 2 h 9 min on the hosted runner): the
+first fully green GDS workflow.
+
+**The CI build is the local option-C hardening, exactly.** The hedge's
+option C (`docs/PRECHECK.md`, 2026-09-21), hardened locally with the CI's
+LibreLane image, and the tag run's build have the same normalised GDS hash,
+da2f004d33660ca0 (`scripts/layout_check/gdsnorm.py`); the submission's
+`.v` and `.lef` are byte-identical to the local nl.v and LEF; all 207 shared
+final metrics are numerically equal. All local signoff evidence therefore
+applies to the submission layout (`tt_submission/`).
+
+| Metric | Sprint-6h (`v0.2-signoff`) | dens65clk17 (pod) | **`v0.3-signoff`** |
+|---|---:|---:|---:|
+| routing DRC / antenna / Netgen LVS | 0 / 0 / clean | 0 / 0 / clean | **0 / 0 / match** |
+| setup slack at the flow's target: fast / typ / slow | +9.86 / +6.71 / +0.95 (20 ns) | +8.71 / +6.25 / +0.80 (17 ns) | +8.92 / +6.45 / **+0.59** (17 ns) |
+| setup slack re-timed at 20 ns: fast / typ / slow | +9.86 / +6.71 / +0.95 | +11.11 / +8.65 / +3.80 | +11.32 / +8.85 / **+3.59** (TNS 0) |
+| hold slack: fast / typ / slow | +0.16 / +0.35 / +0.71 | +0.21 / +0.45 / +0.86 | **+0.21 / +0.50 / +0.96** (TNS 0) |
+| instances / utilisation | 62,151 / 71.2 % | 62,186 / 71.0 % | 62,262 / 71.0 % |
+| slow-corner max-slew warnings | 16 | 17 | 25 |
+| SRAM supply droop at worst-case SRAM power (3.64 mW) | – | 10.0 mV | **6.9 mV** |
+| TT precheck | 7 of 9 (tools da63c99; Layer and Pin fail) | the same | 9 of 9 (current upstream tools, local); CI: **9 of 9** |
+
+Further evidence on the identical layout, all local: the IHP antenna deck
+finds 0 violations; Yosys proves the routed netlist equivalent to
+dens65clk17's at all 3,046 compare points, and dens65clk17's was proven
+equivalent to sprint-6h's, so it implements the sprint-6h layout's logic; the
+gate-level system tests pass 6 of 6 and the firmware tests 11 of 11 on this
+netlist (CI runs the system tests only); the worst Metal1 rail carries 19 %
+of its DC limit at worst-case SRAM power; the full Tiny Tapeout precheck with
+current upstream tools passes all 9 checks on this GDS. The 17 ns target
+routed clean again on both re-hardened power grids (A1 and C), so the
+settings held up through a PDN change. Worse than dens65clk17: slow-corner
+setup at 20 ns 3.80 → 3.59 ns and slow-corner max-slew warnings 17 → 25.
+The metrics of the submission
+(`tt_submission/stats/metrics.csv`, the CI summary) show the 17 ns figures,
+as expected (slow-corner setup +0.59 ns, power 13.6 mW).
+
+Rollback: `v0.2-signoff` stays as a tag (sprint-6h), and a copy of its
+submission (`tt_submission/`, the gate-level netlist and `config_merged.json`)
+is kept locally in `runs/v0.2-signoff-rollback/`. The local `tt_submission/`
+(commit 42399f0, workflow run 35644092696), `runs/wokwi` (the tag run's
+`GDS_logs`) and `test/gate_level_netlist.v` now hold the v0.3 build.
+Remaining: the submission through the Tiny Tapeout portal, which requires a
+passing GDS action, which the tag run now is.

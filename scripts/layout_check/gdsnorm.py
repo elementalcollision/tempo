@@ -11,8 +11,10 @@ Usage: scripts/layout_check/gdsnorm.py <file.gds> [...]
 Prints: <first 16 hex of sha1>  <records normalised>  <bytes>  <path>
 
 Reference values (2026-09-21): sprint-6h 41f5ae42e64d83bd (runs/sprint6h,
-tt_submission, the CI tag run and the x86 pod controls all agree);
-dens65clk17 on the pod 3df5c51f2bf289f6.
+its submission now in runs/v0.2-signoff-rollback/tt_submission, the
+v0.2-signoff tag run and the x86 pod controls all agree); dens65clk17 on the
+pod 3df5c51f2bf289f6; v0.3-signoff da2f004d33660ca0 (the local option-C
+build, the v0.3-signoff tag run 35644092696 and tt_submission/ agree).
 """
 import hashlib
 import struct

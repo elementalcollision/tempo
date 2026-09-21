@@ -56,10 +56,13 @@ pin space. Files to read, in this order:
   `test/tempo_tb/spi_host.py` (the host SPI protocol, mode 0, 8 core clocks
   per SCK period by default; HOST.md has the command set).
 - The netlists: `test/gate_level_netlist.v` is the signoff netlist
-  (sprint-6h, 62,150 cell instances, of which fill/decap/tie cells are about
-  29,000, delay gates `sg13cmos5l_dlygate4sd3_1` about 7,200 (hold buffers:
-  logically wires), `sg13cmos5l_dfrbpq_1` flops about 2,830, and the SRAM
-  macro `RM_IHPSG13_1P_1024x32_c2_bm_bist` once); cell functions are in the
+  (`v0.3-signoff` since 2026-09-21: 62,262 instances, i.e. 62,261 standard
+  cells plus the SRAM macro `RM_IHPSG13_1P_1024x32_c2_bm_bist` once; of the
+  cells, fill/decap/tie about 29,500, delay gates `sg13cmos5l_dlygate4sd3_1`
+  7,064 (hold buffers: logically wires), flops 2,832 (2,825
+  `sg13cmos5l_dfrbpq_1`, 7 `sg13cmos5l_dfrbpq_2`); sprint-6h's, the signoff
+  netlist before it, had 62,150 standard cells, about 7,200 delay gates and
+  the same 2,832 flops); cell functions are in the
   liberty file
   `$PDK_ROOT/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib`
   (`function` attributes; `scripts/env.sh` sets PDK_ROOT). The behavioural
