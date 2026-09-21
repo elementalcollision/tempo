@@ -8,11 +8,20 @@ idle; the ISS's per-cycle cost is mostly fixed, so it is only efficient with
 thousands of busy lanes. Here each worker keeps L lanes busy for the whole
 run. Building a program is also cheaper than jobs.make_job:
 
-    fastasm       the generator's text assembled by lanes.fastasm (identical
-                  words; tools.tempo.asm for anything it does not cover)
+    fastgen       the program (image, H2C words, category counts) from
+                  lanes.fastgen, a C port of gen.py's generation and of the
+                  assembly of its text (identical results); when fastgen is
+                  unavailable or declines a seed, gen.py's text assembled by
+                  lanes.fastasm (identical words; tools.tempo.asm for anything
+                  it does not cover)
     schedule      lanes.stim.schedule_packed straight into the packed format
                   both simulators load
     static counts from the ISS's decode table, vectorised
+
+Both simulators run the words a worker builds, so a wrong word would never
+show as a mismatch: every asm_check-th seed (default 64) is rebuilt by the
+full reference path (gen.py assembled by tools.tempo.asm) and a difference
+fails that seed.
 
 Everything a packet carries is exactly what jobs.make_job + run_chunk would
 produce for the same seed (tests/test_pipeline.py), except the category and
@@ -44,6 +53,11 @@ else:
         from . import fastasm
     except ImportError:              # the fast assembler is optional: tools.tempo.asm is always right
         fastasm = None
+
+try:                                 # LANES_FASTGEN=0 (or no C compiler): gen.py + fastasm, as before
+    from . import fastgen            # compiled and self-tested on first use, not on import
+except ImportError:
+    fastgen = None
 
 
 def _assemble_two(src0, src1):
@@ -137,18 +151,64 @@ def _uint32(words):
     return np.asarray(words, dtype=np.uint32)
 
 
+def build_program(seed, length, h2c_words, threads, asm_check=0):
+    """(words, h2c, uses) of make_program(seed, length, ALL_OPS, h2c_words,
+    threads, stim_on=True), or its AssertionError: from lanes.fastgen when it
+    is available and reproduces the seed, else gen.py + fastasm.
+
+    Both simulators run these words, so a wrong word would not show as a
+    mismatch: when asm_check and seed % asm_check == 0 the result is compared
+    with the full reference path (fastgen.reference_program: gen.py assembled
+    by tools.tempo.asm; words, thread-0 length, category counts, H2C words, or
+    the same AssertionError), and any difference raises AssertionError (on
+    the fallback path: fastasm's words against tools.tempo.asm's, as before)."""
+    check = bool(asm_check) and seed % asm_check == 0
+    if fastgen is not None and fastgen.available():
+        fast = err = None
+        try:
+            fast = fastgen.make_program(seed, length, ALL_OPS, h2c_words, threads, True, array=True)
+        except fastgen.Unsupported:
+            pass
+        except AssertionError as e:          # make_program's layout checks, reproduced
+            err = e
+        if fast is not None or err is not None:
+            if check:
+                _check_fastgen(seed, length, h2c_words, threads, fast, err)
+            if err is not None:
+                raise err
+            return fast[1], fast[2], fast[3]
+    src, words, h2c, uses = make_program(seed, length, ALL_OPS, h2c_words, threads, True)
+    if check and fastasm is not None:
+        ref = tasm.assemble(src)
+        if list(words) != list(ref):
+            raise AssertionError(f"lanes.fastasm disagrees with tools.tempo.asm on seed {seed}")
+    return words, h2c, uses
+
+
+def _check_fastgen(seed, length, h2c_words, threads, fast, err):
+    """fastgen's result (fast, or the AssertionError err) against the full reference path."""
+    try:
+        ref, rerr = fastgen.reference_program(seed, length, ALL_OPS, h2c_words, threads, True), None
+    except Exception as e:                   # noqa: BLE001  (compared below)
+        ref, rerr = None, e
+    what = "lanes.fastgen disagrees with the reference (gen.py + tools.tempo.asm)"
+    if err is not None or rerr is not None:
+        if err is None or rerr is None or repr(err) != repr(rerr):
+            fa = repr(err) if err is not None else "a program"
+            ra = repr(rerr) if rerr is not None else "a program"
+            raise AssertionError(f"{what} on seed {seed}: fastgen gives {fa}, the reference {ra}")
+        return
+    d = fastgen.diff(fast, ref)
+    if d:
+        raise AssertionError(f"{what} on seed {seed}: " + "; ".join(d))
+
+
 class Built:
     """One seed's program, ready for the ISS and the netlist lanes."""
     __slots__ = ("seed", "threads", "words", "h2c", "irq_mask", "sch", "wave", "uses", "static")
 
     def __init__(self, seed, length, h2c_words, threads, horizon, half, asm_check=0):
-        src, words, h2c, uses = make_program(seed, length, ALL_OPS, h2c_words, threads, True)
-        if asm_check and fastasm is not None and seed % asm_check == 0:
-            # both simulators run these words, so a wrong word would not show as a mismatch: spot-check
-            # the fast assembler against the reference on a sample of the run
-            ref = tasm.assemble(src)
-            if list(words) != list(ref):
-                raise AssertionError(f"lanes.fastasm disagrees with tools.tempo.asm on seed {seed}")
+        words, h2c, uses = build_program(seed, length, h2c_words, threads, asm_check)
         self.seed, self.threads, self.h2c, self.uses = seed, threads, h2c, uses
         self.words = _uint32(words)
         self.irq_mask = irq_mask_for(seed)
