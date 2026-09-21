@@ -3,10 +3,9 @@
 the lane machinery included, so a run stays on the GPU and the host only
 refills finished lanes and reads their results.
 
-Layout: 32 lanes per uint32 word, one GPU thread per word (NT = L / 32
-threads). Every buffer is an MLX array updated in place by the kernel (its
-Metal pointers are const_cast) and read and written by the host through a
-zero-copy numpy view (unified memory):
+Layout: 32 lanes per uint32 word (NT = L / 32 words). Every buffer is an MLX
+array updated in place by the kernel (its Metal pointers are const_cast) and
+read and written by the host through a zero-copy numpy view (unified memory):
 
     st    uint32 [2][NS][NT]  flop state + the SRAM read register, double buffered:
                               cycle k reads half (par + k) & 1, writes the other
@@ -17,15 +16,32 @@ zero-copy numpy view (unified memory):
     wave  uint8  [L][WMAX]    per-lane boot waveform (lanes.host)
     sch   uint32 [L][EMAX]    per-lane stimulus events, t << 4 | pin << 1 | level
     prev  uint32 [15][NT]     pad levels of the previous cycle
+    wk    uint4  [2][NQ][NT]  the kernel's own copy of st during a launch (Comb's layout)
+
+A threadgroup is PARTS SIMD groups (32 threads each) over the same 32 words
+(1,024 lanes): the logic of a cycle is split into PARTS straight-line blocks
+(Comb: the flops' next-state cones partitioned between the SIMD groups, the
+gates two blocks share evaluated in both), and the lane machinery runs one lane
+per thread. A launch copies the current half of st into wk, in which the flops
+each block stores are grouped by fours so that a block reads and writes the
+state with uint4 loads and stores, runs K cycles there and copies the last
+half back into st.
 
 A cycle does exactly what lanes.sim_cpu.NetlistLanes._cycle does (the two are
 compared bit for bit by lanes/tests/test_sim_mlx.py): stimulus and boot
-waveform per lane into the input planes; the gates, generated as straight-line
-Metal in depth-first order from the flops (each gate a local, each flop D
-stored into the next half as soon as it is known); pad sampling and edge
-hashing; TIME from the time_rst pulse; the SRAM (writes, then reads, per lane)
-and the read register planes; then the lane state machine on the state after
-the edge.
+waveform per lane into the input planes (ballots into threadgroup memory);
+the gates, one block per SIMD group, each gate a local, each flop's D stored
+into the next half with its quad; pad sampling and edge hashing; TIME from the
+time_rst pulse; the SRAM (writes, then reads, per lane) and the read register
+planes; then the lane state machine on the state after the edge. Two
+threadgroup barriers per cycle separate the logic from the machinery.
+
+Why (2026-09-21, M5 Max): the previous kernel, one thread per word evaluating
+all ~22,900 gates, was bound by the latency of its ~2,800 scalar state loads
+per cycle (aliasing them to a few cache-resident rows made it 4x faster) and
+ran only NT threads (16 SIMD groups at 16,384 lanes). Splitting a word's logic
+over 16 SIMD groups, balancing gates plus state reads between them, and reading
+the state as uint4 quads made a 256-cycle step 10x faster at 16,384 lanes.
 """
 from __future__ import annotations
 
@@ -43,6 +59,8 @@ from .sim_cpu import (IDLE, BOOT, RUN, POST, DONE, TIMEOUT, NO_TIME, PAD_PINS, S
 F_STATE, F_CYCLE, F_BOOTLEN, F_T, F_RUNC, F_POSTL, F_THREADS, F_STIM, F_SPTR, F_SN, F_NEV = range(11)
 NF = 11
 NO_TIME32 = -(1 << 30)
+PARTS = 16           # SIMD groups per threadgroup sharing one cycle's logic (Comb)
+ALPHA = 2            # partition weight of a state word read, in gates (Comb)
 
 
 # ==========================================================================
@@ -87,86 +105,299 @@ def _expr(op, a):
     raise ValueError(op)
 
 
-def gen_comb(prog, fault_sites=()):
-    """Straight-line Metal for one cycle's logic: returns (lines, name_of).
-    fault_sites: combinational nets whose value is forced per thread (32-lane
-    word) through the `flt` input, (v & flt[2k]) | flt[2k+1], right where it
-    is computed, so every reader sees the faulty value."""
-    gates = _gates(prog)
-    fidx = {int(n): k for k, n in enumerate(fault_sites)}
-    for n in fidx:
-        if n not in gates:
-            raise ValueError(f"fault site {n} is not a gate output")
-    q_lo, dout_hi = prog.q_lo, prog.dout_hi
-    innames = {}
-    ui = prog.inputs["ui_in"]
-    for i in range(8):
-        innames[int(ui[i])] = f"I_ui{i}"
-    for i, n in enumerate(prog.inputs["uio_in"]):
-        innames[int(n)] = f"I_uio{i}"
-    innames[int(prog.inputs["rst_n"][0])] = "I_rstn"
-    for p in ("ena",):
-        if p in prog.inputs:
-            innames[int(prog.inputs[p][0])] = "0xFFFFFFFFu"
-    if "clk" in prog.inputs:
-        innames[int(prog.inputs["clk"][0])] = "0u"
-
-    lines = []
-    done = set()
-    loaded = set()
-
-    def name(n):
-        if n == 0:
-            return "0u"
-        if n == 1:
-            return "0xFFFFFFFFu"
-        if n in innames:
-            return innames[n]
-        if q_lo <= n < dout_hi:
-            if n not in loaded:
-                loaded.add(n)
-                lines.append(f"uint s{n} = cur[{n - q_lo}u * NT + tid];")
-            return f"s{n}"
-        return f"v{n}"
-
-    def emit(root):
-        stack = [root]
+def _cones(prog, gates, roots, alpha=0):
+    """The combinational cone of every root net as a bitset (Python int): bit i
+    for the i-th gate in net order, and, with alpha > 0, alpha bits for every
+    state word the cone reads (so that a popcount weighs a load as alpha
+    gates). A uio_in net counts as the cones of its pad's output enable and
+    output (the pad resolution the kernel computes from them)."""
+    uio = {int(n): i for i, n in enumerate(prog.inputs["uio_in"])}
+    oe, out = prog.outputs["uio_oe"], prog.outputs["uio_out"]
+    gi = {n: i for i, n in enumerate(sorted(gates))}
+    G, NS = len(gi), prog.dout_hi - prog.q_lo
+    rep = sum(1 << (G + c * NS) for c in range(alpha))
+    cone = {}
+    for r in roots:
+        stack = [r]
         while stack:
-            n = stack[-1]
-            if n in done or n not in gates:
+            x = stack[-1]
+            if x in cone:
                 stack.pop()
                 continue
-            op, ins = gates[n]
-            pend = [x for x in ins if x in gates and x not in done]
+            if x in uio:
+                deps, own = (int(oe[uio[x]]), int(out[uio[x]])), 0
+            elif x in gates:
+                deps, own = gates[x][1], 1 << gi[x]
+            else:
+                cone[x] = rep << (x - prog.q_lo) if prog.q_lo <= x < prog.dout_hi else 0
+                stack.pop()
+                continue
+            pend = [d for d in deps if d not in cone]
             if pend:
                 stack.extend(pend)
                 continue
-            lines.append(f"uint v{n} = {_expr(op, [name(x) for x in ins])};")
-            if n in fidx:
-                k = fidx[n]
-                lines.append(f"v{n} = (v{n} & flt[{2 * k}u * NT + tid]) | flt[{2 * k + 1}u * NT + tid];")
-            done.add(n)
+            c = own
+            for d in deps:
+                c |= cone[d]
+            cone[x] = c
             stack.pop()
+    return [cone[r] for r in roots]
 
-    # the uio pad cone first (state only), then the pad resolution
-    oe, out = prog.outputs["uio_oe"], prog.outputs["uio_out"]
-    for n in list(oe) + list(out):
-        emit(int(n))
-    for i in range(8):
-        a, b = name(int(oe[i])), name(int(out[i]))
-        lines.append(f"uint I_uio{i} = ({a} & {b}) | ~{a};")
-    # every flop's next state, stored as soon as it is known
-    for k, d in enumerate(prog.d):
-        emit(int(d))
-        lines.append(f"nxt[{k}u * NT + tid] = {name(int(d))};")
-    # outputs the lane machinery reads
+
+def _greedy(cones, parts, cap, order):
+    U, load, asg = [0] * parts, [0] * parts, [0] * len(cones)
+    for i in order:
+        c = cones[i]
+        best = None
+        for p in range(parts):
+            nu = U[p] | c
+            nl = nu.bit_count()
+            key = (0, nl - load[p], load[p]) if nl <= cap else (1, nl, load[p])
+            if best is None or key < best[0]:
+                best = (key, p, nu, nl)
+        _, p, U[p], load[p] = best
+        asg[i] = p
+    return asg, load
+
+
+def _refine(cones, parts, asg, cap, sweeps=50):
+    """Single-root moves, in sweeps over the roots, each to the part where it
+    adds the least work if that is less than the work only it needs in its own
+    part, never above `cap` in any part: lowers the total work (duplicated
+    gates and state reads) the greedy assignment leaves. Deterministic."""
+    width = max(c.bit_length() for c in cones)
+    idx = [np.flatnonzero(np.unpackbits(np.frombuffer(c.to_bytes((width + 7) // 8, "little"), np.uint8),
+                                        bitorder="little")).astype(np.int32) for c in cones]
+    cnt = np.zeros((parts, width), np.int32)          # roots of each part whose cone holds each element
+    for i, p in enumerate(asg):
+        cnt[p, idx[i]] += 1
+    load = (cnt > 0).sum(axis=1)
+    big = np.int64(1) << 40
+    for _ in range(sweeps):
+        moved = 0
+        for i, ci in enumerate(idx):
+            p = asg[i]
+            own = int((cnt[p, ci] == 1).sum())
+            if own == 0:
+                continue
+            add = (cnt[:, ci] == 0).sum(axis=1).astype(np.int64)
+            add[p] = big
+            add[load + add > cap] = big
+            q = int(np.argmin(add))
+            if add[q] < own:
+                cnt[p, ci] -= 1
+                cnt[q, ci] += 1
+                load[p] -= own
+                load[q] += int(add[q])
+                asg[i] = q
+                moved += 1
+        if not moved:
+            break
+    return asg, [int(x) for x in load]
+
+
+def partition(cones, parts, slack=1.1):
+    """Assign every root to one of `parts` parts so that the largest union of
+    cones in a part (the work that part does) is small, and then the total:
+    roots in order of decreasing cone, each to the part it adds the least new
+    work to among those that stay within a capacity, the capacity found by
+    bisection; then _refine within `slack` times that capacity. Deterministic.
+    Returns (part of each root, work per part)."""
+    total = 0
+    for c in cones:
+        total |= c
+    total = total.bit_count()
+    if parts == 1:
+        return [0] * len(cones), [total]
+    sizes = [c.bit_count() for c in cones]
+    order = sorted(range(len(cones)), key=lambda i: (-sizes[i], i))
+    lo, hi = max(max(sizes), -(-total // parts)), total
+    best = None
+    while lo < hi:
+        cap = (lo + hi) // 2
+        asg, load = _greedy(cones, parts, cap, order)
+        if best is None or max(load) < max(best[1]):
+            best = (asg, load)
+        if max(load) <= cap:
+            hi = cap
+        else:
+            lo = cap + 1
+    asg, load = _greedy(cones, parts, lo, order)
+    if best is None or max(load) < max(best[1]):
+        best = (asg, load)
+    asg, load = best
+    return _refine(cones, parts, list(asg), int(max(load) * slack))
+
+
+# the outputs the lane machinery reads, in the order of the kernel's XO slots
+def _mach_roots(prog):
     uo = prog.outputs["uo_out"]
-    for n in list(uo[1:8]):
-        emit(int(n))
+    r = [int(n) for n in prog.inputs["uio_in"]] + [int(n) for n in uo[1:8]]
     for port in ("A_MEN", "A_WEN", "A_REN", "A_ADDR", "A_DIN", "A_BM"):
-        for n in prog.mem[port]:
-            emit(int(n))
-    return lines, name
+        r += [int(n) for n in prog.mem[port]]
+    return r
+
+
+N_XI = 9            # XI slots: ui_in[0..7], rst_n
+XO_PAD, XO_MEN, XO_WEN, XO_REN, XO_ADDR, XO_DIN, XO_BM, N_XO = 0, 15, 16, 17, 18, 28, 60, 92
+
+
+class Comb:
+    """One cycle's logic as `parts` straight-line Metal blocks, one per SIMD
+    group of a threadgroup, and the kernel's working layout of the state.
+
+    blocks[p]: SIMD group p's code. It evaluates the cones of the roots
+    partition() gave it (flop D's, and the outputs the lane machinery reads,
+    stored to the XO threadgroup slots), each gate a local in depth-first
+    order; gates shared by the cones of two blocks are evaluated in both.
+    Inputs come from the XI threadgroup slots.
+
+    The state (flops, then the SRAM read register) is held during a launch in
+    `quads`: work row i is word i % 4 of the uint4 at quad i // 4 (per 32-lane
+    word: [quad][word][4] uint32). rows[i] is the state row (index into
+    [q_lo, dout_hi)) at work row i, or -1 for padding. The flops each block
+    stores are laid out together, padded to whole quads, so a block stores
+    whole uint4's (`nwq[q * NW]`) and reads a quad with one uint4 load
+    (`crq[q * NW]`) at its first use.
+    Within a block's flops, rows read by the same blocks sit together.
+
+    fault_sites: combinational nets whose value is forced per thread (32-lane
+    word) through the `flt` input, (v & flt[2k]) | flt[2k+1], right where it
+    is computed (in every block that computes it), so every reader sees the
+    faulty value."""
+
+    def __init__(self, prog, fault_sites=(), parts=1, alpha=0):
+        gates = _gates(prog)
+        fidx = {int(n): k for k, n in enumerate(fault_sites)}
+        for n in fidx:
+            if n not in gates:
+                raise ValueError(f"fault site {n} is not a gate output")
+        q_lo, dout_hi = prog.q_lo, prog.dout_hi
+        nfl, ns = len(prog.d), dout_hi - q_lo
+        innames = {}
+        ui = prog.inputs["ui_in"]
+        for i in range(8):
+            innames[int(ui[i])] = (f"I_ui{i}", i)
+        innames[int(prog.inputs["rst_n"][0])] = ("I_rstn", 8)
+        const = {0: "0u", 1: "0xFFFFFFFFu"}
+        for p in ("ena",):
+            if p in prog.inputs:
+                const[int(prog.inputs[p][0])] = "0xFFFFFFFFu"
+        if "clk" in prog.inputs:
+            const[int(prog.inputs["clk"][0])] = "0u"
+        uio = {int(n): i for i, n in enumerate(prog.inputs["uio_in"])}
+        oe, out = prog.outputs["uio_oe"], prog.outputs["uio_out"]
+
+        def deps(n):
+            if n in uio:
+                return (int(oe[uio[n]]), int(out[uio[n]]))
+            return gates[n][1]
+
+        def is_state(n):
+            return q_lo <= n < dout_hi
+
+        # roots: flop k's D, then the machinery's outputs
+        mach = _mach_roots(prog)
+        roots = [int(d) for d in prog.d] + mach
+        cones = _cones(prog, gates, roots, alpha)
+        asg, self.load = partition(cones, parts)
+
+        # the state rows each block reads
+        reads = [0] * parts
+        for p in range(parts):
+            seen, stack = set(), [r for i, r in enumerate(roots) if asg[i] == p]
+            while stack:
+                x = stack.pop()
+                if x in seen:
+                    continue
+                seen.add(x)
+                if x in gates or x in uio:
+                    stack.extend(deps(x))
+                elif is_state(x):
+                    reads[p] |= 1 << (x - q_lo)
+        readers = [sum(1 << p for p in range(parts) if (reads[p] >> r) & 1) for r in range(ns)]
+        # the working layout: each block's flops (by the blocks that read them), then the read register
+        rows = []
+        for p in range(parts + 1):
+            mine = [k for k in range(nfl) if asg[k] == p] if p < parts else list(range(nfl, ns))
+            mine.sort(key=lambda r: (readers[r], r))
+            rows += mine + [-1] * (-len(mine) % 4)
+        self.rows = rows
+        self.nq = len(rows) // 4
+        wpos = {r: i for i, r in enumerate(rows) if r >= 0}
+        self.wpos = wpos
+
+        self.blocks = []
+        for p in range(parts):
+            lines, used_in, done, loaded = [], set(), set(), set()
+
+            def name(n):
+                if n in const:
+                    return const[n]
+                if n in innames:
+                    used_in.add(n)
+                    return innames[n][0]
+                if n in uio:
+                    return f"I_uio{uio[n]}"
+                if is_state(n):
+                    q, c = divmod(wpos[n - q_lo], 4)
+                    if q not in loaded:
+                        loaded.add(q)
+                        lines.append(f"const uint4 Q{q} = crq[{q}u * NW];")
+                    return f"Q{q}.{'xyzw'[c]}"
+                return f"v{n}"
+
+            def emit(root):
+                stack = [root]
+                while stack:
+                    n = stack[-1]
+                    if n in done or not (n in gates or n in uio):
+                        stack.pop()
+                        continue
+                    pend = [x for x in deps(n) if (x in gates or x in uio) and x not in done]
+                    if pend:
+                        stack.extend(pend)
+                        continue
+                    if n in uio:
+                        a, b = name(int(oe[uio[n]])), name(int(out[uio[n]]))
+                        lines.append(f"const uint I_uio{uio[n]} = ({a} & {b}) | ~{a};")
+                    else:
+                        op, ins = gates[n]
+                        e = _expr(op, [name(x) for x in ins])
+                        if n in fidx:
+                            k = fidx[n]
+                            lines.append(f"uint v{n} = {e};")
+                            lines.append(f"v{n} = (v{n} & flt[{2 * k}u * NW + wr]) | flt[{2 * k + 1}u * NW + wr];")
+                        else:
+                            lines.append(f"const uint v{n} = {e};")
+                    done.add(n)
+                    stack.pop()
+
+            # this block's quads of flops, in layout order: each quad's D's, then one uint4 store
+            for q in range(self.nq):
+                quad = rows[4 * q:4 * q + 4]
+                if not any(0 <= r < nfl and asg[r] == p for r in quad):
+                    continue
+                vals = []
+                for r in quad:
+                    if r < 0:
+                        vals.append("0u")
+                    else:
+                        emit(roots[r])
+                        vals.append(name(roots[r]))
+                lines.append(f"nwq[{q}u * NW] = uint4({', '.join(vals)});")
+            for s, n in enumerate(mach):
+                if asg[nfl + s] == p:
+                    emit(n)
+                    lines.append(f"XO[{s}][j] = {name(n)};")
+            head = [f"const uint {innames[n][0]} = XI[{innames[n][1]}][j];"
+                    for n in sorted(used_in, key=lambda n: innames[n][1])]
+            self.blocks.append(head + lines)
+
+
+def gen_comb(prog, fault_sites=(), parts=1, alpha=0):
+    """Comb(...): the blocks and the working layout (see Comb)."""
+    return Comb(prog, fault_sites, parts, alpha)
 
 
 _HELPERS = r"""
@@ -179,173 +410,250 @@ inline ulong mix64(ulong x) {
     return x;
 }
 
-// in-place transpose of a 32x32 bit matrix: bit j of a[i] <-> bit i of a[j]
-inline void transpose32(thread uint* a) {
-    uint m = 0x0000FFFFu;
-    for (uint j = 16; j != 0; j >>= 1, m ^= (m << j)) {
-        for (uint k = 0; k < 32; k = ((k | j) + 1) & ~j) {
-            uint t = ((a[k] >> j) ^ a[k | j]) & m;
-            a[k] ^= (t << j);
-            a[k | j] ^= t;
-        }
-    }
-}
+inline uint ballot(bool p) { return uint(static_cast<simd_vote::vote_t>(simd_ballot(p))); }
 """
 
 
-def gen_source(prog, fault_sites=()):
-    comb, name = gen_comb(prog, fault_sites)
+def gen_source(prog, fault_sites=(), parts=1, alpha=0):
+    """(header, body) of the kernel, and the Comb.
+
+    32 lanes per uint32 word. A threadgroup is `parts` SIMD groups over the
+    same 32 words, 1,024 lanes (thread j of every SIMD group: word 32 g + j).
+    The launch first copies the current half of `st` ([2][NS][NW], the host's
+    layout) into the working layout `wk` ([2][nq][NW] uint4, Comb), runs K
+    cycles there and copies the last half back. Per cycle:
+
+      1. inputs: every thread steps the stimulus and boot waveform of its lanes
+         (lane 32 c + j of the threadgroup for its chunks c = sg, sg + parts, ...)
+         and the SIMD group ballots the input bits into the XI word slots;
+      2. the logic: SIMD group p runs Comb block p (D's to the next half, the
+         machinery's outputs to the XO word slots);
+      3. per lane again: pads and edge hash, TIME, SRAM, the read-register
+         planes (ballots), the lane state machine.
+
+    with a threadgroup barrier (threadgroup and device memory) before and
+    after 2. A lane is handled by the same thread in 1 and 3."""
+    cb = gen_comb(prog, fault_sites, parts, alpha)
     n = prog.names
     q_lo = prog.q_lo
-    idx = lambda net: int(net) - q_lo  # noqa: E731
-    h0 = idx(n["u_top.u_core.halted_r[0]"][0])
-    h1 = idx(n["u_top.u_core.halted_r[1]"][0])
-    trst = idx(n["u_top.time_rst"][0])
+    rows, wpos, nq = cb.rows, cb.wpos, cb.nq
+
+    def wrow(net_or_row, half):
+        """The uint32 of state row r in this thread's word (wg) of a working half."""
+        q, c = divmod(wpos[net_or_row], 4)
+        return f"{half}[({q}u * NW + wg) * 4u + {c}u]"
+
+    h0 = int(n["u_top.u_core.halted_r[0]"][0]) - q_lo
+    h1 = int(n["u_top.u_core.halted_r[1]"][0]) - q_lo
+    trst = int(n["u_top.time_rst"][0]) - q_lo
     ndout = prog.dout_hi - prog.dout_lo
     dout0 = prog.dout_lo - q_lo
-    uo = prog.outputs["uo_out"]
-    pads = [f"I_uio{i}" for i in range(8)] + [name(int(uo[1]))] + [name(int(x)) for x in uo[2:8]]
-    m = prog.mem
-    addr = [name(int(x)) for x in m["A_ADDR"]]
-    din = [name(int(x)) for x in m["A_DIN"]]
-    bm = [name(int(x)) for x in m["A_BM"]]
+    nc = -(-32 // parts)                  # lane chunks (32 lanes) per SIMD group
+    tgs = 32 * parts
     body = []
     B = body.append
-    B("const uint tid = thread_position_in_grid.x;")
-    B("const uint NT = P[4];")
-    B("if (tid >= NT) return;")
-    B("const uint L = NT * 32u;")
+    B("const uint gid = thread_position_in_grid.x;")
+    B(f"const uint lid = gid % {tgs}u, sg = lid >> 5u, j = lid & 31u, g = gid / {tgs}u;")
+    B("const uint w = g * 32u + j;")                       # this thread's word in the logic
+    B("const uint NW = P[4];")                             # words per state row
+    B("const bool valid = w < NW;")
+    B("const uint wr = valid ? w : NW - 1u;")
+    B("const uint L = NW * 32u;")
     B("const uint K = P[0], PAR = P[1], WMAX = P[5], EMAX = P[6];")
     B("const int POSTC = int(P[2]), MAXC = int(P[3]);")
     B("const uint NS = P[7];")
+    B(f"constexpr uint NQ = {nq}u;")
     B("device uint* S = const_cast<device uint*>(st);")
+    B("device uint* WK = const_cast<device uint*>(wk);")
+    B("device uint4* JK = reinterpret_cast<device uint4*>(const_cast<device uint*>(jnk));")
+    B("device uint* PV = const_cast<device uint*>(prev);")
     B("device uint* M = const_cast<device uint*>(mem);")
     B("device uint* DO = const_cast<device uint*>(dout);")
     B("device int* C = const_cast<device int*>(ctl);")
     B("device ulong* H = const_cast<device ulong*>(hsh);")
-    B("device uint* PV = const_cast<device uint*>(prev);")
-    B("const uint base = tid * 32u;")
-    B("uint nlive = 0;")
+    B("const uint lane0 = g * 1024u;")
+    B(f"threadgroup uint XI[{N_XI}][32];")
+    B(f"threadgroup uint XO[{N_XO}][32];")
+    B(f"bool LV[{nc}], RC[{nc}];")
+    B("threadgroup uint XP[15][32];")                      # pad levels of the previous cycle (prev)
+    # ---- the current half into the working layout (SIMD group s: quads s, s + parts, ...)
+    B("if (valid) {")
+    B("  device const uint* src = S + (PAR & 1u) * NS * NW + w;")
+    B("  device uint4* dst = reinterpret_cast<device uint4*>(WK) + (PAR & 1u) * NQ * NW + w;")
+    B(f"  for (uint q = sg; q < NQ; q += {parts}u) {{")
+    B("    uint4 v;")
+    B("    for (uint c = 0; c < 4u; ++c) { const int r = WROW[4u * q + c]; v[c] = r >= 0 ? src[uint(r) * NW] : 0u; }")
+    B("    dst[q * NW] = v;")
+    B("  }")
+    B("}")
+    B(f"for (uint ci = 0; ci < {nc}u; ++ci) {{")
+    B(f"  const uint c = sg + ci * {parts}u;")
+    B("  if (c < 32u && j < 15u && g * 32u + c < NW) XP[j][c] = PV[j * NW + g * 32u + c];")
+    B("}")
+    B("threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);")
     B("for (uint k = 0; k < K; ++k) {")
-    B("  device uint* cur = S + ((PAR + k) & 1u) * NS * NT;")
-    B("  device uint* nxt = S + ((PAR + k + 1u) & 1u) * NS * NT;")
-    # ---- lane inputs: stimulus, boot waveform
-    B("  uint I_ui0 = 0, I_ui1 = 0, I_ui2 = 0, I_ui3 = 0, I_ui4 = 0, I_ui5 = 0, I_ui6 = 0, I_ui7 = 0, I_rstn = 0;")
-    B("  uint livem = 0, recm = 0;")
-    B("  for (uint j = 0; j < 32u; ++j) {")
-    B("    const uint ln = base + j;")
-    B("    const int st_ = C[F_STATE * L + ln];")
-    B("    const bool live = st_ == int(BOOT_) || st_ == int(RUN_) || st_ == int(POST_);")
-    B("    const int t = C[F_T * L + ln];")
-    B("    int stim = C[F_STIM * L + ln];")
-    B("    if (live && t >= 0) {")
-    B("      int sp = C[F_SPTR * L + ln]; const int sn = C[F_SN * L + ln];")
-    B("      while (sp < sn) {")
-    B("        const uint e = sch[ln * EMAX + uint(sp)];")
-    B("        if (int(e >> 4) > t) break;")
-    B("        const int bit = 1 << ((e >> 1) & 7u);")
-    B("        stim = (e & 1u) ? (stim | bit) : (stim & ~bit);")
-    B("        ++sp;")
+    B("  device uint* cur = WK + ((PAR + k) & 1u) * NQ * NW * 4u;")
+    B("  device uint* nxt = WK + ((PAR + k + 1u) & 1u) * NQ * NW * 4u;")
+    # ---- 1. lane inputs: stimulus, boot waveform, per lane; ballots into XI
+    B(f"  for (uint ci = 0; ci < {nc}u; ++ci) {{")
+    B(f"    const uint c = sg + ci * {parts}u;")
+    B("    if (c >= 32u) break;")
+    B("    const uint ln = lane0 + c * 32u + j;")
+    B("    const bool lok = g * 32u + c < NW;")
+    B(f"    bool live = false; int t = 0; uint hv = {host.IDLE}u; uint sb = 0;")
+    B("    if (lok) {")
+    B("      const int st_ = C[F_STATE * L + ln], sp0 = C[F_SPTR * L + ln], sn = C[F_SN * L + ln];")
+    B("      const int cy = C[F_CYCLE * L + ln], bl = C[F_BOOTLEN * L + ln];")
+    B("      t = C[F_T * L + ln];")
+    B("      int stim = C[F_STIM * L + ln];")
+    B("      live = st_ == int(BOOT_) || st_ == int(RUN_) || st_ == int(POST_);")
+    B("      if (live && t >= 0) {")
+    B("        int sp = sp0;")
+    B("        while (sp < sn) {")
+    B("          const uint e = sch[ln * EMAX + uint(sp)];")
+    B("          if (int(e >> 4) > t) break;")
+    B("          const int bit = 1 << ((e >> 1) & 7u);")
+    B("          stim = (e & 1u) ? (stim | bit) : (stim & ~bit);")
+    B("          ++sp;")
+    B("        }")
+    B("        if (sp != sp0) { C[F_SPTR * L + ln] = sp; C[F_STIM * L + ln] = stim; }")
     B("      }")
-    B("      C[F_SPTR * L + ln] = sp; C[F_STIM * L + ln] = stim;")
+    B("      if (st_ == int(BOOT_) && cy < bl) hv = wave[ln * WMAX + uint(cy)];")
+    B("      sb = uint(stim);")
     B("    }")
-    B(f"    uint hv = {host.IDLE}u;")
-    B("    if (st_ == int(BOOT_)) {")
-    B("      const int c = C[F_CYCLE * L + ln];")
-    B("      if (c < C[F_BOOTLEN * L + ln]) hv = wave[ln * WMAX + uint(c)];")
-    B("    }")
-    B("    I_ui0 |= (hv & 1u) << j; I_ui1 |= ((hv >> 1) & 1u) << j; I_ui2 |= ((hv >> 2) & 1u) << j;")
-    B("    I_rstn |= ((hv >> 3) & 1u) << j;")
-    B("    const uint sb = uint(stim);")
-    B("    I_ui3 |= (sb & 1u) << j; I_ui4 |= ((sb >> 1) & 1u) << j; I_ui5 |= ((sb >> 2) & 1u) << j;")
-    B("    I_ui6 |= ((sb >> 3) & 1u) << j; I_ui7 |= ((sb >> 4) & 1u) << j;")
-    B("    livem |= uint(live) << j;")
-    B("    recm |= uint(live && t > 0) << j;")
-    B("  }")
-    # ---- the logic
-    for line in comb:
-        B("  " + line)
-    # ---- pads and edges
-    B("  uint pad[15] = {" + ", ".join(pads) + "};")
-    B("  uint anych = 0; uint chg[15];")
-    B("  for (uint i = 0; i < 15u; ++i) { chg[i] = (pad[i] ^ PV[i * NT + tid]) & recm; PV[i * NT + tid] = pad[i]; anych |= chg[i]; }")
-    pinlist = ", ".join(str(p) for p in PAD_PINS)
-    B("  if (anych) {")
-    B(f"    const uint pins[15] = {{{pinlist}}};")
-    B("    for (uint i = 0; i < 15u; ++i) {")
-    B("      uint c = chg[i];")
-    B("      while (c) {")
-    B("        const uint j = ctz(c); c &= c - 1u;")
-    B("        const uint ln = base + j;")
-    B("        const ulong t = ulong(uint(C[F_T * L + ln]));")
-    B("        const ulong code = (t << 16) | (ulong(pins[i]) << 8) | ulong((pad[i] >> j) & 1u);")
-    B("        H[ln] = mix64(H[ln] ^ code);")
-    B("        C[F_NEV * L + ln] += 1;")
-    B("      }")
+    B("    LV[ci] = live; RC[ci] = live && t > 0;")
+    B("    const uint m0 = ballot(hv & 1u), m1 = ballot((hv >> 1) & 1u), m2 = ballot((hv >> 2) & 1u);")
+    B("    const uint m8 = ballot((hv >> 3) & 1u);")
+    B("    const uint m3 = ballot(sb & 1u), m4 = ballot((sb >> 1) & 1u), m5 = ballot((sb >> 2) & 1u);")
+    B("    const uint m6 = ballot((sb >> 3) & 1u), m7 = ballot((sb >> 4) & 1u);")
+    B("    if (j == 0u) {")
+    B("      XI[0][c] = m0; XI[1][c] = m1; XI[2][c] = m2; XI[3][c] = m3; XI[4][c] = m4;")
+    B("      XI[5][c] = m5; XI[6][c] = m6; XI[7][c] = m7; XI[8][c] = m8;")
     B("    }")
     B("  }")
-    B(f"  const uint trst = cur[{trst}u * NT + tid];")
-    # ---- SRAM: writes then reads, per lane; then the read-register planes
-    B(f"  const uint men = {name(int(m['A_MEN'][0]))}, wen = {name(int(m['A_WEN'][0]))}, ren = {name(int(m['A_REN'][0]))};")
-    B("  const uint act = men & (wen | ren);")
-    B("  if (act) {")
-    B("    uint ap[10] = {" + ", ".join(addr) + "};")
-    B("    for (uint c = act; c; c &= c - 1u) {")
-    B("      const uint j = ctz(c);")
-    B("      const uint ln = base + j;")
-    B("      uint a = 0;")
-    B("      for (uint b = 0; b < 10u; ++b) a |= ((ap[b] >> j) & 1u) << b;")
-    B("      device uint* mw = M + ln * 1024u + a;")
-    B("      if ((wen >> j) & 1u) {")
-    B("        uint dv = 0, bv = 0;")
-    for b in range(32):
-        B(f"        dv |= (({din[b]} >> j) & 1u) << {b}u; bv |= (({bm[b]} >> j) & 1u) << {b}u;")
-    B("        *mw = (*mw & ~bv) | (dv & bv);")
-    B("      }")
-    B("      if ((ren >> j) & 1u) DO[ln] = *mw;")
-    B("    }")
-    B("  }")
+    B("  threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);")
+    # ---- 2. the logic, one block per SIMD group
     B("  {")
-    B("    uint w[32];")
-    B("    for (uint j = 0; j < 32u; ++j) w[j] = DO[base + j];")
-    B("    transpose32(w);")
-    B(f"    for (uint b = 0; b < {ndout}u; ++b) nxt[({dout0}u + b) * NT + tid] = w[b];")
+    B("  device const uint4* crq = reinterpret_cast<device const uint4*>(cur) + wr;")
+    B("  device uint4* nwq = valid ? reinterpret_cast<device uint4*>(nxt) + w : JK + (w - NW);")
+    for p, blk in enumerate(cb.blocks):
+        B(("  if" if p == 0 else "  } else if") + f" (sg == {p}u) {{")
+        for line in blk:
+            B("    " + line)
     B("  }")
-    # ---- lane state machine (sim_cpu.NetlistLanes: t update, cycle++, _advance)
-    B(f"  const uint hb0 = nxt[{h0}u * NT + tid], hb1 = nxt[{h1}u * NT + tid];")
-    B("  for (uint j = 0; j < 32u; ++j) {")
-    B("    const uint ln = base + j;")
-    B("    int st_ = C[F_STATE * L + ln];")
-    B("    const bool live = (livem >> j) & 1u;")
-    B("    const int t = C[F_T * L + ln];")
-    B("    C[F_T * L + ln] = ((trst >> j) & 1u) ? 0 : (t >= 0 ? t + 1 : t);")
-    B("    if (!live) continue;")
-    B("    const int cyc = C[F_CYCLE * L + ln] + 1;")
-    B("    C[F_CYCLE * L + ln] = cyc;")
-    B("    if (st_ == int(POST_)) {")
-    B("      const int pl = C[F_POSTL * L + ln] - 1;")
-    B("      C[F_POSTL * L + ln] = pl;")
-    B("      if (pl <= 0) st_ = int(DONE_);")
+    B("  }")
+    B("  threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);")
+    # ---- 3. per lane: pads and edges, TIME, SRAM, read register, state machine
+    pinlist = ", ".join(str(p) for p in PAD_PINS)
+    B(f"  for (uint ci = 0; ci < {nc}u; ++ci) {{")
+    B(f"    const uint c = sg + ci * {parts}u;")
+    B("    if (c >= 32u) break;")
+    B("    const uint ln = lane0 + c * 32u + j, b = j;")
+    B("    const uint wg = g * 32u + c;")
+    B("    const bool lok = wg < NW;")
+    B("    const uint wgr = lok ? wg : NW - 1u;")
+    B("    const bool live = LV[ci];")
+    B("    uint pad[15]; uint pv[15];")
+    B(f"    for (uint i = 0; i < 15u; ++i) {{ pad[i] = XO[{XO_PAD} + i][c]; pv[i] = XP[i][c]; }}")
+    B("    simdgroup_barrier(mem_flags::mem_threadgroup);")
+    B("    if (b == 0u) { for (uint i = 0; i < 15u; ++i) XP[i][c] = pad[i]; }")
+    B("    uint dv = 0u;")
+    B("    if (lok) {")
+    B("      const int t = C[F_T * L + ln], st0 = C[F_STATE * L + ln], cyc0 = C[F_CYCLE * L + ln];")
+    B("      const int pl0 = C[F_POSTL * L + ln], bl = C[F_BOOTLEN * L + ln], rc0 = C[F_RUNC * L + ln];")
+    B("      const int thr = C[F_THREADS * L + ln];")
+    B(f"      const uint trst = ({wrow(trst, 'cur')} >> b) & 1u;")
+    B(f"      const bool hb0 = ({wrow(h0, 'nxt')} >> b) & 1u, hb1 = ({wrow(h1, 'nxt')} >> b) & 1u;")
+    B("      dv = DO[ln];")
+    B("      if (RC[ci]) {")
+    B(f"        const uint pins[15] = {{{pinlist}}};")
+    B("        ulong h = H[ln]; int ne = 0;")
+    B("        for (uint i = 0; i < 15u; ++i) {")
+    B("          const uint lv = (pad[i] >> b) & 1u;")
+    B("          if (lv != ((pv[i] >> b) & 1u)) {")
+    B("            const ulong code = (ulong(uint(t)) << 16) | (ulong(pins[i]) << 8) | ulong(lv);")
+    B("            h = mix64(h ^ code); ++ne;")
+    B("          }")
+    B("        }")
+    B("        if (ne) { H[ln] = h; C[F_NEV * L + ln] += ne; }")
+    B("      }")
+    B("      C[F_T * L + ln] = trst ? 0 : (t >= 0 ? t + 1 : t);")
+    # SRAM: write then read, this lane
+    B(f"      const uint men = (XO[{XO_MEN}][c] >> b) & 1u, wen = (XO[{XO_WEN}][c] >> b) & 1u, "
+      f"ren = (XO[{XO_REN}][c] >> b) & 1u;")
+    B("      if (men & (wen | ren)) {")
+    B("        uint a = 0;")
+    B(f"        for (uint i = 0; i < 10u; ++i) a |= ((XO[{XO_ADDR} + i][c] >> b) & 1u) << i;")
+    B("        device uint* mw = M + ln * 1024u + a;")
+    B("        uint mv = *mw;")
+    B("        if (wen) {")
+    B("          uint wd = 0, bv = 0;")
+    B(f"          for (uint i = 0; i < 32u; ++i) {{ wd |= ((XO[{XO_DIN} + i][c] >> b) & 1u) << i; "
+      f"bv |= ((XO[{XO_BM} + i][c] >> b) & 1u) << i; }}")
+    B("          mv = (mv & ~bv) | (wd & bv);")
+    B("          *mw = mv;")
+    B("        }")
+    B("        if (ren) { DO[ln] = mv; dv = mv; }")
+    B("      }")
+    # lane state machine (sim_cpu.NetlistLanes: cycle++, _advance)
+    B("      if (live) {")
+    B("        int st_ = st0;")
+    B("        const int cyc = cyc0 + 1;")
+    B("        C[F_CYCLE * L + ln] = cyc;")
+    B("        if (st_ == int(POST_)) {")
+    B("          const int pl = pl0 - 1;")
+    B("          C[F_POSTL * L + ln] = pl;")
+    B("          if (pl <= 0) st_ = int(DONE_);")
+    B("        }")
+    B("        if (st_ == int(BOOT_) && cyc >= bl) st_ = int(RUN_);")
+    B("        if (st_ == int(RUN_)) {")
+    B("          const int rc = rc0 + 1;")
+    B("          C[F_RUNC * L + ln] = rc;")
+    B("          const bool allh = hb0 && (hb1 || thr == 1);")
+    B("          if (allh) { st_ = POSTC <= 0 ? int(DONE_) : int(POST_); C[F_POSTL * L + ln] = POSTC; }")
+    B("          else if (rc >= MAXC) st_ = int(TIMEOUT_);")
+    B("        }")
+    B("        if (st_ != st0) C[F_STATE * L + ln] = st_;")
+    B("      }")
     B("    }")
-    B("    if (st_ == int(BOOT_) && cyc >= C[F_BOOTLEN * L + ln]) st_ = int(RUN_);")
-    B("    if (st_ == int(RUN_)) {")
-    B("      const int rc = C[F_RUNC * L + ln] + 1;")
-    B("      C[F_RUNC * L + ln] = rc;")
-    B("      const bool allh = ((hb0 >> j) & 1u) && (((hb1 >> j) & 1u) || C[F_THREADS * L + ln] == 1);")
-    B("      if (allh) { st_ = POSTC <= 0 ? int(DONE_) : int(POST_); C[F_POSTL * L + ln] = POSTC; }")
-    B("      else if (rc >= MAXC) st_ = int(TIMEOUT_);")
+    # the read-register planes of this chunk's word: plane i = ballot of bit i of DO; thread i stores it
+    B("    {")
+    B("      uint mine = 0;")
+    B(f"      for (uint i = 0; i < {ndout}u; ++i) {{ const uint m = ballot((dv >> i) & 1u); if (i == b) mine = m; }}")
+    B(f"      if (lok && b < {ndout}u) {{ const uint pq = DQ[b]; "
+      "nxt[((pq >> 2) * NW + wg) * 4u + (pq & 3u)] = mine; }")
     B("    }")
-    B("    C[F_STATE * L + ln] = st_;")
+    B("  }")
+    B("}")
+    # ---- the last half back into the host's layout
+    B("threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);")
+    B(f"for (uint ci = 0; ci < {nc}u; ++ci) {{")
+    B(f"  const uint c = sg + ci * {parts}u;")
+    B("  if (c < 32u && j < 15u && g * 32u + c < NW) PV[j * NW + g * 32u + c] = XP[j][c];")
+    B("}")
+    B("if (valid) {")
+    B("  device const uint4* src = reinterpret_cast<device const uint4*>(WK) + ((PAR + K) & 1u) * NQ * NW + w;")
+    B("  device uint* dst = S + ((PAR + K) & 1u) * NS * NW + w;")
+    B(f"  for (uint q = sg; q < NQ; q += {parts}u) {{")
+    B("    const uint4 v = src[q * NW];")
+    B("    for (uint c = 0; c < 4u; ++c) { const int r = WROW[4u * q + c]; if (r >= 0) dst[uint(r) * NW] = v[c]; }")
     B("  }")
     B("}")
     B("uint nl = 0;")
-    B("for (uint j = 0; j < 32u; ++j) { const int s = C[F_STATE * L + base + j]; nl += (s == int(BOOT_) || s == int(RUN_) || s == int(POST_)); }")
-    B("out[tid] = nl;")
+    B(f"for (uint ci = 0; ci < {nc}u; ++ci) {{")
+    B(f"  const uint c = sg + ci * {parts}u;")
+    B("  if (c >= 32u) break;")
+    B("  if (g * 32u + c < NW) { const int s = C[F_STATE * L + lane0 + c * 32u + j]; "
+      "nl += (s == int(BOOT_) || s == int(RUN_) || s == int(POST_)); }")
+    B("}")
+    B("out[gid] = nl;")
     consts = "\n".join(f"constant uint {nm} = {v};" for nm, v in
                        (("F_STATE", F_STATE), ("F_CYCLE", F_CYCLE), ("F_BOOTLEN", F_BOOTLEN), ("F_T", F_T),
                         ("F_RUNC", F_RUNC), ("F_POSTL", F_POSTL), ("F_THREADS", F_THREADS), ("F_STIM", F_STIM),
                         ("F_SPTR", F_SPTR), ("F_SN", F_SN), ("F_NEV", F_NEV)))
-    return _HELPERS + consts + "\n", "\n".join(body)
+    tabs = (f"constant int WROW[{len(rows)}] = {{{', '.join(str(r) for r in rows)}}};\n"
+            f"constant ushort DQ[{ndout}] = {{{', '.join(str(wpos[dout0 + i]) for i in range(ndout))}}};\n")
+    return _HELPERS + consts + "\n" + tabs, "\n".join(body), cb
 
 
 # ==========================================================================
@@ -356,7 +664,7 @@ class MlxLanes:
     """Same interface as lanes.sim_cpu.NetlistLanes, on the GPU."""
 
     def __init__(self, prog: Program, W: int, post_cycles=64, max_cycles=300_000, half=1, keep_events=False,
-                 K=256, wmax=None, emax=None, threadgroup=64, fault_sites=(), horizon=16384):
+                 K=256, wmax=None, emax=None, parts=None, alpha=None, fault_sites=(), horizon=16384):
         import mlx.core as mx
         self.mx = mx
         if keep_events:
@@ -376,14 +684,18 @@ class MlxLanes:
         wmax = wmax or 512 * half + 256
         emax = emax or max(4096, horizon // 3)
         self.wmax, self.emax = wmax, emax
-        self.threadgroup = threadgroup
-        header, body = gen_source(prog, fault_sites)
+        self.parts = parts = PARTS if parts is None else parts
+        if not 1 <= parts <= 32:
+            raise ValueError("parts must be in 1..32 (a threadgroup of 32 x parts threads)")
+        header, body, self.comb = gen_source(prog, fault_sites, parts, ALPHA if alpha is None else alpha)
+        self.NQ = NQ = self.comb.nq
+        self.NG = -(-NT // 32)                    # threadgroups of 32 words
         self.source = header + body
         self.fault_sites = np.asarray(fault_sites, dtype=np.int64)
         tag = hashlib.sha1(self.source.encode()).hexdigest()[:12]
         self.kernel = mx.fast.metal_kernel(
             name=f"lanes_{tag}",
-            input_names=["st", "mem", "dout", "ctl", "hsh", "wave", "sch", "prev", "P", "flt"],
+            input_names=["st", "mem", "dout", "ctl", "hsh", "wave", "sch", "prev", "P", "flt", "wk", "jnk"],
             output_names=["out"],
             source=body, header=header)
 
@@ -403,6 +715,10 @@ class MlxLanes:
         nf = max(1, len(fault_sites))
         self._flt, self.flt = arr((2 * nf * NT,), mx.uint32)
         self.fltv = self.flt.reshape(nf, 2, NT)
+        # the working layout of the state during a launch (gen_source), and where the padding
+        # threads of the last threadgroup (words NT .. 32 NG - 1) store
+        self._wk, self.wk = arr((2 * NQ * NT * 4,), mx.uint32)
+        self._jnk, self.jnk = arr(((NQ * NT + 32) * 4,), mx.uint32)
         self.fltv[:, 0, :] = 0xFFFFFFFF          # no fault: v & ~0 | 0
         self.stv = self.st.reshape(2, NS, NT)
         self.memv = self.mem.reshape(L, 1024)
@@ -543,9 +859,9 @@ class MlxLanes:
             self.P[:] = [k, self.par, self.post_cycles, self.max_cycles, self.NT, self.wmax, self.emax, self.NS]
             out = self.kernel(
                 inputs=[self._st, self._mem, self._dout, self._ctl, self._hsh, self._wave, self._sch, self._prev,
-                        self._P, self._flt],
-                grid=(self.NT, 1, 1), threadgroup=(min(self.threadgroup, self.NT), 1, 1),
-                output_shapes=[(self.NT,)], output_dtypes=[mx.uint32])[0]
+                        self._P, self._flt, self._wk, self._jnk],
+                grid=(self.NG * 32 * self.parts, 1, 1), threadgroup=(32 * self.parts, 1, 1),
+                output_shapes=[(self.NG * 32 * self.parts,)], output_dtypes=[mx.uint32])[0]
             mx.eval(out)
             self.par = (self.par + k) & 1
             n -= k
