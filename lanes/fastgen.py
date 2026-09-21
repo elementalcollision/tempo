@@ -667,7 +667,7 @@ def rng_script(seed, script):
     state = (ctypes.c_uint32 * 625)()
     n = lib.fg_rng_script(key, len(key), sc, len(script), out, cap, state)
     if n == -2:
-        raise ValueError("malformed script or output overflow")
+        raise ValueError("malformed script, output overflow, or a call beyond the port's ranges")
     vals = None if n < 0 else out[:n]
     return vals, tuple(state)
 

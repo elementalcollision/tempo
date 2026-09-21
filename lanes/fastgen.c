@@ -2167,8 +2167,9 @@ FG_EXPORT int32_t fg_seed_states(const uint32_t *keys, const int32_t *klen, int3
  *  12 a          randrange(a)                 -> 1 value
  * Returns the number of values, -FG_RAISES when a call raises (the Python call
  * raises ValueError / IndexError; the state is then that after the calls
- * before it), -2 on a malformed script or out overflow.  state (625 words, may
- * be NULL): getstate()[1] afterwards.
+ * before it), -2 on a malformed script, out overflow or a call beyond this
+ * port's ranges (such as randint over 2**64 values, which Python answers).
+ * state (625 words, may be NULL): getstate()[1] afterwards.
  */
 FG_EXPORT int64_t fg_rng_script(const uint32_t *key, int32_t nkey, const int64_t *script, int64_t nscript,
                                 int64_t *out, int64_t outcap, uint32_t *state)
@@ -2267,6 +2268,10 @@ FG_EXPORT int64_t fg_rng_script(const uint32_t *key, int32_t nkey, const int64_t
                 NEED(2);
                 int64_t a = script[i], b = script[i + 1];
                 i += 2;
+                if (b >= a && (uint64_t)b - (uint64_t)a + 1u == 0) {
+                    result = -2;                /* a 2**64-wide range: Python draws, rng_randint cannot */
+                    goto done;
+                }
                 PUT(rng_randint(r, a, b));
                 break;
             }
@@ -2315,6 +2320,8 @@ FG_EXPORT int64_t fg_rng_script(const uint32_t *key, int32_t nkey, const int64_t
                 NEED(2);
                 int64_t n = script[i], k = script[i + 1];
                 i += 2;
+                if (n < 0)
+                    n = 0;                      /* len(range(n)) */
                 if (k < 0 || k > n)
                     rng_raise(r);
                 if (k > SAMPLE_MAX || n > ((int64_t)1 << 62) || (n <= sample_setsize(k) && n > SAMPLE_MAX)) {

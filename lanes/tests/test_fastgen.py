@@ -121,8 +121,8 @@ def _random_script(rng):
                 w[-1] = 1
             sc += [7, n] + w + [rng.choice([0, 1, 2, 5])]
         elif op == 8:
-            n = rng.choice([1, 3, 6, 8, 21, 22, 50, 100, 1000, 10 ** 6])
-            sc += [8, n, rng.randint(0, min(n, 30))]
+            n = rng.choice([1, 3, 6, 8, 21, 22, 50, 100, 1000, 10 ** 6, 0, -5])
+            sc += [8, n, rng.randint(0, min(max(n, 0), 30))]
         elif op == 9:
             a = rng.randint(-100, 100)
             sc += [9, a, a + rng.randint(-50, 200), rng.choice([1, 2, 3, 7, -1, -2, -3])]
@@ -175,9 +175,25 @@ def test_rng_raising_calls():
     """A call that raises in Python (empty ranges, zero-weight choices, k > n) raises in C
     at the same point, with no draw of its own."""
     for sc in ([0, 5, 3, 2], [6, 0], [0, 8, 3, 4], [7, 2, 0, 0, 1], [9, 0, 0, 1], [9, 5, 0, 1], [12, 0],
-               [0, 9, 1, 5, 0], [1, 5, 10, 9], [2, -1]):
+               [0, 9, 1, 5, 0], [1, 5, 10, 9], [2, -1], [8, -5, 1], [8, 0, 1], [0, 8, 3, -1]):
         got = fastgen.rng_script(7, sc)
         assert got[0] is None and got == _py_script(7, sc), sc
+    # len(range(n)) is 0 for n < 0: sample(range(-5), 0) is [] (no raise)
+    for sc in ([8, -5, 0], [0, 8, -1, 0, 0], [8, 0, 0]):
+        got = fastgen.rng_script(7, sc)
+        assert got[0] is not None and got == _py_script(7, sc), sc
+
+
+@need
+def test_rng_beyond_the_port():
+    """A call Python answers but the port does not model is refused (ValueError), never
+    reported as a raise: randint over 2**64 values."""
+    assert isinstance(random.Random(1).randint(-2 ** 63, 2 ** 63 - 1), int)
+    with pytest.raises(ValueError):
+        fastgen.rng_script(1, [5, -2 ** 63, 2 ** 63 - 1])
+    # the widest range the port models, and an empty one (Python raises)
+    assert fastgen.rng_script(1, [5, -2 ** 63, 2 ** 63 - 2]) == _py_script(1, [5, -2 ** 63, 2 ** 63 - 2])
+    assert fastgen.rng_script(1, [0, 5, 2 ** 63 - 1, -2 ** 63])[0] is None
 
 
 # --------------------------------------------------------------------------
