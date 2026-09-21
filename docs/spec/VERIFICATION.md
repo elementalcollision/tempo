@@ -203,6 +203,20 @@ the RTL under Icarus fail there with the same diff.
     version of the kernel's thread indexing (one gate wrong in one lane):
     `test_sim_mlx` caught it there, and the kernel now uses the form that
     both GPUs compile correctly (`lanes/README.md`, Metal kernel).
+  - Program generation in C (`lanes/fastgen.c`, 2026-09-21): a port of
+    `test/cosim/gen.py`, of the `random.Random` calls it makes and of
+    `tools/tempo/asm.py`'s encoding of its lines. It builds a two-thread
+    program in ~15 us instead of ~0.34 ms, with the same image, category
+    counts and H2C words as `make_program`. Evidence: 6.3 million seeds on
+    the mini and 0.8 million here in 25 configurations with 0 mismatches,
+    the random core value for value and state for state, and an
+    adversarial review whose findings were all fixed. The workers check
+    one program in 64 against `cosim.common.make_program` itself, and
+    fastgen switches itself off (the Python path takes over) while
+    `gen.py`, `asm.py`, `isa.py` or `make_program` differ from the versions
+    it was verified against. A million-seed sweep on the mini went from
+    187 to 118 s (8,480 programs/s), identical block by block. The workers
+    now wait for the main process.
 * Mutation and fault simulation at scale: see section 4b.
 
 ## 4. Protocol peer models (L3)

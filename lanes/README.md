@@ -152,6 +152,7 @@ reproduce; 0, only known causes.
 | streamed fleet, the mini alone | 4,000,000 two-thread seeds (15,000,001-19,000,000), one long sweep taking blocks as handed out | 710 s including classification, 5,635 programs/s (four 1M segments: 771 s); lanes 89% busy; 3,995,713 match; 4,287 mismatches, all known causes |
 | fleet, after the host-side speed-ups | 4,000,000 two-thread seeds (7,000,001-11,000,000), same machines | 389 s including classification, 10,293 programs/s (M5 Max 140-146 s per million, the mini 194 s): 3,995,667 match; 4,333 mismatches, all known causes (3,086 A1, 961 finding 15, 285 finding 16, 1 finding 15 + A1) |
 | Metal kernel and VecISS rework, the mini (2026-09-21) | 1,000,000 two-thread seeds (2,000,001-3,000,000), `lanes/sweep.py --workers 10`, interleaved with e280b48 (before the rework) | 173.3 / 174.0 s including classification, 5,771 / 5,749 programs/s (e280b48: 196.9 / 197.6 s); identical block by block to the per-block sweep (998,880 match; 1,120 mismatches, all known causes). The kernel's raw rate went from 10.3 to 101 M lane-cycles/s, so only 11% of its lane-cycles are useful (84% before): the workers set the pace (1.08 ms building and 0.42 ms of ISS per program). Also identical: 32,768 lanes 179.3 s, 12 workers 175.9 s (neither helps); `--iss-lanes 8192` 167.4 / 167.8 / 168.1 s, 5,975 programs/s at best (against 173.3-181.9 s for 4,096, interleaved), now the default cap |
+| fastgen, the mini (2026-09-21) | the same 1,000,000 seeds, `lanes/sweep.py --workers 10`, `lanes` (0ede423) and `lanes-fastgen` interleaved | 117.7 / 118.1 s including classification, 8,493 / 8,468 programs/s, against 188.5 / 186.0 s (5,305 / 5,376); identical block by block to the per-block sweep, every one of the million programs built by fastgen. A worker's build went from 1.12 to 0.41 ms per program (its ISS 0.34 ms); the workers now wait for the main process (220 of their 990 s), so 8 or 12 workers (117.9 / 119.9 s) and 32,768 lanes (120.6 s) change nothing, and the kernel's lane-cycles are 19% useful |
 | M6 | the RTL mutation catalogue (`test/mutation/campaign.py`) and gate-level stuck-at faults at scale | 33 of the 45 mutants that change the netlist killed with ~4,094 programs each (the campaign's 6-seed co-simulation: 7); the survivors are host-side paths, r0 writes, reset timing, one equivalent mutant and two generator gaps. 4,096 stuck-at faults, one per 32-lane group of one netlist: 74.7% (generic) / 75.8% (signoff) detected with 256 programs each (VERIFICATION.md 4b) |
 
 Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
@@ -288,8 +289,9 @@ against 238 us. Of the 12 us, seeding the program's four `Random`s takes
 2.4 us: `init_by_array` is a ~1,250-step serial chain, 4.9 us each as first
 written, and the four chains now run interleaved with `mt[i - 1]` kept in a
 register. Encoding takes ~1 us and generation (~220 lines) the rest.
-`Built` went from 500 to 177 us per program, of which ~29 us is its
-1-in-64 check against the reference; a supply worker's build time per
+`Built` went from 500 to 177 us per program, of which ~29 us was its
+1-in-64 check against the reference (now `cosim.common.make_program` itself,
+2.6 ms a call on a loaded M5 Max: ~40 us per program); a supply worker's build time per
 program (`Built` plus the ISS load, 2 workers, 600 seeds, so rough) went
 from 0.63 to 0.30 ms. The vectorised ISS (0.44 ms per program in the
 paragraph above) is now most of a worker's time.
@@ -325,7 +327,19 @@ After those changes seeds 1-100,000 and 2,000,001-2,100,000 of the harness
 default, 10,000 at length 200 (2,927 both raise), 5,000 of 2^64 + k with one
 thread and 5,000 negative seeds (ops mem,pins,sig, h2c 0, stim off) agree
 again, with 0 mismatches and 0 fallbacks, and a UBSan build passes the
-tests. `tests/test_fastgen.py` carries a 3,000-program version plus those
+tests. On the mini (its own compiler and library) 5,000,001 seeds in 13
+configurations agree, with 0 mismatches and 0 fallbacks: the harness
+default on 3,000,001-6,000,000, one thread on 1-500,000, stim off, lengths
+100 and 120 (91 seeds raise the same `AssertionError` on both paths), h2c
+0-4, seeds around 2^31 and three ops subsets. So do 1,300,002 more in 12
+other configurations (negative seeds, 2^32 and 2^63 +- k, h2c 16, lengths 30,
+150 and 200, three more ops subsets) and 300,000 random `Gen` argument sets
+(text, counts and words, or both refusing). A recheck of those fixes found
+that the reference the checks compared with was a copy of `make_program`'s
+construction, so after an edit to `make_program` the documented recovery
+(`--check`, then `--fingerprint`) would have passed a stale port. The
+reference is now `cosim.common.make_program` itself, and the fingerprint
+reads the files of the modules the process imported. `tests/test_fastgen.py` carries a 3,000-program version plus those
 cases, the build cache and the fallback paths (15 s).
 
 Metal kernel (2026-09-21, M5 Max; medians of interleaved runs in fresh
