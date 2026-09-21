@@ -254,8 +254,8 @@ def test_classify_modes_record_the_same(tmp_path, argv, paths):
         vector, cpu, checks = paths[m]
         if cpu == {"long": None}:              # every queued seed is a long one
             cpu = {"long": sum(len(b["long"]) for b in ref.values())}
-        assert (cl["mode"], cl["vector"], cl["cpu"], cl["checks"]) == (m, vector, cpu, checks)
-        assert cl["disagreements"] == cl["digest_mismatches"] == cl["vector_errors"] == []
+        assert (cl["mode"], cl["vector"], cl["cpu"], cl["checks"], cl["sampled"]) == (m, vector, cpu, checks, 0)
+        assert cl["disagreements"] == cl["digest_mismatches"] == cl["vector_errors"] == cl["check_errors"] == []
 
 
 def _inject(monkeypatch, gpu=None, iss=None, inputs=()):
@@ -322,11 +322,13 @@ def test_vector_faults_new_verdict(tmp_path, monkeypatch):
 def test_vector_faults_sampled_and_digest(tmp_path, monkeypatch):
     """--classify-sample 1 (every seed with a known vector cause checked):
     1941's vector with a word the verdict cannot see flipped (a C2H slot past
-    c2h_n) keeps the vector verdict A1, and only the CPU check finds it; 1942
-    with its ISS vector (not the netlist's) corrupted gets the vector verdict
-    "base", confirmed by the CPU re-run: not reproduced, no disagreement; 1943
-    with a corrupted netlist vector and a wrong inputs digest is re-run on the
-    CPU and its digest mismatch reported. Exit status 2."""
+    c2h_n) keeps the vector verdict A1, which is recorded, and only the
+    sampled check on the CPU finds it (after the block is recorded: it is in
+    sweep_report.json); 1942 with its ISS vector (not the netlist's)
+    corrupted gets the vector verdict "base", confirmed by the CPU re-run: not
+    reproduced, no disagreement; 1943 with a corrupted netlist vector and a
+    wrong inputs digest is re-run on the CPU and its digest mismatch
+    reported. Exit status 2."""
     from lanes.readout import O_C2H, O_DATA
     _inject(monkeypatch, gpu={1941: (O_C2H + 3, 0x40), 1943: (O_DATA + 7, 4)}, iss={1942: (O_DATA + 5, 2)},
             inputs=(1943,))
@@ -336,9 +338,12 @@ def test_vector_faults_sampled_and_digest(tmp_path, monkeypatch):
     (b,) = blocks.values()
     assert (b["matched"], b["mismatched"], b["causes"]) == (0, [1941, 1942, 1943], {"A1": 1, "base": 2})
     assert [x["seed"] for x in b["not_reproduced"]] == [1942, 1943]
-    cl = rep["classify"]
-    assert (cl["vector"], cl["cpu"], cl["checks"]) == (0, {"sample": 1, "base": 1, "digest": 1}, 2)
+    bcl, cl = b["classify"], rep["classify"]
+    assert (bcl["vector"], bcl["sampled"], bcl["cpu"], bcl["checks"]) == (1, 1, {"base": 1, "digest": 1}, 1)
+    assert bcl["disagreements"] == []                          # 1941's check comes after the block
+    assert (cl["vector"], cl["sampled"], cl["cpu"], cl["checks"]) == (1, 1, {"base": 1, "digest": 1}, 2)
     assert cl["disagreements"] == [{"seed": 1941, "fields": ["c2h"], "cause_vector": "A1", "cause_cpu": "A1"}]
+    assert "unchecked" not in cl and cl["check_errors"] == []
     assert [x["seed"] for x in cl["digest_mismatches"]] == [1943]
     assert cl["digest_mismatches"][0]["lane"] == "0" * 16 != cl["digest_mismatches"][0]["rebuilt"]
 
@@ -374,6 +379,17 @@ def test_classify_items_routes(tmp_path):
                                      "check": {"cause_vector": "A1", "cause_cpu": "A1", "fields": []}}
     out = dict(sweep.classify_items(items[:1], 60, 3, 2, "generic", 0, 64, 1, 16384, "cpu", 16))
     assert out[1941]["classify"] == {"path": "cpu", "why": "mode"} and out[1941]["cause_diffs"] == v[1]
+    out = dict(sweep.classify_items(items[:1], 60, 3, 2, "generic", 0, 64, 1, 16384, "vector", 1))
+    assert out[1941]["classify"] == {"path": "vector", "cause_vector": "A1", "sample": True}
+    # the sampled seeds' later check: the lane's vector against the CPU re-run's readout, word for word
+    bad = vec.copy()
+    bad[-1] ^= 1
+    chk = sweep.check_items([(1941, ok, "A1"), (1941, {**ok, "vec": bad}, "A1"), (1941, ok, "F15")],
+                            60, 3, 2, "generic", 0, 64, 1)
+    assert [c for _, c in chk] == [{"cause_vector": "A1", "cause_cpu": "A1", "fields": []},
+                                   {"cause_vector": "A1", "cause_cpu": "A1", "fields": ["data"]},
+                                   {"cause_vector": "F15", "cause_cpu": "A1", "fields": []}]
+    assert [sweep.disagrees(c) for _, c in chk] == [False, True, True]
 
 
 def test_sample_and_exit_status():
@@ -385,7 +401,8 @@ def test_sample_and_exit_status():
     assert all(sweep.sampled(x, 1) for x in range(100))
 
     def sink(**k):
-        cl = {"disagreements": k.pop("disagreements", []), "digest_mismatches": k.pop("digest_mismatches", [])}
+        cl = {"disagreements": k.pop("disagreements", []), "digest_mismatches": k.pop("digest_mismatches", []),
+              "check_errors": k.pop("check_errors", [])}
         d = dict(errors=[], classify_errors=[], incomplete={}, total={"seeds": 10}, new=[], not_reproduced=[],
                  classify=cl)
         d.update(k)
@@ -395,6 +412,7 @@ def test_sample_and_exit_status():
     assert sweep.exit_status(sink(new=[{"seed": 3}]), 10, []) == 1
     assert sweep.exit_status(sink(not_reproduced=[{"seed": 3}], disagreements=[{"seed": 3}]), 10, []) == 2
     assert sweep.exit_status(sink(digest_mismatches=[{"seed": 3}]), 10, []) == 2
+    assert sweep.exit_status(sink(check_errors=[{"seed": 3}]), 10, []) == 2
     assert sweep.exit_status(sink(classify_errors=[{"seed": 3}]), 10, []) == 2
     assert sweep.exit_status(sink(), 12, []) == 2 and sweep.exit_status(sink(), 10, [{"pid": 1}]) == 2
 

@@ -115,18 +115,19 @@ def test_merge_classify_summaries(tmp_path):
     for d in (a, b, c):
         d.mkdir()
     (a / "sweep_report.json").write_text(json.dumps({"total": {"seeds": 10}, "classify": {
-        "mode": "vector", "sample": 16, "vector": 5, "cpu": {"sample": 1, "new": 1}, "checks": 2,
+        "mode": "vector", "sample": 16, "vector": 5, "cpu": {"horizon": 1, "new": 1}, "sampled": 1, "checks": 2,
         "disagreements": [{"seed": 3, "fields": ["data"], "cause_vector": "new", "cause_cpu": "base"}],
-        "digest_mismatches": [], "vector_errors": []}}))
+        "digest_mismatches": [], "vector_errors": [], "check_errors": []}}))
     (b / "sweep_report.json").write_text(json.dumps({"total": {"seeds": 10}, "classify": {
-        "mode": "vector", "sample": 16, "vector": 7, "cpu": {"new": 2, "long": 1}, "checks": 2,
+        "mode": "vector", "sample": 16, "vector": 7, "cpu": {"new": 2, "long": 1}, "sampled": 0, "checks": 2,
         "disagreements": [], "digest_mismatches": [{"seed": 14, "lane": "0" * 16, "rebuilt": "1" * 16}],
-        "vector_errors": [{"seed": 15, "error": "x"}]}}))
+        "vector_errors": [{"seed": 15, "error": "x"}], "check_errors": [], "unchecked": 2}}))
     (c / "sweep_report.json").write_text(json.dumps({"total": {"seeds": 10}}))      # a report from before
     segs = [{"host": h, "start": 1, "blocks": 1, "block": 10, "out": d, "rc": 0} for h, d in
             (("a", a), ("b", b), ("c", c))]
     cl = fleet.merge(segs, 1.0)["classify"]
-    assert (cl["mode"], cl["vector"], cl["cpu"], cl["checks"]) == ("vector", 12, {"sample": 1, "new": 3, "long": 1}, 4)
+    assert (cl["mode"], cl["vector"], cl["cpu"], cl["checks"], cl["sampled"], cl["unchecked"]) == \
+        ("vector", 12, {"horizon": 1, "new": 3, "long": 1}, 4, 1, 2)
     assert cl["disagreements"] == [{"seed": 3, "fields": ["data"], "cause_vector": "new", "cause_cpu": "base",
                                     "segment": "a"}]
     assert cl["digest_mismatches"][0]["segment"] == "b" and cl["vector_errors"][0]["segment"] == "b"

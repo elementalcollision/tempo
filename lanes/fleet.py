@@ -24,11 +24,11 @@ finishes and exits.
 The merged fleet_report.json has the totals, every new / not reproduced /
 error / classification-error seed with its host, the incomplete blocks, the
 hosts' "classify" summaries merged (lanes.sweep --classify: verdicts from the
-vectors, CPU re-runs by reason, checks, every disagreement and digest
-mismatch), summed coverage and categories, and each host's blocks, wall time
+vectors, CPU re-runs by reason, samples and checks, every disagreement,
+digest mismatch and failed check), summed coverage and categories, and each host's blocks, wall time
 and rate. Exit status as lanes.sweep: 2 if a host failed or reported an
-error, an incomplete block, a vector/CPU disagreement or a digest mismatch,
-else 1 if any seed has a new cause or does not reproduce, else 0. A host that fails keeps the blocks it had (reported incomplete, or
+error, an incomplete block, a vector/CPU disagreement, a digest mismatch or
+a failed check, else 1 if any seed has a new cause or does not reproduce, else 0. A host that fails keeps the blocks it had (reported incomplete, or
 missing); the others go on with the rest. SIGTERM or Ctrl-C stops every host
 (each sweep writes its report, marked aborted) and merges what there is.
 """
@@ -207,8 +207,8 @@ def merge(segments, wall):
         if rep.get("classify"):
             seg = Path(s["out"]).name
             cl = rep["classify"]
-            add_summary(classify, {**cl, **{k: [{**x, "segment": seg} for x in cl.get(k, [])]
-                                           for k in ("disagreements", "digest_mismatches", "vector_errors")}})
+            add_summary(classify, {k: [{**x, "segment": seg} for x in v] if isinstance(v, list) else v
+                                   for k, v in cl.items()})
         categories.update(rep.get("categories", {}))
         for mn, v in rep.get("coverage", {}).items():
             c = coverage.setdefault(mn, collections.Counter())
@@ -367,7 +367,7 @@ def main(argv=None):
               "mismatches", flush=True)
     bad = any(h.failed or h.rc not in (0, 1) for h in hosts) or rep["errors"] or rep["classify_errors"] \
         or rep["incomplete_blocks"] or queue or rep["total"].get("seeds", 0) != rep["seeds"] \
-        or cl.get("disagreements") or cl.get("digest_mismatches")
+        or cl.get("disagreements") or cl.get("digest_mismatches") or cl.get("check_errors")
     if bad:
         return 2
     return 1 if (rep["new"] or rep["not_reproduced"]) else 0

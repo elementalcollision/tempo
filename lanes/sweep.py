@@ -30,8 +30,12 @@ counts and timing are totals over the sweep, in sweep_report.json at the end
           from the rebuilt seed's; a lane whose cycles from load to DONE
           reached --horizon (TIME < cycles, so a lane below it applied only
           stimulus events the horizon keeps: its run is the whole-schedule
-          run); an exception in the vector path; and a deterministic 1 in
-          --classify-sample of the rest, chosen by a hash of the seed.
+          run); and an exception in the vector path. A deterministic 1 in
+          --classify-sample of the other seeds, chosen by a hash of the
+          seed, keeps its vector verdict and is re-run on the CPU as a check,
+          up to 256 seeds in one CPU netlist (a netlist costs nearly as much
+          for a few lanes as for 64), off the block's critical path: the
+          checks are reported in sweep_report.json, not the block reports.
   both    (the default for now) the CPU re-run is recorded for every seed,
           and the vector verdict is computed too.
 Wherever both verdicts exist, the vector is compared word by word with the
@@ -39,16 +43,17 @@ re-run's readout and the causes with each other. With --post below 64 the
 sweep says so and classifies on the CPU. Each block report, and
 sweep_report.json, has a "classify" summary beside the recorded fields
 (which are the same in every mode): verdicts from the vector, CPU re-runs by
-reason, the checks made, and every disagreement {seed, fields, cause by
-vector, cause by CPU} and digest mismatch.
+reason, the seeds sampled and the checks made, and every disagreement
+{seed, fields, cause by vector, cause by CPU}, digest mismatch, failed
+vector verdict and failed check.
 
 Nothing is dropped quietly: a classification that fails is retried seed by
 seed, and a seed that still fails is reported under "classify_errors" with its
 diffs; a block that cannot complete (a supply worker died, or the sweep was
 aborted) still gets its JSON, marked "incomplete", with what it found. Exit
 status: 2 if any seed could not be built, run or classified, a block is
-incomplete, or the vector and the CPU re-run disagree or a digest differs;
-else 1 if a mismatch has a new cause or does not reproduce on the scalar
+incomplete, or the vector and the CPU re-run disagree, a digest differs or a
+sampled check failed; else 1 if a mismatch has a new cause or does not reproduce on the scalar
 re-run; else 0.
 """
 from __future__ import annotations
@@ -73,6 +78,7 @@ CLASSIFY_CHUNK = 64      # mismatching seeds per classification task (one CPU ne
 MODES = ("both", "vector", "cpu")
 VECTOR_MIN_POST = 64     # --classify vector/both: the post-halt window verified (latest change after a HALT ~49 cycles)
 SAMPLE = 16              # --classify vector: 1 in SAMPLE of the seeds with a known vector cause re-run on the CPU
+CHECK_BATCH = whatif.BATCH   # sampled seeds per check task (one CPU netlist)
 
 
 def sampled(seed, rate):
@@ -86,21 +92,25 @@ def sampled(seed, rate):
 
 
 def rebuilt_inputs(job, half, horizon):
-    """jobs.inputs_digest of what a harness lane is given for `job` (make_job
-    without a horizon): its words, boot waveform and schedule packed to the
-    horizon."""
-    from . import host
+    """jobs.inputs_digest of what a harness lane is given for `job` (make_job):
+    its words, boot waveform and schedule cut at the horizon, the schedule
+    drawn as make_job draws it (lanes.stim.schedule, not the workers'
+    schedule_packed; as an array: packing job.schedule's list of the whole
+    schedule's ~48,000 events costs 4.6 ms, this 0.5 ms)."""
+    from . import host, stim
     from .jobs import inputs_digest
     from .sim_cpu import pack_schedule
+    from cosim.common import MAX_CYCLES
     return inputs_digest(job.words, host.boot_wave_np(job.h2c, job.irq_mask, job.threads, half),
-                         pack_schedule(job.schedule, horizon))
+                         pack_schedule(stim.schedule(job.seed, MAX_CYCLES, keep=horizon)))
 
 
 def _vector_path(seed, job, net, info, time0, post, half, horizon, mode, sample):
     """--classify vector / both for one seed with a readout vector: fills info
     (why the CPU re-run is needed, the digests if they differ, the vector
-    verdict's cause) and returns the vector verdict when it is the one to
-    record (vector mode, known cause, not sampled), else None."""
+    verdict's cause, whether the seed is in the sample) and returns the vector
+    verdict when it is the one to record (vector mode, a known cause), else
+    None."""
     try:
         got = rebuilt_inputs(job, half, horizon)
         if got != net["inputs"]:
@@ -120,12 +130,56 @@ def _vector_path(seed, job, net, info, time0, post, half, horizon, mode, sample)
         info["why"] = "both"
     elif cause in ("base", "new"):
         info["why"] = cause
-    elif sampled(seed, sample):
-        info["why"] = "sample"
     else:
         info["path"] = "vector"
+        if sampled(seed, sample):
+            info["sample"] = True          # _Blocks re-runs it on the CPU later (check_items)
         return cause, cdiffs
     return None
+
+
+def _check(net, cause_vector, v):
+    """The CPU re-run's verdict v (a whatif.Verdict) against the vector
+    verdict: {"cause_vector", "cause_cpu", "fields"}, fields the
+    lanes.readout fields in which the lane's vector and the re-run's readout
+    differ."""
+    from .readout import diff_fields, to_vector
+    got = getattr(v, "got", None)
+    fields = (diff_fields(net["vec"], to_vector(got, net["threads"])) if got is not None
+              else ["(the re-run's netlist lane did not finish)"])
+    return {"cause_vector": cause_vector, "cause_cpu": v[0], "fields": fields}
+
+
+def _cpu_verdicts(prog, jobs, time0, post, half):
+    """whatif.classify_many for the jobs, or, if that fails, whatif.classify
+    one at a time (("error", traceback) for a job that still fails)."""
+    try:
+        return whatif.classify_many(prog, jobs, time0, post, half)
+    except Exception:
+        res = []
+        for job in jobs:                        # isolate the seed that fails
+            try:
+                res.append(whatif.classify(prog, job, time0, post, half))
+            except Exception:
+                res.append(("error", traceback.format_exc(limit=4)))
+        return res
+
+
+def check_items(items, length, h2c_words, threads, netlist, time0, post, half):
+    """Pool worker: the CPU re-runs of sampled seeds whose recorded verdict
+    came from their vector. items: [(seed, net, cause by vector)]. Returns
+    [(seed, check)], check as _check gives it, or {"error": traceback}."""
+    from .jobs import make_job
+    prog = whatif._prog(netlist)
+    out, todo = [], []
+    for seed, net, cause in items:
+        try:
+            todo.append((seed, net, cause, make_job((seed, length, h2c_words, threads, None))))
+        except Exception:
+            out.append((seed, {"error": traceback.format_exc(limit=4)}))
+    for (seed, net, cause, _), v in zip(todo, _cpu_verdicts(prog, [t[3] for t in todo], time0, post, half)):
+        out.append((seed, {"error": v[1]} if v[0] == "error" else _check(net, cause, v)))
+    return out
 
 
 def classify_items(items, length, h2c_words, threads, netlist, time0, post, half, horizon=None, mode="cpu",
@@ -140,13 +194,12 @@ def classify_items(items, length, h2c_words, threads, netlist, time0, post, half
     {"long_matched": True}, {"diffs", "cause", "cause_diffs"} or {"diffs",
     "classify_error"}, each with "classify": {"path": "vector" or "cpu", "why"
     (the CPU's reason: mode, both, long, no_vector, digest, horizon, error,
-    base, new, sample), "cause_vector" (the vector verdict's cause, when there
-    is one), "check" {"cause_vector", "cause_cpu", "fields"} when the CPU
-    re-run checked a vector verdict (fields: lanes.readout.diff_fields of the
-    lane's vector and the re-run's), "digest" {"lane", "rebuilt"} when the
-    inputs differ, "error" (a traceback) when the vector verdict failed}."""
+    base, new), "cause_vector" (the vector verdict's cause, when there is
+    one), "sample": True for a vector verdict to be checked on the CPU later
+    (check_items), "check" (_check) when the CPU re-run checked a vector
+    verdict here, "digest" {"lane", "rebuilt"} when the inputs differ,
+    "error" (a traceback) when the vector verdict failed}."""
     from .jobs import make_job
-    from .readout import diff_fields, to_vector
     if mode not in MODES:
         raise ValueError(f"classify mode {mode!r}: one of {MODES}")
     if mode != "cpu" and horizon is None:
@@ -182,25 +235,13 @@ def classify_items(items, length, h2c_words, threads, netlist, time0, post, half
                     out.append((seed, {"diffs": diffs, "cause": v[0], "cause_diffs": v[1], "classify": info}))
                     continue
         todo.append((seed, job, diffs, net, info))
-    try:
-        res = whatif.classify_many(prog, [t[1] for t in todo], time0, post, half)
-    except Exception:
-        res = []
-        for t in todo:                          # isolate the seed that fails
-            try:
-                res.append(whatif.classify(prog, t[1], time0, post, half))
-            except Exception:
-                res.append(("error", traceback.format_exc(limit=4)))
-    for (seed, _, diffs, net, info), v in zip(todo, res):
+    for (seed, _, diffs, net, info), v in zip(todo, _cpu_verdicts(prog, [t[1] for t in todo], time0, post, half)):
         cause, cdiffs = v
         if cause == "error":
             out.append((seed, {"diffs": diffs, "classify_error": cdiffs, "classify": info}))
             continue
         if "cause_vector" in info:              # the CPU re-run checks the vector verdict
-            got = getattr(v, "got", None)        # whatif.Verdict: the re-run's netlist state
-            fields = (diff_fields(net["vec"], to_vector(got, net["threads"])) if got is not None
-                      else ["(the re-run's netlist lane did not finish)"])
-            info["check"] = {"cause_vector": info["cause_vector"], "cause_cpu": cause, "fields": fields}
+            info["check"] = _check(net, info["cause_vector"], v)
         out.append((seed, {"diffs": diffs, "cause": cause, "cause_diffs": cdiffs, "classify": info}))
     return out
 
@@ -212,9 +253,10 @@ def disagrees(check):
 
 
 def classify_summary(results, mode, sample):
-    """The "classify" part of a block report from its seeds' results."""
-    s = {"mode": mode, "sample": sample, "vector": 0, "cpu": {}, "checks": 0, "disagreements": [],
-         "digest_mismatches": [], "vector_errors": []}
+    """The "classify" part of a block report from its seeds' results (the
+    sampled seeds' checks come later: _Blocks adds them to the sweep's)."""
+    s = {"mode": mode, "sample": sample, "vector": 0, "cpu": {}, "sampled": 0, "checks": 0, "disagreements": [],
+         "digest_mismatches": [], "vector_errors": [], "check_errors": []}
     for seed in sorted(results):
         info = results[seed].get("classify")
         if info is None:                        # the whole classification task failed
@@ -222,14 +264,11 @@ def classify_summary(results, mode, sample):
             continue
         if info["path"] == "vector":
             s["vector"] += 1
+            s["sampled"] += bool(info.get("sample"))
         else:
             s["cpu"][info["why"]] = s["cpu"].get(info["why"], 0) + 1
-        chk = info.get("check")
-        if chk is not None:
-            s["checks"] += 1
-            if disagrees(chk):
-                s["disagreements"].append({"seed": seed, "fields": chk["fields"],
-                                           "cause_vector": chk["cause_vector"], "cause_cpu": chk["cause_cpu"]})
+        if info.get("check") is not None:
+            add_check(s, seed, info["check"])
         if "digest" in info:
             s["digest_mismatches"].append({"seed": seed, **info["digest"]})
         if "error" in info:
@@ -237,20 +276,30 @@ def classify_summary(results, mode, sample):
     return s
 
 
+def add_check(s, seed, chk):
+    """Count a check (a vector verdict against the CPU re-run) in a summary."""
+    s["checks"] += 1
+    if disagrees(chk):
+        s["disagreements"].append({"seed": seed, "fields": chk["fields"], "cause_vector": chk["cause_vector"],
+                                   "cause_cpu": chk["cause_cpu"]})
+
+
 def add_summary(total, s):
-    """Add a classify summary (a block's, or a sweep's in lanes.fleet) to a running one."""
-    if total.get("mode") not in (None, s.get("mode")):
-        total["mode"] = "mixed"
-    else:
-        total["mode"] = s.get("mode")
-    total["sample"] = s.get("sample", total.get("sample"))
-    total["vector"] = total.get("vector", 0) + s.get("vector", 0)
-    cpu = total.setdefault("cpu", {})
-    for k, v in s.get("cpu", {}).items():
-        cpu[k] = cpu.get(k, 0) + v
-    total["checks"] = total.get("checks", 0) + s.get("checks", 0)
-    for k in ("disagreements", "digest_mismatches", "vector_errors"):
-        total.setdefault(k, []).extend(s.get(k, []))
+    """Add a classify summary (a block's, or a sweep's in lanes.fleet) to a
+    running one: counts add up, lists are joined."""
+    for k, v in s.items():
+        if k == "mode":
+            total[k] = v if total.get(k) in (None, v) else "mixed"
+        elif k == "sample":
+            total[k] = v
+        elif isinstance(v, dict):
+            d = total.setdefault(k, {})
+            for kk, vv in v.items():
+                d[kk] = d.get(kk, 0) + vv
+        elif isinstance(v, list):
+            total.setdefault(k, []).extend(v)
+        else:
+            total[k] = total.get(k, 0) + v
     return total
 
 
@@ -342,6 +391,8 @@ class _Blocks:
         self.new, self.not_reproduced, self.errors, self.classify_errors = [], [], [], []
         self.mode, self.sample = getattr(a, "classify", "cpu"), getattr(a, "classify_sample", SAMPLE)
         self.classify = add_summary({}, classify_summary({}, self.mode, self.sample))
+        self.check_buf = []               # (seed, net, cause by vector) of sampled seeds not yet sent
+        self.check_inflight = []          # (future, items) of check_items tasks
         self.incomplete = {}
         self.recorded = set()
         self.done = 0
@@ -357,16 +408,18 @@ class _Blocks:
     def tag(self, blk):
         return f"{self.a.netlist}_t{self.a.threads}_l{self.a.len}_{blk['first']}-{blk['last']}"
 
-    def _submit(self, items):
-        a = self.a
-        args = (items, a.len, a.h2c, a.threads, a.netlist, self.time0, a.post, a.half, a.horizon, self.mode,
-                self.sample)
+    def _pool_submit(self, fn, *args):
         try:
-            fut = self.pool.submit(classify_items, *args)
+            return self.pool.submit(fn, *args)
         except cf.process.BrokenProcessPool:     # a classification worker died earlier: start afresh
             self.pool.shutdown(wait=False, cancel_futures=True)
             self.pool = self.pool_factory()
-            fut = self.pool.submit(classify_items, *args)
+            return self.pool.submit(fn, *args)
+
+    def _submit(self, items):
+        a = self.a
+        fut = self._pool_submit(classify_items, items, a.len, a.h2c, a.threads, a.netlist, self.time0, a.post,
+                                a.half, a.horizon, self.mode, self.sample)
         self.inflight.append((fut, items))
         print(f"   classifying {len(items)} seeds ({sum(1 for i in items if i[2] is None)} past the horizon, "
               f"re-run scalar first); {len(self.inflight)} tasks in flight", flush=True)
@@ -424,18 +477,59 @@ class _Blocks:
         self.inflight = waiting
         for fut, items in ready:
             self._apply(fut, items)
+        ready, waiting = [], []
+        for fi in self.check_inflight:
+            (ready if fi[0].done() else waiting).append(fi)
+        self.check_inflight = waiting
+        for fut, items in ready:
+            self._apply_checks(fut, items)
 
     def finish(self, parts):
-        """After the stream: send what is left in `parts` pieces, wait for everything."""
+        """After the stream: send what is left in `parts` pieces, wait for
+        everything, then for the sampled seeds' checks."""
         if self.buf:
             k = -(-len(self.buf) // max(1, parts))
             for i in range(0, len(self.buf), k):
                 self._submit(self.buf[i:i + k])
             self.buf = []
+        self._submit_checks()                   # the samples so far, beside the last classifications
         while self.inflight:
             fut, items = self.inflight.pop(0)
             cf.wait([fut])
             self._apply(fut, items)
+        self._submit_checks()                   # the samples those brought
+        while self.check_inflight:
+            fut, items = self.check_inflight.pop(0)
+            cf.wait([fut])
+            self._apply_checks(fut, items)
+
+    def _submit_checks(self, full_only=False):
+        """Send the sampled seeds for their CPU check, CHECK_BATCH per task
+        (only full batches if full_only)."""
+        a = self.a
+        while self.check_buf and (len(self.check_buf) >= CHECK_BATCH or not full_only):
+            items, self.check_buf = self.check_buf[:CHECK_BATCH], self.check_buf[CHECK_BATCH:]
+            fut = self._pool_submit(check_items, items, a.len, a.h2c, a.threads, a.netlist, self.time0, a.post,
+                                    a.half)
+            self.check_inflight.append((fut, items))
+            print(f"   checking {len(items)} sampled vector verdicts on the CPU", flush=True)
+
+    def _apply_checks(self, fut, items):
+        try:
+            results = fut.result()
+        except Exception:                       # the task raised, or its worker died
+            err = traceback.format_exc(limit=4)
+            results = [(seed, {"error": err}) for seed, _, _ in items]
+        for seed, chk in results:
+            if "error" in chk:
+                self.classify["check_errors"].append({"seed": seed, "error": chk["error"]})
+                print(f"seed {seed}: the sampled check on the CPU failed: {chk['error']}", flush=True)
+                continue
+            add_check(self.classify, seed, chk)
+            if disagrees(chk):
+                print(f"seed {seed}: VECTOR/CPU DISAGREEMENT (sampled check): fields {chk['fields']}, cause by "
+                      f"vector {chk['cause_vector']}, by the CPU re-run {chk['cause_cpu']}", flush=True)
+        self.write_report()
 
     def _apply(self, fut, items):
         try:
@@ -443,12 +537,15 @@ class _Blocks:
         except Exception:                       # the task raised, or its worker died
             err = traceback.format_exc(limit=4)
             results = [(seed, {"diffs": diffs, "classify_error": err}) for seed, _, diffs, *_ in items]
+        nets = {i[0]: i[3] for i in items if len(i) > 3}
         touched = set()
         for seed, res in results:
             b, blk = self._block(seed)
             blk["results"][seed] = res
             touched.add(b)
             info = res.get("classify", {})
+            if info.get("sample"):
+                self.check_buf.append((seed, nets[seed], info["cause_vector"]))
             if "digest" in info:
                 print(f"seed {seed}: INPUTS DIGEST MISMATCH: the lane ran {info['digest']['lane']}, the rebuilt "
                       f"seed gives {info['digest']['rebuilt']} (classified on the CPU)", flush=True)
@@ -458,6 +555,7 @@ class _Blocks:
             if chk is not None and disagrees(chk):
                 print(f"seed {seed}: VECTOR/CPU DISAGREEMENT: fields {chk['fields']}, cause by vector "
                       f"{chk['cause_vector']}, by the CPU re-run {chk['cause_cpu']}", flush=True)
+        self._submit_checks(full_only=True)
         for b in sorted(touched):
             self._maybe_record(b)
 
@@ -530,9 +628,13 @@ class _Blocks:
         return round((time.perf_counter() - self.t0) / 3600, 3)
 
     def report(self):
+        cl = dict(self.classify)
+        unchecked = len(self.check_buf) + sum(len(items) for _, items in self.check_inflight)
+        if unchecked:                           # sampled seeds whose check is still to come (or was aborted)
+            cl["unchecked"] = unchecked
         rep = {"blocks_done": self.done, "total": dict(self.total), "new": self.new,
                "not_reproduced": self.not_reproduced, "errors": self.errors,
-               "classify_errors": self.classify_errors, "classify": self.classify, "hours": self.hours()}
+               "classify_errors": self.classify_errors, "classify": cl, "hours": self.hours()}
         if self.incomplete:
             rep["incomplete_blocks"] = self.incomplete
         return rep
@@ -620,10 +722,10 @@ def _sweep(a, out):
           f"errors {len(sink.errors)}, classification errors {len(sink.classify_errors)}, "
           f"incomplete blocks {len(sink.incomplete)}", flush=True)
     cl = sink.classify
-    print(f"classification ({cl['mode']}): {cl['vector']} verdicts from the lanes' vectors, CPU re-runs "
-          f"{cl['cpu']}, {cl['checks']} vector verdicts checked on the CPU, {len(cl['disagreements'])} "
-          f"disagreements, {len(cl['digest_mismatches'])} digest mismatches, {len(cl['vector_errors'])} "
-          "vector verdicts that failed", flush=True)
+    print(f"classification ({cl['mode']}): {cl['vector']} verdicts from the lanes' vectors ({cl['sampled']} of "
+          f"them sampled), CPU re-runs {cl['cpu']}, {cl['checks']} vector verdicts checked on the CPU, "
+          f"{len(cl['disagreements'])} disagreements, {len(cl['digest_mismatches'])} digest mismatches, "
+          f"{len(cl['vector_errors'])} vector verdicts and {len(cl['check_errors'])} checks that failed", flush=True)
     for x in cl["disagreements"]:
         print(f"  DISAGREEMENT seed {x['seed']}: fields {x['fields']}, cause by vector {x['cause_vector']}, "
               f"by the CPU re-run {x['cause_cpu']}", flush=True)
@@ -634,12 +736,13 @@ def _sweep(a, out):
 
 def exit_status(sink, n_seeds, dead):
     """2 if a seed could not be built, run or classified, a block is
-    incomplete, a supply worker died, or the vector and CPU verdicts disagree
-    or a lane's inputs digest differs from the rebuilt seed's; else 1 if a
+    incomplete, a supply worker died, or the vector and CPU verdicts disagree,
+    a lane's inputs digest differs from the rebuilt seed's or a sampled check
+    failed; else 1 if a
     mismatch has a new cause or does not reproduce on the CPU re-run; else 0."""
     cl = sink.classify
     if sink.errors or sink.classify_errors or sink.incomplete or dead or sink.total["seeds"] != n_seeds \
-            or cl["disagreements"] or cl["digest_mismatches"]:
+            or cl["disagreements"] or cl["digest_mismatches"] or cl.get("check_errors"):
         return 2
     return 1 if (sink.new or sink.not_reproduced) else 0
 
