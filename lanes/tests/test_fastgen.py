@@ -10,6 +10,7 @@ equivalence sweeps (README)."""
 import collections
 import os
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -189,7 +190,9 @@ def _random_gen_kwargs(rng):
                                           "blocking_fifo")}
     kw["length"] = rng.choice([-3, 0, 1, 5, 20, 60, 100, 250])
     kw["h2c_words"] = rng.randint(-1, 6)
-    kw["label_prefix"] = rng.choice(["L", "T1L", "X_", "q"])
+    # mostly asm names; the others are text gen.py writes but asm.py rejects (or reads otherwise)
+    kw["label_prefix"] = rng.choice(["L", "T1L", "X_", "q", "L", "T1L", ".L", "$", "r"] +
+                                    ["", "0x", "L-", "a b", "X:nop;"] * (rng.random() < 0.3))
     kw["ser_units"] = rng.choice([(0, 1), (0,), (1,), (1, 0), (0, 1, 1), (2, 3)])
     kw["sig_bits"] = rng.choice([tuple(range(8)), (0, 1, 2), (4, 5, 6), (3,), (7, 7), tuple(range(30))])
     kw["handshake_bit"] = rng.choice([None, 0, 3, 7])
@@ -215,10 +218,70 @@ def test_gen_text_any_arguments():
             ref = tasm.assemble(src)
         except tasm.AsmError:
             ref = None
-        # the encoder declines exactly where asm.py fails (sig masks > 255, units > 1, > 1024 words)
-        assert words == ref, (seed, kw)
+        if g.nlabel and not _asm_name(kw["label_prefix"]):
+            assert words is None, (seed, kw)       # labels asm.py rejects or reads otherwise: cannot tell
+        else:
+            # the encoder declines exactly where asm.py fails (sig masks > 255, units > 1, > 1024 words)
+            assert words == ref, (seed, kw)
         encoded += words is not None
-    assert encoded > 500
+    assert encoded > 450
+
+
+def _asm_name(p):
+    return re.fullmatch(r"[A-Za-z_.$][A-Za-z0-9_.$]*", p) is not None
+
+
+# label prefixes: asm names (prefix + N is a label; register, mnemonic and directive names
+# included), and others, which make text asm.py rejects (the first group) or reads as the same
+# labels (leading blanks) or, in a program with one label, as other statements ('X:nop;'),
+# so that the encoder cannot tell
+GOOD_PREFIXES = ["L", "T1L", "r", "R", "x", "pc", "zero", "lr", "sp", ".", "..", "$", "_", ".L", "L.", "L$", "nop",
+                 "li", "halt", "call", "ret", ".org", ".word", ".equ", ".include", "r0x", "L" * 300]
+BAD_PREFIXES = ["", "1", "0x", "0b", "9L", "a b", "L ", "L;", "L#", "L:", "L,", "L[", "L-", "L+1", "%lo", "x(",
+                "\t", "L\n", "\u00e9", "L\u00e9", "\u65e5\u672c", "'L", "L'", 'L"', "X:nop;"]
+OTHER_PREFIXES = [" L", "\tL"]
+
+
+@need
+def test_gen_text_label_prefixes():
+    """words=True gives words only where they are asm.py's: for any label prefix the text is
+    gen.py's, but only an asm name makes prefix + N a label."""
+    for p in GOOD_PREFIXES + BAD_PREFIXES + OTHER_PREFIXES:
+        encoded = assembled = 0
+        for seed in range(12):
+            kw = dict(length=30, label_prefix=p, sig=True, fifo=True, sig_bits=(0, 1, 2))
+            g = Gen(seed, **kw)
+            src = g.generate()
+            text, uses, words = fastgen.gen_text(seed, words=True, **kw)
+            assert text == src and g.nlabel > 0, (p, seed)
+            try:
+                ref = tasm.assemble(src)
+            except tasm.AsmError:
+                ref = None
+            assert words == (ref if p in GOOD_PREFIXES else None), (p, seed)
+            encoded += words is not None
+            assembled += ref is not None
+        assert encoded == (12 if p in GOOD_PREFIXES else 0), p
+        assert assembled == (0 if p in BAD_PREFIXES else 12), p
+    # a program without labels does not show its prefix: the words are asm.py's
+    for seed in range(40):
+        g = Gen(seed, 1, label_prefix="0x")
+        src = g.generate()
+        if g.nlabel == 0:
+            assert fastgen.gen_text(seed, words=True, length=1, label_prefix="0x") == (src, g.uses, tasm.assemble(src))
+            break
+    else:
+        raise AssertionError("no program without labels")
+    # asm.py assembles this one without an error, but reads the label line 'X:nop;1:' as a
+    # label X and a nop: 8 words, not the port's 7
+    g = Gen(12, 3, label_prefix="X:nop;")
+    src = g.generate()
+    assert len(tasm.assemble(src)) == 8
+    assert fastgen.gen_text(12, words=True, length=3, label_prefix="X:nop;") == (src, g.uses, None)
+    # any str gen.py's f-strings take, a lone surrogate too
+    for p in ("L\udc80", "\ud800x"):
+        g = Gen(3, 40, label_prefix=p)
+        assert fastgen.gen_text(3, words=True, length=40, label_prefix=p) == (g.generate(), g.uses, None)
 
 
 @need

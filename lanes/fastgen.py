@@ -580,8 +580,11 @@ def _int(v, what, lo=-(1 << 62), hi=(1 << 62)):
 def gen_text(seed, words=False, **kw):
     """cosim.gen.Gen(seed, **kw): (Gen.generate(), Gen.uses) from the port,
     for any constructor arguments; with words=True also the words
-    tools.tempo.asm assembles that text to (None where this encoder cannot
-    tell, or the reference raises)."""
+    tools.tempo.asm assembles that text to, or None where the reference
+    raises or this encoder cannot tell; among those, every program with
+    labels whose label_prefix is not an asm name ([A-Za-z_.$][A-Za-z0-9_.$]*:
+    '', '0x', 'L-' or 'X:nop;' make text asm.py rejects or reads as other
+    statements)."""
     lib = _get()
     if lib is None:
         raise Unsupported(f"fastgen unavailable: {_reason}")
@@ -628,12 +631,13 @@ def gen_text(seed, words=False, **kw):
     prefix = a["label_prefix"]
     if not isinstance(prefix, str) or "\0" in prefix:
         raise Unsupported(f"label_prefix {prefix!r}")
+    prefix_b = prefix.encode("utf-8", "surrogatepass")      # f-strings take any str (a lone surrogate too)
     kw_ = _key_array(_key_words(seed))
     _, ws, res, ws_p, res_p = _bufs(lib)
     size = 1 << 18
     while True:
         text = _text_buf(size)
-        rc = lib.fg_gen_text(ctypes.byref(o), kw_, len(kw_), prefix.encode(), ws_p, res_p, text, size)
+        rc = lib.fg_gen_text(ctypes.byref(o), kw_, len(kw_), prefix_b, ws_p, res_p, text, size)
         if rc != TEXT_OVERFLOW:
             break
         size *= 4
@@ -641,7 +645,7 @@ def gen_text(seed, words=False, **kw):
             raise Unsupported("program text too long")
     if rc != OK:
         raise Unsupported(f"fastgen status {rc}")
-    src = text.raw[:res.ntext].decode()
+    src = text.raw[:res.ntext].decode("utf-8", "surrogatepass")
     uses = _uses(res)
     if words:
         w = res.words[:res.nwords] if res.enc_status == OK else None

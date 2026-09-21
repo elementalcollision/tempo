@@ -2045,11 +2045,31 @@ FG_EXPORT int32_t fg_make_program(int64_t seed, const uint32_t *keys, const int3
     return FG_OK;
 }
 
+/* asm.py reads the line `<prefix>N:` as the label <prefix>N, and <prefix>N in
+ * an operand as that symbol, when <prefix>N is one of its names
+ * (_LABEL_RE / _IDENT_RE: [A-Za-z_.$][A-Za-z0-9_.$]*); N is decimal digits, so:
+ * when the prefix is such a name.  With any other prefix asm.py may reject the
+ * text, read it as other statements ("X:nop;" makes each label line a label X
+ * and a nop) or, with leading blanks, as the same labels; encode_gen places
+ * labels by number and cannot tell which, so it declines. */
+static int label_prefix_ok(const char *p)
+{
+    for (int i = 0; p[i]; i++) {
+        unsigned char c = (unsigned char)p[i];
+        int alpha = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c == '.' || c == '$';
+        if (!alpha && !(i > 0 && c >= '0' && c <= '9'))
+            return 0;
+    }
+    return p[0] != 0;
+}
+
 /*
  * One Gen with any constructor arguments: Gen(seed, **opts).generate() as text
- * (label_prefix given here) and its uses; also the words asm.py assembles the
- * text to at address 0 (out->enc_status FG_OK, or FG_UNSUPPORTED when the
- * reference would reject it or this encoder cannot tell).
+ * (label_prefix given here, NUL-terminated bytes) and its uses; also the words
+ * asm.py assembles the text to at address 0 (out->enc_status FG_OK, or
+ * FG_UNSUPPORTED when the reference would reject it or this encoder cannot
+ * tell: labels whose prefix is not an asm name (label_prefix_ok), a program
+ * asm.py rejects).
  */
 FG_EXPORT int32_t fg_gen_text(const fg_opts_t *opts, const uint32_t *key, int32_t nkey, const char *prefix,
                               void *workspace, fg_result_t *out, char *text, int64_t textcap)
@@ -2085,6 +2105,8 @@ FG_EXPORT int32_t fg_gen_text(const fg_opts_t *opts, const uint32_t *key, int32_
     out->ntext = b.n;
     put_uses(out, g, 0);
     out->status = FG_OK;
+    if (g->nlabel > 0 && !label_prefix_ok(prefix))
+        return FG_OK;                           /* enc_status stays FG_UNSUPPORTED */
     {
         sigjmp_buf jb2;
         if ((code = sigsetjmp(jb2, 0)) != 0) {
