@@ -211,3 +211,197 @@ def test_sigterm_during_classification(tmp_path):
     assert not alive, f"left running: {alive}"
     rep = json.loads((tmp_path / "sweep_report.json").read_text())
     assert "aborted" in rep and rep["incomplete_blocks"]
+
+
+# --------------------------------------------------------------------------
+# --classify vector | cpu | both
+
+RECORDED = ("matched", "mismatched", "long", "errors", "causes", "diffs", "new", "not_reproduced", "classify_errors")
+SMALL = ["--backend", "cpu", "--lanes", "64", "--workers", "1", "--iss-lanes", "64", "--classify-workers", "1"]
+
+
+def _run(out, *argv):
+    rc = sweep.main([*argv, *SMALL, "--out", str(out)])
+    blocks = {p.name: json.loads(p.read_text()) for p in sorted(out.glob("generic_*.json"))}
+    return rc, blocks, json.loads((out / "sweep_report.json").read_text())
+
+
+@pytest.mark.parametrize("argv,paths", [
+    # two blocks, 1941 (A1) in the first: its verdict from the vector (1941 is not in the 1-in-16 sample)
+    (["--start", "1937", "--blocks", "2", "--block", "8"],
+     {"cpu": (0, {"mode": 1}, 0), "vector": (1, {}, 0), "both": (0, {"both": 1}, 1)}),
+    # the horizon-600 long-seed case: 1941 runs past the horizon, so it is re-run scalar in every mode
+    (["--start", "1941", "--blocks", "1", "--block", "2", "--horizon", "600"],
+     {m: (0, {"long": None}, 0) for m in ("cpu", "vector", "both")}),
+])
+def test_classify_modes_record_the_same(tmp_path, argv, paths):
+    """--classify cpu, vector and both over the same seeds record the same
+    blocks, field by field (matched, mismatched, long, errors, causes, diffs,
+    new, not_reproduced, classify_errors) and the same totals; only the
+    "classify" summary tells them apart."""
+    runs = {m: _run(tmp_path / m, *argv, "--classify", m) for m in ("cpu", "vector", "both")}
+    rc0, ref, rep0 = runs["cpu"]
+    assert ref and any(b["causes"] == {"A1": 1} for b in ref.values())
+    for m, (rc, blocks, rep) in runs.items():
+        assert rc == 0, m
+        assert sorted(blocks) == sorted(ref)
+        for name, b in blocks.items():
+            assert {k: b[k] for k in RECORDED} == {k: ref[name][k] for k in RECORDED}, (m, name)
+            assert b["classify"]["mode"] == m
+        for k in ("blocks_done", "total", "new", "not_reproduced", "errors", "classify_errors"):
+            assert rep[k] == rep0[k], (m, k)
+        cl = rep["classify"]
+        vector, cpu, checks = paths[m]
+        if cpu == {"long": None}:              # every queued seed is a long one
+            cpu = {"long": sum(len(b["long"]) for b in ref.values())}
+        assert (cl["mode"], cl["vector"], cl["cpu"], cl["checks"]) == (m, vector, cpu, checks)
+        assert cl["disagreements"] == cl["digest_mismatches"] == cl["vector_errors"] == []
+
+
+def _inject(monkeypatch, gpu=None, iss=None, inputs=()):
+    """Faults in the main process of an in-process sweep: gpu {seed: (word,
+    xor)} flips a word of the lane's readout vector as the engine hands it
+    over; iss {seed: (word, xor)} one of the packet's ISS vector; `inputs`:
+    seeds whose net carries a wrong inputs digest."""
+    from lanes import run as lrun
+    real_engine, real_take, real_mismatched = lrun.make_engine, lrun.Stream._take, sweep._Blocks.mismatched
+
+    def make_engine(*a, **k):
+        eng = real_engine(*a, **k)
+        rv = eng.result_vectors
+
+        def result_vectors(lanes):
+            v = rv(lanes)
+            for r, lane in enumerate(lanes):
+                if eng.tags[lane] in (gpu or {}):
+                    w, x = gpu[eng.tags[lane]]
+                    v[r, w] ^= x
+            return v
+        eng.result_vectors = result_vectors
+        return eng
+
+    def take(self, pks, queue, sink):
+        for p in pks:
+            if p.seed in (iss or {}) and p.iss is not None:
+                w, x = iss[p.seed]
+                p.iss = p.iss.copy()
+                p.iss[w] ^= x
+        return real_take(self, pks, queue, sink)
+
+    def mismatched(self, p, diffs, net=None):
+        if p.seed in inputs:
+            net = {**net, "inputs": "0" * 16}
+        return real_mismatched(self, p, diffs, net)
+    monkeypatch.setattr(lrun, "make_engine", make_engine)
+    monkeypatch.setattr(lrun.Stream, "_take", take)
+    monkeypatch.setattr(sweep._Blocks, "mismatched", mismatched)
+
+
+def test_vector_faults_new_verdict(tmp_path, monkeypatch):
+    """A word of a lane's readout vector flipped (a GPU error): for a matching
+    seed (7358) the vector verdict is "new", the CPU re-run matches, and the
+    seed is recorded as not reproduced exactly as the CPU classifier records
+    it; for a mismatching one (7359, A1) the recorded cause is still the CPU's
+    A1. Both are listed as vector/CPU disagreements, and the sweep exits 2."""
+    from lanes.readout import O_DATA
+    _inject(monkeypatch, gpu={7358: (O_DATA + 3, 1), 7359: (O_DATA + 3, 1)})
+    rc, blocks, rep = _run(tmp_path, "--start", "7358", "--blocks", "1", "--block", "2", "--classify", "vector")
+    assert rc == 2
+    (b,) = blocks.values()
+    assert (b["matched"], b["mismatched"], b["causes"]) == (0, [7358, 7359], {"base": 1, "A1": 1})
+    assert b["not_reproduced"] == [{"seed": 7358, "threads": 2, "len": 60}] and b["new"] == []
+    assert b["diffs"]["7358"] == ["data differs at [3]: iss=['0x0'] netlist=['0x1']"]
+    cl = rep["classify"]
+    assert (cl["vector"], cl["cpu"], cl["checks"]) == (0, {"new": 2}, 2)
+    assert cl["disagreements"] == [{"seed": 7358, "fields": ["data"], "cause_vector": "new", "cause_cpu": "base"},
+                                   {"seed": 7359, "fields": ["data"], "cause_vector": "new", "cause_cpu": "A1"}]
+    assert rep["not_reproduced"] == b["not_reproduced"]
+    assert rep["total"] == {"seeds": 2, "matched": 0, "cause:base": 1, "cause:A1": 1}
+
+
+def test_vector_faults_sampled_and_digest(tmp_path, monkeypatch):
+    """--classify-sample 1 (every seed with a known vector cause checked):
+    1941's vector with a word the verdict cannot see flipped (a C2H slot past
+    c2h_n) keeps the vector verdict A1, and only the CPU check finds it; 1942
+    with its ISS vector (not the netlist's) corrupted gets the vector verdict
+    "base", confirmed by the CPU re-run: not reproduced, no disagreement; 1943
+    with a corrupted netlist vector and a wrong inputs digest is re-run on the
+    CPU and its digest mismatch reported. Exit status 2."""
+    from lanes.readout import O_C2H, O_DATA
+    _inject(monkeypatch, gpu={1941: (O_C2H + 3, 0x40), 1943: (O_DATA + 7, 4)}, iss={1942: (O_DATA + 5, 2)},
+            inputs=(1943,))
+    rc, blocks, rep = _run(tmp_path, "--start", "1941", "--blocks", "1", "--block", "3", "--classify", "vector",
+                           "--classify-sample", "1")
+    assert rc == 2
+    (b,) = blocks.values()
+    assert (b["matched"], b["mismatched"], b["causes"]) == (0, [1941, 1942, 1943], {"A1": 1, "base": 2})
+    assert [x["seed"] for x in b["not_reproduced"]] == [1942, 1943]
+    cl = rep["classify"]
+    assert (cl["vector"], cl["cpu"], cl["checks"]) == (0, {"sample": 1, "base": 1, "digest": 1}, 2)
+    assert cl["disagreements"] == [{"seed": 1941, "fields": ["c2h"], "cause_vector": "A1", "cause_cpu": "A1"}]
+    assert [x["seed"] for x in cl["digest_mismatches"]] == [1943]
+    assert cl["digest_mismatches"][0]["lane"] == "0" * 16 != cl["digest_mismatches"][0]["rebuilt"]
+
+
+def test_classify_items_routes(tmp_path):
+    """classify_items in each mode, for 1941 (A1) with the lane's real vector
+    and with nets that must go to the CPU: another inputs digest, cycles at
+    the horizon, no vector, a vector the verdict cannot read."""
+    import numpy as np
+    from lanes import whatif
+    from lanes.jobs import make_job
+    from lanes.readout import to_vector
+    prog = whatif._prog("generic")
+    job = make_job((1941, 60, 3, 2, None))
+    v = whatif.classify(prog, job)
+    assert v[0] == "A1"
+    vec = to_vector(v.got, 2)
+    ok = {"vec": vec, "threads": 2, "cycles": 1100, "inputs": sweep.rebuilt_inputs(job, 1, 16384)}
+    nets = {"vector": ok, "digest": {**ok, "inputs": "f" * 16}, "horizon": {**ok, "cycles": 16384},
+            "no_vector": None, "error": {**ok, "vec": np.zeros(3, np.uint32)}}
+    items = [(1941, str(tmp_path), ["d"], net) for net in nets.values()]
+    out = sweep.classify_items(items, 60, 3, 2, "generic", 0, 64, 1, 16384, "vector", 16)
+    why = {r["classify"].get("why", r["classify"]["path"]): r for _, r in out}
+    assert sorted(why) == sorted(nets)
+    assert all(r["cause"] == "A1" and r["diffs"] == ["d"] for r in why.values())
+    assert why["vector"]["classify"] == {"path": "vector", "cause_vector": "A1"}
+    assert why["digest"]["classify"]["digest"] == {"lane": "f" * 16, "rebuilt": ok["inputs"]}
+    assert "Error" in why["error"]["classify"]["error"] and "check" not in why["error"]["classify"]
+    assert why["vector"]["cause_diffs"][0].startswith("pin_events: iss 79 edges hash")   # hash wording
+    assert why["horizon"]["cause_diffs"] == v[1]                                    # the CPU's edge list
+    out = dict(sweep.classify_items(items[:1], 60, 3, 2, "generic", 0, 64, 1, 16384, "both", 16))
+    assert out[1941]["classify"] == {"path": "cpu", "why": "both", "cause_vector": "A1",
+                                     "check": {"cause_vector": "A1", "cause_cpu": "A1", "fields": []}}
+    out = dict(sweep.classify_items(items[:1], 60, 3, 2, "generic", 0, 64, 1, 16384, "cpu", 16))
+    assert out[1941]["classify"] == {"path": "cpu", "why": "mode"} and out[1941]["cause_diffs"] == v[1]
+
+
+def test_sample_and_exit_status():
+    """The sample is 1 in R by seed, reproducibly; the exit status."""
+    from types import SimpleNamespace
+    s = [x for x in range(1, 16001) if sweep.sampled(x, 16)]
+    assert 850 < len(s) < 1150 and s == [x for x in range(1, 16001) if sweep.sampled(x, 16)]
+    assert sum(x % 2 for x in s) not in (0, len(s))              # not all of one parity
+    assert all(sweep.sampled(x, 1) for x in range(100))
+
+    def sink(**k):
+        cl = {"disagreements": k.pop("disagreements", []), "digest_mismatches": k.pop("digest_mismatches", [])}
+        d = dict(errors=[], classify_errors=[], incomplete={}, total={"seeds": 10}, new=[], not_reproduced=[],
+                 classify=cl)
+        d.update(k)
+        return SimpleNamespace(**d)
+    assert sweep.exit_status(sink(), 10, []) == 0
+    assert sweep.exit_status(sink(not_reproduced=[{"seed": 3}]), 10, []) == 1
+    assert sweep.exit_status(sink(new=[{"seed": 3}]), 10, []) == 1
+    assert sweep.exit_status(sink(not_reproduced=[{"seed": 3}], disagreements=[{"seed": 3}]), 10, []) == 2
+    assert sweep.exit_status(sink(digest_mismatches=[{"seed": 3}]), 10, []) == 2
+    assert sweep.exit_status(sink(classify_errors=[{"seed": 3}]), 10, []) == 2
+    assert sweep.exit_status(sink(), 12, []) == 2 and sweep.exit_status(sink(), 10, [{"pid": 1}]) == 2
+
+
+def test_small_post_classifies_on_the_cpu(tmp_path, capsys):
+    """--classify vector needs --post 64: with less the sweep says so and uses the CPU."""
+    rc, blocks, rep = _run(tmp_path, "--start", "1952", "--blocks", "1", "--block", "1", "--classify", "vector",
+                           "--post", "32")
+    assert rc == 0 and rep["classify"]["mode"] == "cpu"
+    assert "needs --post 64 or more" in capsys.readouterr().out

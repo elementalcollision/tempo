@@ -24,6 +24,21 @@ VLEN = O_DATA + 256
 DATA_WORD0 = 0x300
 
 
+# the vector's fields: (name, offset, words); they cover it exactly
+FIELDS = (("regs", O_REGS, 7), ("regs1", O_REGS1, 7), ("pout", O_POUT, 1), ("pincfg", O_PINCFG, 1),
+          ("haltcode", O_HALT, 1), ("haltcode1", O_HALT1, 1), ("flags", O_FLAGS, 1), ("status", O_STATUS, 1),
+          ("c2h_n", O_C2HN, 1), ("c2h", O_C2H, 4), ("pin_hash", O_HLO, 2), ("pin_count", O_CNT, 1),
+          ("data", O_DATA, 256))
+assert [o for _, o, _ in FIELDS] == sorted(o for _, o, _ in FIELDS) and sum(n for _, _, n in FIELDS) == VLEN
+
+
+def diff_fields(a, b):
+    """The FIELDS in which two readout vectors differ, every word compared
+    (also the C2H slots beyond c2h_n, which from_vector drops)."""
+    a, b = np.asarray(a, np.uint32), np.asarray(b, np.uint32)
+    return [name for name, o, n in FIELDS if not np.array_equal(a[o:o + n], b[o:o + n])]
+
+
 def to_vector(st, threads):
     v = np.zeros(VLEN, np.uint32)
     v[O_REGS:O_REGS + 7] = st["regs"]

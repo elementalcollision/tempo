@@ -4,7 +4,7 @@ running total, so a night's run ends with the seeds whose cause is new.
 
     python -m lanes.sweep --start 100001 --blocks 10 [--block 100000] [--threads 2] [--len 60]
                           [--netlist generic] [--lanes 16384] [--workers 16] [--classify-workers 4]
-                          [--out lanes/build/sweep]
+                          [--classify both|vector|cpu] [--classify-sample 16] [--out lanes/build/sweep]
 
 All blocks stream through one program supply and one netlist loop (run.Stream),
 so the pipeline fills and drains once per sweep, not once per block.
@@ -17,19 +17,46 @@ settled and all its classifications are back. The workers' coverage, category
 counts and timing are totals over the sweep, in sweep_report.json at the end
 (the workers send them when they finish).
 
+--classify says where a mismatching seed's verdict comes from.
+  cpu     the CPU re-run of every seed (whatif.classify_many), as before.
+  vector  whatif.vector_verdict on the readout vector the lane was harvested
+          with (run.Stream's net), which saves the CPU netlist re-run: a
+          lane's compared state does not change after DONE with --post 64,
+          so that vector is the one the re-run reads at DONE (lanes/README.md).
+          The CPU re-run still runs, and gives the recorded verdict, for: a
+          vector verdict "base" or "new" (so those mean what they always
+          meant, and "new" keeps the edge-list diffs); a lane whose inputs
+          digest (the image, boot waveform and packed schedule it ran) differs
+          from the rebuilt seed's; a lane whose cycles from load to DONE
+          reached --horizon (TIME < cycles, so a lane below it applied only
+          stimulus events the horizon keeps: its run is the whole-schedule
+          run); an exception in the vector path; and a deterministic 1 in
+          --classify-sample of the rest, chosen by a hash of the seed.
+  both    (the default for now) the CPU re-run is recorded for every seed,
+          and the vector verdict is computed too.
+Wherever both verdicts exist, the vector is compared word by word with the
+re-run's readout and the causes with each other. With --post below 64 the
+sweep says so and classifies on the CPU. Each block report, and
+sweep_report.json, has a "classify" summary beside the recorded fields
+(which are the same in every mode): verdicts from the vector, CPU re-runs by
+reason, the checks made, and every disagreement {seed, fields, cause by
+vector, cause by CPU} and digest mismatch.
+
 Nothing is dropped quietly: a classification that fails is retried seed by
 seed, and a seed that still fails is reported under "classify_errors" with its
 diffs; a block that cannot complete (a supply worker died, or the sweep was
 aborted) still gets its JSON, marked "incomplete", with what it found. Exit
-status: 2 if any seed could not be built, run or classified, or a block is
-incomplete; else 1 if a mismatch has a new cause or does not reproduce on the
-scalar re-run; else 0.
+status: 2 if any seed could not be built, run or classified, a block is
+incomplete, or the vector and the CPU re-run disagree or a digest differs;
+else 1 if a mismatch has a new cause or does not reproduce on the scalar
+re-run; else 0.
 """
 from __future__ import annotations
 
 import argparse
 import collections
 import concurrent.futures as cf
+import hashlib
 import json
 import multiprocessing as mp
 import os
@@ -43,48 +70,188 @@ from . import run as lrun
 from . import whatif
 
 CLASSIFY_CHUNK = 64      # mismatching seeds per classification task (one CPU netlist)
+MODES = ("both", "vector", "cpu")
+VECTOR_MIN_POST = 64     # --classify vector/both: the post-halt window verified (latest change after a HALT ~49 cycles)
+SAMPLE = 16              # --classify vector: 1 in SAMPLE of the seeds with a known vector cause re-run on the CPU
 
 
-def classify_items(items, length, h2c_words, threads, netlist, time0, post, half):
-    """Pool worker. items: [(seed, block dir, diffs)], diffs None for a seed
-    that ran past the stimulus horizon (re-run scalar with the whole schedule
-    first). Saves each mismatching seed's program as fail_seed<N>.s in its
-    block's directory and classifies them together (whatif.classify_many),
-    falling back to one seed at a time if that fails. Returns [(seed, result)],
-    result {"long_matched": True}, {"diffs", "cause", "cause_diffs"} or
-    {"diffs", "classify_error"}."""
+def sampled(seed, rate):
+    """Whether `seed` is in the deterministic 1-in-`rate` sample: by a hash of
+    the seed, not seed % rate (the generator's choices depend on the low bits
+    of the seed, e.g. its parity)."""
+    if rate <= 1:
+        return True
+    h = hashlib.blake2b(int(seed).to_bytes(8, "little", signed=True), digest_size=4).digest()
+    return int.from_bytes(h, "little") % rate == 0
+
+
+def rebuilt_inputs(job, half, horizon):
+    """jobs.inputs_digest of what a harness lane is given for `job` (make_job
+    without a horizon): its words, boot waveform and schedule packed to the
+    horizon."""
+    from . import host
+    from .jobs import inputs_digest
+    from .sim_cpu import pack_schedule
+    return inputs_digest(job.words, host.boot_wave_np(job.h2c, job.irq_mask, job.threads, half),
+                         pack_schedule(job.schedule, horizon))
+
+
+def _vector_path(seed, job, net, info, time0, post, half, horizon, mode, sample):
+    """--classify vector / both for one seed with a readout vector: fills info
+    (why the CPU re-run is needed, the digests if they differ, the vector
+    verdict's cause) and returns the vector verdict when it is the one to
+    record (vector mode, known cause, not sampled), else None."""
+    try:
+        got = rebuilt_inputs(job, half, horizon)
+        if got != net["inputs"]:
+            info["why"] = "digest"
+            info["digest"] = {"lane": net["inputs"], "rebuilt": got}
+            return None
+        if net["cycles"] >= horizon:
+            info["why"] = "horizon"
+            return None
+        cause, cdiffs = whatif.vector_verdict(job, net["vec"], net["threads"], time0, post)
+    except Exception:
+        info["why"] = "error"
+        info["error"] = traceback.format_exc(limit=4)
+        return None
+    info["cause_vector"] = cause
+    if mode == "both":
+        info["why"] = "both"
+    elif cause in ("base", "new"):
+        info["why"] = cause
+    elif sampled(seed, sample):
+        info["why"] = "sample"
+    else:
+        info["path"] = "vector"
+        return cause, cdiffs
+    return None
+
+
+def classify_items(items, length, h2c_words, threads, netlist, time0, post, half, horizon=None, mode="cpu",
+                   sample=SAMPLE):
+    """Pool worker. items: [(seed, block dir, diffs[, net])], diffs None for a
+    seed that ran past the stimulus horizon (re-run scalar with the whole
+    schedule first), net the lane's run.Stream net (or None). Saves each
+    mismatching seed's program as fail_seed<N>.s in its block's directory and
+    classifies them: from the lane's readout vector where --classify (`mode`)
+    allows it, the others together on the CPU (whatif.classify_many), falling
+    back to one seed at a time if that fails. Returns [(seed, result)], result
+    {"long_matched": True}, {"diffs", "cause", "cause_diffs"} or {"diffs",
+    "classify_error"}, each with "classify": {"path": "vector" or "cpu", "why"
+    (the CPU's reason: mode, both, long, no_vector, digest, horizon, error,
+    base, new, sample), "cause_vector" (the vector verdict's cause, when there
+    is one), "check" {"cause_vector", "cause_cpu", "fields"} when the CPU
+    re-run checked a vector verdict (fields: lanes.readout.diff_fields of the
+    lane's vector and the re-run's), "digest" {"lane", "rebuilt"} when the
+    inputs differ, "error" (a traceback) when the vector verdict failed}."""
     from .jobs import make_job
+    from .readout import diff_fields, to_vector
+    if mode not in MODES:
+        raise ValueError(f"classify mode {mode!r}: one of {MODES}")
+    if mode != "cpu" and horizon is None:
+        raise ValueError("classifying from readout vectors needs the stimulus horizon")
     prog = whatif._prog(netlist)
     out, todo = [], []
-    for seed, bdir, diffs in items:
+    for item in items:
+        seed, bdir, diffs = item[:3]
+        net = item[3] if len(item) > 3 else None
+        info = {"path": "cpu"}
         try:
             job = make_job((seed, length, h2c_words, threads, None))
             if diffs is None:
+                info["why"] = "long"
                 _, _, diffs = lrun.scalar_pair(prog, job, time0, post, half)
                 if not diffs:
-                    out.append((seed, {"long_matched": True}))
+                    out.append((seed, {"long_matched": True, "classify": info}))
                     continue
             os.makedirs(bdir, exist_ok=True)
             with open(os.path.join(bdir, f"fail_seed{seed}.s"), "w") as f:
                 f.write(job.src)
-            todo.append((seed, job, diffs))
         except Exception:                       # diffs None: a long seed whose re-run failed
-            out.append((seed, {"diffs": diffs, "classify_error": traceback.format_exc(limit=4)}))
+            out.append((seed, {"diffs": diffs, "classify_error": traceback.format_exc(limit=4), "classify": info}))
+            continue
+        if "why" not in info:
+            if mode == "cpu":
+                info["why"] = "mode"
+            elif net is None:
+                info["why"] = "no_vector"
+            else:
+                v = _vector_path(seed, job, net, info, time0, post, half, horizon, mode, sample)
+                if v is not None:
+                    out.append((seed, {"diffs": diffs, "cause": v[0], "cause_diffs": v[1], "classify": info}))
+                    continue
+        todo.append((seed, job, diffs, net, info))
     try:
-        res = whatif.classify_many(prog, [job for _, job, _ in todo], time0, post, half)
+        res = whatif.classify_many(prog, [t[1] for t in todo], time0, post, half)
     except Exception:
         res = []
-        for _, job, _ in todo:                  # isolate the seed that fails
+        for t in todo:                          # isolate the seed that fails
             try:
-                res.append(whatif.classify(prog, job, time0, post, half))
+                res.append(whatif.classify(prog, t[1], time0, post, half))
             except Exception:
                 res.append(("error", traceback.format_exc(limit=4)))
-    for (seed, _, diffs), (cause, cdiffs) in zip(todo, res):
+    for (seed, _, diffs, net, info), v in zip(todo, res):
+        cause, cdiffs = v
         if cause == "error":
-            out.append((seed, {"diffs": diffs, "classify_error": cdiffs}))
-        else:
-            out.append((seed, {"diffs": diffs, "cause": cause, "cause_diffs": cdiffs}))
+            out.append((seed, {"diffs": diffs, "classify_error": cdiffs, "classify": info}))
+            continue
+        if "cause_vector" in info:              # the CPU re-run checks the vector verdict
+            got = getattr(v, "got", None)        # whatif.Verdict: the re-run's netlist state
+            fields = (diff_fields(net["vec"], to_vector(got, net["threads"])) if got is not None
+                      else ["(the re-run's netlist lane did not finish)"])
+            info["check"] = {"cause_vector": info["cause_vector"], "cause_cpu": cause, "fields": fields}
+        out.append((seed, {"diffs": diffs, "cause": cause, "cause_diffs": cdiffs, "classify": info}))
     return out
+
+
+def disagrees(check):
+    """A vector verdict the CPU re-run contradicts: another cause, or a lane
+    vector that is not the re-run's readout word for word."""
+    return bool(check["fields"]) or check["cause_vector"] != check["cause_cpu"]
+
+
+def classify_summary(results, mode, sample):
+    """The "classify" part of a block report from its seeds' results."""
+    s = {"mode": mode, "sample": sample, "vector": 0, "cpu": {}, "checks": 0, "disagreements": [],
+         "digest_mismatches": [], "vector_errors": []}
+    for seed in sorted(results):
+        info = results[seed].get("classify")
+        if info is None:                        # the whole classification task failed
+            s["cpu"]["task_failed"] = s["cpu"].get("task_failed", 0) + 1
+            continue
+        if info["path"] == "vector":
+            s["vector"] += 1
+        else:
+            s["cpu"][info["why"]] = s["cpu"].get(info["why"], 0) + 1
+        chk = info.get("check")
+        if chk is not None:
+            s["checks"] += 1
+            if disagrees(chk):
+                s["disagreements"].append({"seed": seed, "fields": chk["fields"],
+                                           "cause_vector": chk["cause_vector"], "cause_cpu": chk["cause_cpu"]})
+        if "digest" in info:
+            s["digest_mismatches"].append({"seed": seed, **info["digest"]})
+        if "error" in info:
+            s["vector_errors"].append({"seed": seed, "error": info["error"]})
+    return s
+
+
+def add_summary(total, s):
+    """Add a classify summary (a block's, or a sweep's in lanes.fleet) to a running one."""
+    if total.get("mode") not in (None, s.get("mode")):
+        total["mode"] = "mixed"
+    else:
+        total["mode"] = s.get("mode")
+    total["sample"] = s.get("sample", total.get("sample"))
+    total["vector"] = total.get("vector", 0) + s.get("vector", 0)
+    cpu = total.setdefault("cpu", {})
+    for k, v in s.get("cpu", {}).items():
+        cpu[k] = cpu.get(k, 0) + v
+    total["checks"] = total.get("checks", 0) + s.get("checks", 0)
+    for k in ("disagreements", "digest_mismatches", "vector_errors"):
+        total.setdefault(k, []).extend(s.get(k, []))
+    return total
 
 
 def _classify_init(nice):
@@ -173,6 +340,8 @@ class _Blocks:
         self.inflight = []                # (future, items)
         self.total = collections.Counter()
         self.new, self.not_reproduced, self.errors, self.classify_errors = [], [], [], []
+        self.mode, self.sample = getattr(a, "classify", "cpu"), getattr(a, "classify_sample", SAMPLE)
+        self.classify = add_summary({}, classify_summary({}, self.mode, self.sample))
         self.incomplete = {}
         self.recorded = set()
         self.done = 0
@@ -190,7 +359,8 @@ class _Blocks:
 
     def _submit(self, items):
         a = self.a
-        args = (items, a.len, a.h2c, a.threads, a.netlist, self.time0, a.post, a.half)
+        args = (items, a.len, a.h2c, a.threads, a.netlist, self.time0, a.post, a.half, a.horizon, self.mode,
+                self.sample)
         try:
             fut = self.pool.submit(classify_items, *args)
         except cf.process.BrokenProcessPool:     # a classification worker died earlier: start afresh
@@ -201,9 +371,9 @@ class _Blocks:
         print(f"   classifying {len(items)} seeds ({sum(1 for i in items if i[2] is None)} past the horizon, "
               f"re-run scalar first); {len(self.inflight)} tasks in flight", flush=True)
 
-    def _queue(self, blk, seed, diffs):
+    def _queue(self, blk, seed, diffs, net=None):
         blk["queued"].append(seed)
-        self.buf.append((seed, str(self.out / self.tag(blk)), diffs))
+        self.buf.append((seed, str(self.out / self.tag(blk)), diffs, net))
         if len(self.buf) >= CLASSIFY_CHUNK:
             self._submit(self.buf)
             self.buf = []
@@ -223,9 +393,9 @@ class _Blocks:
         blk["matched"] += 1
         self._settled(b, blk)
 
-    def mismatched(self, p, diffs):
+    def mismatched(self, p, diffs, net=None):
         b, blk = self._block(p.seed)
-        self._queue(blk, p.seed, diffs)
+        self._queue(blk, p.seed, diffs, net)
         self._settled(b, blk)
 
     def long(self, p):
@@ -272,12 +442,22 @@ class _Blocks:
             results = fut.result()
         except Exception:                       # the task raised, or its worker died
             err = traceback.format_exc(limit=4)
-            results = [(seed, {"diffs": diffs, "classify_error": err}) for seed, _, diffs in items]
+            results = [(seed, {"diffs": diffs, "classify_error": err}) for seed, _, diffs, *_ in items]
         touched = set()
         for seed, res in results:
             b, blk = self._block(seed)
             blk["results"][seed] = res
             touched.add(b)
+            info = res.get("classify", {})
+            if "digest" in info:
+                print(f"seed {seed}: INPUTS DIGEST MISMATCH: the lane ran {info['digest']['lane']}, the rebuilt "
+                      f"seed gives {info['digest']['rebuilt']} (classified on the CPU)", flush=True)
+            if "error" in info:
+                print(f"seed {seed}: the vector verdict failed (classified on the CPU): {info['error']}", flush=True)
+            chk = info.get("check")
+            if chk is not None and disagrees(chk):
+                print(f"seed {seed}: VECTOR/CPU DISAGREEMENT: fields {chk['fields']}, cause by vector "
+                      f"{chk['cause_vector']}, by the CPU re-run {chk['cause_cpu']}", flush=True)
         for b in sorted(touched):
             self._maybe_record(b)
 
@@ -309,7 +489,7 @@ class _Blocks:
              "settled_s": blk.get("settled_s"), "recorded_s": round(time.perf_counter() - self.t0, 1),
              "netlist": a.netlist, "backend": a.backend, "lanes": a.lanes, "threads": a.threads, "len": a.len,
              "h2c": a.h2c, "post": a.post, "horizon": a.horizon, "half": a.half, "time0": self.time0,
-             "workers": a.workers}
+             "workers": a.workers, "classify": classify_summary(res, self.mode, self.sample)}
         if not complete:
             d["incomplete"] = True
             d["settled"] = blk["settled"]
@@ -327,6 +507,7 @@ class _Blocks:
         self.not_reproduced.extend(not_reproduced)
         self.errors.extend(blk["errors"])
         self.classify_errors.extend(classify_errors)
+        add_summary(self.classify, d["classify"])
         self.write_report()
         print(f"== block {tag}: {d['matched']}/{a.block} match, causes {dict(causes)}"
               + (f", {len(cerr)} NOT CLASSIFIED" if cerr else "") + ("" if complete else " (INCOMPLETE)")
@@ -351,7 +532,7 @@ class _Blocks:
     def report(self):
         rep = {"blocks_done": self.done, "total": dict(self.total), "new": self.new,
                "not_reproduced": self.not_reproduced, "errors": self.errors,
-               "classify_errors": self.classify_errors, "hours": self.hours()}
+               "classify_errors": self.classify_errors, "classify": self.classify, "hours": self.hours()}
         if self.incomplete:
             rep["incomplete_blocks"] = self.incomplete
         return rep
@@ -372,6 +553,12 @@ def main(argv=None):
     ap.set_defaults(backend="mlx", lanes=16384, workers=16)
     ap.add_argument("--classify-workers", type=int, default=4,
                     help="processes classifying mismatches (and re-running long seeds) during the sweep")
+    ap.add_argument("--classify", default="both", choices=MODES,
+                    help="where a mismatch's verdict comes from: the lane's readout vector (vector), the CPU "
+                         "re-run (cpu), or the CPU re-run with the vector verdict checked against it (both)")
+    ap.add_argument("--classify-sample", type=int, default=SAMPLE,
+                    help="--classify vector: re-run 1 in this many of the seeds with a known vector cause on the "
+                         "CPU and compare (1: every one)")
     ap.add_argument("--out", default=str(ROOT / "lanes" / "build" / "sweep.noindex"))  # .noindex: Spotlight skips it
     ap.add_argument("--assign-dir", default=None,
                     help="take whole blocks from lanes.fleet's assignment files in this directory "
@@ -379,6 +566,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.blocks < 1 or a.block < 1:
         ap.error("--blocks and --block must be positive")
+    if a.classify_sample < 1:
+        ap.error("--classify-sample must be positive")
+    if a.classify != "cpu" and a.post < VECTOR_MIN_POST:
+        print(f"--classify {a.classify} needs --post {VECTOR_MIN_POST} or more (the post-halt window in which a "
+              f"lane's compared state is verified to settle); --post {a.post}: classifying on the CPU", flush=True)
+        a.classify = "cpu"
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     with lrun.sigterm_as_exit():
@@ -426,8 +619,27 @@ def _sweep(a, out):
           f"included); {dict(sink.total)}; new {len(sink.new)}, not reproduced {len(sink.not_reproduced)}, "
           f"errors {len(sink.errors)}, classification errors {len(sink.classify_errors)}, "
           f"incomplete blocks {len(sink.incomplete)}", flush=True)
-    if sink.errors or sink.classify_errors or sink.incomplete or supply.dead \
-            or sink.total["seeds"] != n_seeds:
+    cl = sink.classify
+    print(f"classification ({cl['mode']}): {cl['vector']} verdicts from the lanes' vectors, CPU re-runs "
+          f"{cl['cpu']}, {cl['checks']} vector verdicts checked on the CPU, {len(cl['disagreements'])} "
+          f"disagreements, {len(cl['digest_mismatches'])} digest mismatches, {len(cl['vector_errors'])} "
+          "vector verdicts that failed", flush=True)
+    for x in cl["disagreements"]:
+        print(f"  DISAGREEMENT seed {x['seed']}: fields {x['fields']}, cause by vector {x['cause_vector']}, "
+              f"by the CPU re-run {x['cause_cpu']}", flush=True)
+    for x in cl["digest_mismatches"]:
+        print(f"  DIGEST MISMATCH seed {x['seed']}: lane {x['lane']}, rebuilt {x['rebuilt']}", flush=True)
+    return exit_status(sink, n_seeds, supply.dead)
+
+
+def exit_status(sink, n_seeds, dead):
+    """2 if a seed could not be built, run or classified, a block is
+    incomplete, a supply worker died, or the vector and CPU verdicts disagree
+    or a lane's inputs digest differs from the rebuilt seed's; else 1 if a
+    mismatch has a new cause or does not reproduce on the CPU re-run; else 0."""
+    cl = sink.classify
+    if sink.errors or sink.classify_errors or sink.incomplete or dead or sink.total["seeds"] != n_seeds \
+            or cl["disagreements"] or cl["digest_mismatches"]:
         return 2
     return 1 if (sink.new or sink.not_reproduced) else 0
 
