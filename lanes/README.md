@@ -342,6 +342,40 @@ reference is now `cosim.common.make_program` itself, and the fingerprint
 reads the files of the modules the process imported. `tests/test_fastgen.py` carries a 3,000-program version plus those
 cases, the build cache and the fallback paths (15 s).
 
+Where a sweep's time goes with fastgen (2026-09-21, the mini, 1M-seed
+sweeps as above). This used an instrumented driver around the unchanged
+sweep, macOS `sample` and per-thread CPU. The main process is not the limit:
+- **Main loop:** 53 ms per iteration, a 42 ms GPU step (the same with 3,000
+  or 16,000 live lanes) plus 11 ms of host work. It loads about 513 packets
+  per iteration, everything the supply buffer holds, which is nearly empty.
+- **Threads:** the main thread waits in `mx.eval` 74% of the time (it
+  releases the GIL, checked), and the reader thread uses about 20% of a core.
+- **GPU:** 18-20% of its lane-cycles are useful, so it could take about five
+  times as many programs.
+
+The machine's CPU is the limit. A million programs cost about 1,040
+CPU-seconds on its 12 cores (8 performance, 4 efficiency):
+- **Workers:** about 0.75 ms per program. The ISS is about 0.34 ms. The
+  build is about 0.25 ms, of which the stimulus schedule is 61% (it draws
+  every pin's toggles to MAX_CYCLES = 300,000, about 52,000 random numbers)
+  and the 1-in-64 reference check 16%.
+- **Classification:** about 0.2 ms per program, spread over 4 processes.
+  With 2 the run waits for classification at the end (136.6 s). Per
+  mismatching seed on the M5 Max it takes about 108 ms: 66 ms re-simulating
+  on the CPU netlist, 25 ms of scalar ISS variants, 17 ms rebuilding the
+  program and the whole schedule.
+- **Main process:** about 0.04 ms per program.
+
+The workers' "waiting for the main process" (22% of their time) is a
+symptom of the CPU limit, not of the transport:
+- On an idle machine the pipes carry 142,000 packets/s.
+- Under load, socket pairs with 8 MB buffers cut the workers' waiting from
+  223 s to 27 s, but their build and ISS got slower by as much. The wall
+  time was unchanged (122.0 / 120.4 s against 123.1 / 119.9 s).
+- 8, 10 or 12 workers take the same time.
+
+All these runs gave identical results block by block.
+
 Metal kernel (2026-09-21, M5 Max; medians of interleaved runs in fresh
 processes while other jobs shared the machine, so approximate). The kernel ran
 one thread per 32-lane word through all 22,894 gates as straight-line code
