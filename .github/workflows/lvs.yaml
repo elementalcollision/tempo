@@ -4,9 +4,10 @@ name: lvs
 # (https://github.com/elementalcollision/retrace, docs/TEMPO_LVS.md there): a second,
 # independently built extractor reads the hardened GDS and checks it against this
 # design's own DEF, final netlist and LEF -- placements, net partition vs DEF and vs
-# nl.v, pin names and pin geometry vs the LEF, electrical sanity, cell geometry vs
-# the PDK -- and against RETRACE's KLayout-based extractor. Independent of LibreLane's
-# Magic/Netgen LVS.
+# nl.v, pin names and pin geometry vs the LEF, electrical sanity including supply
+# separation, cell geometry vs the PDK -- and against RETRACE's KLayout-based extractor.
+# Six faults planted in a copy of the GDS must each be reported where they were planted.
+# Independent of LibreLane's Magic/Netgen LVS.
 #
 # Runs after the gds job (called from gds.yaml, same run's GDS_logs artifact) or by
 # hand against an earlier hardening (workflow_dispatch). GitHub-hosted runner only:
@@ -28,7 +29,7 @@ on:
 
 env:
   # RETRACE is pinned to a reviewed commit; bump deliberately.
-  RETRACE_SHA: 2ff89c353341a3f676ec7ab9033db0f4e5c9931d
+  RETRACE_SHA: d3a46a64875019e8c58203155d986473e3de6cd3
   # Same IHP-Open-PDK revision as TinyTapeout/tt-gds-action@ihp-cmos5l installs.
   IHP_PDK_REV: 2bbec755dc67ca3db0261c3d6163e15735d66710
 
@@ -109,7 +110,7 @@ jobs:
           {
             echo '### Independent LVS (RETRACE `'"${RETRACE_SHA:0:7}"'`)'
             echo '```'
-            grep -E '^(extraction|\(a\)|\(b\)|\(c\)|\(d\)|\(d2\)|\(e\)|\(f\))' ../lvs_report.txt | cut -c1-200
+            grep -E '^(extraction|\(a\)|\(b\)|\(c\)|\(d\)|\(d2\)|\(e\)|\(f\))' ../lvs_report.txt | cut -c1-300
             tail -n 1 ../lvs_tests.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
