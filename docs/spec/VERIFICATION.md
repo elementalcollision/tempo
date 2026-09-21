@@ -158,9 +158,10 @@ the RTL under Icarus fail there with the same diff.
 * 500,000 single-thread seeds (100,001-600,000) in 11 minutes: 499,419
   match; the 581 mismatches are 253 A1, 257 findings 17/18, 58 finding 15
   and 13 finding 16, none new.
-* Throughput: the Metal evaluator does 6.8 / 17 / 50 / 82 M lane-cycles/s at
-  4K / 16K / 64K / 128K lanes, the numpy one 0.85 M at 4K lanes (the mini's
-  M4 Pro GPU: 12 M at 16K lanes). The first end-to-end harness checked about
+* Throughput: the Metal evaluator does 63 / 176 / 252 / 227 M lane-cycles/s
+  at 4K / 16K / 64K / 128K lanes since the 2026-09-21 rework (6.8 / 17 / 50 /
+  82 M before), the numpy one 0.85 M at 4K lanes (the mini's M4 Pro GPU: 101
+  M at 16K lanes during a sweep, 10 M before). The first end-to-end harness checked about
   1,000 programs/s (3.7 million an hour); building the programs in Python
   (`make_program`, mostly the assembler) was the limit, not the simulation.
   The streaming supply (`lanes/pipeline.py`) fixes that with long-lived
@@ -188,6 +189,20 @@ the RTL under Icarus fail there with the same diff.
     (3,000,001-11,000,000) in two 4M runs, 8,440 and then 10,293 programs/s
     including classification, all 8,716 mismatches known causes (6,141 A1,
     2,001 finding 15, 573 finding 16, 1 finding 15 + A1).
+  - The Metal kernel now splits each word's logic over 16 SIMD groups and
+    reads the state as uint4 quads (a 256-cycle step at 16,384 lanes 10
+    times faster on the M5 Max), and the vectorised ISS costs 26-30% less
+    per program (the mini / the M5 Max). Both are exact. The kernel is bit-identical to the numpy
+    evaluator (`test_sim_mlx`, on the M5 Max and the mini), and on the mini
+    every per-seed readout digest of seeds 5,000,001-6,000,000 equals the old
+    kernel's. The ISS equals the previous VecISS in every state array on
+    28,100 programs and stays in lockstep with `iss.py`. A million-seed
+    sweep on the mini (2,000,001-3,000,000) went from 196.9 to 173.3 s
+    (5,771 programs/s), identical block by block. The workers building
+    programs now set the pace. The mini's M4 Pro miscompiled the first
+    version of the kernel's thread indexing (one gate wrong in one lane):
+    `test_sim_mlx` caught it there, and the kernel now uses the form that
+    both GPUs compile correctly (`lanes/README.md`, Metal kernel).
 * Mutation and fault simulation at scale: see section 4b.
 
 ## 4. Protocol peer models (L3)

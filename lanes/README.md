@@ -145,6 +145,7 @@ reproduce; 0, only known causes.
 | fleet | 4,000,000 two-thread seeds (3,000,001-7,000,000) on the M5 Max (16 workers) and the mini (10 workers), `lanes/fleet.py` | 474 s including classification, 8,440 programs/s: 3,995,617 match; 4,383 mismatches, all known causes (3,055 A1, 1,040 finding 15, 288 finding 16) |
 | streamed fleet, the mini alone | 4,000,000 two-thread seeds (15,000,001-19,000,000), one long sweep taking blocks as handed out | 710 s including classification, 5,635 programs/s (four 1M segments: 771 s); lanes 89% busy; 3,995,713 match; 4,287 mismatches, all known causes |
 | fleet, after the host-side speed-ups | 4,000,000 two-thread seeds (7,000,001-11,000,000), same machines | 389 s including classification, 10,293 programs/s (M5 Max 140-146 s per million, the mini 194 s): 3,995,667 match; 4,333 mismatches, all known causes (3,086 A1, 961 finding 15, 285 finding 16, 1 finding 15 + A1) |
+| Metal kernel and VecISS rework, the mini (2026-09-21) | 1,000,000 two-thread seeds (2,000,001-3,000,000), `lanes/sweep.py --workers 10`, interleaved with e280b48 (before the rework) | 173.3 / 174.0 s including classification, 5,771 / 5,749 programs/s (e280b48: 196.9 / 197.6 s); identical block by block to the per-block sweep (998,880 match; 1,120 mismatches, all known causes). The kernel's raw rate went from 10.3 to 101 M lane-cycles/s, so only 11% of its lane-cycles are useful (84% before): the workers set the pace (1.08 ms building and 0.42 ms of ISS per program). Also identical: 32,768 lanes 179.3 s, 12 workers 175.9 s (neither helps); `--iss-lanes 8192` 167.4 / 167.8 / 168.1 s, 5,975 programs/s at best (against 173.3-181.9 s for 4,096, interleaved), now the default cap |
 | M6 | the RTL mutation catalogue (`test/mutation/campaign.py`) and gate-level stuck-at faults at scale | 33 of the 45 mutants that change the netlist killed with ~4,094 programs each (the campaign's 6-seed co-simulation: 7); the survivors are host-side paths, r0 writes, reset timing, one equivalent mutant and two generator gaps. 4,096 stuck-at faults, one per 32-lane group of one netlist: 74.7% (generic) / 75.8% (signoff) detected with 256 programs each (VERIFICATION.md 4b) |
 
 Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
@@ -316,6 +317,30 @@ a register-pressure scheduler for the blocks, `max_total_threads_per_threadgroup
 another MUX form (no change). The first launch compiles the kernel (~8 s; Metal
 caches it for later processes).
 
+A compiler finding (2026-09-21, the mini's M4 Pro). Taking the SIMD group from
+Metal's `simdgroup_index_in_threadgroup` attribute, not the thread's position,
+made `test_sim_mlx` fail there, always at cycle 464: one lane's `rx_shreg_q`
+got a bit at the wrong index (the attributes give the same values as the
+position on both GPUs, checked). The state before that cycle and the lane's
+inputs equal `sim_cpu`'s, and no flipped input bit gives the GPU's result.
+Replaying the Comb block that stores those flops in Python gives `sim_cpu`'s
+values, and one wrong value in it (the gate `v3914 = Q501.z | ~Q197.w`, or the
+quad component feeding its only partner) reproduces what the GPU stored for
+all 265 of the block's flops. The same source is exact on the M5 Max. An extra
+barrier per cycle, one cycle per launch and a fresh working buffer each launch
+change nothing, and checking every ballot's active mask (unrelated code) makes
+it pass. So the M4 Pro's shader compiler miscompiled that variant. The kernel
+keeps the position-derived indices, which are exact on both GPUs: the tests
+pass on both, and on the mini `run.main --backend mlx` over seeds
+5,000,001-6,000,000 gives every seed's readout digest identical to the old
+per-word kernel's (the tree of 2026-09-19, before batched loading), with the
+same 1,118 mismatches and diffs (223.5 -> 147.3 s wall, the workers' gains
+included; the kernel's raw rate 10.4 -> 102 M lane-cycles/s, so 12% of its
+lane-cycles are useful instead of 80%: the lanes now wait for the workers'
+programs). A kernel change is therefore checked on both GPUs, against
+`sim_cpu` (the tests) and against an earlier kernel over many seeds
+(`run.main --save-vectors`), before its results count.
+
 Vectorised ISS costs (2026-09-21, M5 Max, one worker in-process, 4,096 ISS
 lanes, 12,000 two-thread seeds; five alternating runs in fresh processes each
 while other sessions loaded the machine, so approximate). A VecISS cycle costs
@@ -344,7 +369,9 @@ with fewer than 512 lanes still running, at 0.15-0.3 ms each, where the fixed
 cost dominates. More ISS lanes amortize the fixed cost: `--iss-lanes 8192`
 costs 0.17-0.24 ms per program in steady state (one process / six concurrent
 ones) against 0.23-0.33 at 4,096, for ~40 MB more per worker and a longer
-pipeline fill (not the default; to be measured on the mini). Tried and
+pipeline fill. On the mini a million-seed sweep takes 167.4-168.1 s with it
+against 173.3-181.9 s (three runs each, interleaved; ISS 0.33 against 0.43 ms
+per program), so it is now the default cap (`run.ISS_LANES_MAX`). Tried and
 dropped: one handler call per group of similar mnemonics (1% faster), skipping
 blocked WAITT / SIN retries before the execute pipeline and the watcher on
 whole arrays (both slower: per-call cost, not lane count, dominates at these
@@ -355,7 +382,10 @@ lists, each cycle path forced, 64 to 4,096 lanes), directed checks of every
 rewritten formula on random states, the lockstep against `tools/tempo/iss.py`
 at `LANES_LOCKSTEP_N=1024`, and the worker's packets and coverage for 12,000
 seeds hash identically; `tests/test_iss_vec.py` runs the two cycle paths side
-by side and checks `readout_vectors` against `to_vector(result())`.
+by side and checks `readout_vectors` against `to_vector(result())`. On the
+mini, `run.main` over seeds 5,000,001-5,300,000 (numpy netlist) gives the same
+332 mismatching seeds with the same diffs, and the same readout digest for
+every seed, as the tree of 2026-09-19.
 
 ## Limits and choices
 
