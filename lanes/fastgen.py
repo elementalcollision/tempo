@@ -59,13 +59,13 @@ CLI (large equivalence runs against the reference, in parallel processes)::
 """
 from __future__ import annotations
 
-import array as _array
 import ctypes
 import hashlib
 import os
 import platform
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -135,7 +135,6 @@ _lock = threading.Lock()
 _tls = threading.local()
 _NAMES = {}
 _FLAGS_CACHE = {}
-_U32 = next((c for c in "IL" if _array.array(c).itemsize == 4), None)
 
 
 # --------------------------------------------------------------------------
@@ -266,6 +265,7 @@ _SELF_TEST = (
     (4, 45, ("mem", "pins", "sig", "watch", "fifo"), 2, 1, False),
     (6, 30, ALL_OPS, 0, 2, False),
     (2 ** 40 + 3, 24, ALL_OPS, 4, 2, True),
+    (2 ** 64 + 5, 30, ALL_OPS, 2, 2, True),          # outside int64: the seeding keys from _key_words
     (-77, 16, ("crc", "ser", "ser_rx", "ser_slave", "timed", "illegal"), 1, 1, True),
 )
 
@@ -391,12 +391,11 @@ def _flags(ops):
 
 
 def _key_words(x):
-    """abs(x) as little-endian 32-bit words (at least one): random.seed's key."""
+    """abs(x) as 32-bit words, least significant first (at least one): random.seed's
+    key, on a host of either byte order (struct's '<', not array's machine values)."""
     x = abs(x)
     n = max(1, (x.bit_length() + 31) // 32)
-    if _U32 is not None:
-        return _array.array(_U32, x.to_bytes(4 * n, "little"))
-    return _array.array("L", [(x >> (32 * i)) & 0xFFFFFFFF for i in range(n)])
+    return struct.unpack(f"<{n}I", x.to_bytes(4 * n, "little"))
 
 
 def _key_array(words):

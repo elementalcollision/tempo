@@ -136,6 +136,30 @@ def _random_script(rng):
     return sc
 
 
+def test_key_words_byte_order(monkeypatch):
+    """random.seed's key words, least significant first, on a host of either byte order
+    (array.array(bytes) reads machine values: a big-endian host is simulated)."""
+    import array
+
+    class BigEndianArray:
+        @staticmethod
+        def array(tc, init=()):
+            a = array.array(tc, init)
+            if isinstance(init, (bytes, bytearray)) and sys.byteorder == "little":
+                a.byteswap()
+            return a
+    monkeypatch.setattr(fastgen, "_array", BigEndianArray, raising=False)
+    for x in (0, 1, -1, 2 ** 32 - 1, 2 ** 32, 2 ** 63, 2 ** 64 + 5, -(2 ** 64 + 5), 2 ** (32 * 700) + 3):
+        n = max(1, (abs(x).bit_length() + 31) // 32)
+        assert list(fastgen._key_words(x)) == [(abs(x) >> 32 * i) & 0xFFFFFFFF for i in range(n)], x
+
+
+def test_self_test_covers_the_key_path():
+    """The load-time self-test includes a seed outside int64 (make_program's keys path,
+    seeded from _key_words), not only seeds fg_make_program splits itself."""
+    assert any(not -(1 << 63) <= t[0] < (1 << 63) for t in fastgen._SELF_TEST)
+
+
 @need
 def test_rng_golden_vectors():
     v, st = fastgen.rng_script(0, [0, 0, 0, 0])
