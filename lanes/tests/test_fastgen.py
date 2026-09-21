@@ -712,6 +712,7 @@ def test_changed_reference_disables_fastgen(tmp_path, monkeypatch, capsys):
     assert edited != text
     (tmp_path / "gen.py").write_text(edited)
     monkeypatch.setitem(fastgen._REFERENCE_SOURCES, "test/cosim/gen.py", (tmp_path / "gen.py", None))
+    monkeypatch.setattr(fastgen, "_ignore_reference", False)
     try:
         fastgen._reset()
         assert not fastgen.available()
@@ -859,3 +860,23 @@ def test_cli_check_small():
         return
     assert p.returncode == 0, p.stdout + p.stderr
     assert "ok 50, both raise 0, unsupported 0, mismatches 0" in p.stdout
+
+
+def _cli(*args, **env):
+    return subprocess.run([sys.executable, "-m", "lanes.fastgen", *args], cwd=ROOT, env={**os.environ, **env},
+                          capture_output=True, text=True, timeout=300)
+
+
+@need
+def test_cli_check_fails_when_nothing_was_compared():
+    """Seeds fastgen declines were not compared: --check fails on them unless told otherwise."""
+    p = _cli("--check", "1-3", "--h2c", "5000", "--processes", "1")
+    assert p.returncode == 1 and "unsupported 3, mismatches 0" in p.stdout and "not compared" in p.stdout
+    p = _cli("--check", "1-3", "--h2c", "5000", "--processes", "1", "--allow-unsupported")
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+def test_cli_check_unavailable():
+    p = _cli("--check", "1-3", "--processes", "1", LANES_FASTGEN="0")
+    assert p.returncode == 1 and "Traceback" not in p.stderr
+    assert "cannot check, fastgen is unavailable: disabled by LANES_FASTGEN=0" in p.stderr

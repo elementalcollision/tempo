@@ -1088,6 +1088,8 @@ def main(argv=None):
     ap.add_argument("--processes", type=int, default=4, help="parallel processes (default 4)")
     ap.add_argument("--chunk", type=int, default=1000)
     ap.add_argument("--max-diffs", type=int, default=5)
+    ap.add_argument("--allow-unsupported", action="store_true", help="--check: exit 0 although fastgen declined "
+                    "seeds (by default a declined seed, which was not compared, fails the check)")
     ap.add_argument("--bench", action="store_true", help="per-program times of the C path and the Python paths")
     ap.add_argument("--n", type=int, default=2000, help="--bench: seeds per block")
     ap.add_argument("--reps", type=int, default=5, help="--bench: interleaved blocks per method")
@@ -1113,6 +1115,10 @@ def main(argv=None):
         for k, v in bench(a.n, a.len, a.h2c, a.threads, not a.no_stim, reps=a.reps).items():
             print(f"  {k:45s} {v:9.1f} us")
     if a.check:
+        _set_ignore_reference(True)
+        if not available():
+            print(f"lanes.fastgen: cannot check, fastgen is unavailable: {reason()}", file=sys.stderr)
+            return 1
         seeds = parse_seeds(a.check)
         ops = parse_ops(a.ops)
         t0 = time.perf_counter()
@@ -1129,6 +1135,10 @@ def main(argv=None):
         if changed:
             print(f"  the reference differs from fastgen.REFERENCE ({', '.join(changed)}): the harness does not use "
                   "fastgen until --fingerprint is recorded there")
+        if total["unsupported"] and not a.allow_unsupported:
+            print(f"  {total['unsupported']} seeds were not compared (fastgen declined them; the harness would use "
+                  "gen.py): --allow-unsupported accepts that")
+            return 1
         return 1 if total["mismatch"] else 0
     return 0
 
