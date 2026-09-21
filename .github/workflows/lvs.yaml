@@ -26,10 +26,14 @@ on:
         description: 'gds run whose GDS_logs artifact to check (empty: the newest unexpired one)'
         required: false
         default: ''
+      drill:
+        description: 'also plant six faults in a copy of the GDS and draw what the LVS finds (a fire drill; the job still passes)'
+        type: boolean
+        default: false
 
 env:
   # RETRACE is pinned to a reviewed commit; bump deliberately.
-  RETRACE_SHA: d3a46a64875019e8c58203155d986473e3de6cd3
+  RETRACE_SHA: ee8f861aecc866a09e9fb420ecfc596a14075e19
   # Same IHP-Open-PDK revision as TinyTapeout/tt-gds-action@ihp-cmos5l installs.
   IHP_PDK_REV: 2bbec755dc67ca3db0261c3d6163e15735d66710
 
@@ -96,7 +100,7 @@ jobs:
           python-version: '3.12'
 
       - name: install RETRACE dependencies
-        run: pip install gdstk shapely networkx pytest klayout
+        run: pip install gdstk shapely networkx pytest klayout pillow
 
       - name: LVS
         working-directory: retrace
@@ -105,7 +109,7 @@ jobs:
           TEMPO_ROOT: ${{ github.workspace }}
           IHP_PDK: ${{ github.workspace }}/ihp-pdk/ihp-sg13cmos5l
         run: |
-          python -m tools.tempo.lvs | tee ../lvs_report.txt
+          python -m tools.tempo.lvs --json ../lvs_report.json | tee ../lvs_report.txt
           python -m pytest -q -rs test/test_tempo.py | tee ../lvs_tests.txt
           {
             echo '### Independent LVS (RETRACE `'"${RETRACE_SHA:0:7}"'`)'
@@ -115,11 +119,45 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: draw where the LVS failed
+        if: failure()
+        working-directory: retrace
+        shell: bash
+        env:
+          TEMPO_ROOT: ${{ github.workspace }}
+          IHP_PDK: ${{ github.workspace }}/ihp-pdk/ihp-sg13cmos5l
+        run: |
+          test -f ../lvs_report.json
+          python -m tools.viz.lvs_where ../lvs_report.json ../lvs_where.png "TEMPO LVS findings, run ${{ github.run_id }}" \
+            | tee ../lvs_where.txt
+          { echo '### Where the LVS failed (`lvs_where.png` in the `lvs_report` artifact)'; echo '```'
+            cat ../lvs_where.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: fire drill (six planted faults)
+        if: ${{ inputs.drill && !cancelled() }}
+        working-directory: retrace
+        shell: bash
+        env:
+          TEMPO_ROOT: ${{ github.workspace }}
+          IHP_PDK: ${{ github.workspace }}/ihp-pdk/ihp-sg13cmos5l
+        run: |
+          python -m tools.tempo.faults ../drill.gds | tee ../drill_faults.txt
+          python -m tools.tempo.lvs --json ../drill_report.json ../drill.gds > ../drill_report.txt
+          python -m tools.viz.lvs_where ../drill_report.json ../drill_where.png "LVS fire drill: six planted faults" \
+            | tee ../drill_where.txt
+          { echo '### Fire drill: six planted faults (`drill_where.png` in the `lvs_report` artifact)'; echo '```'
+            cat ../drill_faults.txt; echo; cat ../drill_where.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: upload LVS report
         if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
           name: lvs_report
+          if-no-files-found: ignore
           path: |
             lvs_report.txt
+            lvs_report.json
             lvs_tests.txt
+            lvs_where.png
+            drill_*.txt
+            drill_where.png
