@@ -552,6 +552,16 @@ in `scripts/layout_check/`.
   c82493ca). A CI build of the candidate that matches these carries all the
   evidence above; one that does not needs the 20 ns re-timing, RETRACE and
   the equivalence check rerun on the CI artefact (about 15 min locally).
+* **Rebuilt with the CI's toolchain.** The same configuration run on the
+  Mac mini with the LibreLane image the CI runner uses (arm64, Docker,
+  `scripts/remote_harden.sh`; 1 h 54 min) reproduces the pod's x86 nix build
+  exactly: normalised GDS hash 3df5c51f2bf289f6 on both, `nl.v`, `pnl.v`,
+  DEF, SDC and LEF byte-identical, the SPEF identical apart from its date
+  line, and all 212 final metrics equal
+  (`docs/data/flow-variants-2026-09-19/dens65clk17-arm64-mini.metrics.json`).
+  So a CI tag run of these settings is expected to produce this very
+  layout, and the checks above apply to it; the comparison after the tag run
+  remains the confirmation.
 * **Robustness of the settings.** A 17 ns target has routed in one of two
   tries (clk17 at 60 % did not), 18 ns in three of three. If Tiny Tapeout's
   answer on the Pin check forces a re-harden (a floorplan or PDN change,
