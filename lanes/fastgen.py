@@ -29,10 +29,19 @@ named by a hash of the source, the compiler's identity (path and
 is not writable), written under a temporary name and renamed into place, so
 worker processes starting together are safe. It is loaded with
 ctypes and checked against the reference (:func:`reference_program`: gen.py
-assembled by tools.tempo.asm) on a few seeds and configurations. Without a
-compiler, or when the build, the load or that self-test fails, fastgen is
-unavailable: :func:`available` is False, :func:`reason` says why, and it is
-said once on stderr; nothing else changes. ``LANES_FASTGEN=0`` disables it.
+assembled by tools.tempo.asm) on a few seeds and configurations, and its op
+table against tools/tempo/isa.py. Without a compiler, or when the build, the
+load or that self-test fails, fastgen is unavailable: :func:`available` is
+False, :func:`reason` says why, and it is said once (per process) on stderr;
+nothing else changes. ``LANES_FASTGEN=0`` disables it.
+
+The port follows a reference that keeps changing, and a change the self-test
+misses would leave fastgen building the old generator's programs. So
+:data:`REFERENCE` records a fingerprint of that reference (gen.py, asm.py and
+isa.py, make_program's construction in common.py and pipeline.py) as of the
+last port, and fastgen is unavailable while the checkout's differs. To bring
+it back: update fastgen.c, run ``--check`` (which compares with the reference
+as it is, recorded or not), then record what ``--fingerprint`` prints.
 
 API::
 
@@ -56,6 +65,7 @@ CLI (large equivalence runs against the reference, in parallel processes)::
     python -m lanes.fastgen --check 1-20000 --threads 1 --no-stim --len 120
     python -m lanes.fastgen --check=-30000..-10001 --ops mem,pins,sig --h2c 0
     python -m lanes.fastgen --bench                               # per-program times
+    python -m lanes.fastgen --fingerprint                         # the reference now, against REFERENCE
 """
 from __future__ import annotations
 
@@ -101,6 +111,30 @@ _KW_BITS = {"pins": 1 << 0, "time_ops": 1 << 1, "mem": 1 << 2, "fifo": 1 << 3, "
             "illegal": 1 << 11}
 
 
+# The reference code the port follows, as it was when fastgen.c last matched it (sha256,
+# first 16 hex digits): gen.py, asm.py and isa.py whole, and make_program's construction
+# (with the layout constants) in test/cosim/common.py and lanes/pipeline.py. When any of
+# them changes, fastgen is unavailable (programs come from gen.py) until fastgen.c is
+# brought up to date, python -m lanes.fastgen --check passes, and the values printed by
+# python -m lanes.fastgen --fingerprint are recorded here (README).
+REFERENCE = {
+    "test/cosim/gen.py": "129ad1bd5388fb8b",
+    "tools/tempo/asm.py": "8cb5c4afb7b367da",
+    "tools/tempo/isa.py": "be2b77abe8a880c4",
+    "test/cosim/common.py:make_program,T1_ORG,DATA_WORD0": "a43181b313ea3886",
+    "lanes/pipeline.py:make_program": "f88664ca6989eba7",
+}
+# key -> (file, the top-level definitions hashed, or None for the whole file)
+_REFERENCE_SOURCES = {
+    "test/cosim/gen.py": (ROOT / "test" / "cosim" / "gen.py", None),
+    "tools/tempo/asm.py": (ROOT / "tools" / "tempo" / "asm.py", None),
+    "tools/tempo/isa.py": (ROOT / "tools" / "tempo" / "isa.py", None),
+    "test/cosim/common.py:make_program,T1_ORG,DATA_WORD0": (ROOT / "test" / "cosim" / "common.py",
+                                                            ("make_program", "T1_ORG", "DATA_WORD0")),
+    "lanes/pipeline.py:make_program": (Path(__file__).with_name("pipeline.py"), ("make_program",)),
+}
+
+
 class Unsupported(Exception):
     """fastgen does not reproduce this call exactly (or is unavailable): use
     the Python path (gen.py + an assembler)."""
@@ -132,6 +166,7 @@ class _Opts(ctypes.Structure):
 _lib = None
 _reason = None
 _tried = False
+_ignore_reference = False     # --check: compare with the reference as it is now, recorded or not
 _path = None
 _lock = threading.Lock()
 _tls = threading.local()
@@ -329,7 +364,74 @@ _SELF_TEST = (
 )
 
 
+def _top_level_source(data, names):
+    """The source of the top-level functions / classes / assignments called names."""
+    import ast
+    text = data.decode()
+    tree = ast.parse(text)
+    parts = []
+    for n in names:
+        seg = None
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                hit = node.name == n
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                hit = any(isinstance(x, ast.Name) and x.id == n for t in targets for x in ast.walk(t))
+            else:
+                hit = False
+            if hit:
+                seg = ast.get_source_segment(text, node)
+        parts.append(f"{n}: {seg}")
+    return "\n".join(parts).encode()
+
+
+def reference_fingerprint():
+    """{source: sha256[:16]} of the reference code as it is now (see REFERENCE)."""
+    out = {}
+    for key, (path, names) in _REFERENCE_SOURCES.items():
+        try:
+            data = path.read_bytes()
+            if names is not None:
+                data = _top_level_source(data, names)
+            out[key] = hashlib.sha256(data).hexdigest()[:16]
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError) as e:
+            out[key] = f"unreadable ({type(e).__name__})"
+    return out
+
+
+def _check_reference():
+    fp = reference_fingerprint()
+    changed = [k for k in REFERENCE if fp.get(k) != REFERENCE[k]]
+    if changed:
+        raise _Unavailable("the reference changed since the port (" + ", ".join(changed) + "): bring fastgen.c "
+                           "up to date, run python -m lanes.fastgen --check, then record "
+                           "python -m lanes.fastgen --fingerprint in fastgen.REFERENCE")
+
+
+def _op_table_check(lib):
+    """The C op table's base words against tools/tempo/isa.py (as asm.py encodes them)."""
+    from tools.tempo import isa
+    fixed = {"bz": ("BEQ", 0), "bnz": ("BNE", 0), "call": ("JAL", 7 << 23), "ret": ("JR", 7 << 20)}
+    seen = 0
+    for i in range(lib.fg_nops()):
+        name = lib.fg_op_name(i).decode()
+        if name in ("li", ".word", ""):
+            continue
+        mn, extra = fixed.get(name, (name.upper(), 0))
+        d = isa.BY_MNEMONIC.get(mn)
+        if d is None:
+            raise _Unavailable(f"self-test: op {name!r} is not in tools/tempo/isa.py")
+        base = (d.opcode << 26) | ((0 if d.sub is None else d.sub) << 17) | \
+            ((0 if d.f_value is None else d.f_value) << 16) | extra
+        if lib.fg_op_base(i) != base:
+            raise _Unavailable(f"self-test: op {name!r} base {lib.fg_op_base(i):#010x}, isa.py's {base:#010x}")
+        seen += 1
+    return seen
+
+
 def _self_test(lib):
+    _op_table_check(lib)
     # the generator core against random.Random
     key = (ctypes.c_uint32 * 1)(12345)
     script = (ctypes.c_int64 * 4)(0, 0, 0, 0)
@@ -361,6 +463,8 @@ def _get():
         try:
             if os.environ.get("LANES_FASTGEN", "1") == "0":
                 raise _Unavailable("disabled by LANES_FASTGEN=0", quiet=True)
+            if not _ignore_reference:
+                _check_reference()
             path = _build()
             try:
                 lib = ctypes.CDLL(str(path))
@@ -869,16 +973,28 @@ def _check_chunk(args):
     return counts, diffs
 
 
-def _init_worker():
+def _init_worker(ignore_reference=False):
+    _set_ignore_reference(ignore_reference)
     if not available():
         raise RuntimeError(f"fastgen unavailable: {reason()}")
 
 
+def _set_ignore_reference(on):
+    global _ignore_reference
+    if on and not _ignore_reference:
+        _ignore_reference = True
+        if _tried and _lib is None:
+            _reset()
+
+
 def run_check(seeds, length=60, ops=ALL_OPS, h2c=3, threads=2, stim_on=True, processes=4, chunk=1000,
-              max_diffs=5, progress=True):
+              max_diffs=5, progress=True, ignore_reference=False):
     """Compare fastgen with reference_program (and the generated text with
-    gen.py's) on every seed, in parallel processes: (counts, first diffs)."""
+    gen.py's) on every seed, in parallel processes: (counts, first diffs).
+    ignore_reference: load fastgen even when the reference differs from
+    REFERENCE (checking a port brought up to date before recording it)."""
     import multiprocessing as mp
+    _set_ignore_reference(ignore_reference)
     if not available():
         raise RuntimeError(f"fastgen unavailable: {reason()}")
     seeds = list(seeds)
@@ -892,7 +1008,7 @@ def run_check(seeds, length=60, ops=ALL_OPS, h2c=3, threads=2, stim_on=True, pro
         results = map(_check_chunk, tasks)
         pool = None
     else:
-        pool = mp.get_context("spawn").Pool(processes, initializer=_init_worker)
+        pool = mp.get_context("spawn").Pool(processes, initializer=_init_worker, initargs=(ignore_reference,))
         results = pool.imap_unordered(_check_chunk, tasks)
     try:
         for counts, d in results:
@@ -976,7 +1092,17 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=2000, help="--bench: seeds per block")
     ap.add_argument("--reps", type=int, default=5, help="--bench: interleaved blocks per method")
     ap.add_argument("--info", action="store_true", help="availability and the library's path")
+    ap.add_argument("--fingerprint", action="store_true", help="the reference's fingerprint now, against "
+                    "fastgen.REFERENCE (record it there once --check passes on a port brought up to date)")
     a = ap.parse_args(argv)
+    if a.fingerprint:
+        fp = reference_fingerprint()
+        print("REFERENCE = {")
+        for k, v in fp.items():
+            note = "" if REFERENCE.get(k) == v else f"  # changed: recorded {REFERENCE.get(k)}"
+            print(f"    {k!r}: {v!r},{note}")
+        print("}")
+        return 0 if fp == REFERENCE else 1
     if a.info or not (a.check or a.bench):
         print(f"available: {available()}  library: {library_path()}  reason: {reason()}")
         if not (a.check or a.bench):
@@ -991,7 +1117,7 @@ def main(argv=None):
         ops = parse_ops(a.ops)
         t0 = time.perf_counter()
         total, diffs = run_check(seeds, a.len, ops, a.h2c, a.threads, not a.no_stim, a.processes, a.chunk,
-                                 a.max_diffs)
+                                 a.max_diffs, ignore_reference=True)
         cfg = (f"threads={a.threads} len={a.len} h2c={a.h2c} stim={'off' if a.no_stim else 'on'} "
                f"ops={','.join(ops) if ops != tuple(ALL_OPS) else 'all'}")
         print(f"fastgen check {a.check} ({len(seeds)} seeds; {cfg}): ok {total['ok']}, both raise "
@@ -999,6 +1125,10 @@ def main(argv=None):
               f"({time.perf_counter() - t0:.1f} s; {Path(library_path()).name})")
         for d in diffs:
             print("  " + d)
+        changed = [k for k, v in reference_fingerprint().items() if REFERENCE.get(k) != v]
+        if changed:
+            print(f"  the reference differs from fastgen.REFERENCE ({', '.join(changed)}): the harness does not use "
+                  "fastgen until --fingerprint is recorded there")
         return 1 if total["mismatch"] else 0
     return 0
 

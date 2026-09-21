@@ -691,6 +691,62 @@ def test_failed_build_falls_back(tmp_path):
     assert p.stderr.count("lanes.fastgen: unavailable") == 1
 
 
+# --------------------------------------------------------------------------
+# the reference the port follows: recorded, and a change turns fastgen off
+# --------------------------------------------------------------------------
+
+def test_reference_fingerprint_is_current():
+    """fastgen.REFERENCE is this checkout's reference. A change to gen.py, asm.py, isa.py or
+    make_program's construction fails here (and makes fastgen unavailable) until fastgen.c is
+    brought up to date, --check passes and --fingerprint is recorded (README)."""
+    assert fastgen.reference_fingerprint() == fastgen.REFERENCE
+
+
+@need
+def test_changed_reference_disables_fastgen(tmp_path, monkeypatch, capsys):
+    """An edit to gen.py that the load-time self-test misses (the last undefined SUB encoding:
+    ~7% of harness programs change) makes fastgen unavailable, so programs come from the
+    current gen.py, not from a port of the old one."""
+    text = (ROOT / "test" / "cosim" / "gen.py").read_text()
+    edited = text.replace("(0x1E, 7), (0x1F, 7))", "(0x1E, 7), (0x1F, 6))")
+    assert edited != text
+    (tmp_path / "gen.py").write_text(edited)
+    monkeypatch.setitem(fastgen._REFERENCE_SOURCES, "test/cosim/gen.py", (tmp_path / "gen.py", None))
+    try:
+        fastgen._reset()
+        assert not fastgen.available()
+        assert "reference changed" in fastgen.reason() and "test/cosim/gen.py" in fastgen.reason()
+        assert capsys.readouterr().err.count("lanes.fastgen: unavailable") == 1
+        with pytest.raises(fastgen.Unsupported):
+            fastgen.make_program(3, 60, ALL_OPS, 3, 2)
+        assert pipeline.build_program(3, 60, 3, 2)[0] == pipeline.make_program(3, 60, ALL_OPS, 3, 2)[1]
+        # --check compares with the reference as it is, recorded or not; --fingerprint shows the change
+        assert fastgen.main(["--check", "1-3", "--processes", "1"]) == 0
+        out = capsys.readouterr().out
+        assert "mismatches 0" in out and "differs from fastgen.REFERENCE (test/cosim/gen.py)" in out
+        assert fastgen.main(["--fingerprint"]) == 1
+        assert "# changed: recorded" in capsys.readouterr().out
+    finally:
+        monkeypatch.undo()
+        fastgen._ignore_reference = False
+        fastgen._reset()
+    assert fastgen.available()
+
+
+@need
+def test_op_table_checked_at_load(monkeypatch):
+    """The C op table is compared with tools/tempo/isa.py when the library loads, not only here."""
+    import dataclasses
+    from tools.tempo import isa
+    lib = ctypes.CDLL(str(fastgen.library_path()))
+    fastgen._bind(lib)
+    assert fastgen._op_table_check(lib) == 88
+    d = isa.BY_MNEMONIC["XOR"]
+    monkeypatch.setitem(isa.BY_MNEMONIC, "XOR", dataclasses.replace(d, opcode=d.opcode ^ 1))
+    with pytest.raises(fastgen._Unavailable, match="'xor'"):
+        fastgen._op_table_check(lib)
+
+
 # the build cache: every directory searched first, then the first writable one; stale
 # temporaries swept; the hashed bytes compiled; a timed-out compiler's group killed
 
