@@ -2,7 +2,8 @@
   "//": "TEMPO LibreLane configuration for Tiny Tapeout ihp-sg13cmos5l, 6x4 tiles.",
   "//": "Based on the TT cmos5l template and the ttihp-sram-test SRAM macro example.",
 
-  "PL_TARGET_DENSITY_PCT": 60,
+  "//": "Density 65 % and the 17 ns clock target below: the dens65clk17 settings from the RunPod flow exploration (docs/spec/AREA.md, Flow exploration on RunPod). pdn_cfg.tcl draws no stripes over the SRAM so that every power pin spans the tile (TT Pin check, docs/PRECHECK.md).",
+  "PL_TARGET_DENSITY_PCT": 65,
   "//": "Keep standard cells out of the SRAM pin channel on the macro's west (pin) side; the macro power ring's west offset in pdn_cfg.tcl is 19 um to match.",
   "FP_MACRO_HORIZONTAL_HALO": 19,
   "//": "80 um above and below the macro: cells placed in the strips north/south of the SRAM connect to the rest of the logic around the macro's west corners; with the v0.3 core that overflowed (global-route overflow 1206 at 10 um, 82 at 80 um, 107 at 150 um).",
@@ -28,7 +29,8 @@
       "Metal4": {"res": 0.0011, "cap": 0.00019}
     }
   },
-  "CLOCK_PERIOD": 20,
+  "//": "17 ns is an implementation over-constraint: the chip runs at 20 ns / 50 MHz (info.yaml). Re-timed at 20 ns the slow-corner setup slack is +3.59 ns, against +0.95 ns when implemented at 20 ns (docs/spec/AREA.md, docs/PRECHECK.md).",
+  "CLOCK_PERIOD": 17,
   "RUN_LINTER": 1,
   "LINTER_INCLUDE_PDK_MODELS": 1,
   "CLOCK_PORT": "clk",
