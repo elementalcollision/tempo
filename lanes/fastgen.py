@@ -22,12 +22,14 @@ layout). ``gen_text`` returns the port's program text, which is gen.py's text
 character for character (the strongest check while porting).
 
 Building: on first use ``fastgen.c`` is compiled with the system C compiler
-(``cc``, or ``$LANES_FASTGEN_CC``; ``-O2 -shared -fPIC``) into a cache file
-named by a hash of the source, the compiler's identity (path and
-``--version``), the platform (OS version included) and the flags, under
-``lanes/build/`` (or ``$XDG_CACHE_HOME/lanes`` / ``~/.cache/lanes`` when that
-is not writable), written under a temporary name and renamed into place, so
-worker processes starting together are safe. It is loaded with
+(``cc``, or ``$LANES_FASTGEN_CC``; the flags are :data:`CFLAGS`, the hashed
+source goes on stdin) into a cache file named by a hash of the source, the
+compiler's identity (path and ``--version``), the platform (OS version
+included) and the flags. A build cached under ``lanes/build/`` or
+``$XDG_CACHE_HOME/lanes`` (``~/.cache/lanes``) is used; otherwise it is
+compiled into the first of them that is writable, under a temporary name
+renamed into place, so worker processes starting together are safe
+(temporaries of killed builds are swept after an hour). It is loaded with
 ctypes and checked against the reference (:func:`reference_program`: gen.py
 assembled by tools.tempo.asm) on a few seeds and configurations, and its op
 table against tools/tempo/isa.py. Without a compiler, or when the build, the
@@ -531,7 +533,7 @@ def _bufs(lib):
     return b
 
 
-_TEXT0 = 1 << 18             # the text buffer a thread keeps (a program of 1024 words needs < 64 KiB)
+_TEXT0 = 1 << 18             # the text buffer a thread keeps (make_program texts take ~2-20 KB)
 
 
 def _text_buf(size):

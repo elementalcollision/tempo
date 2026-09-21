@@ -19,9 +19,11 @@ run. Building a program is also cheaper than jobs.make_job:
     static counts from the ISS's decode table, vectorised
 
 Both simulators run the words a worker builds, so a wrong word would never
-show as a mismatch: every asm_check-th seed (default 64) is rebuilt by the
-full reference path (gen.py assembled by tools.tempo.asm) and a difference
-fails that seed.
+show as a mismatch: every asm_check-th seed (default 64) is checked, and a
+difference fails that seed. A program from fastgen is rebuilt by the full
+reference path (gen.py assembled by tools.tempo.asm: image, thread-0 length,
+category counts, H2C words); one from gen.py has its text assembled by
+tools.tempo.asm too and the words compared (the rest is gen.py's own).
 
 Everything a packet carries is exactly what jobs.make_job + run_chunk would
 produce for the same seed (tests/test_pipeline.py), except the category and
@@ -46,7 +48,9 @@ from cosim.common import T1_ORG, DATA_WORD0, MAX_CYCLES, ALL_OPS, irq_mask_for  
 
 import os
 
-if os.environ.get("LANES_FASTASM", "1") == "0":     # LANES_FASTASM=0: tools.tempo.asm only (A/B runs)
+# LANES_FASTASM=0: tools.tempo.asm instead of fastasm for gen.py's text (A/B runs; fastgen's programs do
+# not go through an assembler, so a tools.tempo.asm-only run also needs LANES_FASTGEN=0)
+if os.environ.get("LANES_FASTASM", "1") == "0":
     fastasm = None
 else:
     try:
