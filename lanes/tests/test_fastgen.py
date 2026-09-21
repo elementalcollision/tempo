@@ -404,6 +404,17 @@ def test_gen_text_label_prefixes():
 
 
 @need
+def test_text_buffer_not_kept_large():
+    """A long text gets a buffer of its own; the thread keeps only the default one, so later
+    calls do not copy megabytes (the text is read with string_at, ntext bytes)."""
+    g = Gen(1, 250, label_prefix="L" * 20000)
+    assert fastgen.gen_text(1, length=250, label_prefix="L" * 20000) == (g.generate(), g.uses)
+    g = Gen(2)
+    assert fastgen.gen_text(2) == (g.generate(), g.uses)
+    assert len(fastgen._tls.text) == 1 << 18
+
+
+@need
 def test_gen_defaults():
     for seed in (0, 1, 12345):
         g = Gen(seed)

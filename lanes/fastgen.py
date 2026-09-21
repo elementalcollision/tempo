@@ -368,12 +368,18 @@ def _bufs(lib):
     return b
 
 
+_TEXT0 = 1 << 18             # the text buffer a thread keeps (a program of 1024 words needs < 64 KiB)
+
+
 def _text_buf(size):
+    """A text buffer of size bytes: the thread's _TEXT0 one, or a new one for more
+    (not kept, or every later call would copy or zero a buffer that large)."""
+    if size > _TEXT0:
+        return ctypes.create_string_buffer(size)
     st = _tls.__dict__
     t = st.get("text")
-    if t is None or len(t) < size:
-        t = ctypes.create_string_buffer(size)
-        st["text"] = t
+    if t is None:
+        t = st["text"] = ctypes.create_string_buffer(_TEXT0)
     return t
 
 
@@ -425,7 +431,7 @@ def _run(lib, seed, length, ops, h2c_words, threads, stim_on, want_text=False):
         keys = _key_array([w for p in parts for w in p])
         keylens = (ctypes.c_int32 * 4)(*[len(p) for p in parts])
         s = int(seed) & 1
-    size = 1 << 18
+    size = _TEXT0
     while True:
         text = _text_buf(size) if want_text else None
         rc = lib.fg_make_program(s, keys, keylens, length, flags, h2c_words, th, stim, ws_p, res_p,
@@ -435,7 +441,7 @@ def _run(lib, seed, length, ops, h2c_words, threads, stim_on, want_text=False):
         size *= 4
         if size > (1 << 28):
             raise Unsupported("program text too long")
-    src = text.raw[:res.ntext].decode() if want_text and rc in (OK, ERR_N0, ERR_IMAGE) else None
+    src = ctypes.string_at(text, res.ntext).decode() if want_text and rc in (OK, ERR_N0, ERR_IMAGE) else None
     return rc, res, src
 
 
@@ -635,7 +641,7 @@ def gen_text(seed, words=False, **kw):
     prefix_b = prefix.encode("utf-8", "surrogatepass")      # f-strings take any str (a lone surrogate too)
     kw_ = _key_array(_key_words(seed))
     _, ws, res, ws_p, res_p = _bufs(lib)
-    size = 1 << 18
+    size = _TEXT0
     while True:
         text = _text_buf(size)
         rc = lib.fg_gen_text(ctypes.byref(o), kw_, len(kw_), prefix_b, ws_p, res_p, text, size)
@@ -646,7 +652,7 @@ def gen_text(seed, words=False, **kw):
             raise Unsupported("program text too long")
     if rc != OK:
         raise Unsupported(f"fastgen status {rc}")
-    src = text.raw[:res.ntext].decode("utf-8", "surrogatepass")
+    src = ctypes.string_at(text, res.ntext).decode("utf-8", "surrogatepass")
     uses = _uses(res)
     if words:
         w = res.words[:res.nwords] if res.enc_status == OK else None
