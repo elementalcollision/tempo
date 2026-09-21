@@ -211,7 +211,7 @@ the RTL under Icarus fail there with the same diff.
     the mini and 0.8 million here in 25 configurations with 0 mismatches,
     the random core value for value and state for state, and an
     adversarial review whose findings were all fixed. The workers check
-    one program in 64 against `cosim.common.make_program` itself, and
+    one program in 256 against `cosim.common.make_program` itself, and
     fastgen switches itself off (the Python path takes over) while
     `gen.py`, `asm.py`, `isa.py` or `make_program` differ from the versions
     it was verified against. A million-seed sweep on the mini went from

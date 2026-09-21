@@ -607,9 +607,24 @@ def test_spot_check_catches_a_wrong_word(monkeypatch):
         pipeline.Built(64, 60, 3, 1, 16384, 1, asm_check=64)
 
 
+@need
+def test_fastgen_check_rate(monkeypatch):
+    """Results from fastgen are checked every fastgen_check-th seed (the workers' default
+    FASTGEN_CHECK = 256), or every asm_check-th when fastgen_check is not given."""
+    checked = []
+    monkeypatch.setattr(pipeline, "_check_fastgen", lambda seed, *a: checked.append(seed))
+    for seed in range(1, 600):
+        pipeline.build_program(seed, 60, 3, 2, asm_check=64, fastgen_check=pipeline.FASTGEN_CHECK)
+    assert pipeline.FASTGEN_CHECK == 256 and checked == [256, 512]
+    checked.clear()
+    for seed in range(1, 300):
+        pipeline.build_program(seed, 60, 3, 2, asm_check=64)
+    assert checked == [64, 128, 192, 256]
+
+
 def _supply_packets(seeds, threads):
     cfg = {"iss_lanes": 64, "horizon": 16384, "len": 60, "h2c": 3, "threads": threads, "half": 1, "time0": 0,
-           "asm_check": 8}
+           "asm_check": 8, "fastgen_check": 8}
     sup = pipeline.Supply(seeds, cfg, 2, chunk=16)
     out, uses, by = {}, collections.Counter(), collections.Counter()
     while True:

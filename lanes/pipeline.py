@@ -19,10 +19,11 @@ run. Building a program is also cheaper than jobs.make_job:
     static counts from the ISS's decode table, vectorised
 
 Both simulators run the words a worker builds, so a wrong word would never
-show as a mismatch: every asm_check-th seed (default 64) is checked, and a
-difference fails that seed. A program from fastgen is rebuilt by the full
-reference path (gen.py assembled by tools.tempo.asm: image, thread-0 length,
-category counts, H2C words); one from gen.py has its text assembled by
+show as a mismatch: a sample of the seeds is checked, and a difference fails
+that seed. A program from fastgen, every fastgen_check-th seed (default
+FASTGEN_CHECK = 256), is rebuilt by the full reference path (gen.py assembled
+by tools.tempo.asm: image, thread-0 length, category counts, H2C words); one
+from gen.py, every asm_check-th seed (default 64), has its text assembled by
 tools.tempo.asm too and the words compared (the rest is gen.py's own).
 
 Everything a packet carries is exactly what jobs.make_job + run_chunk would
@@ -157,18 +158,26 @@ def _uint32(words):
 
 BUILT_BY = collections.Counter()      # programs this process built, by source: "fastgen" / "gen.py"
 
+# a worker checks every FASTGEN_CHECK-th program from fastgen against the full reference path
+# (~2.6 ms a check on a loaded M5 Max: 1 in 64 was 16% of a program's build, 1 in 256 is ~4%);
+# fastgen was verified on 7.1 million seeds and is off whenever its reference changes (fastgen.REFERENCE)
+FASTGEN_CHECK = 256
 
-def build_program(seed, length, h2c_words, threads, asm_check=0):
+
+def build_program(seed, length, h2c_words, threads, asm_check=0, fastgen_check=None):
     """(words, h2c, uses) of make_program(seed, length, ALL_OPS, h2c_words,
     threads, stim_on=True), or its AssertionError: from lanes.fastgen when it
     is available and reproduces the seed, else gen.py + fastasm.
 
     Both simulators run these words, so a wrong word would not show as a
-    mismatch: when asm_check and seed % asm_check == 0 the result is compared
-    with the full reference path (fastgen.reference_program: cosim.common.make_program
-    itself, gen.py assembled by tools.tempo.asm; words, thread-0 length, category counts, H2C words, or
-    the same AssertionError), and any difference raises AssertionError (on
-    the fallback path: fastasm's words against tools.tempo.asm's, as before)."""
+    mismatch: a result from fastgen, when fastgen_check (default: asm_check)
+    and seed % fastgen_check == 0, is compared with the full reference path
+    (fastgen.reference_program: cosim.common.make_program itself, gen.py
+    assembled by tools.tempo.asm; words, thread-0 length, category counts, H2C
+    words, or the same AssertionError), and any difference raises
+    AssertionError; on the fallback path, when asm_check and seed % asm_check
+    == 0, fastasm's words are compared with tools.tempo.asm's, as before."""
+    fcheck = asm_check if fastgen_check is None else fastgen_check
     check = bool(asm_check) and seed % asm_check == 0
     if fastgen is not None and fastgen.available():
         fast = err = None
@@ -179,7 +188,7 @@ def build_program(seed, length, h2c_words, threads, asm_check=0):
         except AssertionError as e:          # make_program's layout checks, reproduced
             err = e
         if fast is not None or err is not None:
-            if check:
+            if fcheck and seed % fcheck == 0:
                 _check_fastgen(seed, length, h2c_words, threads, fast, err)
             if err is not None:
                 raise err
@@ -216,8 +225,8 @@ class Built:
     """One seed's program, ready for the ISS and the netlist lanes."""
     __slots__ = ("seed", "threads", "words", "h2c", "irq_mask", "sch", "wave", "uses", "static")
 
-    def __init__(self, seed, length, h2c_words, threads, horizon, half, asm_check=0):
-        words, h2c, uses = build_program(seed, length, h2c_words, threads, asm_check)
+    def __init__(self, seed, length, h2c_words, threads, horizon, half, asm_check=0, fastgen_check=None):
+        words, h2c, uses = build_program(seed, length, h2c_words, threads, asm_check, fastgen_check)
         self.seed, self.threads, self.h2c, self.uses = seed, threads, h2c, uses
         self.words = _uint32(words)
         self.irq_mask = irq_mask_for(seed)
@@ -256,6 +265,7 @@ def worker(cfg, task_conn, out_conn):
         "iss_lanes", "horizon", "len", "h2c", "threads", "half", "time0"))
     step = cfg.get("iss_step", 16)
     asm_check = cfg.get("asm_check", 64)
+    fastgen_check = cfg.get("fastgen_check", FASTGEN_CHECK)
     iss = VecISS(L, post_cycles=2, max_cycles=horizon)
     lane_job = [None] * L
     free = list(range(L))[::-1]
@@ -290,7 +300,7 @@ def worker(cfg, task_conn, out_conn):
             seed = pending.popleft()
             b0 = time.perf_counter()
             try:
-                b = Built(seed, length, h2c_words, threads, horizon, half, asm_check)
+                b = Built(seed, length, h2c_words, threads, horizon, half, asm_check, fastgen_check)
             except Exception as e:           # e.g. make_program's layout assertions at long lengths
                 batch.append(Packet(seed, threads, None, None, None, None, "error", 0, {}, {}, error=repr(e)))
                 continue
