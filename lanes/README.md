@@ -316,6 +316,47 @@ a register-pressure scheduler for the blocks, `max_total_threads_per_threadgroup
 another MUX form (no change). The first launch compiles the kernel (~8 s; Metal
 caches it for later processes).
 
+Vectorised ISS costs (2026-09-21, M5 Max, one worker in-process, 4,096 ISS
+lanes, 12,000 two-thread seeds; five alternating runs in fresh processes each
+while other sessions loaded the machine, so approximate). A VecISS cycle costs
+a fixed ~0.4 ms of numpy calls once ~1,000 lanes are active plus ~0.12 us per
+lane (before: ~0.5 ms plus ~0.23 us). At 4,096 lanes the stable `argsort` of
+the mnemonic ids had been a 100 us timsort on int64 keys (now a radix sort on
+uint8), 2D fancy indexing (`mem[ln, pc]`, `regs[le, rs]`, the timed-output
+queues) cost 2-3 times flat indexing, and most per-lane work went through
+gathers of the active lanes although nearly all lanes are active; now, with at
+least 20% of the lanes active, `_cycle_full` computes the pads, the
+synchronizer, the issue / execute selection, the serializer override and the
+pad log on whole arrays and writes them back where a lane is active (the old
+gathered `_cycle` remains below that, and both give identical state). Also:
+the pad-edge fold runs as prefix rounds over lanes ordered by edge count (a
+cycle's few lanes with 5-12 edges no longer cost a full numpy round each), the
+watcher's condition is a 16-entry table and it writes only what changes, a
+clocked serializer's update runs only on units with a clock edge or an idle
+unit with a visible hold word, the tick's received bits are shifted in with one
+`_rx_push`, CRCFEED XORs the fed bits into the register up front, and the
+worker reads its finished lanes out with one `readout_vectors` call (15 us to
+1-2 us per program). Steady state 1.56 -> 1.01 ms per cycle (0.36 -> 0.23 ms per
+program); the worker's ISS 0.47 -> 0.33 ms per program and 887 -> 1,017
+programs/s (medians; ranges 0.43-0.51 / 0.32-0.36 ms, 811-964 / 953-1,089
+programs/s). About a quarter of that run's ISS time is its end: ~4,400 cycles
+with fewer than 512 lanes still running, at 0.15-0.3 ms each, where the fixed
+cost dominates. More ISS lanes amortize the fixed cost: `--iss-lanes 8192`
+costs 0.17-0.24 ms per program in steady state (one process / six concurrent
+ones) against 0.23-0.33 at 4,096, for ~40 MB more per worker and a longer
+pipeline fill (not the default; to be measured on the mini). Tried and
+dropped: one handler call per group of similar mnemonics (1% faster), skipping
+blocked WAITT / SIN retries before the execute pipeline and the watcher on
+whole arrays (both slower: per-call cost, not lane count, dominates at these
+sizes). Exactness: every state array of the previous VecISS and the new one
+after every step on 28,100 programs (one- and two-thread, packed / list / no
+schedules, time0 0-5, post 0/2/5, timeouts, idle and reloaded lanes, event
+lists, each cycle path forced, 64 to 4,096 lanes), directed checks of every
+rewritten formula on random states, the lockstep against `tools/tempo/iss.py`
+at `LANES_LOCKSTEP_N=1024`, and the worker's packets and coverage for 12,000
+seeds hash identically; `tests/test_iss_vec.py` runs the two cycle paths side
+by side and checks `readout_vectors` against `to_vector(result())`.
+
 ## Limits and choices
 
 * Two-valued, zero-delay, single clock: the netlists are simulated

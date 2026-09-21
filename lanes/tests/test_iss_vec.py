@@ -226,3 +226,81 @@ def test_reload_resets_every_field():
     for lane in range(L):
         assert dirty.result(lane) == fresh.result(lane)
         assert _lane_state(dirty, lane) == _lane_state(fresh, lane)
+
+
+# ---------------------------------------------------------------- (6) cycle paths, readout
+
+def _all_arrays(vec):
+    return {k: x for k, x in vars(vec).items() if isinstance(x, np.ndarray)}
+
+
+def test_cycle_paths_identical():
+    """The whole-array cycle (_cycle_full, with and without inactive lanes) and
+    the gathered one (_cycle) leave every state array identical after every
+    step: one- and two-thread programs, finished lanes refilled, some lanes
+    idle, reloads while running."""
+    from lanes import pipeline
+    L = 48
+    rng = random.Random(4)
+    vs = [V.VecISS(L, max_cycles=16384) for _ in range(3)]
+    for v, mode in zip(vs, ("auto", "full", "idx")):
+        v.cycle_mode = mode
+    seed = [9000]
+
+    def load(lane):
+        th = rng.choice([1, 2])
+        b = pipeline.Built(seed[0], 60, 3, th, 16384, 1, 0)
+        seed[0] += 1
+        t0 = rng.choice([0, 1, 3])
+        for v in vs:
+            v.load(lane, b.words, b.h2c, t0, th, b.irq_mask, b.sch)
+
+    for lane in range(L):
+        if lane % 7:
+            load(lane)
+    loaded, steps = L, 0
+    while True:
+        k = rng.randint(1, 12)
+        for v in vs:
+            v.step(k)
+        steps += 1
+        ref = _all_arrays(vs[0])
+        for v in vs[1:]:
+            got = _all_arrays(v)
+            for name, x in ref.items():
+                assert np.array_equal(x, got[name]), f"{name} differs after step {steps} ({v.cycle_mode})"
+        st = vs[0].state
+        for lane in np.flatnonzero((st == V.DONE) | (st == V.TIMEOUT)).tolist():
+            for v in vs:
+                v.state[lane] = V.IDLE
+            if loaded < 160:
+                load(lane)
+                loaded += 1
+        if loaded < 160 and steps % 9 == 0:
+            load(int(rng.randrange(L)))
+            loaded += 1
+        if loaded >= 160 and not ((st == V.RUN) | (st == V.POST)).any():
+            break
+    assert steps > 50
+
+
+def test_readout_vectors_match_result():
+    """readout_vectors (the supply worker's bulk readout) is row for row
+    readout.to_vector(result(lane), threads)."""
+    from lanes import pipeline
+    from lanes.readout import to_vector
+    L = 40
+    vec = V.VecISS(L, max_cycles=16384)
+    for lane in range(L):
+        th = 1 + lane % 2
+        b = pipeline.Built(7000 + lane, 60, 3, th, 16384, 1, 0)
+        vec.load(lane, b.words, b.h2c, lane % 3, th, b.irq_mask, b.sch)
+    rng = random.Random(5)
+    for _ in range(60):
+        vec.step(rng.randint(1, 40))
+        lanes = sorted(rng.sample(range(L), rng.randint(1, L)))
+        th = [int(vec.threads_used[lane]) for lane in lanes]
+        got = vec.readout_vectors(lanes, th)
+        for k, lane in enumerate(lanes):
+            exp = to_vector(vec.result(lane), th[k])
+            assert got.dtype == exp.dtype and np.array_equal(got[k], exp), lane

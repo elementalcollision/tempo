@@ -31,11 +31,22 @@ Dispatch: each cycle the executing thread of every stepped lane is
 instruction (a fresh fetch or a blocked ``ir`` retry) are decoded through a
 1024-entry table indexed by (opcode, rt, f) -> mnemonic id (derived from
 isa.OPCODE_TABLE with isa.decode's exact rules, including the "undefined f
-variant" and undefined group sub-opcode cases), sorted by mnemonic id, and
-every mnemonic present gets one handler call on its contiguous slice of the
-sorted operand arrays. Register results, done flags and next PCs are
-collected in per-slice outputs and committed in one scatter. Peripherals
-run only over the lanes / units where they are active.
+variant" and undefined group sub-opcode cases), sorted by mnemonic id (a
+stable radix sort on uint8 ids), and every mnemonic present gets one handler
+call on its contiguous slice of the sorted operand arrays. Register results,
+done flags and next PCs are collected in per-slice outputs and committed in
+one scatter. Peripherals run only over the lanes / units where they are
+active.
+
+Two cycle paths, identical in every state bit (tests/test_iss_vec.py runs
+both side by side): with at least full_min_frac of the lanes active,
+_cycle_full computes the per-lane work (pads, synchronizer, issue / execute
+selection, serializer override, pad log) on whole [L] / [2L] arrays and
+writes it back only where a lane is active; below that, _cycle gathers the
+active lanes first. Most of a cycle's cost is the fixed cost of its numpy
+calls (on the M5 Max ~0.4 ms per cycle once ~1,000 lanes are active, plus
+~0.12 us per lane), so a VecISS is cheapest per lane-cycle with thousands of
+lanes.
 """
 from __future__ import annotations
 
@@ -97,6 +108,8 @@ def _build_decode_table():
 
 
 DECODE_TABLE = _build_decode_table()
+assert NMN <= 256
+_DECODE_U8 = DECODE_TABLE.astype(np.uint8)       # mnemonic ids as uint8: np.argsort's radix sort
 
 
 def decode_key(w):
@@ -186,6 +199,20 @@ def _nonneg32(x):
     return (x & SIGN) == 0
 
 
+# index of the lowest set bit of a 16-bit value (the logged pad bits)
+_LOWBIT16 = np.zeros(1 << 16, dtype=np.int64)
+for _b in range(15, -1, -1):
+    _LOWBIT16[(np.arange(1 << 16) >> _b) & 1 == 1] = _b
+_LOWBIT16.setflags(write=False)
+_U30, _U27, _U31 = np.uint64(30), np.uint64(27), np.uint64(31)
+_ONE = np.int64(1)
+_U01 = np.array([0, 1], dtype=np.int64)
+
+# the watcher condition (ThreadState.w_cond) at index cond << 2 | prev << 1 | level
+_WATCH_HOLDS = np.array([(lv == 0) if c == 0 else (lv == 1) if c == 1 else (pv == 0 and lv == 1) if c == 2
+                         else (pv == 1 and lv == 0)
+                         for c in range(4) for pv in range(2) for lv in range(2)], dtype=np.bool_)
+
 _REV8 = np.array([int(f"{i:08b}"[::-1], 2) for i in range(256)], dtype=np.int64)
 
 
@@ -245,8 +272,6 @@ class VecISS:
         self.max_cycles = max_cycles
         self.keep_events = keep_events
         N2 = 2 * L
-        self._arange = np.arange(L, dtype=np.int64)
-        self._arange2 = np.arange(N2, dtype=np.int64)
 
         # Every [2L] thread field (t_<name>) and serializer field (s_<name>) is a
         # row of one [n, 2L] block per prefix and dtype, and the per-lane fields
@@ -292,6 +317,7 @@ class VecISS:
         self._free_rows = []        # rows whose refcount dropped to 0
 
         self.X = SimpleNamespace()
+        self._rxq = None            # received bits of the current serializer tick (_tick_serializers)
         self.cov_retired = np.zeros(2 * NMN, dtype=np.int64)   # [mnemonic * 2 + thread]
         self.cov_blocked = np.zeros(NMN, dtype=np.int64)
         self._handlers = [None] * NMN
@@ -420,107 +446,93 @@ class VecISS:
         while self._step_once():
             pass
 
+    # Which cycle path _step_once takes (the results are identical either way,
+    # only the cost differs): "auto" steps every lane with whole-array
+    # operations (_cycle_full) once at least full_min_frac of the lanes are
+    # active, and gathers the active lanes (_cycle) below that; "full" and
+    # "idx" force one path (tests).
+    cycle_mode = "auto"
+    full_min_frac = 0.2
+
     def _step_once(self):
+        # The lane state machine on whole [L] masks: a RUN lane whose started
+        # threads have all halted goes to POST (DONE without a post window), a
+        # RUN lane at max_cycles to TIMEOUT; RUN and POST lanes are stepped.
         st = self.state
-        r = np.flatnonzero(st == RUN)
-        if r.size:
-            t0 = 2 * r
-            h, rn = self.t_halted, self.t_run
-            allh = (h[t0] | ~rn[t0]) & (h[t0 + 1] | ~rn[t0 + 1])
+        run_m = st == RUN
+        if run_m.any():
+            hs = self.t_halted | ~self.t_run
+            allh = hs[0::2]
+            allh &= hs[1::2]
+            allh &= run_m
             if allh.any():
-                hl = r[allh]
-                st[hl] = POST if self.post_cycles > 0 else DONE
-                self.post_count[hl] = 0
-                r = r[~allh]
-            to = self.run_cycles[r] >= self.max_cycles
+                st[allh] = POST if self.post_cycles > 0 else DONE
+                self.post_count[allh] = 0
+                run_m &= ~allh
+            to = self.run_cycles >= self.max_cycles
+            to &= run_m
             if to.any():
-                st[r[to]] = TIMEOUT
-                r = r[~to]
-        post = np.flatnonzero(st == POST)
-        na = r.size + post.size
+                st[to] = TIMEOUT
+                run_m &= ~to
+        post_m = st == POST
+        act = run_m | post_m
+        na = int(np.count_nonzero(act))
         if na == 0:
             return False
-        if r.size:
-            self._apply_schedule(r)
-            self.run_cycles[r] += 1
-        if na == self.L:
-            self._cycle(slice(None), self._arange, True)
+        npost = int(np.count_nonzero(post_m))
+        if na > npost:                  # some RUN lane
+            self._apply_schedule(run_m)
+            self.run_cycles += run_m
+        mode = self.cycle_mode
+        if na == self.L and mode != "idx":
+            self._cycle_full(None, None)
             self.cycles += 1
+        elif mode == "full" or (mode == "auto" and na >= self.full_min_frac * self.L):
+            act2 = np.empty(2 * self.L, dtype=np.bool_)
+            act2[0::2] = act
+            act2[1::2] = act
+            self._cycle_full(act, act2)
+            self.cycles += act
         else:
-            lanes = np.flatnonzero((st == RUN) | (st == POST))
+            lanes = np.flatnonzero(act)
             self._cycle(lanes, lanes, False)
             self.cycles[lanes] += 1
-        if post.size:
-            self.post_count[post] += 1
-            d = post[self.post_count[post] >= self.post_cycles]
+        if npost:
+            self.post_count += post_m
+            d = self.post_count >= self.post_cycles
+            d &= post_m
             st[d] = DONE
         return True
 
-    def _apply_schedule(self, r):
-        nt = self.sched_next_t[r]
-        c = nt <= self.time[r]
-        while c.any():
-            ix = r[c]
-            row = self.sched_row[ix]
+    def _apply_schedule(self, run_m):
+        """Apply every stimulus event that is due (t <= TIME) to the RUN lanes
+        of the mask run_m, in schedule order."""
+        c = self.sched_next_t <= self.time
+        c &= run_m
+        ix = np.flatnonzero(c)
+        if ix.size == 0:
+            return
+        cap = self._rows.shape[1]
+        rows = self._rows.reshape(-1)
+        while ix.size:
+            base = self.sched_row[ix] * cap
             p = self.sched_ptr[ix]
-            e = self._rows[row, p]
-            bit = np.left_shift(1, (e >> 1) & 0x1F)
+            e = rows[base + p]
+            bit = np.left_shift(_ONE, (e >> 1) & 0x1F)
             ext = self.ext[ix]
             self.ext[ix] = np.where((e & 1) != 0, ext | bit, ext & ~bit)
             p = p + 1
             self.sched_ptr[ix] = p
             more = p < self.sched_end[ix]
-            nxt = self._rows[row, np.minimum(p, self._rows.shape[1] - 1)] >> 8
+            nxt = rows[base + np.minimum(p, cap - 1)] >> 8
             nt = np.where(more, nxt, BIG_T)
             self.sched_next_t[ix] = nt
-            r = ix
-            c = nt <= self.time[ix]
+            ix = ix[nt <= self.time[ix]]
 
     # ------------------------------------------------------------------
     # One cycle (Machine.step_cycle) over the lanes `sel` (slice or index
     # array; `lanes` the matching index array)
     # ------------------------------------------------------------------
-
-    def _ser_override(self, lanes):
-        """Machine._ser_override for every lane in `lanes`: (mask, val)."""
-        n = len(lanes)
-        mask = np.zeros(n, dtype=np.int64)
-        val = np.zeros(n, dtype=np.int64)
-        su0 = 2 * lanes
-        claim = self.s_tx_en[su0] | self.s_clk_gen[su0] | self.s_tx_en[su0 + 1] | self.s_clk_gen[su0 + 1]
-        q = np.flatnonzero(claim)
-        if q.size == 0:
-            return mask, val
-        ql = lanes[q]
-        mq = np.zeros(q.size, dtype=np.int64)
-        vq = np.zeros(q.size, dtype=np.int64)
-        for u in (0, 1):
-            su = 2 * ql + u
-            running = self.s_running[su]
-            out = np.where(running, self.s_tx_line_level[su], self.s_idle[su])
-            clk = np.where(running, self.s_clk_level[su], self.s_cpol[su].astype(np.int64))
-            tx_en = self.s_tx_en[su]
-            op = self.s_out_pin[su]
-            cp = self.s_clk_pin[su]
-            m = np.zeros(q.size, dtype=np.int64)
-            v = np.zeros(q.size, dtype=np.int64)
-            c1 = self.s_clk_gen[su] & (cp < 16)
-            bit = np.where(c1, np.left_shift(1, cp & 63), 0)
-            m |= bit
-            v = (v & ~bit) | (bit * clk)
-            c2 = tx_en & self.s_diff[su] & (op < 15)
-            bit = np.where(c2, np.left_shift(1, (op + 1) & 63), 0)
-            m |= bit
-            v = (v & ~bit) | (bit * (1 - out))
-            c3 = tx_en & (op < 16)
-            bit = np.where(c3, np.left_shift(1, op & 63), 0)
-            m |= bit
-            v = (v & ~bit) | (bit * out)
-            vq = (vq & ~m) | (v & m)
-            mq |= m
-        mask[q] = mq & 0xFFFF
-        val[q] = vq & 0xFFFF
-        return mask, val
 
     def _irq_line(self, sel, lanes):
         im = self.irq_mask[sel]
@@ -533,8 +545,8 @@ class VecISS:
         T = self.time[sel]
         # ---- pad vector as it stands at the start of the cycle
         pout = self.pout[sel]
-        ovm, ovv = self._ser_override(lanes)
-        drive = (pout & ~ovm) | (ovv & ovm)
+        ovm, ovv = self._ser_override_full(lanes)
+        drive = (pout & ~ovm) | ovv                # ovv lies within ovm
         od = self.od[sel]
         ext = self.ext[sel]
         driving = ((od & ~drive) | (self.dir[sel] & ~od)) & 0xFF
@@ -559,6 +571,144 @@ class VecISS:
         self.sync0[sel] = pad
         self.time[sel] = T + 1
 
+    # ---- the same cycle over every lane at once (whole-array operations, no
+    # gathers). act: the active lanes as a [L] mask and act2 the same per
+    # thread / serializer unit ([2L]), both None when every lane is active.
+    # Everything an inactive lane would compute is discarded: state is only
+    # written where act holds (or through index sets drawn from act2).
+
+    def _ser_override_full(self, lanes=None):
+        """Machine._ser_override of every lane (lanes None) or of the lanes of an
+        index array: (mask, val), 0 and 0 for a lane whose units claim no pad.
+        Per unit, in this order (a later bit wins): its generated clock on
+        clk_pin, the complement of its line on out_pin + 1 (differential), its
+        line on out_pin; pins >= 16 claim nothing; unit 1 wins over unit 0.
+        (Pins are 5-bit fields, line and clock levels are 0 / 1, and the
+        out_pin + 1 and out_pin bits never coincide, which the formulas below
+        rely on.)"""
+        if lanes is None:
+            def g(a):
+                return a
+        else:
+            su = ((lanes << 1)[:, None] + _U01).ravel()      # both units of each lane, interleaved
+
+            def g(a):
+                return a[su]
+        running = g(self.s_running)
+        clk = np.where(running, g(self.s_clk_level) != 0, g(self.s_cpol))
+        out = np.where(running, g(self.s_tx_line_level) != 0, g(self.s_idle) != 0)
+        tx_en = g(self.s_tx_en)
+        sh = _ONE << g(self.s_out_pin)
+        b1 = np.where(g(self.s_clk_gen), (_ONE << g(self.s_clk_pin)) & 0xFFFF, 0)
+        b3 = np.where(tx_en, sh & 0xFFFF, 0)
+        b2 = np.where(tx_en & g(self.s_diff), (sh << 1) & 0xFFFF, 0)
+        b23 = b2 | b3
+        m = b1 | b23
+        v = np.where(clk, b1, 0)
+        v &= ~b23
+        v |= np.where(out, b3, b2)
+        m0, m1 = m[0::2], m[1::2]
+        mask = m0 | m1
+        val = v[0::2] & ~m1
+        val |= v[1::2]
+        return mask, val
+
+    def _cycle_full(self, act, act2):
+        T = self.time
+        pout = self.pout
+        ovm, ovv = self._ser_override_full()
+        drive = (pout & ~ovm) | ovv                # ovv lies within ovm
+        od = self.od
+        ext = self.ext
+        driving = ((od & ~drive) | (self.dir & ~od)) & 0xFF
+        im = self.irq_mask
+        h = self.t_halted
+        irq = (self.host_flags & im & 0xFF) != 0
+        irq |= ((im & 0x100) != 0) & (self.c2h_n > 0)
+        irq |= ((im & 0x200) != 0) & (h[0::2] | h[1::2])
+        pad = ((((drive & driving) | (ext & ~driving)) & 0xFF) | (drive & 0xFC00) | (ext & 0xFF0000)
+               | (irq.astype(np.int64) << 9))
+        pins_tick = (self.sync1 & 0xFF00FF) | (pout & 0xFF00)
+        if act is None:
+            self.pins_tick[:] = pins_tick
+        else:
+            np.copyto(self.pins_tick, pins_tick, where=act)
+
+        # ---- issue / execute: the issuing thread of lane l is (T + slot_phase) & 1
+        i0 = ((T + self.slot_phase) & 1) == 0
+        iss = np.empty(2 * self.L, dtype=np.bool_)
+        iss[0::2] = i0
+        iss[1::2] = ~i0
+        exe = ~iss
+        if act2 is not None:
+            iss &= act2
+            exe &= act2
+        self._issue_mask(iss)
+        self._execute_mask(exe)
+
+        # ---- peripherals
+        self._fire_timed_full(act2)
+        self._tick_serializers(act2, act2 is None)
+        self._log_full(act, pad)
+        self._tick_watch_int(act2, act2 is None)
+        if act is None:
+            self.pins_prev[:] = pins_tick
+            self.sync1[:] = self.sync0
+            self.sync0[:] = pad
+            self.time += 1
+        else:
+            np.copyto(self.pins_prev, pins_tick, where=act)
+            np.copyto(self.sync1, self.sync0, where=act)
+            np.copyto(self.sync0, pad, where=act)
+            self.time += act
+
+    def _issue_mask(self, iss):
+        """_issue for the threads of the [2L] mask iss."""
+        mp = self.t_mem_pending
+        c = self.t_run | self.t_step_arm
+        c &= ~mp
+        c &= ~self.t_halted
+        c &= ~self.t_ir_valid
+        c &= iss
+        mpi = mp & iss
+        if mpi.any():
+            self.t_data_pending |= mpi
+            mp &= ~mpi
+        self.t_fetch_pending |= c
+
+    def _execute_mask(self, exe):
+        """_execute for the threads of the [2L] mask exe."""
+        dp = self.t_data_pending & exe
+        ex = self.t_fetch_pending | self.t_ir_valid
+        ex &= exe
+        if dp.any():
+            self._data_phase(np.flatnonzero(dp))
+            ex &= ~dp
+        self._execute_core(np.flatnonzero(ex))
+
+    def _fire_timed_full(self, act2):
+        has = self.t_toq_n > 0
+        if act2 is not None:
+            has &= act2
+        if not has.any():
+            return
+        for tid in (0, 1):
+            q = np.flatnonzero(has[tid::2])
+            if q.size == 0:
+                continue
+            self._fire_timed_q(2 * q + tid, self.time[q])
+
+    def _log_full(self, act, pad):
+        ch = (pad ^ self.prev_drive) & LOG_MASK
+        if act is None:
+            self.prev_drive[:] = pad & LOG_MASK
+        else:
+            ch *= act
+            np.copyto(self.prev_drive, pad & LOG_MASK, where=act)
+        nz = np.flatnonzero(ch)
+        if nz.size:
+            self._log_changes(nz, ch[nz], self.time[nz], pad[nz])
+
     def _issue(self, lt):
         mp = self.t_mem_pending[lt]
         if mp.any():
@@ -575,23 +725,28 @@ class VecISS:
             ex = (self.t_fetch_pending[lt] | self.t_ir_valid[lt]) & ~dp
         else:
             ex = self.t_fetch_pending[lt] | self.t_ir_valid[lt]
-        le = lt[ex]
+        self._execute_core(lt[ex])
+
+    def _execute_core(self, le):
+        """Fetch / decode / execute for the threads le (ascending, each with an
+        instruction: a fresh fetch or a blocked retry)."""
         if le.size == 0:
             return
         first = self.t_fetch_pending[le]
         ln = le >> 1
         pc = self.t_pc[le]
-        w = np.where(first, self.mem[ln, pc], self.t_ir[le])
+        w = np.where(first, self.mem.reshape(-1)[(ln << 10) | pc], self.t_ir[le])
         self.t_fetch_pending[le] = False
-        mn = DECODE_TABLE[((w >> 22) & 0x3F0) | ((w >> 16) & 0xF)]
-        order = np.argsort(mn, kind="stable")
+        mn = _DECODE_U8[((w >> 22) & 0x3F0) | ((w >> 16) & 0xF)]
+        order = np.argsort(mn, kind="stable")        # a radix sort on uint8 keys
         counts = np.bincount(mn, minlength=NMN)
+        mn = mn[order].astype(np.intp)
         le = le[order]
         w = w[order]
         X = self.X
         X.le = le
         X.ln = ln = le >> 1
-        X.t = le & 1
+        X.t = t = le & 1
         X.first = first[order]
         X.pc = pc = pc[order]
         X.w = w
@@ -600,36 +755,42 @@ class VecISS:
         X.rs = rs = (w >> 20) & 7
         X.rt = rt = (w >> 17) & 7
         X.f = (w >> 16) & 1
-        X.imm = w & 0xFFFF
-        regs = self.t_regs
-        X.a = regs[le, rs]
-        X.b = regs[le, rt]
+        X.imm = imm = w & 0xFFFF
+        X.simm = simm = (imm ^ 0x8000) - 0x8000          # _sx(imm, 16)
+        regs = self.t_regs.reshape(-1)
+        le8 = le << 3
+        X.a = regs[le8 | rs]
+        X.b = regs[le8 | rt]
         n = le.size
         X.res = np.zeros(n, dtype=np.int64)
         X.wr = np.zeros(n, dtype=np.bool_)
         X.done = np.ones(n, dtype=np.bool_)
-        X.npc = (pc + 1) & 0x3FF
-        ends = np.cumsum(counts)
+        X.npc = npc = (pc + 1) & 0x3FF
+        X.tgt = (npc + simm) & 0x3FF                       # pc + 1 + simm16, the relative branch target
+        ends = np.cumsum(counts).tolist()
         H = self._handlers
+        cl = counts.tolist()
         for i in np.flatnonzero(counts).tolist():
-            e = int(ends[i])
-            H[i](slice(e - int(counts[i]), e))
+            e = ends[i]
+            H[i](slice(e - cl[i], e))
         # ---- commit
         wr = X.wr & (rd != 0)
         if wr.any():
-            regs[le[wr], rd[wr]] = X.res[wr] & M32
+            regs[le8[wr] | rd[wr]] = X.res[wr] & M32
         done = X.done
         nd = ~done
         self.t_ir_valid[le] = nd
         self.t_pc[le] = np.where(done, X.npc, pc)
         self.t_retired[le] += done
-        # coverage (coverage.py's retired per thread / blocked attempts); no state
-        key = mn[order] * 2 + X.t
-        self.cov_retired += np.bincount(key[done], minlength=2 * NMN)
+        # coverage (coverage.py's retired per thread / blocked attempts); no state:
+        # one bincount, retired as mnemonic * 2 + thread, blocked at 2 * NMN + mnemonic
+        key = np.where(done, (mn << 1) | t, mn + 2 * NMN)
+        cov = np.bincount(key, minlength=3 * NMN)
+        self.cov_retired += cov[:2 * NMN]
+        if self.t_step_arm.any():               # (a no-op when no thread is armed)
+            self.t_step_arm[le] &= nd
         if nd.any():
-            self.cov_blocked += np.bincount(mn[order][nd], minlength=NMN)
-        self.t_step_arm[le] &= nd
-        if nd.any():
+            self.cov_blocked += cov[2 * NMN:]
             self.t_ir[le[nd]] = w[nd]
 
     def _data_phase(self, q):
@@ -641,18 +802,20 @@ class VecISS:
         byte = self.t_pend_is_byte[q]
         sh = 8 * (addr & 3)
         ld = self.t_pend_is_load[q]
+        mem = self.mem.reshape(-1)
+        mi = (ql << 10) | wi
         if ld.any():
-            word = self.mem[ql[ld], wi[ld]]
+            word = mem[mi[ld]]
             val = np.where(byte[ld], (word >> sh[ld]) & 0xFF, word)
             rd = self.t_pend_rd[q[ld]]
             k = rd != 0
-            self.t_regs[q[ld][k], rd[k]] = val[k]
+            self.t_regs.reshape(-1)[(q[ld][k] << 3) | rd[k]] = val[k]
         st = ~ld
         if st.any():
-            sl, swi, sb, ssh = ql[st], wi[st], byte[st], sh[st]
+            smi, sb, ssh = mi[st], byte[st], sh[st]
             wd = self.t_pend_wdata[q[st]]
-            old = self.mem[sl, swi]
-            self.mem[sl, swi] = np.where(sb, (old & ~(0xFF << ssh)) | ((wd & 0xFF) << ssh), wd & M32)
+            old = mem[smi]
+            mem[smi] = np.where(sb, (old & ~(0xFF << ssh)) | ((wd & 0xFF) << ssh), wd & M32)
 
     # ------------------------------------------------------------------
     # Instruction handlers: h(sl) over the slice sl of the sorted exec arrays
@@ -668,7 +831,7 @@ class VecISS:
         s = self
 
         def simm(sl):
-            return _sx(X.imm[sl], 16)
+            return X.simm[sl]
 
         def put(sl, v):
             X.res[sl] = v
@@ -696,21 +859,20 @@ class VecISS:
 
         def h_sext(sl):
             bit = X.imm[sl] & 31
-            val = X.a[sl] & ((np.left_shift(1, bit + 1)) - 1)
-            sb = np.left_shift(1, bit)
+            val = X.a[sl] & ((np.left_shift(_ONE, bit + 1)) - 1)
+            sb = np.left_shift(_ONE, bit)
             put(sl, ((val ^ sb) - sb) & M32)
         H["SEXT"] = h_sext
 
         def h_bfe(sl):
             imm = X.imm[sl]
             width = ((imm >> 5) & 31) + 1
-            put(sl, (X.a[sl] >> (imm & 31)) & (np.left_shift(1, width) - 1))
+            put(sl, (X.a[sl] >> (imm & 31)) & (np.left_shift(_ONE, width) - 1))
         H["BFE"] = h_bfe
 
         def ri(fn, kind):
             def h(sl):
-                imm = X.imm[sl]
-                v = _sx(imm, 16) if kind == "s" else (imm & 31 if kind == "sh" else imm)
+                v = X.simm[sl] if kind == "s" else (X.imm[sl] & 31 if kind == "sh" else X.imm[sl])
                 put(sl, fn(X.a[sl], v))
             return h
 
@@ -732,7 +894,7 @@ class VecISS:
 
         def br(cond):
             def h(sl):
-                taken(sl, cond(X.a[sl], X.b[sl]), (X.pc[sl] + 1 + simm(sl)) & 0x3FF)
+                taken(sl, cond(X.a[sl], X.b[sl]), X.tgt[sl])
             return h
 
         H["BEQ"] = br(lambda a, b: a == b)
@@ -761,14 +923,14 @@ class VecISS:
         H["JALR"] = h_jalr
 
         def h_djnz(sl):
-            v = (s.t_regs[X.le[sl], X.rd[sl]] - 1) & M32
+            v = (s.t_regs.reshape(-1)[(X.le[sl] << 3) | X.rd[sl]] - 1) & M32
             put(sl, v)
-            taken(sl, v != 0, (X.pc[sl] + 1 + simm(sl)) & 0x3FF)
+            taken(sl, v != 0, X.tgt[sl])
         H["DJNZ"] = h_djnz
 
         def bto(want):
             def h(sl):
-                taken(sl, s.t_to_flag[X.le[sl]] == want, (X.pc[sl] + 1 + simm(sl)) & 0x3FF)
+                taken(sl, s.t_to_flag[X.le[sl]] == want, X.tgt[sl])
             return h
         H["BTO"] = bto(1)
         H["BNTO"] = bto(0)
@@ -863,10 +1025,11 @@ class VecISS:
                     if not np.isscalar(val):
                         val = val[ok]
                 s.t_late[le] |= _nonneg32(T - tq)
-                s.t_toq_t[le, nq] = tq & M32
-                s.t_toq_val[le, nq] = val & 0xFFFF
-                s.t_toq_mask[le, nq] = mask & 0xFFFF
-                s.t_toq_enq[le, nq] = T
+                qi = (le << 1) | nq                        # [le, nq] of the [2L, 2] queues
+                s.t_toq_t.reshape(-1)[qi] = tq & M32
+                s.t_toq_val.reshape(-1)[qi] = val & 0xFFFF
+                s.t_toq_mask.reshape(-1)[qi] = mask & 0xFFFF
+                s.t_toq_enq.reshape(-1)[qi] = T
                 s.t_toq_n[le] = nq + 1
             return h
         H["OUTT"] = outt(lambda sl: X.a[sl])
@@ -897,7 +1060,7 @@ class VecISS:
         H["WATCH"] = h_watch
 
         def wait_attempt(idx, one_shot):
-            # idx: absolute positions in the sorted exec arrays
+            # idx: a slice or an array of absolute positions in the sorted exec arrays
             le = X.le[idx]
             pend = s.t_w_pending[le]
             timeout = (X.rs[idx] != 0) & _nonneg32(X.T[idx] - X.a[idx])
@@ -905,7 +1068,7 @@ class VecISS:
             X.done[idx] = ok
             if not ok.any():
                 return
-            k = idx[ok]
+            k = np.flatnonzero(ok) + idx.start if isinstance(idx, slice) else idx[ok]
             lk = le[ok]
             pk = pend[ok]
             X.res[k] = np.where(pk, s.t_w_evt_time[lk], X.T[k]) & M32
@@ -915,21 +1078,23 @@ class VecISS:
             s.t_w_disable[lk] = one_shot
 
         def h_waite(sl):
-            wait_attempt(np.arange(sl.start, sl.stop), False)
+            wait_attempt(sl, False)
         H["WAITE"] = h_waite
 
         def h_waitp(sl):
-            idx = np.arange(sl.start, sl.stop)
             first = X.first[sl]
-            if first.any():
-                i1 = idx[first]
-                le = X.le[i1]
-                imm = X.imm[i1]
-                s.t_w_cfg_v[le] = True
-                s.t_w_cfg_en[le] = True
-                s.t_w_cfg_pin[le] = imm & 0x1F
-                s.t_w_cfg_cond[le] = (imm >> 5) & 3
-                X.done[i1] = False
+            if not first.any():
+                wait_attempt(sl, True)
+                return
+            idx = np.arange(sl.start, sl.stop)
+            i1 = idx[first]
+            le = X.le[i1]
+            imm = X.imm[i1]
+            s.t_w_cfg_v[le] = True
+            s.t_w_cfg_en[le] = True
+            s.t_w_cfg_pin[le] = imm & 0x1F
+            s.t_w_cfg_cond[le] = (imm >> 5) & 3
+            X.done[i1] = False
             if not first.all():
                 wait_attempt(idx[~first], True)
         H["WAITP"] = h_waitp
@@ -1018,7 +1183,7 @@ class VecISS:
         def h_crcinit(sl):
             le = X.le[sl]
             w = s.t_crc_width[le]
-            s.t_crc_l[le] = (X.a[sl] & (np.left_shift(1, w) - 1)) << (32 - w)
+            s.t_crc_l[le] = (X.a[sl] & (np.left_shift(_ONE, w) - 1)) << (32 - w)
         H["CRCINIT"] = h_crcinit
 
         def h_crcpoly(sl):
@@ -1026,21 +1191,32 @@ class VecISS:
         H["CRCPOLY"] = h_crcpoly
 
         def h_crcfeed(sl):
-            le = X.le[sl]
-            rsv = X.a[sl]
+            # n bits of rs, LSB first (refin) or from bit n-1 down, shifted into the
+            # left-aligned CRC register: crc = crc << 1 ^ (poly if msb ^ bit)
             n = X.imm[sl] & 0xF
+            if n.size == 0 or not n.any():
+                return
+            o = np.argsort(-n, kind="stable")          # n descending: the lanes still feeding are a prefix
+            n = n[o]
+            le = X.le[sl][o]
+            rsv = X.a[sl][o]
             w = s.t_crc_width[le]
-            poly_l = (s.t_crc_poly[le] & (np.left_shift(1, w) - 1)) << (32 - w)
+            poly_l = (s.t_crc_poly[le] & (np.left_shift(_ONE, w) - 1)) << (32 - w)
             refin = s.t_crc_refin[le]
             crc = s.t_crc_l[le]
-            for k in range(int(n.max()) if n.size else 0):
-                act = k < n
-                i = np.where(refin, k, n - 1 - k)
-                bit = (rsv >> (i & 31)) & 1
-                fb = ((crc >> 31) & 1) ^ bit
-                nc = (crc << 1) & M32
-                nc = np.where(fb != 0, nc ^ poly_l, nc)
-                crc = np.where(act, nc, crc)
+            # The fed bits d_0 .. d_n-1 XORed into the register's top bits up front
+            # (d_k at bit 31 - k): step k then tests msb ^ d_k exactly as feeding
+            # d_k at step k does, and d_k leaves the register at that step.
+            # d_k is bit k of rs (refin) or bit n-1-k.
+            low = rsv & ((_ONE << n) - 1)
+            crc ^= np.where(refin, _brev32(low), low << (32 - n))
+            live = np.searchsorted(-n, -np.arange(int(n[0])), side="left")    # lanes with n > k
+            for m in live.tolist():
+                c = crc[:m]
+                fb = c >> 31
+                c <<= 1
+                c &= M32
+                c ^= poly_l[:m] & -fb
             s.t_crc_l[le] = crc
         H["CRCFEED"] = h_crcfeed
         H["CRCRD"] = lambda sl: put(sl, crc_value(X.le[sl]))
@@ -1161,23 +1337,34 @@ class VecISS:
             has = self.t_toq_n[lt] > 0
             if not has.any():
                 continue
-            q = lt[has]
-            Tq = T[has]
-            t = self.t_toq_t[q, 0]
-            fire = (self.t_toq_enq[q, 0] < Tq) & _nonneg32(Tq - t)
-            if not fire.any():
-                continue
-            q = q[fire]
-            val = self.t_toq_val[q, 0]
-            mask = self.t_toq_mask[q, 0]
-            for a in (self.t_toq_t, self.t_toq_val, self.t_toq_mask, self.t_toq_enq):
-                a[q, 0] = a[q, 1]
-            self.t_toq_n[q] -= 1
-            self._apply_pout(q >> 1, mask, val)
+            self._fire_timed_q(lt[has], T[has])
+
+    def _fire_timed_q(self, q, Tq):
+        """Machine._fire_timed for the threads q (all of one thread id, each
+        with a queued timed output; Tq their lanes' TIME)."""
+        q2 = q << 1                              # [q, 0] of the [2L, 2] queues, flat
+        t = self.t_toq_t.reshape(-1)[q2]
+        fire = (self.t_toq_enq.reshape(-1)[q2] < Tq) & _nonneg32(Tq - t)
+        if not fire.any():
+            return
+        q = q[fire]
+        q2 = q2[fire]
+        val = self.t_toq_val.reshape(-1)[q2]
+        mask = self.t_toq_mask.reshape(-1)[q2]
+        for a in (self.t_toq_t, self.t_toq_val, self.t_toq_mask, self.t_toq_enq):
+            a = a.reshape(-1)
+            a[q2] = a[q2 + 1]
+        self.t_toq_n[q] -= 1
+        self._apply_pout(q >> 1, mask, val)
 
     def _units(self, lanes, allact, flag):
+        """The units / threads (flat [2L] indices, ascending) whose flag is set,
+        among those of the stepped lanes: every lane (allact), the lanes of a
+        [2L] mask, or those of an index array of lanes."""
         if allact:
             return np.flatnonzero(flag)
+        if lanes.dtype == np.bool_:
+            return np.flatnonzero(flag & lanes)
         su = (2 * lanes[:, None] + np.array([0, 1])).ravel()
         return su[flag[su]]
 
@@ -1185,15 +1372,30 @@ class VecISS:
         return (self.pins_tick[sl_lanes] >> pin) & 1
 
     def _tick_serializers(self, lanes, allact):
-        run = self._units(lanes, allact, self.s_running)
-        if run.size:
+        if allact or lanes.dtype == np.bool_:
+            run = self.s_running if allact else self.s_running & lanes
+            clocked = self.s_clk_src | self.s_clk_gen
+            tl = np.flatnonzero(run & ~clocked)
+            ck = np.flatnonzero(run & clocked)
+        else:
+            run = self._units(lanes, allact, self.s_running)
             clocked = self.s_clk_src[run] | self.s_clk_gen[run]
             tl = run[~clocked]
+            ck = run[clocked]
+        if tl.size or ck.size:
+            # the received bits of this tick are shifted in together at the end
+            # (_rx_push works on disjoint units and nothing in between reads
+            # the receive state)
+            self._rxq = []
             if tl.size:
                 self._ser_timeline(tl)
-            ck = run[clocked]
             if ck.size:
                 self._ser_clocked(ck)
+            rxq, self._rxq = self._rxq, None
+            if len(rxq) == 1:
+                self._rx_push(*rxq[0])
+            elif rxq:
+                self._rx_push(np.concatenate([q for q, _ in rxq]), np.concatenate([b for _, b in rxq]))
         pend = self.s_pend_cfg_v | self.s_pend_period_v | self.s_pend_start_v | self.s_pend_stop
         q = self._units(lanes, allact, pend)
         if q.size:
@@ -1227,7 +1429,7 @@ class VecISS:
         if full.any():
             f = su[full]
             nbf = nb[full]
-            word = sh[full] & np.where(nbf < 32, (np.left_shift(1, nbf & 63) - 1) & M32, M32)
+            word = sh[full] & np.where(nbf < 32, (np.left_shift(_ONE, nbf & 63) - 1) & M32, M32)
             valid = self.s_rx_valid[f]
             nv = f[~valid]
             self.s_rx_data[nv] = word[~valid]
@@ -1269,7 +1471,7 @@ class VecISS:
                 self.s_rx_sample2[q] = s2
                 viol = self.s_rx_sample1[q] == s2
                 self.s_manch_viol[q[viol]] = True
-                self._rx_push(q, np.where(lc[m] == 2, s2, 1 - s2))
+                self._rxq.append((q, np.where(lc[m] == 2, s2, 1 - s2)))
         bnd = _nonneg32(T - self.s_t_next[su])
         if bnd.any():
             b = su[bnd]
@@ -1282,7 +1484,7 @@ class VecISS:
                 q = b[rxm]
                 lvl = self._pin(q >> 1, self.s_in_pin[q])
                 self.s_rx_prev_level[q] = lvl
-                self._rx_push(q, lvl)
+                self._rxq.append((q, lvl))
             self._advance(b)
 
     def _boundary_tx(self, q, T):
@@ -1325,12 +1527,9 @@ class VecISS:
         self.s_tx_bits_left[q] = bl
 
     def _ser_clocked(self, su):
-        s = self
         ln = su >> 1
         T = self.time[ln]
         master = ~self.s_clk_src[su]
-        cpol = self.s_cpol[su]
-        cpol_i = cpol.astype(np.int64)
         lead = np.zeros(su.size, dtype=np.bool_)
         trail = np.zeros(su.size, dtype=np.bool_)
         if master.any():
@@ -1348,16 +1547,26 @@ class VecISS:
             qs = su[sl]
             level = self._pin(ln[sl], self.s_clk_pin[qs])
             prev = self.s_clk_prev[qs]
-            cp = cpol_i[sl]
+            cp = self.s_cpol[qs].astype(np.int64)
             lead[sl] = (prev == cp) & (level != cp)
             trail[sl] = (prev != cp) & (level == cp)
             self.s_clk_prev[qs] = level
+        hold_vis = self.s_tx_hold_valid[su] & (self.s_tx_hold_time[su] < T)
+        active = self.s_tx_active[su]
+        # Only units with a clock edge (lead / trail) or a visible hold word
+        # while idle change anything below: every update is gated by one of
+        # drive_ev / samp_ev (both within lead | trail), load_idle, or lead /
+        # trail themselves.
+        e = np.flatnonzero(lead | trail | (hold_vis & ~active))
+        if e.size == 0:
+            return
+        if e.size < su.size:
+            su, ln, T, master, lead, trail, hold_vis, active = (su[e], ln[e], T[e], master[e], lead[e], trail[e],
+                                                                hold_vis[e], active[e])
+        cpol_i = self.s_cpol[su].astype(np.int64)
         cpha = self.s_cpha[su]
         drive_ev = np.where(cpha, lead, trail)
         samp_ev = np.where(cpha, trail, lead)
-
-        hold_vis = self.s_tx_hold_valid[su] & (self.s_tx_hold_time[su] < T)
-        active = self.s_tx_active[su]
         done = self.s_tx_done[su]
         load_idle = ~active & hold_vis
         ad = active & done & drive_ev
@@ -1426,7 +1635,7 @@ class VecISS:
         rs = rx_on & samp_ev
         if rs.any():
             q = su[rs]
-            s._rx_push(q, self._pin(ln[rs], self.s_in_pin[q]))
+            self._rxq.append((q, self._pin(ln[rs], self.s_in_pin[q])))
 
     def _ser_apply_pending(self, su):
         cv = self.s_pend_cfg_v[su]
@@ -1489,36 +1698,47 @@ class VecISS:
         nz = np.flatnonzero(ch)
         if nz.size == 0:
             return
-        ln = lanes[nz]
-        chn = ch[nz]
-        self.pinlog_len[ln] += np.bitwise_count(chn).astype(np.int64)
-        Tn = T[nz]
+        self._log_changes(lanes[nz], ch[nz], T[nz], pad[nz])
+
+    def _log_changes(self, ln, chn, Tn, pd):
+        """Machine._log_output_changes for the lanes ln whose logged pad bits
+        changed (chn, nonzero; Tn their TIME, pd their pad vectors)."""
+        pc = np.bitwise_count(chn).astype(np.int64)
+        self.pinlog_len[ln] += pc
         k = Tn > self.time0[ln]
         if not k.any():
             return
-        ln, x, Tn, pd = ln[k], chn[k], Tn[k], pad[nz][k]
+        if not k.all():
+            ln, chn, Tn, pd, pc = ln[k], chn[k], Tn[k], pd[k], pc[k]
+        # The edges of a lane in pin order, each folded into its hash exactly as
+        # E.fold_np does: h = mix64(h ^ ((TIME & M32) << 16 | pin << 8 | level)).
+        # Lanes in order of decreasing edge count, so that the lanes with an
+        # r-th edge are a prefix; the r-th round folds the r-th lowest pin.
+        if pc.size > 1:
+            o = np.argsort((16 - pc).astype(np.uint8), kind="stable")
+            ln, chn, Tn, pd, pc = ln[o], chn[o], Tn[o], pd[o], pc[o]
+        x = chn.copy()
         h = self.pin_hash[ln]
-        cnt = self.pin_count[ln]
+        base = (Tn & M32) << 16
         ev_lists = self.events
-        while True:
-            low = x & -x
-            pin = np.frexp(low.astype(np.float64))[1].astype(np.int64) - 1
-            lvl = (pd >> pin) & 1
-            h = E.fold_np(h, Tn, pin, lvl)
-            cnt = cnt + 1
+        for m in np.searchsorted(-pc, -np.arange(int(pc[0])), side="left").tolist():
+            xm = x[:m]
+            pin = _LOWBIT16[xm]                  # the lowest pin not folded yet
+            lvl = (pd[:m] >> pin) & 1
+            code = base[:m] | (pin << 8) | lvl
+            hm = h[:m]
+            hm ^= code.view(np.uint64)
+            hm ^= hm >> _U30
+            hm *= E._C1
+            hm ^= hm >> _U27
+            hm *= E._C2
+            hm ^= hm >> _U31
             if ev_lists is not None:
-                for a, b, c, d in zip(ln.tolist(), Tn.tolist(), pin.tolist(), lvl.tolist()):
+                for a, b, c, d in zip(ln[:m].tolist(), Tn[:m].tolist(), pin.tolist(), lvl.tolist()):
                     ev_lists[a].append((b, c, d))
-            x = x ^ low
-            more = x != 0
-            if not more.any():
-                self.pin_hash[ln] = h
-                self.pin_count[ln] = cnt
-                return
-            if not more.all():
-                self.pin_hash[ln[~more]] = h[~more]
-                self.pin_count[ln[~more]] = cnt[~more]
-                ln, x, Tn, pd, h, cnt = ln[more], x[more], Tn[more], pd[more], h[more], cnt[more]
+            xm &= xm - 1
+        self.pin_hash[ln] = h
+        self.pin_count[ln] += pc
 
     def _tick_watch_int(self, lanes, allact):
         # watcher
@@ -1526,25 +1746,32 @@ class VecISS:
         q = self._units(lanes, allact, wq)
         if q.size:
             ln = q >> 1
-            T = self.time[ln]
             wpin = self.t_w_pin[q]
             level = (self.pins_tick[ln] >> wpin) & 1
             prev = (self.pins_prev[ln] >> wpin) & 1
             cond = self.t_w_cond[q]
-            holds = np.where(cond == 0, level == 0, np.where(cond == 1, level == 1,
-                             np.where(cond == 2, (prev == 0) & (level == 1), (prev == 1) & (level == 0))))
+            # cond 0: level low, 1: level high, 2: rising edge, 3: falling edge
+            holds = _WATCH_HOLDS[(cond << 2) | (prev << 1) | level]
             event = self.t_w_en[q] & holds
             was = self.t_w_pending[q]
             cfg = self.t_w_cfg_v[q]
             cons = self.t_w_consume[q]
-            pend = np.where(cfg | cons, False, was | event)
-            newevt = ~cfg & ~cons & event & ~was
-            self.t_w_evt_time[q[newevt]] = T[newevt]
-            self.t_w_pending[q] = pend
-            ovr = self.t_w_overrun[q]
-            ovr = np.where(cfg, False, ovr | (event & was & (cond >= 2)))
-            self.t_w_overrun[q] = ovr
+            # pending' = (was | event) unless a new config or a consume clears it;
+            # overrun' = overrun | (event & was & edge) unless a new config clears it
+            cc = cfg | cons
+            newevt = event & ~was & ~cc
+            if newevt.any():
+                qn = q[newevt]
+                self.t_w_evt_time[qn] = self.time[ln[newevt]]
+                self.t_w_pending[qn] = True
+            clr = was & cc
+            if clr.any():
+                self.t_w_pending[q[clr]] = False
+            ov = event & was & (cond >= 2)
+            if ov.any():
+                self.t_w_overrun[q[ov]] = True
             if cfg.any():
+                self.t_w_overrun[q[cfg]] = False
                 c = q[cfg]
                 self.t_w_en[c] = self.t_w_cfg_en[c]
                 self.t_w_pin[c] = self.t_w_cfg_pin[c]
@@ -1553,10 +1780,13 @@ class VecISS:
                 self.t_w_cfg_en[c] = False
                 self.t_w_cfg_pin[c] = 0
                 self.t_w_cfg_cond[c] = 0
-            dis = ~cfg & self.t_w_disable[q]
-            self.t_w_en[q[dis]] = False
-            self.t_w_consume[q] = False
-            self.t_w_disable[q] = False
+            dsb = self.t_w_disable[q]
+            if dsb.any():
+                dis = dsb & ~cfg
+                self.t_w_en[q[dis]] = False
+                self.t_w_disable[q[dsb]] = False
+            if cons.any():
+                self.t_w_consume[q[cons]] = False
         # INT capture
         iq = self.t_int_just_armed | self.t_int_armed
         q = self._units(lanes, allact, iq)
@@ -1619,6 +1849,51 @@ class VecISS:
         st["status"] = status & M32
         st["flags"] = int(self.host_flags[lane]) & 0xFF
         return st
+
+    def readout_vectors(self, lanes, threads):
+        """[len(lanes), readout.VLEN] uint32: row k is exactly
+        readout.to_vector(self.result(lanes[k]), threads[k]) (threads: an int
+        or one per lane), for many finished lanes at once."""
+        from lanes import readout as R
+        lanes = np.asarray(lanes, dtype=np.int64)
+        n = lanes.size
+        two = np.broadcast_to(np.asarray(threads) == 2, (n,))
+        t0 = lanes << 1
+        t1 = t0 + 1
+        v = np.zeros((n, R.VLEN), dtype=np.uint32)
+        regs = self.t_regs
+        v[:, R.O_REGS:R.O_REGS + 7] = regs[t0, 1:]
+        v[:, R.O_REGS1:R.O_REGS1 + 7] = np.where(two[:, None], regs[t1, 1:], 0)
+        v[:, R.O_HALT1] = np.where(two, self.t_haltcode[t1], 0)
+        v[:, R.O_POUT] = self.pout[lanes]
+        v[:, R.O_PINCFG] = ((self.od[lanes] & 0xFF) << 8) | (self.dir[lanes] & 0xFF)
+        v[:, R.O_HALT] = self.t_haltcode[t0]
+        flags = self.host_flags[lanes]
+        v[:, R.O_FLAGS] = flags & 0xFF
+        h, rn = self.t_halted, self.t_run
+        h0, h1 = h[t0], h[t1]
+        im = self.irq_mask[lanes]
+        irq = ((flags & im & 0xFF) != 0) | (((im >> 9) & 1) != 0) & (h0 | h1)    # the IRQ line with C2H empty
+        status = (h0.astype(np.int64) | (h1.astype(np.int64) << 1) | (rn[t0].astype(np.int64) << 2)
+                  | (rn[t1].astype(np.int64) << 3)
+                  | ((np.minimum(self.h2c_n[lanes], 4) & 7) << 4)
+                  | (self.illegal[lanes].astype(np.int64) << 12)
+                  | (self.t_late[t0].astype(np.int64) << 13) | (self.t_late[t1].astype(np.int64) << 14)
+                  | (irq.astype(np.int64) << 15)
+                  | ((flags & 0xFF) << 16)
+                  | ((self.signals[lanes] & 0xFF) << 24))
+        v[:, R.O_STATUS] = status & M32
+        cn = self.c2h_n[lanes]
+        v[:, R.O_C2HN] = cn
+        head = self.c2h_head[lanes]
+        for i in range(4):
+            v[:, R.O_C2H + i] = np.where(i < cn, self.c2h[lanes, (head + i) & 3], 0)
+        ph = self.pin_hash[lanes]
+        v[:, R.O_HLO] = ph & np.uint64(0xFFFFFFFF)
+        v[:, R.O_HHI] = ph >> np.uint64(32)
+        v[:, R.O_CNT] = self.pin_count[lanes]
+        v[:, R.O_DATA:] = self.mem[lanes, DATA_WORD0:DATA_WORD0 + DATA_WORDS]
+        return v
 
     def snapshot(self, lane):
         th = []

@@ -183,7 +183,6 @@ def worker(cfg, task_conn, out_conn):
         import os
         os.nice(cfg["nice"])
     from .iss_vec import VecISS, DONE, TIMEOUT, IDLE
-    from .readout import to_vector
     L, horizon, length, h2c_words, threads, half, time0 = (cfg[k] for k in (
         "iss_lanes", "horizon", "len", "h2c", "threads", "half", "time0"))
     step = cfg.get("iss_step", 16)
@@ -243,13 +242,14 @@ def worker(cfg, task_conn, out_conn):
         tm["iss_s"] += time.perf_counter() - s0
         tm["iss_cycles"] += step
         st = iss.state
-        for lane in np.nonzero((st == DONE) | (st == TIMEOUT))[0]:
-            lane = int(lane)
+        fin = [lane for lane in np.flatnonzero((st == DONE) | (st == TIMEOUT)).tolist() if lane_job[lane] is not None]
+        done = [lane for lane in fin if st[lane] == DONE]
+        # the finished lanes' readout vectors in one go (row k = to_vector(iss.result(lane), threads))
+        vecs = dict(zip(done, iss.readout_vectors(done, [lane_job[lane].threads for lane in done]))) if done else {}
+        for lane in fin:
             b = lane_job[lane]
-            if b is None:
-                continue
-            if st[lane] == DONE:
-                vec, status = to_vector(iss.result(lane), b.threads), "done"
+            if lane in vecs:
+                vec, status = vecs[lane], "done"
             else:
                 vec, status = None, "timeout"
             pk = Packet(b.seed, b.threads, b.words, b.wave, b.sch, vec, status, int(iss.cycles[lane]), {}, {})
