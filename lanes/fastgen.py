@@ -65,10 +65,12 @@ import os
 import platform
 import random
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -160,8 +162,9 @@ def _compiler():
     return cc, ver.stdout + ver.stderr
 
 
-def _build():
-    """The compiled library's path (compiled now if no cached build matches)."""
+def _build_name():
+    """(compiler, source bytes, cache file name): the name hashes the source, the
+    compiler's identity, the platform, the flags and the ABI."""
     try:
         src = SRC.read_bytes()
     except OSError as e:
@@ -172,26 +175,82 @@ def _build():
                  platform.platform().encode(), " ".join(CFLAGS).encode(), str(ABI).encode()):
         h.update(part)
         h.update(b"\0")
-    name = f"fastgen-{h.hexdigest()[:24]}{'.dll' if sys.platform == 'win32' else '.so'}"
+    return cc, src, f"fastgen-{h.hexdigest()[:24]}{'.dll' if sys.platform == 'win32' else '.so'}"
+
+
+_BUILD_TIMEOUT = 600          # seconds for one compile
+_STALE_TMP = 3600             # seconds: a builder's temporary file this old was left by a killed build
+
+
+def _sweep(d):
+    """Remove temporary files that builds killed mid-compile left in d (SIGKILL, a
+    worker's os._exit, a compiler still writing after its parent went)."""
+    now = time.time()
+    try:
+        tmps = list(d.glob(".fastgen-*.tmp"))
+    except OSError:
+        return
+    for f in tmps:
+        try:
+            if now - f.stat().st_mtime > _STALE_TMP:
+                f.unlink()
+        except OSError:
+            pass
+
+
+def _compile(cmd, src):
+    """Run cmd with src on stdin -> (returncode, output); on a timeout the compiler's
+    whole process group (driver, cc1, ld) is killed, not only the driver."""
+    posix = os.name == "posix"
+    try:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             start_new_session=posix)
+    except OSError as e:
+        raise _Unavailable(f"build failed: {' '.join(cmd)}: {e}")
+    try:
+        out, _ = p.communicate(src, timeout=_BUILD_TIMEOUT)
+    except BaseException as e:             # the timeout, or KeyboardInterrupt
+        try:
+            if posix:
+                os.killpg(p.pid, signal.SIGKILL)
+            else:
+                p.kill()
+        except OSError:
+            pass
+        p.wait()
+        if isinstance(e, subprocess.TimeoutExpired):
+            raise _Unavailable(f"build failed: {' '.join(cmd)}: no result after {_BUILD_TIMEOUT} s")
+        raise
+    return p.returncode, out
+
+
+def _build():
+    """The compiled library's path: a build cached in any of the cache directories, or
+    one compiled now into the first writable one."""
+    cc, src, name = _build_name()
+    dirs = list(_cache_dirs())
+    for d in dirs:
+        if (d / name).is_file():
+            _sweep(d)
+            return d / name
     errors = []
-    for d in _cache_dirs():
+    for d in dirs:
         path = d / name
-        if path.is_file():
-            return path
         try:
             d.mkdir(parents=True, exist_ok=True)
+            _sweep(d)
             tmp = d / f".{name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+            with open(tmp, "xb"):          # writable? (mkdir succeeds on an existing read-only directory)
+                pass
         except OSError as e:
             errors.append(f"{d}: {e}")
             continue
         try:
-            cmd = [cc, *CFLAGS, "-o", str(tmp), str(SRC)]
-            try:
-                p = subprocess.run(cmd, capture_output=True, timeout=600)
-            except (OSError, subprocess.SubprocessError) as e:
-                raise _Unavailable(f"build failed: {' '.join(cmd)}: {e}")
-            if p.returncode != 0 or not tmp.is_file():
-                tail = (p.stderr or p.stdout).decode(errors="replace").strip().splitlines()[-8:]
+            # the bytes hashed above, from stdin: an edit saved meanwhile is not cached under this name
+            cmd = [cc, *CFLAGS, "-x", "c", "-o", str(tmp), "-"]
+            rc, out = _compile(cmd, src)
+            if rc != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+                tail = out.decode(errors="replace").strip().splitlines()[-8:]
                 raise _Unavailable(f"build failed ({' '.join(cmd)}): " + " | ".join(tail))
             try:
                 os.replace(tmp, path)           # atomic: concurrent builders all rename identical files
@@ -820,7 +879,6 @@ def run_check(seeds, length=60, ops=ALL_OPS, h2c=3, threads=2, stim_on=True, pro
     """Compare fastgen with reference_program (and the generated text with
     gen.py's) on every seed, in parallel processes: (counts, first diffs)."""
     import multiprocessing as mp
-    import time
     if not available():
         raise RuntimeError(f"fastgen unavailable: {reason()}")
     seeds = list(seeds)
@@ -859,7 +917,6 @@ def bench(n=2000, length=60, h2c=3, threads=2, stim_on=True, start=1, reps=5):
     (pipeline.make_program: gen.py + fastasm), gen.py alone, and the reference
     (gen.py + tools.tempo.asm; blocks of max(100, n // 10) seeds)."""
     import statistics
-    import time
     from . import pipeline
     lib = _get()
     methods = {}
@@ -904,7 +961,6 @@ def bench(n=2000, length=60, h2c=3, threads=2, stim_on=True, start=1, reps=5):
 
 def main(argv=None):
     import argparse
-    import time
     ap = argparse.ArgumentParser(prog="python -m lanes.fastgen", description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", metavar="SEEDS", help="compare with the reference on SEEDS (1-100, -5..5, 2**32: "
                     "4294967296+100, comma separated)")

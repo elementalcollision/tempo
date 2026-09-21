@@ -8,6 +8,7 @@ and without it. Without it (LANES_FASTGEN=0, no compiler, a failed build or
 self-test) nothing else changes. python -m lanes.fastgen --check runs the big
 equivalence sweeps (README)."""
 import collections
+import ctypes
 import itertools
 import os
 import random
@@ -15,6 +16,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 
 import numpy as np
 import pytest
@@ -687,6 +689,88 @@ def test_failed_build_falls_back(tmp_path):
     assert p.returncode == 0, p.stderr
     assert "OK" in p.stdout and "build failed" in p.stdout and "cannot compile" in p.stdout
     assert p.stderr.count("lanes.fastgen: unavailable") == 1
+
+
+# the build cache: every directory searched first, then the first writable one; stale
+# temporaries swept; the hashed bytes compiled; a timed-out compiler's group killed
+
+@need
+def test_build_falls_back_past_a_read_only_cache_dir(tmp_path, monkeypatch):
+    ro, xdg = tmp_path / "ro", tmp_path / "xdg"
+    ro.mkdir()
+    ro.chmod(0o555)
+    try:
+        if os.access(ro, os.W_OK):
+            pytest.skip("a read-only directory is writable here (root?)")
+        monkeypatch.setattr(fastgen, "_cache_dirs", lambda: iter([ro, xdg]))
+        path = fastgen._build()
+        assert path.parent == xdg and path.name == fastgen.library_path().name and path.stat().st_size > 0
+        assert list(ro.iterdir()) == []
+    finally:
+        ro.chmod(0o755)
+
+
+@need
+def test_build_found_in_a_later_cache_dir(tmp_path, monkeypatch):
+    a, b = tmp_path / "a", tmp_path / "b"
+    b.mkdir()
+    lib = fastgen.library_path()
+    (b / lib.name).write_bytes(lib.read_bytes())
+    monkeypatch.setattr(fastgen, "_cache_dirs", lambda: iter([a, b]))
+    assert fastgen._build() == b / lib.name
+    assert not a.exists() or list(a.iterdir()) == []            # nothing compiled into the first
+
+
+@need
+def test_build_sweeps_stale_temporaries(tmp_path, monkeypatch):
+    lib = fastgen.library_path()
+    (tmp_path / lib.name).write_bytes(lib.read_bytes())
+    old, new = tmp_path / f".{lib.name}.123.ab.tmp", tmp_path / f".{lib.name}.456.cd.tmp"
+    for f in (old, new):
+        f.write_bytes(b"x")
+    os.utime(old, (time.time() - 2 * fastgen._STALE_TMP,) * 2)
+    monkeypatch.setattr(fastgen, "_cache_dirs", lambda: iter([tmp_path]))
+    assert fastgen._build() == tmp_path / lib.name
+    assert not old.exists() and new.exists()              # a live builder's file stays
+
+
+@need
+def test_build_compiles_the_hashed_source(tmp_path, monkeypatch):
+    """An edit saved between hashing the source and compiling it is not compiled under
+    the old source's name: the compiler gets the bytes that were hashed."""
+    src = tmp_path / "fastgen.c"
+    src.write_bytes(fastgen.SRC.read_bytes())
+    real = fastgen._compiler
+
+    def compiler_then_edit():
+        r = real()
+        src.write_text('#error "edited after hashing"\n')
+        return r
+    monkeypatch.setattr(fastgen, "SRC", src)
+    monkeypatch.setattr(fastgen, "_compiler", compiler_then_edit)
+    monkeypatch.setattr(fastgen, "_cache_dirs", lambda: iter([tmp_path / "cache"]))
+    path = fastgen._build()
+    assert path.name == fastgen.library_path().name
+    lib = ctypes.CDLL(str(path))
+    assert lib.fg_abi() == fastgen.ABI
+
+
+def test_build_timeout_kills_the_compiler_group(tmp_path, monkeypatch):
+    """On a timeout the whole compiler (driver and its children, which write the output)
+    is killed, not only the driver."""
+    mark = tmp_path / "late"
+    cc = tmp_path / "slowcc"
+    cc.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo "slowcc $$"; exit 0; fi\n'
+                  f'(sleep 1.5; echo late > "{mark}") &\nwait\n')
+    cc.chmod(0o755)
+    monkeypatch.setenv("LANES_FASTGEN_CC", str(cc))
+    monkeypatch.setattr(fastgen, "_BUILD_TIMEOUT", 0.3)
+    monkeypatch.setattr(fastgen, "_cache_dirs", lambda: iter([tmp_path / "cache"]))
+    with pytest.raises(fastgen._Unavailable, match="no result after"):
+        fastgen._build()
+    time.sleep(2)
+    assert not mark.exists()
+    assert list((tmp_path / "cache").iterdir()) == []         # its temporary file removed
 
 
 @need
