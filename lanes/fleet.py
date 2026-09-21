@@ -22,11 +22,13 @@ close together); when every block is handed out, each host gets "done",
 finishes and exits.
 
 The merged fleet_report.json has the totals, every new / not reproduced /
-error / classification-error seed with its host, the incomplete blocks,
-summed coverage and categories, and each host's blocks, wall time and rate.
-Exit status as lanes.sweep: 2 if a host failed or reported an error or an
-incomplete block, else 1 if any seed has a new cause or does not reproduce,
-else 0. A host that fails keeps the blocks it had (reported incomplete, or
+error / classification-error seed with its host, the incomplete blocks, the
+hosts' "classify" summaries merged (lanes.sweep --classify: verdicts from the
+vectors, CPU re-runs by reason, checks, every disagreement and digest
+mismatch), summed coverage and categories, and each host's blocks, wall time
+and rate. Exit status as lanes.sweep: 2 if a host failed or reported an
+error, an incomplete block, a vector/CPU disagreement or a digest mismatch,
+else 1 if any seed has a new cause or does not reproduce, else 0. A host that fails keeps the blocks it had (reported incomplete, or
 missing); the others go on with the rest. SIGTERM or Ctrl-C stops every host
 (each sweep writes its report, marked aborted) and merges what there is.
 """
@@ -177,7 +179,9 @@ class Remote(Host):
 
 def merge(segments, wall):
     """The fleet report from the hosts' (or segments') sweep_report.json files."""
+    from .sweep import add_summary
     total = collections.Counter()
+    classify = {}
     lists = {k: [] for k in ("new", "not_reproduced", "errors", "classify_errors")}
     incomplete, categories, rows = {}, collections.Counter(), []
     coverage = {}
@@ -200,13 +204,18 @@ def merge(segments, wall):
             for x in rep.get(k, []):
                 lists[k].append({**x, "segment": Path(s["out"]).name})
         incomplete.update(rep.get("incomplete_blocks", {}))
+        if rep.get("classify"):
+            seg = Path(s["out"]).name
+            cl = rep["classify"]
+            add_summary(classify, {**cl, **{k: [{**x, "segment": seg} for x in cl.get(k, [])]
+                                           for k in ("disagreements", "digest_mismatches", "vector_errors")}})
         categories.update(rep.get("categories", {}))
         for mn, v in rep.get("coverage", {}).items():
             c = coverage.setdefault(mn, collections.Counter())
             c.update(v)
     coverage = {mn: dict(c) for mn, c in coverage.items()}
     seeds = sum(s["blocks"] for s in segments) * (segments[0]["block"] if segments else 0)
-    return {"seeds": seeds, "total": dict(total), **lists, "incomplete_blocks": incomplete,
+    return {"seeds": seeds, "total": dict(total), **lists, "incomplete_blocks": incomplete, "classify": classify,
             "wall_s": round(wall, 1), "programs_per_s": round(total["seeds"] / wall, 1) if wall else None,
             "segments": rows, "categories": dict(sorted(categories.items())),
             "never_in_programs": [m for m, v in coverage.items() if not v.get("static")],
@@ -350,8 +359,15 @@ def main(argv=None):
           f"{len(rep['new'])}, not reproduced {len(rep['not_reproduced'])}, errors {len(rep['errors'])}, "
           f"classification errors {len(rep['classify_errors'])}, incomplete blocks {len(rep['incomplete_blocks'])}",
           flush=True)
+    cl = rep["classify"]
+    if cl:
+        print(f"classification ({cl.get('mode')}): {cl.get('vector', 0)} verdicts from the lanes' vectors, CPU "
+              f"re-runs {cl.get('cpu', {})}, {cl.get('checks', 0)} checked on the CPU, "
+              f"{len(cl.get('disagreements', []))} disagreements, {len(cl.get('digest_mismatches', []))} digest "
+              "mismatches", flush=True)
     bad = any(h.failed or h.rc not in (0, 1) for h in hosts) or rep["errors"] or rep["classify_errors"] \
-        or rep["incomplete_blocks"] or queue or rep["total"].get("seeds", 0) != rep["seeds"]
+        or rep["incomplete_blocks"] or queue or rep["total"].get("seeds", 0) != rep["seeds"] \
+        or cl.get("disagreements") or cl.get("digest_mismatches")
     if bad:
         return 2
     return 1 if (rep["new"] or rep["not_reproduced"]) else 0

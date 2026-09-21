@@ -106,3 +106,28 @@ def test_sweep_idle_with_classification_pending(tmp_path):
             p.kill()
     rep = json.loads((tmp_path / "sweep_report.json").read_text())
     assert rep["blocks_done"] == 2 and rep["total"] == {"seeds": 64, "matched": 63, "cause:A1": 1}
+
+
+def test_merge_classify_summaries(tmp_path):
+    """The hosts' "classify" summaries add up; disagreements, digest mismatches
+    and failed vector verdicts keep their host's segment."""
+    a, b, c = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    for d in (a, b, c):
+        d.mkdir()
+    (a / "sweep_report.json").write_text(json.dumps({"total": {"seeds": 10}, "classify": {
+        "mode": "vector", "sample": 16, "vector": 5, "cpu": {"sample": 1, "new": 1}, "checks": 2,
+        "disagreements": [{"seed": 3, "fields": ["data"], "cause_vector": "new", "cause_cpu": "base"}],
+        "digest_mismatches": [], "vector_errors": []}}))
+    (b / "sweep_report.json").write_text(json.dumps({"total": {"seeds": 10}, "classify": {
+        "mode": "vector", "sample": 16, "vector": 7, "cpu": {"new": 2, "long": 1}, "checks": 2,
+        "disagreements": [], "digest_mismatches": [{"seed": 14, "lane": "0" * 16, "rebuilt": "1" * 16}],
+        "vector_errors": [{"seed": 15, "error": "x"}]}}))
+    (c / "sweep_report.json").write_text(json.dumps({"total": {"seeds": 10}}))      # a report from before
+    segs = [{"host": h, "start": 1, "blocks": 1, "block": 10, "out": d, "rc": 0} for h, d in
+            (("a", a), ("b", b), ("c", c))]
+    cl = fleet.merge(segs, 1.0)["classify"]
+    assert (cl["mode"], cl["vector"], cl["cpu"], cl["checks"]) == ("vector", 12, {"sample": 1, "new": 3, "long": 1}, 4)
+    assert cl["disagreements"] == [{"seed": 3, "fields": ["data"], "cause_vector": "new", "cause_cpu": "base",
+                                    "segment": "a"}]
+    assert cl["digest_mismatches"][0]["segment"] == "b" and cl["vector_errors"][0]["segment"] == "b"
+    assert fleet.merge(segs[2:], 1.0)["classify"] == {}
