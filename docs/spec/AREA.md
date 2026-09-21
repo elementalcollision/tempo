@@ -496,12 +496,13 @@ in `scripts/layout_check/`.
   The candidate: 62,186 of 62,186 placements matched, 35,447 net groups agree
   with the DEF and with nl.v, 0 of 581 pin rectangles misplaced, 0 undriven
   or multiply driven nets, 55 of 55 cells identical to the PDK, the KLayout
-  extractor agrees net for net. **But the CI lvs job would fail on it**:
-  RETRACE's `test/test_tempo.py` asserts `len(d2) == 52`, sprint-6h's number
-  of standard-cell masters, and the candidate uses 56 (it adds `a21o_2`,
-  `and2_2`, `and3_2`, `and4_2`, `mux2_2` and drops `or3_2`), at both the old
-  pin 2ff89c3 and the current d3a46a6. The count has to come from the DEF
-  (and `RETRACE_SHA` be bumped) before an adoption tag run.
+  extractor agrees net for net. The CI lvs job would still have failed on
+  it: RETRACE's `test/test_tempo.py` asserted `len(d2) == 52`, sprint-6h's
+  number of standard-cell masters, and the candidate uses 56 (it adds
+  `a21o_2`, `and2_2`, `and3_2`, `and4_2`, `mux2_2` and drops `or3_2`).
+  Fixed in RETRACE 0091088 (the expected master set now comes from the DEF),
+  pinned in `lvs.yaml`: the suite passes on both layouts (20 passed,
+  1 skipped, as in CI).
 * **Netlist equivalence.** Yosys proves the candidate's routed netlist
   equivalent to sprint-6h's at all 3,046 compare points (2,832 flops matched
   by instance name, 190 SRAM input bits through a registering stand-in,
@@ -568,7 +569,7 @@ in `scripts/layout_check/`.
   `docs/PRECHECK.md`), only the settings carry over, not this layout, and
   18 ns is the safer fallback.
 
-Adoption, in order: fix the RETRACE master count and bump `RETRACE_SHA`;
+Adoption, in order (the RETRACE fix is done, 2026-09-21):
 keep a rollback copy of sprint-6h (`tt_submission/`, `runs/wokwi` and
 `test/gate_level_netlist.v` are gitignored and get overwritten; the
 `v0.2-signoff` CI artefacts expire on 2026-12-16); set
