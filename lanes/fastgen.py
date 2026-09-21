@@ -30,8 +30,8 @@ included) and the flags. A build cached under ``lanes/build/`` or
 compiled into the first of them that is writable, under a temporary name
 renamed into place, so worker processes starting together are safe
 (temporaries of killed builds are swept after an hour). It is loaded with
-ctypes and checked against the reference (:func:`reference_program`: gen.py
-assembled by tools.tempo.asm) on a few seeds and configurations, and its op
+ctypes and checked against the reference (:func:`reference_program`:
+cosim.common.make_program itself, gen.py assembled by tools.tempo.asm) on a few seeds and configurations, and its op
 table against tools/tempo/isa.py. Without a compiler, or when the build, the
 load or that self-test fails, fastgen is unavailable: :func:`available` is
 False, :func:`reason` says why, and it is said once (per process) on stderr;
@@ -41,7 +41,8 @@ The port follows a reference that keeps changing, and a change the self-test
 misses would leave fastgen building the old generator's programs. So
 :data:`REFERENCE` records a fingerprint of that reference (gen.py, asm.py and
 isa.py, make_program's construction in common.py and pipeline.py) as of the
-last port, and fastgen is unavailable while the checkout's differs. To bring
+last port (the files of the modules this process imported), and fastgen is
+unavailable while they differ. To bring
 it back: update fastgen.c, run ``--check`` (which compares with the reference
 as it is, recorded or not), then record what ``--fingerprint`` prints.
 
@@ -126,15 +127,24 @@ REFERENCE = {
     "test/cosim/common.py:make_program,T1_ORG,DATA_WORD0": "a43181b313ea3886",
     "lanes/pipeline.py:make_program": "f88664ca6989eba7",
 }
-# key -> (file, the top-level definitions hashed, or None for the whole file)
+# key -> (module whose file is hashed, the top-level definitions hashed, or None for the whole
+# file): the files of the modules this process imported (a cosim or tools.tempo found elsewhere on
+# sys.path is what the reference is then), lanes/pipeline.py next to this file
 _REFERENCE_SOURCES = {
-    "test/cosim/gen.py": (ROOT / "test" / "cosim" / "gen.py", None),
-    "tools/tempo/asm.py": (ROOT / "tools" / "tempo" / "asm.py", None),
-    "tools/tempo/isa.py": (ROOT / "tools" / "tempo" / "isa.py", None),
-    "test/cosim/common.py:make_program,T1_ORG,DATA_WORD0": (ROOT / "test" / "cosim" / "common.py",
-                                                            ("make_program", "T1_ORG", "DATA_WORD0")),
-    "lanes/pipeline.py:make_program": (Path(__file__).with_name("pipeline.py"), ("make_program",)),
+    "test/cosim/gen.py": ("cosim.gen", None),
+    "tools/tempo/asm.py": ("tools.tempo.asm", None),
+    "tools/tempo/isa.py": ("tools.tempo.isa", None),
+    "test/cosim/common.py:make_program,T1_ORG,DATA_WORD0": ("cosim.common", ("make_program", "T1_ORG", "DATA_WORD0")),
+    "lanes/pipeline.py:make_program": (None, ("make_program",)),
 }
+
+
+def _reference_file(module):
+    """The source file of an imported reference module (None: lanes/pipeline.py)."""
+    if module is None:
+        return Path(__file__).with_name("pipeline.py")
+    import importlib
+    return Path(importlib.import_module(module).__file__)
 
 
 class Unsupported(Exception):
@@ -391,13 +401,13 @@ def _top_level_source(data, names):
 def reference_fingerprint():
     """{source: sha256[:16]} of the reference code as it is now (see REFERENCE)."""
     out = {}
-    for key, (path, names) in _REFERENCE_SOURCES.items():
+    for key, (module, names) in _REFERENCE_SOURCES.items():
         try:
-            data = path.read_bytes()
+            data = _reference_file(module).read_bytes()
             if names is not None:
                 data = _top_level_source(data, names)
             out[key] = hashlib.sha256(data).hexdigest()[:16]
-        except (OSError, SyntaxError, UnicodeDecodeError, ValueError) as e:
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError, ImportError, TypeError) as e:
             out[key] = f"unreadable ({type(e).__name__})"
     return out
 
@@ -658,44 +668,19 @@ def program_text(seed, length, ops, h2c_words, threads=1, stim_on=True):
 
 
 def reference_program(seed, length, ops, h2c_words, threads=1, stim_on=True):
-    """The reference fastgen must equal: pipeline.make_program's construction
-    with gen.py (cosim.gen.Gen) and tools.tempo.asm only, as (src, words, h2c,
-    uses, n0); n0 = len(asm.assemble(src0)) for two threads (common.make_program's
-    check), len(words) for one."""
+    """The reference fastgen must equal, read live: cosim.common.make_program
+    (gen.py's Gen, assembled by tools.tempo.asm, with its layout checks), as
+    (src, words, h2c, uses, n0); n0 = len(asm.assemble(src0)), the thread-0
+    length make_program checks against T1_ORG, for two threads, len(words) for
+    one. (lanes/pipeline.make_program, which the workers used before fastgen,
+    builds the same programs with fastasm: tests/test_pipeline.py, test_jobs.py.)"""
     from tools.tempo import asm as tasm
-    ops = set(ops)
+    from cosim.common import make_program
+    src, words, h2c, uses = make_program(seed, length, ops, h2c_words, threads, stim_on)
     if threads == 1:
-        g0 = Gen(seed, length, h2c_words=h2c_words, phase_exact=True, stim=stim_on, **gen_kwargs(ops))
-        src = g0.generate()
-        uses = dict(g0.uses)
-        words = tasm.assemble(src)
-        n0 = len(words)
-    else:
-        ops0 = ops - {"ser_slave"}
-        if seed % 2 == 0:
-            q = random.Random(seed ^ 0xF1F0).randint(0, h2c_words)
-            fifo0 = dict(fifo_quota=(q, FIFO_DEPTH // 2))
-            fifo1 = dict(fifo_quota=(h2c_words - q, FIFO_DEPTH - FIFO_DEPTH // 2))
-        else:
-            fifo0 = fifo1 = dict(blocking_fifo=False)
-        g0 = Gen(seed, length, h2c_words=h2c_words, phase_exact=True, label_prefix="L", ser_units=(0,),
-                 sig_bits=(0, 1, 2), handshake_bit=3, wait_bits=(7,), stim=stim_on, **fifo0, **gen_kwargs(ops0))
-        g1 = Gen(seed ^ 0x7E1, max(8, length // 2), h2c_words=0, phase_exact=True, label_prefix="T1L",
-                 ser_units=(1,), sig_bits=(4, 5, 6), handshake_bit=7, wait_bits=(3,), stim=stim_on, **fifo1,
-                 **gen_kwargs(ops0))
-        src0 = g0.generate()
-        src1 = g1.generate()
-        src = src0 + f"\n.org {T1_ORG:#x}\n" + src1
-        words = tasm.assemble(src)
-        n0 = len(tasm.assemble(src0))
-        assert n0 <= T1_ORG, f"thread 0 program too long ({n0} words) for the .org {T1_ORG:#x} layout"
-        uses = dict(g0.uses)
-        for k, v in g1.uses.items():
-            uses["t1:" + k] = v
-    assert len(words) <= DATA_WORD0, f"program image ({len(words)} words) overlaps the data area"
-    rng = random.Random(seed ^ 0x5EED)
-    h2c = [rng.getrandbits(32) for _ in range(h2c_words)]
-    return src, words, h2c, uses, n0
+        return src, words, h2c, uses, len(words)
+    src0 = src[:src.index(f"\n.org {T1_ORG:#x}\n")]
+    return src, words, h2c, uses, len(tasm.assemble(src0))
 
 
 def diff(fast, ref, text=False):

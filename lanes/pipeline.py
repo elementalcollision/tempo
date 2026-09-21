@@ -165,8 +165,8 @@ def build_program(seed, length, h2c_words, threads, asm_check=0):
 
     Both simulators run these words, so a wrong word would not show as a
     mismatch: when asm_check and seed % asm_check == 0 the result is compared
-    with the full reference path (fastgen.reference_program: gen.py assembled
-    by tools.tempo.asm; words, thread-0 length, category counts, H2C words, or
+    with the full reference path (fastgen.reference_program: cosim.common.make_program
+    itself, gen.py assembled by tools.tempo.asm; words, thread-0 length, category counts, H2C words, or
     the same AssertionError), and any difference raises AssertionError (on
     the fallback path: fastasm's words against tools.tempo.asm's, as before)."""
     check = bool(asm_check) and seed % asm_check == 0

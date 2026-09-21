@@ -703,6 +703,25 @@ def test_reference_fingerprint_is_current():
 
 
 @need
+def test_reference_program_is_live(monkeypatch):
+    """--check and the workers' spot check compare with cosim.common.make_program as it is now
+    (not a copy of its construction): a change there shows as a difference."""
+    import cosim.common
+    real = cosim.common.make_program
+
+    def edited(*a, **k):                 # stands in for an edit to make_program's construction
+        src, words, h2c, uses = real(*a, **k)
+        return src, words, h2c + [0], uses
+    monkeypatch.setattr(cosim.common, "make_program", edited)
+    fast = fastgen.make_program(64, 60, ALL_OPS, 3, 2)
+    assert fastgen.diff(fast, fastgen.reference_program(64, 60, ALL_OPS, 3, 2))
+    with pytest.raises(AssertionError, match="disagrees with the reference"):
+        pipeline.build_program(64, 60, 3, 2, asm_check=64)
+    monkeypatch.undo()
+    assert not fastgen.diff(fast, fastgen.reference_program(64, 60, ALL_OPS, 3, 2))
+
+
+@need
 def test_changed_reference_disables_fastgen(tmp_path, monkeypatch, capsys):
     """An edit to gen.py that the load-time self-test misses (the last undefined SUB encoding:
     ~7% of harness programs change) makes fastgen unavailable, so programs come from the
@@ -711,7 +730,8 @@ def test_changed_reference_disables_fastgen(tmp_path, monkeypatch, capsys):
     edited = text.replace("(0x1E, 7), (0x1F, 7))", "(0x1E, 7), (0x1F, 6))")
     assert edited != text
     (tmp_path / "gen.py").write_text(edited)
-    monkeypatch.setitem(fastgen._REFERENCE_SOURCES, "test/cosim/gen.py", (tmp_path / "gen.py", None))
+    # the fingerprint reads the file of the cosim.gen this process imported
+    monkeypatch.setattr(sys.modules["cosim.gen"], "__file__", str(tmp_path / "gen.py"))
     monkeypatch.setattr(fastgen, "_ignore_reference", False)
     try:
         fastgen._reset()
