@@ -181,7 +181,10 @@ class Stream:
             # stock the queue: block only when every lane is idle
             while not exhausted and len(queue) < L // 2 + 1:
                 w0 = time.perf_counter()
-                items = supply.get(block=not busy.any() and not queue)
+                # with nothing to run, wait for packets, but only a second at a time: the sink's tick
+                # (a sweep collecting classifications) must go on, and with seeds handed out on the fly
+                # (lanes.fleet) new ones may be waiting on exactly that
+                items = supply.get(block=not busy.any() and not queue, timeout=1.0)
                 if not busy.any():
                     self.idle_wait += time.perf_counter() - w0
                 if items is None:

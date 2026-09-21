@@ -16,9 +16,10 @@ back at the end (".noindex": Spotlight does not index the thousands of report
 files). Options after "--" go to every lanes.sweep (e.g. --lanes 32768).
 
 Blocks go to a host as files in its sweep's --assign-dir (lanes.sweep
-AssignedBlocks), each host kept --ahead blocks ahead of the blocks it has
-recorded (two near the end, so the hosts finish close together); when every
-block is handed out, each host gets "done", finishes and exits.
+AssignedBlocks); each host keeps --ahead blocks queued beyond those it has
+started (its sweep's progress.json; one near the end, so the hosts finish
+close together); when every block is handed out, each host gets "done",
+finishes and exits.
 
 The merged fleet_report.json has the totals, every new / not reproduced /
 error / classification-error seed with its host, the incomplete blocks,
@@ -52,7 +53,8 @@ class Host:
     def __init__(self, name, workers):
         self.name, self.workers = name, workers
         self.assigned = []                # block indices handed to this host
-        self.recorded = 0                 # blocks its sweep has recorded (from its sweep_report.json)
+        self.recorded = 0                 # blocks its sweep has recorded
+        self.started = 0                  # blocks its sweep has started taking seeds from (progress.json)
         self.nfile = 0
         self.done_sent = False
         self.rc = None
@@ -78,12 +80,12 @@ class Local(Host):
         return True
 
     def status(self):
-        """(exit status or None while running, blocks recorded or None if unknown)."""
+        """(exit status or None while running, the sweep's progress.json or None)."""
         try:
-            done = json.loads((self.out / "sweep_report.json").read_text()).get("blocks_done")
+            prog = json.loads((self.out / "progress.json").read_text())
         except (OSError, ValueError):
-            done = None
-        return self.p.poll(), done
+            prog = None
+        return self.p.poll(), prog
 
     def fetch(self):
         pass
@@ -114,11 +116,13 @@ class Remote(Host):
         self.rdir = f"lanes/fleet.noindex/{self.run}/{self.name}"
         cmd = (f"../venv/bin/python -m lanes.sweep {' '.join(shlex.quote(x) for x in argv)} "
                f"--workers {self.workers} --assign-dir ~/{self.rdir}/assign --out ~/{self.rdir}")
-        r = self._ssh(f"mkdir -p ~/{self.rdir}/assign && cd ~/lanes/tempo && (nohup bash -c "
+        # a run directory is never reused: old assignment files would be taken as this run's
+        r = self._ssh(f"test ! -e ~/{self.rdir} && mkdir -p ~/{self.rdir}/assign && cd ~/lanes/tempo && (nohup bash -c "
                       f"{shlex.quote(cmd + f' > ~/{self.rdir}/sweep.log 2>&1; echo $? > ~/{self.rdir}/rc')} "
                       f"< /dev/null > /dev/null 2>&1 &) && echo started")
         if "started" not in r.stdout:
-            raise RuntimeError(f"{self.name}: could not start the sweep: {r.stderr.strip()}")
+            raise RuntimeError(f"{self.name}: could not start the sweep (does ~/{self.rdir} exist already?): "
+                               f"{r.stderr.strip()}")
 
     def put(self, name, text):
         a = f"~/{self.rdir}/assign"
@@ -138,14 +142,14 @@ class Remote(Host):
             # [l]anes: the pattern must not match the shell that runs this very pgrep
             r = self._ssh(f"cat ~/{self.rdir}/rc 2>/dev/null || (pgrep -f '[l]anes.sweep.*{self.rdir}' "
                           f">/dev/null && echo running || echo gone); echo @@; "
-                          f"cat ~/{self.rdir}/sweep_report.json 2>/dev/null", timeout=30)
+                          f"cat ~/{self.rdir}/progress.json 2>/dev/null", timeout=30)
         except subprocess.TimeoutExpired:
             return None, None
         if r.returncode == 255 or "@@" not in r.stdout:      # ssh itself failed: try again later
             return None, None
         head, _, rep = r.stdout.partition("@@")
         try:
-            done = json.loads(rep).get("blocks_done")
+            done = json.loads(rep)
         except ValueError:
             done = None
         head = head.strip()
@@ -220,8 +224,8 @@ def main(argv=None):
     ap.add_argument("--start", type=int, required=True)
     ap.add_argument("--blocks", type=int, required=True)
     ap.add_argument("--block", type=int, default=100_000)
-    ap.add_argument("--ahead", type=int, default=3,
-                    help="blocks each host is kept ahead of the blocks it has recorded (2 near the end)")
+    ap.add_argument("--ahead", type=int, default=2,
+                    help="blocks queued at each host beyond those it has started (1 near the end)")
     ap.add_argument("--host", action="append", default=None,
                     help="local:WORKERS, mini:WORKERS or user@host:WORKERS (repeatable; default local:16 mini:10)")
     ap.add_argument("--no-sync", action="store_true", help="do not run lanes/remote.sh sync first")
@@ -233,6 +237,8 @@ def main(argv=None):
     run = time.strftime("fleet_%Y%m%d_%H%M%S")
     out = Path(a.out or ROOT / "lanes" / "build" / "fleet.noindex" / run)
     run = out.name
+    if out.exists() and any(out.iterdir()):
+        ap.error(f"{out} is not empty: a run directory is never reused (choose another --out)")
     out.mkdir(parents=True, exist_ok=True)
     hosts = []
     for spec in a.host or ["local:16", "mini:10"]:
@@ -295,16 +301,19 @@ def main(argv=None):
                 time.sleep(a.poll)
                 active = [h for h in hosts if h.rc is None and not h.failed]
                 for h in [h for h in hosts if h.rc is None]:
-                    rc, done = h.status()
-                    if done is not None:
-                        h.recorded = done
+                    rc, prog = h.status()
+                    if prog is not None:
+                        h.recorded, h.started = prog.get("recorded", h.recorded), prog.get("started", h.started)
                     if rc is not None:
                         finish(h, rc)
                         continue
                     if h.failed or h.done_sent:
                         continue
-                    want = a.ahead if len(queue) > len(active) * a.ahead else min(a.ahead, 2)
-                    assign(h, want - (len(h.assigned) - h.recorded))
+                    # keep --ahead blocks queued that the sweep has not started (one near the end, so the
+                    # hosts finish close together); pacing on blocks recorded starves the workers, since
+                    # a block is recorded only after its classifications are back
+                    want = a.ahead if len(queue) > len(active) * a.ahead else 1
+                    assign(h, want - (len(h.assigned) - h.started))
                 if not queue:
                     for h in hosts:
                         if h.rc is None and not h.done_sent and not h.failed:
@@ -314,7 +323,8 @@ def main(argv=None):
                 if time.perf_counter() - last > 60:
                     last = time.perf_counter()
                     print(f"  {len(queue)} blocks to hand out; "
-                          + ", ".join(f"{h.name} {h.recorded}/{len(h.assigned)} recorded" for h in hosts),
+                          + ", ".join(f"{h.name} {h.started} started, {h.recorded} recorded of {len(h.assigned)}"
+                                      for h in hosts),
                           flush=True)
     except BaseException as e:
         print(f"fleet aborting ({type(e).__name__}): stopping the hosts", flush=True)

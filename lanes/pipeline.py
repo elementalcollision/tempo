@@ -428,14 +428,19 @@ class Supply:
             self._buf.append(item)
             self._cv.notify_all()
 
-    def get(self, block):
-        """A batch of packets, [] if none is ready (block=False), None when
-        every worker has finished (or died: see .dead)."""
+    def get(self, block, timeout=None):
+        """A batch of packets, [] if none is ready (block=False, or none came
+        within timeout seconds), None when every worker has finished (or died:
+        see .dead)."""
+        deadline = None if timeout is None else time.monotonic() + timeout
         with self._cv:
             while not self._buf and not self._done:
                 if not block:
                     return []
-                self._cv.wait()
+                left = None if deadline is None else deadline - time.monotonic()
+                if left is not None and left <= 0:
+                    return []
+                self._cv.wait(left)
             if self._buf:
                 item = self._buf.popleft()
                 self._cv.notify_all()

@@ -242,6 +242,12 @@ class _Blocks:
         self._settled(b, blk)
 
     def tick(self):
+        src = getattr(self, "source", None)
+        if src is not None and time.monotonic() >= getattr(self, "_next_progress", 0.0):
+            # for lanes.fleet: how many assigned blocks this sweep has started (it hands out more on that)
+            self._next_progress = time.monotonic() + 2.0
+            _write_json(self.out / "progress.json", {"assigned": len(src.assigned), "started": src.k,
+                                                     "recorded": self.done})
         ready, waiting = [], []
         for fi in self.inflight:                # one done() per future: it can finish at any moment
             (ready if fi[0].done() else waiting).append(fi)

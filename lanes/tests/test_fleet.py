@@ -70,3 +70,39 @@ def test_merge_reports_problems(tmp_path):
     assert rep["incomplete_blocks"] == {"t": {"settled": 3}}
     assert rep["segments"][1]["missing_report"] is True
     assert rep["never_retired"] == ["SIN"] and rep["never_in_programs"] == ["SIN"]
+
+
+def test_sweep_idle_with_classification_pending(tmp_path):
+    """A streamed sweep that has settled all its assigned seeds, with a
+    classification still running, must still record the block: the fleet
+    hands out the next block only after that (an idle loop blocked on the
+    supply used to wait for ever)."""
+    import subprocess
+    import sys
+    import time
+    d = tmp_path / "assign"
+    d.mkdir()
+    (d / "assign-000001.json").write_text(json.dumps({"blocks": [0]}))       # 1921-1952: 1941 is A1
+    p = subprocess.Popen([sys.executable, "-m", "lanes.sweep", "--start", "1921", "--blocks", "2", "--block", "32",
+                          "--assign-dir", str(d), "--backend", "cpu", "--lanes", "64", "--workers", "1",
+                          "--iss-lanes", "64", "--classify-workers", "1", "--out", str(tmp_path)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 150:
+            try:
+                if json.loads((tmp_path / "sweep_report.json").read_text()).get("blocks_done", 0) >= 1:
+                    break
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.5)
+        else:
+            raise AssertionError("the first block was never recorded")
+        (d / "assign-000002.json").write_text(json.dumps({"blocks": [1]}))
+        (d / "done").write_text("")
+        assert p.wait(timeout=150) == 0
+    finally:
+        if p.poll() is None:
+            p.kill()
+    rep = json.loads((tmp_path / "sweep_report.json").read_text())
+    assert rep["blocks_done"] == 2 and rep["total"] == {"seeds": 64, "matched": 63, "cause:A1": 1}

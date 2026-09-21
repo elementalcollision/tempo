@@ -31,7 +31,7 @@ reference; the existing sweeps keep running as they are.
 | `run.py` | The harness (below). |
 | `whatif.py` | Classifies a mismatching seed against the known causes (below): ISS subclasses modelling findings 15 to 18, and a longer ISS post-halt window for the generator artefact A1. `classify_many` re-runs up to 256 seeds in the lanes of one CPU netlist, each read out in the cycle it finishes (exactly what a one-lane run reads). |
 | `sweep.py` | A long unattended run: every block of seeds streams through one program supply and one netlist loop (`run.Stream`), mismatches are classified in the background as they come, one JSON report per block and a running report listing the seeds with a new cause. |
-| `fleet.py` | One sweep over several machines (this one and the mini over ssh): the seed range in segments of whole blocks, each machine taking the next segment when it is free, the segments' reports fetched and merged. |
+| `fleet.py` | One sweep over several machines (this one and the mini over ssh), streamed: each machine runs one long `lanes.sweep` that takes whole blocks as the fleet hands them out (`--assign-dir`), kept a few blocks ahead, so every pipeline fills and drains once per run and a slower machine takes fewer blocks; the reports are fetched and merged. |
 | `mutation.py` | M6: every mutant of `test/mutation/campaign.py` synthesized to its own netlist and run against thousands of programs. |
 | `faults.py` | M6: parallel fault simulation: stuck-at faults at sampled gate outputs, one per 32-lane group of one netlist, all running the same programs. |
 | `trace.py` | One seed side by side: the scalar ISS's retired instructions and pad edges against the netlist's pad edges and any named RTL signal, cycle by cycle. |
@@ -74,7 +74,7 @@ python -m lanes.run --seeds 1-100000 --lanes 16384 --backend mlx --workers 16   
 python -m lanes.run ... --netlist signoff                                       # the signoff netlist
 python -m lanes.whatif --json run.json                                          # classify its mismatches
 python -m lanes.sweep --start 2000001 --blocks 10 --workers 10                  # 1M seeds, classified (mini: ~4 min)
-python -m lanes.fleet --start 3000001 --blocks 40                               # 4M seeds on this Mac and the mini (~8 min)
+python -m lanes.fleet --start 3000001 --blocks 40                               # 4M seeds on this Mac and the mini (~7 min)
 python -m lanes.trace --seed 4656 --from 380 --to 400 --signals u_top.pout_q   # one seed, side by side
 lanes/remote.sh sync && lanes/remote.sh run m3 --seeds 1-10000 --lanes 4096     # on the mini
 python -m pytest lanes/tests                                                    # ~2 min
@@ -143,6 +143,7 @@ reproduce; 0, only known causes.
 | supply | 1,000,000 two-thread seeds (1-1,000,000) on the mini with the streaming supply (`pipeline.py`, `fastasm.py`) | 215 s: 998,905 match; 1,095 mismatches, all known causes (721 A1, 278 finding 15, 96 finding 16); seeds 1-100,000 give M4's 92 with the same diffs |
 | streamed sweep | 1,000,000 two-thread seeds (2,000,001-3,000,000) on the mini, `lanes/sweep.py --workers 10` | 236 s including classification (the per-block sweep: 458 s): 998,880 match; 1,120 mismatches, all known causes (791 A1, 259 finding 15, 70 finding 16), identical block by block to the per-block sweep |
 | fleet | 4,000,000 two-thread seeds (3,000,001-7,000,000) on the M5 Max (16 workers) and the mini (10 workers), `lanes/fleet.py` | 474 s including classification, 8,440 programs/s: 3,995,617 match; 4,383 mismatches, all known causes (3,055 A1, 1,040 finding 15, 288 finding 16) |
+| streamed fleet, the mini alone | 4,000,000 two-thread seeds (15,000,001-19,000,000), one long sweep taking blocks as handed out | 710 s including classification, 5,635 programs/s (four 1M segments: 771 s); lanes 89% busy; 3,995,713 match; 4,287 mismatches, all known causes |
 | fleet, after the host-side speed-ups | 4,000,000 two-thread seeds (7,000,001-11,000,000), same machines | 389 s including classification, 10,293 programs/s (M5 Max 140-146 s per million, the mini 194 s): 3,995,667 match; 4,333 mismatches, all known causes (3,086 A1, 961 finding 15, 285 finding 16, 1 finding 15 + A1) |
 | M6 | the RTL mutation catalogue (`test/mutation/campaign.py`) and gate-level stuck-at faults at scale | 33 of the 45 mutants that change the netlist killed with ~4,094 programs each (the campaign's 6-seed co-simulation: 7); the survivors are host-side paths, r0 writes, reset timing, one equivalent mutant and two generator gaps. 4,096 stuck-at faults, one per 32-lane group of one netlist: 74.7% (generic) / 75.8% (signoff) detected with 256 programs each (VERIFICATION.md 4b) |
 
@@ -229,6 +230,16 @@ seeds take 389 s, 10,293 programs/s (37 million an hour); with only four
 segments the M5 Max finished ~100 s before the mini, so `--segment 5`
 balances such a run better. Run-to-run drift on the mini between sessions is
 ~5%, so compare back to back.
+
+Measuring locally needs care. Outputs go to `*.noindex` directories by
+default, so Spotlight does not index the thousands of report files. zsh (the
+default shell, and the one Claude Code's tools use) runs every `cmd &` job at
+nice 5 (its BG_NICE option): a sweep started that way on a busy machine loses
+the CPU to everything else, and its main loop falls behind (lanes 40% busy
+instead of 80%); start long local jobs from bash or with `setopt
+NO_BG_NICE` (`run`/`sweep` print a warning when they run niced). A laptop
+with memory pressure (tens of GB compressed) runs a sweep at about half speed
+whatever the code; check `top` before trusting a timing.
 
 Worker build costs (2026-09-19, M5 Max, one worker, medians of alternating
 runs while other jobs shared the machine, so approximate). `schedule_packed`
