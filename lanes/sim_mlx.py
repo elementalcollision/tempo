@@ -7,8 +7,9 @@ Layout: 32 lanes per uint32 word (NT = L / 32 words). Every buffer is an MLX
 array updated in place by the kernel (its Metal pointers are const_cast) and
 read and written by the host through a zero-copy numpy view (unified memory):
 
-    st    uint32 [2][NS][NT]  flop state + the SRAM read register, double buffered:
-                              cycle k reads half (par + k) & 1, writes the other
+    st    uint32 [2][NS][NT]  flop state + the SRAM read register; between launches only half
+                              `par` is valid (the kernel double-buffers in its working copy
+                              wk and writes back only the final half)
     mem   uint32 [L][1024]    per-lane SRAM
     dout  uint32 [L]          per-lane SRAM read register (the words behind the dout planes)
     ctl   int32  [NF][L]      per-lane control (state, cycle, boot length, TIME, ...)
@@ -242,6 +243,15 @@ N_XI = 9            # XI slots: ui_in[0..7], rst_n
 XO_PAD, XO_MEN, XO_WEN, XO_REN, XO_ADDR, XO_DIN, XO_BM, N_XO = 0, 15, 16, 17, 18, 28, 60, 92
 
 
+def _check_xo(prog):
+    """The XO slot layout above assumes these port widths; another netlist must not silently shift them."""
+    widths = [len(prog.mem[p]) for p in ("A_MEN", "A_WEN", "A_REN", "A_ADDR", "A_DIN", "A_BM")]
+    if (widths != [1, 1, 1, 10, 32, 32] or len(prog.inputs["uio_in"]) != 8
+            or len(prog.outputs["uo_out"]) != 8 or len(_mach_roots(prog)) != N_XO):
+        raise ValueError(f"netlist ports do not fit the kernel's XO slots (SRAM widths {widths}, "
+                         f"{len(prog.inputs['uio_in'])} uio, {len(prog.outputs['uo_out'])} uo)")
+
+
 class Comb:
     """One cycle's logic as `parts` straight-line Metal blocks, one per SIMD
     group of a threadgroup, and the kernel's working layout of the state.
@@ -298,6 +308,7 @@ class Comb:
             return q_lo <= n < dout_hi
 
         # roots: flop k's D, then the machinery's outputs
+        _check_xo(prog)
         mach = _mach_roots(prog)
         roots = [int(d) for d in prog.d] + mach
         cones = _cones(prog, gates, roots, alpha)
@@ -456,11 +467,13 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
     if ndout > 32:
         raise ValueError("a read register wider than 32 bits")
     nc = -(-32 // parts)                  # lane chunks (32 lanes) per SIMD group
-    tgs = 32 * parts
     body = []
     B = body.append
+    # the SIMD lane and group from Metal's own attributes (not assumed from the thread's position),
+    # so the ballot bit order holds on any GPU; a SIMD width other than 32 is caught by the host
     B("const uint gid = thread_position_in_grid.x;")
-    B(f"const uint lid = gid % {tgs}u, sg = lid >> 5u, j = lid & 31u, g = gid / {tgs}u;")
+    B("const uint sg = simdgroup_index_in_threadgroup, j = thread_index_in_simdgroup;")
+    B("const uint g = threadgroup_position_in_grid.x;")
     B("const uint w = g * 32u + j;")                       # this thread's word in the logic
     B("const uint NW = P[4];")                             # words per state row
     B("const bool valid = w < NW;")

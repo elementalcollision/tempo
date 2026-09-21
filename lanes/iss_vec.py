@@ -449,10 +449,11 @@ class VecISS:
     # Which cycle path _step_once takes (the results are identical either way,
     # only the cost differs): "auto" steps every lane with whole-array
     # operations (_cycle_full) once at least full_min_frac of the lanes are
+    # (0.45: below ~40-50% live the gathered path is 3-7% cheaper, the review measured)
     # active, and gathers the active lanes (_cycle) below that; "full" and
     # "idx" force one path (tests).
     cycle_mode = "auto"
-    full_min_frac = 0.2
+    full_min_frac = 0.45
 
     def _step_once(self):
         # The lane state machine on whole [L] masks: a RUN lane whose started
@@ -1857,7 +1858,9 @@ class VecISS:
         from lanes import readout as R
         lanes = np.asarray(lanes, dtype=np.int64)
         n = lanes.size
-        two = np.broadcast_to(np.asarray(threads) == 2, (n,))
+        two = self.threads_used[lanes] == 2          # the lane's own thread count, as result() uses
+        if threads is not None and not np.array_equal(np.broadcast_to(np.asarray(threads) == 2, (n,)), two):
+            raise ValueError("readout_vectors: threads do not match the lanes' loaded thread counts")
         t0 = lanes << 1
         t1 = t0 + 1
         v = np.zeros((n, R.VLEN), dtype=np.uint32)
