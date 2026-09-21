@@ -5,11 +5,14 @@ import shutil
 
 import pytest
 
+from lanes.netlist import BUILD
+
 from lanes import whatif
 from lanes.jobs import make_job
 from lanes.netlist import load_program
 
-pytestmark = pytest.mark.skipif(shutil.which("yosys") is None, reason="yosys not installed")
+pytestmark = pytest.mark.skipif(shutil.which("yosys") is None and not (BUILD / "generic.json").exists(),
+                                reason="neither yosys nor a compiled generic netlist")
 
 
 @pytest.mark.parametrize("seed,cause", [(1941, "A1"), (4656, "F15"), (5, "base")])

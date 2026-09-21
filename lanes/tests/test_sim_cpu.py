@@ -7,6 +7,8 @@ import shutil
 
 import pytest
 
+from lanes.netlist import BUILD
+
 from lanes import compare as cmp
 from lanes import sim_cpu
 from lanes.jobs import make_job
@@ -15,7 +17,8 @@ from lanes.run import calibrate_start
 from tools.tempo import asm
 from cosim.common import iss_run, PROBE_SRC, calibrate
 
-pytestmark = pytest.mark.skipif(shutil.which("yosys") is None, reason="yosys not installed")
+pytestmark = pytest.mark.skipif(shutil.which("yosys") is None and not (BUILD / "generic.json").exists(),
+                                reason="neither yosys nor a compiled generic netlist")
 
 
 @pytest.fixture(scope="module")

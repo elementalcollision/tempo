@@ -467,13 +467,15 @@ def gen_source(prog, fault_sites=(), parts=1, alpha=0):
     if ndout > 32:
         raise ValueError("a read register wider than 32 bits")
     nc = -(-32 // parts)                  # lane chunks (32 lanes) per SIMD group
+    tgs = 32 * parts
     body = []
     B = body.append
-    # the SIMD lane and group from Metal's own attributes (not assumed from the thread's position),
-    # so the ballot bit order holds on any GPU; a SIMD width other than 32 is caught by the host
+    # the SIMD group, lane and threadgroup from the thread's position (32-thread SIMD groups, as on every
+    # Apple GPU). Metal's attributes give the same values on the M4 Pro and M5 Max (checked), but with
+    # simdgroup_index_in_threadgroup the M4 Pro's compiler got one gate of a Comb block wrong: one lane's
+    # bit, identical state and inputs, lanes/tests/test_sim_mlx.py failing at cycle 464 (lanes/README.md)
     B("const uint gid = thread_position_in_grid.x;")
-    B("const uint sg = simdgroup_index_in_threadgroup, j = thread_index_in_simdgroup;")
-    B("const uint g = threadgroup_position_in_grid.x;")
+    B(f"const uint lid = gid % {tgs}u, sg = lid >> 5u, j = lid & 31u, g = gid / {tgs}u;")
     B("const uint w = g * 32u + j;")                       # this thread's word in the logic
     B("const uint NW = P[4];")                             # words per state row
     B("const bool valid = w < NW;")
