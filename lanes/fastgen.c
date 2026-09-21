@@ -2171,259 +2171,264 @@ FG_EXPORT int32_t fg_seed_states(const uint32_t *keys, const int32_t *klen, int3
  * port's ranges (such as randint over 2**64 values, which Python answers).
  * state (625 words, may be NULL): getstate()[1] afterwards.
  */
-FG_EXPORT int64_t fg_rng_script(const uint32_t *key, int32_t nkey, const int64_t *script, int64_t nscript,
-                                int64_t *out, int64_t outcap, uint32_t *state)
+/* fg_rng_script's loop: runs the script on *r, the caller's generator, so
+ * that its state is well defined after a raising call unwinds (C11 7.13.2.1p3
+ * leaves the changed automatic objects of the function that called sigsetjmp
+ * indeterminate; this function reads none of its own after the jump) */
+__attribute__((noinline)) static int64_t rng_run_script(rng_t *r, const int64_t *script, int64_t nscript,
+                                                        int64_t *out, int64_t outcap)
 {
-    rng_t rs;
     sigjmp_buf jb;
-    volatile int64_t no = 0;
-    int64_t result;
-    rs.jb = &jb;
-    rs.fail_code = FG_RAISES;
-    if (nkey < 0)
-        return -2;
-    {
-        mt_t *ms[1] = {&rs.mt};
-        const uint32_t *mk[1] = {key};
-        size_t ml[1] = {(size_t)nkey};
-        mt_seed_many(ms, mk, ml, 1);
-    }
-    rng_t *r = &rs;
-    if (sigsetjmp(jb, 0) != 0) {
-        result = -FG_RAISES;
-        goto done;
-    }
-    {
-        int64_t i = 0;
+    int64_t no = 0;
+    r->jb = &jb;
+    r->fail_code = FG_RAISES;
+    if (sigsetjmp(jb, 0) != 0)
+        return -FG_RAISES;
+    int64_t i = 0;
 #define NEED(k)                          \
     do {                                 \
-        if (i + (k) > nscript) {         \
-            result = -2;                 \
-            goto done;                   \
-        }                                \
+        if (i + (k) > nscript)           \
+            return -2;                   \
     } while (0)
 #define PUT(v)                           \
     do {                                 \
-        if (no >= outcap) {              \
-            result = -2;                 \
-            goto done;                   \
-        }                                \
-        out[no] = (int64_t)(v);          \
-        no = no + 1;                     \
+        if (no >= outcap)                \
+            return -2;                   \
+        out[no++] = (int64_t)(v);        \
     } while (0)
-        while (i < nscript) {
-            int64_t op = script[i++];
-            switch (op) {
-            case 0:
-                PUT(mt_u32(&r->mt));
-                break;
-            case 1: {
-                double x = rng_random(r);
-                int64_t bits;
-                memcpy(&bits, &x, 8);
-                PUT(bits);
-                break;
-            }
-            case 2: {
-                NEED(1);
-                int64_t k = script[i++];
-                if (k < 0)
-                    rng_raise(r);
-                if (k > 64) {
-                    result = -2;
-                    goto done;
-                }
-                PUT(rng_bits(r, (int)k));
-                break;
-            }
-            case 3: {
-                NEED(1);
-                int64_t k = script[i++];
-                if (k < 0)
-                    rng_raise(r);
-                if (k > (int64_t)1 << 24) {
-                    result = -2;
-                    goto done;
-                }
-                if (k == 0)
-                    break;
-                if (k <= 32) {
-                    PUT(mt_u32(&r->mt) >> (32 - k));
-                    break;
-                }
-                for (int64_t left = k; left > 0; left -= 32) {
-                    uint32_t x = mt_u32(&r->mt);
-                    if (left < 32)
-                        x >>= (32 - left);
-                    PUT(x);
-                }
-                break;
-            }
-            case 4: {
-                NEED(1);
-                PUT(rng_below(r, (uint64_t)script[i++]));
-                break;
-            }
-            case 5: {
-                NEED(2);
-                int64_t a = script[i], b = script[i + 1];
-                i += 2;
-                if (b >= a && (uint64_t)b - (uint64_t)a + 1u == 0) {
-                    result = -2;                /* a 2**64-wide range: Python draws, rng_randint cannot */
-                    goto done;
-                }
-                PUT(rng_randint(r, a, b));
-                break;
-            }
-            case 6: {
-                NEED(1);
-                PUT(rng_choice(r, script[i++]));
-                break;
-            }
-            case 7: {
-                NEED(1);
-                int64_t n = script[i++];
-                if (n < 0 || n > 4096) {
-                    result = -2;
-                    goto done;
-                }
-                NEED(n + 1);
-                int64_t cum[4096 + 1];
-                int64_t acc = 0;
-                for (int64_t t = 0; t < n; t++) {
-                    int64_t w = script[i + t];
-                    if (w < -((int64_t)1 << 40) || w > ((int64_t)1 << 40)) {
-                        result = -2;
-                        goto done;
-                    }
-                    acc += w;
-                    if (acc < -((int64_t)1 << 53) || acc > ((int64_t)1 << 53)) {
-                        result = -2;
-                        goto done;
-                    }
-                    cum[t] = acc;
-                }
-                i += n;
-                int64_t k = script[i++];
-                if (k < 0) {
-                    result = -2;
-                    goto done;
-                }
-                /* choices: the cum check (total <= 0 raises) comes before any draw */
-                if (n == 0 || !((double)cum[n - 1] > 0.0))
-                    rng_raise(r);
-                for (int64_t t = 0; t < k; t++)
-                    PUT(rng_choices_cum(r, cum, (int)n));
-                break;
-            }
-            case 8: {
-                NEED(2);
-                int64_t n = script[i], k = script[i + 1];
-                i += 2;
-                if (n < 0)
-                    n = 0;                      /* len(range(n)) */
-                if (k < 0 || k > n)
-                    rng_raise(r);
-                if (k > SAMPLE_MAX || n > ((int64_t)1 << 62) || (n <= sample_setsize(k) && n > SAMPLE_MAX)) {
-                    result = -2;
-                    goto done;
-                }
-                int64_t res[SAMPLE_MAX], pool[SAMPLE_MAX];
-                rng_sample(r, n, k, res, pool, SAMPLE_MAX);
-                for (int64_t t = 0; t < k; t++)
-                    PUT(res[t]);
-                break;
-            }
-            case 9: {
-                NEED(3);
-                int64_t a = script[i], b = script[i + 1], st = script[i + 2];
-                i += 3;
-                const int64_t lim = (int64_t)1 << 61;
-                if (a <= -lim || a >= lim || b <= -lim || b >= lim || st <= -lim || st >= lim) {
-                    result = -2;
-                    goto done;
-                }
-                int64_t width = b - a;
-                if (st == 1) {
-                    if (width <= 0)
-                        rng_raise(r);
-                    PUT(a + (int64_t)rng_below(r, (uint64_t)width));
-                    break;
-                }
-                int64_t n;
-                if (st > 0) {
-                    int64_t num = width + st - 1;
-                    n = num >= 0 ? num / st : -((-num + st - 1) / st);
-                } else if (st < 0) {
-                    int64_t num = width + st + 1, den = st;          /* floor(num / den), den < 0 */
-                    n = num <= 0 ? (-num) / (-den) : -((num + (-den) - 1) / (-den));
-                } else {
-                    rng_raise(r);                   /* zero step */
-                    n = 0;
-                }
-                if (n <= 0)
-                    rng_raise(r);
-                PUT(a + st * (int64_t)rng_below(r, (uint64_t)n));
-                break;
-            }
-            case 10: {
-                NEED(1);
-                int64_t n = script[i++];
-                if (n < 0 || n > 4096) {
-                    result = -2;
-                    goto done;
-                }
-                int64_t x[4096];
-                for (int64_t t = 0; t < n; t++)
-                    x[t] = t;
-                for (int64_t t = n - 1; t > 0; t--) {
-                    int64_t j = (int64_t)rng_below(r, (uint64_t)(t + 1));
-                    int64_t tmp = x[t];
-                    x[t] = x[j];
-                    x[j] = tmp;
-                }
-                for (int64_t t = 0; t < n; t++)
-                    PUT(x[t]);
-                break;
-            }
-            case 11: {
-                NEED(2);
-                int64_t n = script[i], k = script[i + 1];
-                i += 2;
-                if (n < 0 || n > ((int64_t)1 << 53) || k < 0) {
-                    result = -2;
-                    goto done;
-                }
-                /* population[floor(random() * n)]: an empty population raises IndexError on the first pick */
-                for (int64_t t = 0; t < k; t++) {
-                    double x = rng_random(r) * (double)n;
-                    if (n == 0)
-                        rng_raise(r);
-                    PUT((int64_t)x);
-                }
-                break;
-            }
-            case 12: {
-                NEED(1);
-                int64_t a = script[i++];
-                if (a <= 0)
-                    rng_raise(r);
-                PUT(rng_below(r, (uint64_t)a));
-                break;
-            }
-            default:
-                result = -2;
-                goto done;
-            }
+    while (i < nscript) {
+        int64_t op = script[i++];
+        switch (op) {
+        case 0:
+            PUT(mt_u32(&r->mt));
+            break;
+        case 1: {
+            double x = rng_random(r);
+            int64_t bits;
+            memcpy(&bits, &x, 8);
+            PUT(bits);
+            break;
         }
+        case 2: {
+            NEED(1);
+            int64_t k = script[i++];
+            if (k < 0)
+                rng_raise(r);
+            if (k > 64) {
+                return -2;
+            }
+            PUT(rng_bits(r, (int)k));
+            break;
+        }
+        case 3: {
+            NEED(1);
+            int64_t k = script[i++];
+            if (k < 0)
+                rng_raise(r);
+            if (k > (int64_t)1 << 24) {
+                return -2;
+            }
+            if (k == 0)
+                break;
+            if (k <= 32) {
+                PUT(mt_u32(&r->mt) >> (32 - k));
+                break;
+            }
+            for (int64_t left = k; left > 0; left -= 32) {
+                uint32_t x = mt_u32(&r->mt);
+                if (left < 32)
+                    x >>= (32 - left);
+                PUT(x);
+            }
+            break;
+        }
+        case 4: {
+            NEED(1);
+            PUT(rng_below(r, (uint64_t)script[i++]));
+            break;
+        }
+        case 5: {
+            NEED(2);
+            int64_t a = script[i], b = script[i + 1];
+            i += 2;
+            if (b >= a && (uint64_t)b - (uint64_t)a + 1u == 0) {
+                return -2;                /* a 2**64-wide range: Python draws, rng_randint cannot */
+            }
+            PUT(rng_randint(r, a, b));
+            break;
+        }
+        case 6: {
+            NEED(1);
+            PUT(rng_choice(r, script[i++]));
+            break;
+        }
+        case 7: {
+            NEED(1);
+            int64_t n = script[i++];
+            if (n < 0 || n > 4096) {
+                return -2;
+            }
+            NEED(n + 1);
+            int64_t cum[4096 + 1];
+            int64_t acc = 0;
+            for (int64_t t = 0; t < n; t++) {
+                int64_t w = script[i + t];
+                if (w < -((int64_t)1 << 40) || w > ((int64_t)1 << 40)) {
+                    return -2;
+                }
+                acc += w;
+                if (acc < -((int64_t)1 << 53) || acc > ((int64_t)1 << 53)) {
+                    return -2;
+                }
+                cum[t] = acc;
+            }
+            i += n;
+            int64_t k = script[i++];
+            if (k < 0) {
+                return -2;
+            }
+            /* choices: the cum check (total <= 0 raises) comes before any draw */
+            if (n == 0 || !((double)cum[n - 1] > 0.0))
+                rng_raise(r);
+            for (int64_t t = 0; t < k; t++)
+                PUT(rng_choices_cum(r, cum, (int)n));
+            break;
+        }
+        case 8: {
+            NEED(2);
+            int64_t n = script[i], k = script[i + 1];
+            i += 2;
+            if (n < 0)
+                n = 0;                      /* len(range(n)) */
+            if (k < 0 || k > n)
+                rng_raise(r);
+            if (k > SAMPLE_MAX || n > ((int64_t)1 << 62) || (n <= sample_setsize(k) && n > SAMPLE_MAX)) {
+                return -2;
+            }
+            int64_t res[SAMPLE_MAX], pool[SAMPLE_MAX];
+            rng_sample(r, n, k, res, pool, SAMPLE_MAX);
+            for (int64_t t = 0; t < k; t++)
+                PUT(res[t]);
+            break;
+        }
+        case 9: {
+            NEED(3);
+            int64_t a = script[i], b = script[i + 1], st = script[i + 2];
+            i += 3;
+            const int64_t lim = (int64_t)1 << 61;
+            if (a <= -lim || a >= lim || b <= -lim || b >= lim || st <= -lim || st >= lim) {
+                return -2;
+            }
+            int64_t width = b - a;
+            if (st == 1) {
+                if (width <= 0)
+                    rng_raise(r);
+                PUT(a + (int64_t)rng_below(r, (uint64_t)width));
+                break;
+            }
+            int64_t n;
+            if (st > 0) {
+                int64_t num = width + st - 1;
+                n = num >= 0 ? num / st : -((-num + st - 1) / st);
+            } else if (st < 0) {
+                int64_t num = width + st + 1, den = st;          /* floor(num / den), den < 0 */
+                n = num <= 0 ? (-num) / (-den) : -((num + (-den) - 1) / (-den));
+            } else {
+                rng_raise(r);                   /* zero step */
+                n = 0;
+            }
+            if (n <= 0)
+                rng_raise(r);
+            PUT(a + st * (int64_t)rng_below(r, (uint64_t)n));
+            break;
+        }
+        case 10: {
+            NEED(1);
+            int64_t n = script[i++];
+            if (n < 0 || n > 4096) {
+                return -2;
+            }
+            int64_t x[4096];
+            for (int64_t t = 0; t < n; t++)
+                x[t] = t;
+            for (int64_t t = n - 1; t > 0; t--) {
+                int64_t j = (int64_t)rng_below(r, (uint64_t)(t + 1));
+                int64_t tmp = x[t];
+                x[t] = x[j];
+                x[j] = tmp;
+            }
+            for (int64_t t = 0; t < n; t++)
+                PUT(x[t]);
+            break;
+        }
+        case 11: {
+            NEED(2);
+            int64_t n = script[i], k = script[i + 1];
+            i += 2;
+            if (n < 0 || n > ((int64_t)1 << 53) || k < 0) {
+                return -2;
+            }
+            /* population[floor(random() * n)]: an empty population raises IndexError on the first pick */
+            for (int64_t t = 0; t < k; t++) {
+                double x = rng_random(r) * (double)n;
+                if (n == 0)
+                    rng_raise(r);
+                PUT((int64_t)x);
+            }
+            break;
+        }
+        case 12: {
+            NEED(1);
+            int64_t a = script[i++];
+            if (a <= 0)
+                rng_raise(r);
+            PUT(rng_below(r, (uint64_t)a));
+            break;
+        }
+        default:
+            return -2;
+        }
+    }
 #undef NEED
 #undef PUT
-        result = no;
-    }
-done:
+    return no;
+}
+
+static void rng_put_state(const rng_t *r, uint32_t *state)
+{
     if (state != NULL) {
         memcpy(state, r->mt.mt, sizeof r->mt.mt);
         state[MT_N] = (uint32_t)r->mt.index;
     }
-    return result;
+}
+
+FG_EXPORT int64_t fg_rng_script(const uint32_t *key, int32_t nkey, const int64_t *script, int64_t nscript,
+                                int64_t *out, int64_t outcap, uint32_t *state)
+{
+    rng_t rs;
+    if (nkey < 0)
+        return -2;
+    mt_t *ms[1] = {&rs.mt};
+    const uint32_t *mk[1] = {key};
+    size_t ml[1] = {(size_t)nkey};
+    mt_seed_many(ms, mk, ml, 1);
+    int64_t n = rng_run_script(&rs, script, nscript, out, outcap);
+    rng_put_state(&rs, state);
+    return n;
+}
+
+/* fg_rng_script from a given state (getstate()[1]: 624 words and the index
+ * 0..624, as setstate takes it) instead of a seed: the tests place chosen
+ * outputs next in the stream */
+FG_EXPORT int64_t fg_rng_script_state(const uint32_t *state_in, const int64_t *script, int64_t nscript,
+                                      int64_t *out, int64_t outcap, uint32_t *state)
+{
+    rng_t rs;
+    if (state_in[MT_N] > MT_N)
+        return -2;
+    memcpy(rs.mt.mt, state_in, sizeof rs.mt.mt);
+    rs.mt.index = (int32_t)state_in[MT_N];
+    int64_t n = rng_run_script(&rs, script, nscript, out, outcap);
+    rng_put_state(&rs, state);
+    return n;
 }

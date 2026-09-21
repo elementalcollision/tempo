@@ -8,6 +8,7 @@ and without it. Without it (LANES_FASTGEN=0, no compiler, a failed build or
 self-test) nothing else changes. python -m lanes.fastgen --check runs the big
 equivalence sweeps (README)."""
 import collections
+import itertools
 import os
 import random
 import re
@@ -37,9 +38,9 @@ SPECIAL_SEEDS = [0, 1, -1, 2, 2 ** 31 - 1, 2 ** 31, -2 ** 31, 2 ** 32 - 1, 2 ** 
 # random.Random
 # --------------------------------------------------------------------------
 
-def _py_script(seed, script):
-    """fastgen.c fg_rng_script's op codes on random.Random -> (values or None, state)."""
-    r = random.Random(seed)
+def _py_script(seed, script, r=None):
+    """fastgen.c fg_rng_script's op codes on random.Random(seed) (or r) -> (values or None, state)."""
+    r = random.Random(seed) if r is None else r
     out = []
     i = 0
     s64 = lambda v: v - (1 << 64) if v >= 1 << 63 else v       # noqa: E731
@@ -175,7 +176,8 @@ def test_rng_raising_calls():
     """A call that raises in Python (empty ranges, zero-weight choices, k > n) raises in C
     at the same point, with no draw of its own."""
     for sc in ([0, 5, 3, 2], [6, 0], [0, 8, 3, 4], [7, 2, 0, 0, 1], [9, 0, 0, 1], [9, 5, 0, 1], [12, 0],
-               [0, 9, 1, 5, 0], [1, 5, 10, 9], [2, -1], [8, -5, 1], [8, 0, 1], [0, 8, 3, -1]):
+               [0, 9, 1, 5, 0], [1, 5, 10, 9], [2, -1], [8, -5, 1], [8, 0, 1], [0, 8, 3, -1],
+               [3, 20000, 1, 5, 3, 2], [3, 19937, 3, 40000, 7, 3, 0, 0, 0, 1]):     # after regenerations
         got = fastgen.rng_script(7, sc)
         assert got[0] is None and got == _py_script(7, sc), sc
     # len(range(n)) is 0 for n < 0: sample(range(-5), 0) is [] (no raise)
@@ -194,6 +196,83 @@ def test_rng_beyond_the_port():
     # the widest range the port models, and an empty one (Python raises)
     assert fastgen.rng_script(1, [5, -2 ** 63, 2 ** 63 - 2]) == _py_script(1, [5, -2 ** 63, 2 ** 63 - 2])
     assert fastgen.rng_script(1, [0, 5, 2 ** 63 - 1, -2 ** 63])[0] is None
+
+
+def _untemper(y):
+    """The MT19937 state word whose (tempered) output is y."""
+    def right(y, s):
+        x = y
+        for _ in range(32 // s + 1):
+            x = y ^ (x >> s)
+        return x
+
+    def left(y, s, m):
+        x = y
+        for _ in range(32 // s + 1):
+            x = y ^ ((x << s) & m)
+        return x
+    return right(left(left(right(y, 18), 15, 0xEFC60000), 7, 0x9D2C5680), 11)
+
+
+def _state_with_randoms(ms, rng):
+    """A getstate()[1] whose next len(ms) random() calls return m / 2**53 for m in ms
+    (random() = ((w0 >> 5) * 2**26 + (w1 >> 6)) / 2**53 of the next two outputs)."""
+    assert len(ms) <= 312
+    mt = [rng.getrandbits(32) for _ in range(624)]
+    for t, m in enumerate(ms):
+        mt[2 * t] = _untemper((m >> 26) << 5 | rng.getrandbits(5))
+        mt[2 * t + 1] = _untemper((m & ((1 << 26) - 1)) << 6 | rng.getrandbits(6))
+    return tuple(mt) + (0,)
+
+
+def _simple_weight_sets():
+    """The category weights of every Gen.simple() draw (as gen.py lists them: 9 always,
+    then mem, pins, time, timed, fifo, crc (2), ser, ser_slave, sig, watch, illegal)."""
+    base = [30, 20, 8, 6, 6, 4, 4, 4, 1]
+    opt = [[10], [5], [3], [4], [5], [3, 2], [3], [2], [4], [4], [1]]
+    for mask in range(1 << len(opt)):
+        yield base + [w for i, ws in enumerate(opt) if mask >> i & 1 for w in ws]
+
+
+@need
+def test_rng_choices_at_cumulative_weights():
+    """choices(weights=...) where random() * total lands exactly on a cumulative weight
+    (bisect_right: the next category) or next to it: for every weight set Gen.simple()
+    draws from, states whose random() returns m / 2**53 for m around each boundary."""
+    rng = random.Random(5)
+    exact = checks = 0
+    for w in list(_simple_weight_sets()) + [[1, 2], [3, 0, 3], [7] * 25, [1, 10 ** 6, 3]]:
+        cum = list(itertools.accumulate(w))
+        total = float(cum[-1])
+        ms = []
+        for c in cum[:-1]:
+            m0 = round(c * 2 ** 53 / cum[-1])
+            ms += [m for m in range(m0 - 3, m0 + 4) if 0 <= m < 2 ** 53]
+        state = _state_with_randoms(ms, rng)
+        r = random.Random()
+        r.setstate((3, state, None))
+        assert [r.random() for _ in ms] == [m / 2 ** 53 for m in ms]           # the crafted stream
+        r.setstate((3, state, None))
+        want = r.choices(range(len(w)), weights=w, k=len(ms))
+        assert fastgen.rng_script(0, [7, len(w)] + w + [len(ms)], state=state) == (want, r.getstate()[1]), w
+        cums = set(cum)
+        exact += sum(m / 2 ** 53 * total in cums for m in ms)
+        checks += len(ms)
+    assert checks > 150000 and exact > 20000, (checks, exact)
+
+
+@need
+def test_rng_script_from_a_state():
+    rng = random.Random(6)
+    for _ in range(50):
+        st = tuple(rng.getrandbits(32) for _ in range(624)) + (rng.choice([0, 1, 300, 623, 624]),)
+        sc = _random_script(rng)
+        r = random.Random()
+        r.setstate((3, st, None))
+        want = _py_script(0, sc, r)
+        assert fastgen.rng_script(None, sc, state=st) == want, sc
+    with pytest.raises(ValueError):
+        fastgen.rng_script(None, [0], state=(0,) * 624 + (625,))         # setstate refuses it too
 
 
 # --------------------------------------------------------------------------

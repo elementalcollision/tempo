@@ -237,6 +237,8 @@ def _bind(lib):
     lib.fg_rng_script.restype = c.c_int64
     lib.fg_rng_script.argtypes = [c.c_void_p, c.c_int32, c.c_void_p, c.c_int64, c.c_void_p, c.c_int64,
                                   c.c_void_p]
+    lib.fg_rng_script_state.restype = c.c_int64
+    lib.fg_rng_script_state.argtypes = [c.c_void_p, c.c_void_p, c.c_int64, c.c_void_p, c.c_int64, c.c_void_p]
 
 
 def _check_layout(lib):
@@ -653,23 +655,30 @@ def gen_text(seed, words=False, **kw):
     return src, uses
 
 
-def rng_script(seed, script):
+def rng_script(seed, script, state=None):
     """Run a script of random.Random calls on the C core (fastgen.c
     fg_rng_script documents the op codes) -> (values, state) where values is
-    None when a call raises; state is getstate()[1] afterwards."""
+    None when a call raises; state is getstate()[1] afterwards. The generator
+    is random.Random(seed), or, given state (getstate()[1]: 624 words and the
+    index), one set to it (seed is then not used)."""
     lib = _get()
     if lib is None:
         raise Unsupported(f"fastgen unavailable: {_reason}")
-    key = _key_array(_key_words(seed))
     sc = (ctypes.c_int64 * max(1, len(script)))(*script)
     cap = 1 << 16
     out = (ctypes.c_int64 * cap)()
-    state = (ctypes.c_uint32 * 625)()
-    n = lib.fg_rng_script(key, len(key), sc, len(script), out, cap, state)
+    st = (ctypes.c_uint32 * 625)()
+    if state is None:
+        key = _key_array(_key_words(seed))
+        n = lib.fg_rng_script(key, len(key), sc, len(script), out, cap, st)
+    else:
+        if len(state) != 625:
+            raise ValueError("state: 625 words (getstate()[1])")
+        n = lib.fg_rng_script_state((ctypes.c_uint32 * 625)(*state), sc, len(script), out, cap, st)
     if n == -2:
         raise ValueError("malformed script, output overflow, or a call beyond the port's ranges")
     vals = None if n < 0 else out[:n]
-    return vals, tuple(state)
+    return vals, tuple(st)
 
 
 def seed_states(seeds):
