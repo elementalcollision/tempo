@@ -235,12 +235,22 @@ class IssRuns:
         return self.states[key]
 
 
+def _runs_for(runs, job, sch, time0, post):
+    """`runs` if it is an IssRuns of this very job and schedule (the same
+    objects) with this time0 and post, so that its states are the ones
+    verdict() needs, else a new IssRuns."""
+    if runs is not None and runs.job is job and runs.sch is sch and runs.time0 == time0 and runs.post == post:
+        return runs
+    return IssRuns(job, sch, time0, post)
+
+
 def verdict(job, sch, got, time0, post, runs=None):
     """_verdict's (cause, diffs of the base comparison) for a netlist result
     `got` (a lanes.compare dict), each Machine class run once (IssRuns;
     `runs` to reuse the states of an earlier verdict of the same job, sch,
-    time0 and post)."""
-    runs = runs if runs is not None else IssRuns(job, sch, time0, post)
+    time0 and post: one made for another job, schedule object, time0 or
+    post is not used)."""
+    runs = _runs_for(runs, job, sch, time0, post)
     base = None
     for name, cls, p in VARIANTS:
         d = cmp.compare(runs.state(cls, post if p is None else p), got)
@@ -251,14 +261,17 @@ def verdict(job, sch, got, time0, post, runs=None):
     return "new", base
 
 
-def vector_verdict(job, vec, threads, time0=0, post=64, sch=None):
+def vector_verdict(job, vec, threads, time0=0, post=64, sch=None, runs=None):
     """verdict() for a netlist readout vector (lanes.readout, e.g. the one a
     lane of the main run was harvested with) instead of a CPU re-run's result.
     The cause is what verdict() gives for the state the vector holds;
     compare() then sees the pad edges only as hash and count, so a
-    pin_events difference is worded without its first differing edge."""
+    pin_events difference is worded without its first differing edge.
+    `runs`: an IssRuns of the job and schedule (whole_schedule(job) when sch
+    is None) to use and fill, e.g. so that the CPU verdict of the same seed
+    (classify_many's runs) does not run the ISS variants again."""
     sch = whole_schedule(job) if sch is None else sch
-    return verdict(job, sch, from_vector(vec, threads), time0, post)
+    return verdict(job, sch, from_vector(vec, threads), time0, post, runs)
 
 
 class Verdict(tuple):
@@ -277,10 +290,12 @@ class Verdict(tuple):
         return Verdict, (self[0], self[1], self.got)
 
 
-def classify(prog, job, time0=0, post=64, half=1):
+def classify(prog, job, time0=0, post=64, half=1, runs=None):
     """(cause, diffs of the base comparison): cause is the first variant of
     VARIANTS that matches the netlist ("base" means no mismatch on the
-    scalar re-run), or "new". A Verdict (.got: the netlist result)."""
+    scalar re-run), or "new". A Verdict (.got: the netlist result). `runs`:
+    an IssRuns of the job, its whole schedule, time0 and post to reuse (an
+    earlier vector_verdict's; verdict())."""
     sch = whole_schedule(job)
     nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=post, half=half, keep_events=True)
     nl.load(0, job.words, job.h2c, job.threads, job.irq_mask, sch)
@@ -288,7 +303,7 @@ def classify(prog, job, time0=0, post=64, half=1):
     if nl.state[0] != sim_cpu.DONE:
         return Verdict("new", [f"netlist lane ended in {sim_cpu.STATE_NAMES[nl.state[0]]}"])
     got = nl.result(0)
-    return Verdict(*verdict(job, sch, got, time0, post), got)
+    return Verdict(*verdict(job, sch, got, time0, post, runs), got)
 
 
 def netlist_results(prog, jobs, schedules, post=64, half=1):
@@ -312,18 +327,22 @@ def netlist_results(prog, jobs, schedules, post=64, half=1):
     return out
 
 
-def classify_many(prog, jobs, time0=0, post=64, half=1):
+def classify_many(prog, jobs, time0=0, post=64, half=1, runs=None):
     """classify for each job (a list of (cause, diffs), in order: Verdicts),
-    the netlist lanes run BATCH at a time."""
+    the netlist lanes run BATCH at a time. runs: None, or a list beside jobs
+    of IssRuns (or None) to reuse, as classify's."""
+    runs = [None] * len(jobs) if runs is None else list(runs)
+    assert len(runs) == len(jobs)
     out = []
     for k in range(0, len(jobs), BATCH):
         part = jobs[k:k + BATCH]
         schs = [whole_schedule(job) for job in part]
-        for job, sch, (state, got) in zip(part, schs, netlist_results(prog, part, schs, post, half)):
+        for job, sch, r, (state, got) in zip(part, schs, runs[k:k + BATCH],
+                                             netlist_results(prog, part, schs, post, half)):
             if state != sim_cpu.DONE:
                 out.append(Verdict("new", [f"netlist lane ended in {sim_cpu.STATE_NAMES[state]}"]))
             else:
-                out.append(Verdict(*verdict(job, sch, got, time0, post), got))
+                out.append(Verdict(*verdict(job, sch, got, time0, post, r), got))
     return out
 
 

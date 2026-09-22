@@ -183,7 +183,12 @@ and a digest of the image, boot waveform and packed schedule it ran, and
 - **Cost.** Classification CPU per mismatching seed (M5 Max, shared; the 106
   of 2,000,001-2,100,000, chunks of 64 as the sweep sends them): 152 ms
   before, 129 ms with `--classify cpu` (one ISS run per class, the schedule
-  from the job), 147 ms `both`, 51 ms `vector`. Of that, 24 ms is the vector
+  from the job), 51 ms `vector`. `both` cost 147 ms while the vector verdict
+  and the re-run each ran the ISS variants; the re-run now reuses the vector
+  verdict's runs (`verdict(runs=)`, also for a vector verdict sent to the
+  CPU), and `both` is `cpu` plus ~3% (3.18 against 3.17 G instructions a
+  seed, 120 against 116 ms in one run, the same verdicts and diffs). Of the
+  51 ms, 24 ms is the vector
   path (rebuild 6 ms, digest 0.6 ms, ISS variants 17 ms) and 3.3 s the one
   check batch of 10 sampled seeds; a batch of 64 costs ~90 ms a seed, so at
   sweep scale `vector` is ~30 ms per mismatching seed (36 ms on the 347 GPU

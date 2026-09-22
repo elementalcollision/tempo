@@ -290,6 +290,31 @@ def test_vector_verdict_after_done(stepped):
         assert exp[1] == cmp.compare(base, from_vector(v0, job.threads))
 
 
+def test_cpu_verdict_reuses_the_vector_verdicts_runs(stepped):
+    """classify_many and classify reuse the IssRuns a vector_verdict of the
+    same job filled (the sweep's --classify both, and a vector verdict sent
+    to the CPU): the same Verdicts, no Machine class run again; an IssRuns
+    of another job, schedule object, time0 or post is not used."""
+    from lanes.jobs import whole_schedule
+    from lanes.readout import to_vector
+    prog = load_program("generic")
+    jobs = [job for name, job, _, _, _ in stepped if name in ("1941", "4656", "10285", "5")]
+    exp = whatif.classify_many(prog, jobs)
+    runs = [whatif.IssRuns(j, whole_schedule(j), 0, 64) for j in jobs]
+    for j, e, r in zip(jobs, exp, runs):
+        assert whatif.vector_verdict(j, to_vector(e.got, 2), 2, 0, 64, runs=r)[0] == e[0]
+    n = [r.runs for r in runs]
+    assert all(n)
+    got = whatif.classify_many(prog, jobs, 0, 64, 1, runs)
+    assert got == exp and [g.got == e.got for g, e in zip(got, exp)] == [True] * len(jobs)
+    assert [r.runs for r in runs] == n                          # every state came from the vector verdict
+    assert whatif.classify(prog, jobs[0], 0, 64, 1, runs[0]) == exp[0] and runs[0].runs == n[0]
+    j = jobs[0]
+    for other in (whatif.IssRuns(jobs[1], whole_schedule(j), 0, 64), whatif.IssRuns(j, list(j.schedule), 0, 64),
+                  whatif.IssRuns(j, whole_schedule(j), 3, 64), whatif.IssRuns(j, whole_schedule(j), 0, 32)):
+        assert whatif.verdict(j, whole_schedule(j), exp[0].got, 0, 64, other) == exp[0] and other.runs == 0
+
+
 def test_verdict_tuple():
     """classify's Verdict equals, unpacks and pickles as the plain (cause, diffs), with .got beside it."""
     import pickle

@@ -105,12 +105,13 @@ def rebuilt_inputs(job, half, horizon):
                          pack_schedule(stim.schedule(job.seed, MAX_CYCLES, keep=horizon)))
 
 
-def _vector_path(seed, job, net, info, time0, post, half, horizon, mode, sample):
+def _vector_path(seed, job, net, info, time0, post, half, horizon, mode, sample, runs=None):
     """--classify vector / both for one seed with a readout vector: fills info
     (why the CPU re-run is needed, the digests if they differ, the vector
     verdict's cause, whether the seed is in the sample) and returns the vector
     verdict when it is the one to record (vector mode, a known cause), else
-    None."""
+    None. runs: the whatif.IssRuns the vector verdict uses and fills (for
+    the CPU verdict of the same seed)."""
     try:
         got = rebuilt_inputs(job, half, horizon)
         if got != net["inputs"]:
@@ -120,7 +121,7 @@ def _vector_path(seed, job, net, info, time0, post, half, horizon, mode, sample)
         if net["cycles"] >= horizon:
             info["why"] = "horizon"
             return None
-        cause, cdiffs = whatif.vector_verdict(job, net["vec"], net["threads"], time0, post)
+        cause, cdiffs = whatif.vector_verdict(job, net["vec"], net["threads"], time0, post, runs=runs)
     except Exception:
         info["why"] = "error"
         info["error"] = traceback.format_exc(limit=4)
@@ -150,16 +151,19 @@ def _check(net, cause_vector, v):
     return {"cause_vector": cause_vector, "cause_cpu": v[0], "fields": fields}
 
 
-def _cpu_verdicts(prog, jobs, time0, post, half):
+def _cpu_verdicts(prog, jobs, time0, post, half, runs=None):
     """whatif.classify_many for the jobs, or, if that fails, whatif.classify
-    one at a time (("error", traceback) for a job that still fails)."""
+    one at a time (("error", traceback) for a job that still fails). runs:
+    None or a list beside jobs of the IssRuns (or None) their vector
+    verdicts filled, reused so that the ISS variants run once per seed."""
+    runs = [None] * len(jobs) if runs is None else runs
     try:
-        return whatif.classify_many(prog, jobs, time0, post, half)
+        return whatif.classify_many(prog, jobs, time0, post, half, runs)
     except Exception:
         res = []
-        for job in jobs:                        # isolate the seed that fails
+        for job, r in zip(jobs, runs):          # isolate the seed that fails
             try:
-                res.append(whatif.classify(prog, job, time0, post, half))
+                res.append(whatif.classify(prog, job, time0, post, half, r))
             except Exception:
                 res.append(("error", traceback.format_exc(limit=4)))
         return res
@@ -200,7 +204,7 @@ def classify_items(items, length, h2c_words, threads, netlist, time0, post, half
     (check_items), "check" (_check) when the CPU re-run checked a vector
     verdict here, "digest" {"lane", "rebuilt"} when the inputs differ,
     "error" (a traceback) when the vector verdict failed}."""
-    from .jobs import make_job
+    from .jobs import make_job, whole_schedule
     if mode not in MODES:
         raise ValueError(f"classify mode {mode!r}: one of {MODES}")
     if mode != "cpu" and horizon is None:
@@ -226,18 +230,23 @@ def classify_items(items, length, h2c_words, threads, netlist, time0, post, half
             info.setdefault("why", "setup_failed")   # its job or fail_seed file could not be made: nothing ran
             out.append((seed, {"diffs": diffs, "classify_error": traceback.format_exc(limit=4), "classify": info}))
             continue
+        runs = None
         if "why" not in info:
             if mode == "cpu":
                 info["why"] = "mode"
             elif net is None:
                 info["why"] = "no_vector"
             else:
-                v = _vector_path(seed, job, net, info, time0, post, half, horizon, mode, sample)
+                runs = whatif.IssRuns(job, whole_schedule(job), time0, post)
+                v = _vector_path(seed, job, net, info, time0, post, half, horizon, mode, sample, runs)
                 if v is not None:
                     out.append((seed, {"diffs": diffs, "cause": v[0], "cause_diffs": v[1], "classify": info}))
                     continue
-        todo.append((seed, job, diffs, net, info))
-    for (seed, _, diffs, net, info), v in zip(todo, _cpu_verdicts(prog, [t[1] for t in todo], time0, post, half)):
+                if "cause_vector" not in info:  # no vector verdict (digest, horizon, error): the CPU starts afresh
+                    runs = None
+        todo.append((seed, job, diffs, net, info, runs))
+    for (seed, _, diffs, net, info, _), v in zip(todo, _cpu_verdicts(prog, [t[1] for t in todo], time0, post, half,
+                                                                     [t[5] for t in todo])):
         cause, cdiffs = v
         if cause == "error":
             out.append((seed, {"diffs": diffs, "classify_error": cdiffs, "classify": info}))

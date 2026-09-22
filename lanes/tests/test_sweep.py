@@ -494,6 +494,40 @@ def test_classify_items_routes(tmp_path):
     assert [sweep.disagrees(c) for _, c in chk] == [False, True, True]
 
 
+def test_iss_variants_run_once_per_seed(tmp_path, monkeypatch):
+    """--classify both, and a vector verdict sent to the CPU ("new" here: a
+    flipped data word, the CPU re-run gives A1): the CPU verdict reuses the
+    vector verdict's IssRuns, one per seed, and records what cpu mode
+    records."""
+    from lanes import whatif
+    from lanes.jobs import make_job
+    from lanes.readout import O_DATA, to_vector
+    made = []
+
+    class Counting(whatif.IssRuns):
+        def __init__(self, *a):
+            super().__init__(*a)
+            made.append(self)
+    prog = whatif._prog("generic")
+    job = make_job((1941, 60, 3, 2, None))
+    vec = to_vector(whatif.classify(prog, job).got, 2)
+    bad = vec.copy()
+    bad[O_DATA + 3] ^= 1
+    ok = {"vec": vec, "threads": 2, "cycles": 1100, "inputs": sweep.rebuilt_inputs(job, 1, 16384)}
+    monkeypatch.setattr(whatif, "IssRuns", Counting)
+    ref = dict(sweep.classify_items([(1941, str(tmp_path), ["d"], None)], 60, 3, 2, "generic", 0, 64, 1, 16384,
+                                    "cpu", 16))[1941]
+    assert len(made) == 1 and ref["cause"] == "A1"
+    for mode, net, why in (("both", ok, "both"), ("vector", {**ok, "vec": bad}, "new")):
+        made.clear()
+        r = dict(sweep.classify_items([(1941, str(tmp_path), ["d"], net)], 60, 3, 2, "generic", 0, 64, 1, 16384,
+                                      mode, 16))[1941]
+        assert len(made) == 1, (mode, len(made))
+        assert r["classify"]["why"] == why and "check" in r["classify"]
+        assert {k: r[k] for k in ("diffs", "cause", "cause_diffs")} == {k: ref[k] for k in ("diffs", "cause",
+                                                                                           "cause_diffs")}
+
+
 def test_sample_and_exit_status():
     """The sample is 1 in R by seed, reproducibly; the exit status."""
     from types import SimpleNamespace
