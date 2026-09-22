@@ -658,8 +658,11 @@ class _Blocks:
                     self._maybe_record(b, force=True)
                 except Exception:
                     err = traceback.format_exc(limit=4)
-                    blk = self.blocks.pop(b)
+                    blk = self.blocks.pop(b, None)
                     self.recorded.add(b)
+                    if blk is None:        # its JSON was written; what raised came after it (the running report)
+                        print(f"block {b}: recorded, but the report after it failed: {err}", flush=True)
+                        continue
                     self.incomplete[self.tag(blk)] = {
                         "settled": blk["settled"], "unclassified": sorted(s for s in blk["queued"]
                                                                           if s not in blk["results"]),

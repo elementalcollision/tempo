@@ -160,6 +160,27 @@ def test_block_whose_report_fails_is_not_lost(tmp_path, monkeypatch, fails):
                                        ["generic_t2_l60_1-4", "generic_t2_l60_5-8"])
 
 
+def test_report_failing_after_the_block_json_is_written(tmp_path, monkeypatch):
+    """A block whose JSON is written but whose running report then raises
+    (in close_incomplete) is recorded, and close_incomplete goes on with
+    the other blocks instead of raising KeyError."""
+    import concurrent.futures as cf
+    import time
+    sink = sweep._Blocks(_args(blocks=3), 0, lambda: cf.ThreadPoolExecutor(1), tmp_path, time.perf_counter())
+    real, calls = sink.write_report, []
+
+    def report(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("injected")
+        return real(*a, **k)
+    monkeypatch.setattr(sink, "write_report", report)
+    sink.close_incomplete()                             # nothing settled: every block recorded incomplete
+    assert sink.recorded == {0, 1, 2} and not sink.blocks
+    for tag in ("generic_t2_l60_1-4", "generic_t2_l60_5-8", "generic_t2_l60_9-12"):
+        assert json.loads((tmp_path / f"{tag}.json").read_text())["incomplete"] is True
+
+
 def test_abort_while_waiting_keeps_the_count(tmp_path, monkeypatch):
     """SIGTERM or Ctrl-C while finish() waits for a task: the task is still
     counted, the sampled checks as "unchecked" in the report and the
