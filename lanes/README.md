@@ -25,7 +25,7 @@ reference; the existing sweeps keep running as they are.
 | `stim.py` | `stimulus.make_schedule` reproduced bit for bit with numpy's MT19937 (0.6 ms instead of 8 ms per seed); `schedule_packed` goes straight to the packed event format both simulators load (0.13 ms on the M5 Max): the generator is seeded with MT19937's `init_by_array` as `random.seed` does it (no Python `Random` state copied), and each pin's last draw is found in running sums of the gaps kept at block boundaries, so only the kept events are cumulated. |
 | `fastasm.py` | An assembler for the language `test/cosim/gen.py` emits, word-identical to `tools/tempo/asm.py` (0.07 ms instead of 1.3 ms per two-thread program): per-line actions cached by text, one pass, fix-ups at the end. Anything outside its subset, and anything asm.py rejects, raises `Unsupported` and the caller falls back to asm.py. |
 | `fastgen.py` | `test/cosim/gen.py`'s program generation plus the assembly of its text, in C (`fastgen.c`, built with `cc` on first use into `lanes/build/` under a name hashed from the source, compiler and platform, loaded with ctypes): the same image, thread-0 length, category counts and H2C words as `pipeline.make_program` for every seed and configuration, or its `AssertionError`, in ~15 us instead of ~0.34 ms (gen.py + `fastasm`). A port, not a model: `random.Random` bit for bit (MT19937, CPython 3.12's seeding, `_randbelow`, weighted `choices`, `sample`), `Gen` statement by statement in Python's evaluation order (its text is gen.py's, character for character), asm.py's encoding of exactly gen.py's lines. What it does not reproduce raises `Unsupported` and the caller uses gen.py; no compiler, or a failed build or load-time self-test, makes it unavailable (said once per process); `LANES_FASTGEN=0` turns it off. It also records a fingerprint of the reference it follows (`gen.py`, `asm.py`, `isa.py`, `make_program` in `common.py` and `pipeline.py`) in `fastgen.REFERENCE` and is unavailable while the checkout's differs, so an edit to the generator is never met with a port of the old one: bring `fastgen.c` up to date, run `--check` (it compares with the reference as it is: `cosim.common.make_program` itself, the files of the imported modules), then record what `python -m lanes.fastgen --fingerprint` prints. `python -m lanes.fastgen --check SEEDS` compares it with the reference in parallel processes, `--bench` times it. |
-| `fastiss.py` | `tools/tempo/iss.py`'s `Machine` and the lane harness around it, in C (`fastiss.c`, built with `cc` on first use through `cbuild.py`, the build and cache code it shares with `fastgen`): the ISS the supply workers run. `FastISS` has VecISS's interface and gives exactly what VecISS gives: every lane equal to the `Machine` it mirrors in every state field after every cycle, and the same readout vectors, status, cycles and coverage counters, at ~0.04 ms of ISS per program in a worker instead of VecISS's ~0.2 ms. A port, not a model: every unit statement by statement in iss.py's order, every field an `int64_t` holding the Python int it mirrors (TIME never masked), one pointer-free buffer per engine, every entry point checking its arguments. A load-time self-test (0.16 s: a per-cycle lockstep against `Machine` on gen.py programs of both thread modes and random images, then vectors, status, cycles and coverage against VecISS) and a fingerprint of what it mirrors (`fastiss.REFERENCE`: `iss.py`, `isa.py`, VecISS's harness, decode table, coverage keying, readout and snapshot, `readout.py`, `events.py`, cosim's start and read-out of a run) gate it: without a compiler, on a failed build, load or self-test, or while the reference differs it is unavailable (said once per process) and the workers use VecISS; `LANES_FASTISS=0` turns it off. `python -m lanes.fastiss --lockstep SEEDS [--random] [--threads 1]` and `--harness SEEDS` are the big checks (below), `--worker-bench SEEDS` times the real worker with both engines. |
+| `fastiss.py` | `tools/tempo/iss.py`'s `Machine` and the lane harness around it, in C (`fastiss.c`, built with `cc` on first use through `cbuild.py`, the build and cache code it shares with `fastgen`): the ISS the supply workers run. `FastISS` has VecISS's interface and gives exactly what VecISS gives: every lane equal to the `Machine` it mirrors in every state field after every cycle, and the same readout vectors, status, cycles and coverage counters, at ~0.04 ms of ISS per program in a worker instead of VecISS's ~0.2 ms. A port, not a model: every unit statement by statement in iss.py's order, every field an `int64_t` holding the Python int it mirrors (TIME never masked), one pointer-free buffer per engine, every entry point checking the buffer's header and its arguments (pointers aligned for their type included). A load-time self-test (0.16 s: a per-cycle lockstep against `Machine` on gen.py programs of both thread modes and random images, then vectors, status, cycles and coverage against VecISS at both slot phases) and a fingerprint of what it mirrors (`fastiss.REFERENCE`: `iss.py`, `isa.py`, VecISS's harness, decode table, coverage keying, readout and snapshot, `readout.py`, `events.py`, cosim's start and read-out of a run) gate it: without a compiler, on a failed build, load or self-test, or while the reference differs it is unavailable (said once per process) and the workers use VecISS; `LANES_FASTISS=0` turns it off (`remote.sh run` and `lanes.fleet` pass it on to the mini). `python -m lanes.fastiss --lockstep SEEDS [--random] [--threads 1]` and `--harness SEEDS` are the big checks (below; at the sweeps' start TIME, time0 0, unless `--time0` says otherwise), `--worker-bench SEEDS` times the real worker with both engines. |
 | `pipeline.py` | The harness's program supply: long-lived worker processes, each building programs (`fastgen`, or `make_program` with `fastasm`, `schedule_packed`, the boot waveform, static counts) into one many-lane ISS (`fastiss`, or VecISS without it; never both in one worker) whose lanes are refilled as programs finish, and a reader thread in the main process that hands out seeds and drains the packets continuously. Each worker has its own seed and packet pipes, so a worker that dies (even mid-send) costs only the seeds it held, which are reported; workers exit with their parent. |
 | `jobs.py` | A seed's program as `test/cosim` builds it (`fast_make_program`: `common.make_program` with one assembly instead of two, identical output) and the per-chunk worker task (packets for a list of seeds) that `names.py`, `whatif.py` and the tests use. |
 | `readout.py` | The compared state of a lane as a fixed 284-word vector, extracted for thousands of lanes at once. |
@@ -33,11 +33,11 @@ reference; the existing sweeps keep running as they are.
 | `run.py` | The harness (below). |
 | `whatif.py` | Classifies a mismatching seed against the known causes (below): ISS subclasses modelling findings 15 to 18, and a longer ISS post-halt window for the generator artefact A1; `verdict` runs each of the four Machine classes once for both its windows (halt + 2 read from a copy, then on to halt + post), exactly the separate runs. `classify_many` re-runs up to 256 seeds in the lanes of one CPU netlist, each read out in the cycle it finishes (exactly what a one-lane run reads); `vector_verdict` classifies from a lane's readout vector instead. |
 | `sweep.py` | A long unattended run: every block of seeds streams through one program supply and one netlist loop (`run.Stream`), mismatches are classified in the background as they come, one JSON report per block and a running report listing the seeds with a new cause. `--classify vector\|cpu\|both` says whether a verdict comes from the readout vector the lane was harvested with or from a CPU re-run (below). |
-| `fleet.py` | One sweep over several machines (this one and the mini over ssh), streamed: each machine runs one long `lanes.sweep` that takes whole blocks as the fleet hands them out (`--assign-dir`), kept a few blocks ahead, so every pipeline fills and drains once per run and a slower machine takes fewer blocks; the reports are fetched and merged. |
+| `fleet.py` | One sweep over several machines (this one and the mini over ssh), streamed: each machine runs one long `lanes.sweep` that takes whole blocks as the fleet hands them out (`--assign-dir`), kept a few blocks ahead, so every pipeline fills and drains once per run and a slower machine takes fewer blocks; the reports are fetched and merged. `LANES_FASTASM`, `LANES_FASTGEN` and `LANES_FASTISS` reach every host's sweep, and the merged report lists each host's supply workers by ISS engine (`iss_engines`). |
 | `mutation.py` | M6: every mutant of `test/mutation/campaign.py` synthesized to its own netlist and run against thousands of programs. |
 | `faults.py` | M6: parallel fault simulation: stuck-at faults at sampled gate outputs, one per 32-lane group of one netlist, all running the same programs. |
 | `trace.py` | One seed side by side: the scalar ISS's retired instructions and pad edges against the netlist's pad edges and any named RTL signal, cycle by cycle. |
-| `remote.sh` | Sync and run on the Mac mini (native macOS, `~/lanes`). |
+| `remote.sh` | Sync and run on the Mac mini (native macOS, `~/lanes`). `run` passes `LANES_FASTASM`, `LANES_FASTGEN` and `LANES_FASTISS` on; `sync` neither ships this machine's `fastgen` / `fastiss` builds nor deletes the mini's (their names hash the host's compiler). |
 
 ## How a lane runs
 
@@ -471,9 +471,15 @@ serializers' sub-events compare it for equality with 32-bit targets, as
 iss.py does), the -1 sentinels stay negative, and what Python allows and C
 does not is written out (a rotate by 0, a width-32 mask, `& 31` of a bit
 index of -1, `bit << rx_count`, Python's floor `>>`). The state is one
-buffer the wrapper owns, with no pointers in it (a lane's schedule stays in
-the caller's array and `fi_step` gets its address); every entry point
-checks the buffer's header and its arguments. A lane-cycle costs ~47 ns
+buffer the wrapper owns, with no pointers in it (a lane's schedule stays
+outside it, in the copy `load` makes as VecISS makes one, and `fi_step`
+gets its address; the decode table is the library's own, built when it is
+loaded). Every entry point checks the whole header (all of it but the
+coverage counters) and its arguments, pointers aligned for their type
+included; `fi_step` checks the lane fields that index memory before it
+steps a lane, and the rest of a lane, written only by `fi_load` and
+`fi_step`, is trusted. The counters the wrapper exposes writable wrap as
+VecISS's int64 arrays do. A lane-cycle costs ~47 ns
 (21.5 M lane-cycles/s per process in the harness runs below, VecISS 3.5 M
 at 8,192 lanes), whatever the number of live lanes, so a worker's drain is
 nearly free. The real worker (`python -m lanes.fastiss --worker-bench
@@ -483,14 +489,16 @@ loading ~0.18 ms either way); at 1,024 ISS lanes fastiss is the same (0.040
 ms) while VecISS's fixed cost per cycle makes it 0.527 ms. The four runs'
 packets and coverage are identical.
 
-Evidence (`python -m lanes.fastiss`, 5 processes, on the committed
-source):
+Evidence (`python -m lanes.fastiss`, 5 processes; on the source as first
+committed, whose checks defaulted to time0 1, except where said):
 
 - Per-cycle lockstep against `iss.py` (`--lockstep`: the lane's state, every
   field of `machine_snapshot` and the memory after every cycle; at the end
   the snapshot dicts, `result()` against `iss_state` and the readout vector
-  against `to_vector`): 25,000 two-thread and 25,000 one-thread gen.py
-  programs of the harness default (24.0 M and 32.0 M lane-cycles), 4,996
+  against `to_vector`; the `Machine` is driven by the reference's schedule
+  loop on the events the harness keeps, `harness_events`): 25,000
+  two-thread and 25,000 one-thread gen.py programs of the harness default
+  at time0 1 (24.0 M and 32.0 M lane-cycles), 4,996
   two-thread programs of length 120 started at time0 0 (8.8 M; 4 of the
   5,000 seeds fail `make_program`'s layout check), and 24,000 random
   images, 12,000 per thread mode (91.6 M lane-cycles: every encoding
@@ -504,7 +512,9 @@ source):
   16,384 seeds; fastiss's lane count, 256 to 4,096, and step, 1 to 1,000,
   varied between tasks): 1,000,000 seeds of the harness default, 150,000
   one-thread seeds, and 100,000 seeds with a horizon of 800
-  (47,878 TIMEOUTs): 0 differences.
+  (47,878 TIMEOUTs), all at time0 1: 0 differences. time0 1 is the slot
+  phase the sweeps do not use (`run.calibrate_start` gives time0 0 on the
+  generic netlist); the checks default to 0 since (`SWEEP_TIME0`).
 - The same campaign ran once more before the last source change (the
   planted-fault hooks, compiled out): 55,000 gen.py programs, 24,000 random
   images and 1,150,000 harness seeds, 0 differences.
@@ -514,6 +524,27 @@ source):
   programs and 10,000 one-thread harness seeds at a horizon of 900 (5,798
   TIMEOUTs). Nothing found; both builds stop on the planted faults (a
   signed overflow, a read one byte past a schedule).
+- After the adversarial verification's fixes (no wrong result was found; the
+  fixes are the header, argument and queue-count checks, the schedule copied
+  at load and never left stale by an interrupted load, `step(n)` past int64,
+  the lockstep's schedule filter, the checks' default time0 0, the
+  fingerprint's constants), on the source as committed now: `--lockstep` on
+  5,000 two-thread and 5,000 one-thread gen.py programs at time0 0 (4.8 M
+  and 6.3 M lane-cycles) and 2,000 random images per thread mode (12.3 M),
+  and `--harness` on 100,000 seeds at time0 0 (95.4 M lane-cycles): 0
+  differences. UBSan on 2,000 gen.py programs and 600 random images in
+  lockstep and 10,000 harness seeds, ASan + UBSan on 300 gen.py programs,
+  200 random images and 3,000 harness seeds, and the new C-side checks
+  (every header field corrupted, queue counts out of range, misaligned
+  pointers, the counters at INT64_MAX) on both builds: nothing found; both
+  still stop on the planted faults. The step time is unchanged (25.9 M
+  lane-cycles/s for both builds on the same 12,000 programs, one process),
+  the self-test still 0.16 s. The verification's own runs at time0 0 found
+  no difference either: on the mini (M4 Pro, Apple clang 21, fd60739)
+  `--harness` on 1,700,000 seeds (1,000,000 two-thread, 300,000 one-thread,
+  100,000 at a horizon of 800, 300,000 on an `-O3` build), the real worker
+  on 200,000 sweep seeds and `--lockstep` on 10,000 programs per thread
+  mode; here 65,536 harness seeds.
 - The checks catch what they are for: builds with a planted fault
   (`-DFI_MUTANT`: ADD computing SUB, an inverted Manchester violation test,
   WAITT left out of the coverage counters, the readout's LATE bits swapped,
@@ -523,15 +554,17 @@ source):
   gen.py programs, hence the random images), only the comparison with
   VecISS sees the coverage fault, the result check the readout fault.
 - End to end (`lanes.run --seeds 1-100000 --lanes 16384 --backend mlx
-  --workers 4`, M4's seeds), with `LANES_FASTISS=0` and without: the same
+  --workers 4`, M4's seeds, at the sweeps' time0 0), with
+  `LANES_FASTISS=0` and without: the same
   92 mismatches with the same diffs, the same coverage and category
   counts; the wall time went from 14.1 to 9.5 s (7,105 to 10,572
   programs/s), the workers' ISS from 0.23 to 0.05 ms per program and their
   CPU time from 45.5 to 25.9 s. Building programs (0.19 ms) is now most of
   a worker's time.
-- `tests/test_fastiss.py` (28 tests, 30 s) runs a few hundred programs of
-  each kind, the supply through real workers with `LANES_FASTISS=0` and 1
-  (identical packets and coverage) and every fallback path;
+- `tests/test_fastiss.py` (42 tests, 33 s) runs a few hundred programs of
+  each kind at both slot phases, the supply through real workers with
+  `LANES_FASTISS=0` and 1 (identical packets and coverage), every fallback
+  path and the C side's refusals;
   `tests/test_pipeline.py` compares fastiss's supply with `jobs.run_chunk`
   on VecISS.
 
@@ -553,8 +586,9 @@ lanes, one program's share is not separable, and recomputing it means
 re-running the program on VecISS (~0.3 s for one lane) or instrumenting
 iss.py. They are two keyed increments at the end of an execute turn, the
 self-test compares them with VecISS in every worker process (it catches the
-planted coverage fault), and `--harness` compared them on 1.25 million
-seeds. A scalar re-run of 1 program in 2,048 (~10-20 ms) would cost 5-10 us
+planted coverage fault), and `--harness` compared them on 1.35 million
+seeds here (100,000 at the sweeps' time0 0). A scalar re-run of 1 program
+in 2,048 (~10-20 ms) would cost 5-10 us
 per program, 12-25% of fastiss's ISS time, and detect nothing the netlist
 comparison does not. What guards fastiss is its self-test in every process,
 the `REFERENCE` gate (after a change to what it mirrors: update
@@ -562,9 +596,14 @@ the `REFERENCE` gate (after a change to what it mirrors: update
 `--harness`, which check against the reference as it is, then record
 `--fingerprint`), and the netlist comparison. Not changed: `jobs.run_chunk`
 (mutation, faults, names and their tests) and `iss_lockstep` keep VecISS;
-`whatif`, `trace` and `run.scalar_pair` use the scalar `Machine`. Not yet
-run on the mini, whose compiler differs: run `--lockstep` and `--harness`
-there before relying on it (the M4 Pro shader miscompile is the precedent).
+`whatif`, `trace` and `run.scalar_pair` use the scalar `Machine`. On the
+mini, whose compiler differs, the verification ran `--lockstep` and
+`--harness` at fd60739 (above: 0 differences); the fixes since change
+`fastiss.c` (its checks), so run both there again after syncing (the M4
+Pro shader miscompile is the precedent). Until then `LANES_FASTISS=0`,
+which `remote.sh run` and `lanes.fleet` pass on, keeps the mini's workers
+on VecISS, and the fleet report's `iss_engines` shows which ISS each host
+ran.
 
 Metal kernel (2026-09-21, M5 Max; medians of interleaved runs in fresh
 processes while other jobs shared the machine, so approximate). The kernel ran
