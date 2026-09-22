@@ -12,6 +12,7 @@ import collections
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -689,6 +690,69 @@ def test_failed_load_falls_back(monkeypatch, capsys, tmp_path):
         monkeypatch.undo()
         F._reset()
     assert F.available()
+
+
+def _module_names_read(path, names):
+    """Module-level names of the file that the top-level definitions `names` (Class.member
+    for a class's) read, directly or through other module-level definitions, and are not
+    among `names` themselves (a name that shares an assignment with one of them counts as
+    hashed)."""
+    import ast
+    tree = ast.parse(Path(path).read_text())
+    top = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            top[node.name] = node
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                for x in ast.walk(t):
+                    if isinstance(x, ast.Name):
+                        top[x.id] = node
+
+    def node_of(n):
+        if "." not in n:
+            return top.get(n)
+        cls, member = n.split(".", 1)
+        for sub in top[cls].body:
+            if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and sub.name == member:
+                return sub
+            if isinstance(sub, ast.Assign) and any(isinstance(x, ast.Name) and x.id == member
+                                                   for t in sub.targets for x in ast.walk(t)):
+                return sub
+        return None
+
+    hashed = {id(node_of(n)) for n in names}
+    classes = {n.split(".", 1)[0] for n in names if "." in n}      # a class whose members are listed
+    todo, seen, missing = list(names), set(names), {}
+    while todo:
+        n = todo.pop()
+        node = node_of(n)
+        assert node is not None, f"{n} is not defined in {path}"
+        for x in ast.walk(node):
+            if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load) and x.id in top and x.id not in seen \
+                    and id(top[x.id]) not in hashed and x.id not in classes:
+                seen.add(x.id)
+                missing.setdefault(x.id, n)
+                todo.append(x.id)
+    return missing
+
+
+def test_reference_hashes_what_the_hashed_code_reads():
+    """A REFERENCE key that hashes some definitions of a file hashes every module-level
+    name they read too (VecISS's BIG_T, M32, PAD_PINS, decode table, snapshot field
+    lists; cosim.common's MAX_CYCLES), so editing one of those changes the fingerprint."""
+    import importlib
+    from lanes import cbuild
+    for key, (module, names) in F._REFERENCE_SOURCES.items():
+        if names is not None:
+            path = importlib.import_module(module).__file__
+            assert _module_names_read(path, names) == {}, key
+    text = (ROOT / "lanes" / "iss_vec.py").read_bytes()
+    for old, new in ((b"BIG_T = np.int64(1) << np.int64(62)", b"BIG_T = np.int64(1) << np.int64(20)"),
+                     (b"PAD_PINS = tuple(range(0, 8)) + (9,)", b"PAD_PINS = tuple(range(0, 8)) + (8,)")):
+        assert text.count(old) == 1
+        assert (cbuild.top_level_source(text.replace(old, new), F._VEC_HARNESS)
+                != cbuild.top_level_source(text, F._VEC_HARNESS)), old
 
 
 def test_reference_fingerprint_is_current():

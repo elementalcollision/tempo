@@ -108,21 +108,25 @@ _ERRORS = {-1: "bad argument", -2: "bad state buffer", -3: "lane out of range", 
 REFERENCE = {
     "tools/tempo/iss.py": "c57cb441fedd5621",
     "tools/tempo/isa.py": "be2b77abe8a880c4",
-    "lanes/iss_vec.py:harness": "32e0b56450f72314",
+    "lanes/iss_vec.py:harness": "a47b597872c9eaf2",
     "lanes/readout.py": "2a22edffe95561d8",
     "lanes/events.py": "41720790a5a4fe0b",
     "test/cosim/common.py:iss_machine,iss_state,iss_run,iss_pin_events,PAD_PINS,RUN_WORD,RUN_WORD2,DATA_WORD0,"
-    "CSR_CTRL,CSR_IRQ_MASK": "8f959d26673bcbd9",
+    "CSR_CTRL,CSR_IRQ_MASK,MAX_CYCLES": "a759269ece01b1ed",
     "test/cosim/stimulus.py:iss_run_schedule": "17835c4ea5b76a23",
 }
 # lanes/iss_vec.py's parts in "lanes/iss_vec.py:harness" (not the whole file: a rework of VecISS's
-# vectorised execution should not switch fastiss off, a change to what it computes should)
-_VEC_HARNESS = ("IDLE", "RUN_WORD", "RUN_WORD2", "DATA_WORD0", "MNEMONICS", "_ILL_GROUP", "_build_decode_table",
-                "_ext_loaded", "_EXT_LOADED", "VecISS.load", "VecISS._reset_lane", "VecISS._attach_schedule",
-                "VecISS.step", "VecISS.run_until_done", "VecISS._step_once", "VecISS._apply_schedule",
-                "VecISS._execute", "VecISS._execute_core", "VecISS._irq_line_lane", "VecISS._fifo_list",
-                "VecISS.result", "VecISS.readout_vectors", "VecISS.snapshot", "machine_pin_hash",
-                "machine_snapshot")
+# vectorised execution should not switch fastiss off, a change to what it computes should), with
+# every module-level name they read (the constants too: tests/test_fastiss.py checks the closure)
+_VEC_HARNESS = ("IDLE", "M32", "PAD_PINS", "RUN_WORD", "RUN_WORD2", "DATA_WORD0", "BIG_T", "MNEMONICS", "MN", "NMN",
+                "_ILL_GROUP", "_build_decode_table", "DECODE_TABLE", "_DECODE_U8", "_ONE", "_TH_SKIP", "_TH_FIELDS",
+                "_SER_PEND", "_SER_FIELDS", "_ext_loaded", "_EXT_LOADED", "VecISS.load", "VecISS._reset_lane",
+                "VecISS._attach_schedule", "VecISS.step", "VecISS.run_until_done", "VecISS._step_once",
+                "VecISS._apply_schedule", "VecISS._execute", "VecISS._execute_core", "VecISS._irq_line_lane",
+                "VecISS._fifo_list", "VecISS.result", "VecISS.readout_vectors", "VecISS.snapshot", "_norm",
+                "machine_pin_hash", "machine_snapshot")
+_COSIM_RUN = ("iss_machine", "iss_state", "iss_run", "iss_pin_events", "PAD_PINS", "RUN_WORD", "RUN_WORD2",
+              "DATA_WORD0", "CSR_CTRL", "CSR_IRQ_MASK", "MAX_CYCLES")
 # key -> (module whose file is hashed, the top-level definitions hashed, or None for the whole file)
 _REFERENCE_SOURCES = {
     "tools/tempo/iss.py": ("tools.tempo.iss", None),
@@ -130,9 +134,7 @@ _REFERENCE_SOURCES = {
     "lanes/iss_vec.py:harness": ("lanes.iss_vec", _VEC_HARNESS),
     "lanes/readout.py": ("lanes.readout", None),
     "lanes/events.py": ("lanes.events", None),
-    "test/cosim/common.py:iss_machine,iss_state,iss_run,iss_pin_events,PAD_PINS,RUN_WORD,RUN_WORD2,DATA_WORD0,"
-    "CSR_CTRL,CSR_IRQ_MASK": ("cosim.common", ("iss_machine", "iss_state", "iss_run", "iss_pin_events", "PAD_PINS",
-                                               "RUN_WORD", "RUN_WORD2", "DATA_WORD0", "CSR_CTRL", "CSR_IRQ_MASK")),
+    "test/cosim/common.py:" + ",".join(_COSIM_RUN): ("cosim.common", _COSIM_RUN),
     "test/cosim/stimulus.py:iss_run_schedule": ("cosim.stimulus", ("iss_run_schedule",)),
 }
 
