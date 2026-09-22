@@ -258,6 +258,76 @@ def test_schedules_horizon_and_formats():
 
 
 @need
+def test_schedule_copied_at_load():
+    """load() copies a packed schedule, as VecISS copies it into its row store: changing
+    the caller's array after the load changes neither engine's run."""
+    w = [F._enc(0x3B, 1), F._enc(0x3C, rs=1, imm=20), F._enc(0x34, 2), F._enc(0x2E)]   # RDTIME, WAITT, INP, HALT
+    sch = np.array([5 << 4 | 0 << 1 | 1], np.uint32)                                    # pin 19 high at TIME 5
+    fast, vec = F.FastISS(2, 2, 200), V.VecISS(2, post_cycles=2, max_cycles=200)
+    for iss in (fast, vec):
+        iss.load(0, w, [], 1, 1, 0, sch)
+    sch[0] = 5 << 4 | 1 << 1 | 1                                                        # now pin 20
+    for iss in (fast, vec):
+        iss.load(1, w, [], 1, 1, 0, np.array([5 << 4 | 0 << 1 | 1], np.uint32))
+        iss.run_until_done()
+    a, b = fast.readout_vectors([0, 1], 1), vec.readout_vectors([0, 1], 1)
+    assert np.array_equal(a, b) and np.array_equal(a[0], a[1])
+    assert (a[0][1] >> 19) & 1 == 1 and (a[0][1] >> 20) & 1 == 0                       # INP r2 saw pin 19
+
+
+@need
+def test_interrupted_load_leaves_no_stale_schedule():
+    """A KeyboardInterrupt raised as fi_load returns (Ctrl-C during load()) leaves a lane
+    that step() refuses ("bad schedule") until it is loaded again, never one that reads
+    its new events through the previous, shorter schedule's address."""
+    w, h2c, th, irq, sch = _progs([90])[0]
+    fast = F.FastISS(1, 2, 16384)
+    fast.load(0, w, h2c, 1, th, irq, sch[:2].copy())
+    real = fast._lib
+
+    class Interrupted:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def fi_load(self, *args):
+            real.fi_load(*args)
+            raise KeyboardInterrupt
+
+    fast._lib = Interrupted()
+    with pytest.raises(KeyboardInterrupt):
+        fast.load(0, w, h2c, 1, th, irq, sch)
+    fast._lib = real
+    assert fast.state[0] == V.RUN and sch.size > 2
+    with pytest.raises(RuntimeError, match="bad schedule"):
+        fast.step(3000)
+    assert fast.cycles[0] == 0
+    ref = F.FastISS(1, 2, 16384)
+    for iss in (fast, ref):
+        iss.load(0, w, h2c, 1, th, irq, sch)
+        iss.run_until_done()
+    assert fast.flat(0) == ref.flat(0) and fast.cycles[0] == ref.cycles[0]
+
+
+@need
+def test_step_takes_any_n_as_vecss():
+    """step(n) with n past int64 (which ctypes would wrap silently) runs every lane to its
+    end, as VecISS.step(n) does; n <= 0 steps nothing."""
+    loop = [F._enc(0x26)]                                   # never halts: TIMEOUT at max_cycles
+    for n in (1 << 63, (1 << 64) - 1, (1 << 64) + 5, 10 ** 30):
+        fast = F.FastISS(1, 2, 500)
+        fast.load(0, loop, [], 1, 1, 0, None)
+        fast.step(0)
+        fast.step(-(1 << 70))
+        assert fast.cycles[0] == 0
+        fast.step(n)
+        assert fast.state[0] == V.TIMEOUT and fast.cycles[0] == 500, n
+    vec = V.VecISS(1, post_cycles=2, max_cycles=500)
+    vec.load(0, loop, [], 1, 1, 0, None)
+    vec.step((1 << 64) + 5)
+    assert vec.state[0] == V.TIMEOUT and vec.cycles[0] == 500
+
+
+@need
 def test_step_size_lane_count_and_neighbours():
     """A lane's result does not depend on the step size, the number of lanes or its
     neighbours (lanes stepped one after another in C, cycle by cycle in VecISS)."""

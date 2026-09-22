@@ -538,9 +538,10 @@ class FastISS:
     def load(self, lane, words, h2c, time0, threads, irq_mask, schedule=None):
         """Reset lane `lane` to the power-on Machine() state and start it exactly as
         cosim.common.iss_machine does (VecISS.load). schedule: None, packed uint32 events
-        (lanes.stim.schedule_packed; kept by reference, not copied: do not modify it while
-        the lane runs), or (t, pin, level) triples; events past TIME (time0 & M32) +
-        max_cycles are dropped, as VecISS drops them."""
+        (lanes.stim.schedule_packed), another integer array of them, or (t, pin, level)
+        triples; it is copied (VecISS copies it into its row store), so the caller may
+        reuse the array; events past TIME (time0 & M32) + max_cycles are dropped, as
+        VecISS drops them."""
         lane = operator.index(lane)
         if not -self.L <= lane < self.L:
             raise IndexError(f"lane {lane} out of range for {self.L} lanes")
@@ -558,12 +559,21 @@ class FastISS:
             raise OverflowError("time0 / threads outside int64")
         irq = operator.index(irq_mask) & 0x3FF
         fmt, n, arr = self._schedule(schedule, time0)
+        addr = 0 if arr is None else arr.ctypes.data
+        old = self._sched_keep[lane]            # alive until the lane no longer points at it
+        # While the lane is reloaded it has no schedule address and is IDLE, so an exception
+        # anywhere in here (a KeyboardInterrupt is raised as fi_load returns) leaves a lane that
+        # fi_step does not step or refuses ("bad schedule"), never one whose events are read from
+        # an array that is freed or shorter than the lane's count. A failed load leaves it IDLE.
+        self._sched_addr[lane] = 0
+        self.state[lane] = IDLE
         rc = self._lib.fi_load(self._p, self._size, lane, w.ctypes.data, w.size, h.ctypes.data, h.size, time0,
                                threads, irq, fmt, n)
         if rc != 0:
             raise RuntimeError(f"fastiss: fi_load failed ({_ERRORS.get(rc, rc)})")
         self._sched_keep[lane] = arr
-        self._sched_addr[lane] = 0 if arr is None else arr.ctypes.data
+        self._sched_addr[lane] = addr
+        del old
 
     def _schedule(self, schedule, time0):
         """(format, events, array) of a schedule, as fi_load and fi_step take it."""
@@ -571,9 +581,8 @@ class FastISS:
             return SCHED_NONE, 0, None
         horizon = (time0 & M32) + self.max_cycles
         if isinstance(schedule, np.ndarray):
-            if schedule.dtype == np.uint32 and schedule.ndim == 1 and schedule.flags.c_contiguous and \
-                    schedule.flags.aligned:
-                return SCHED_PACKED, schedule.size, schedule      # the horizon is applied in C
+            if schedule.dtype == np.uint32 and schedule.ndim == 1:
+                return SCHED_PACKED, schedule.size, schedule.copy()   # contiguous, aligned; horizon in C
             # any other array: VecISS's conversion (t << 4 | (pin - 19) << 1 | level, as int64)
             e = schedule.astype(np.int64).reshape(-1)
             t = e >> 4
@@ -595,8 +604,10 @@ class FastISS:
         return r
 
     def step(self, n=1):
-        """n cycles of every RUN / POST lane (VecISS.step)."""
-        n = operator.index(n)
+        """n cycles of every RUN / POST lane (VecISS.step). n is clamped to 2**63 - 1 (fi_step
+        takes an int64, and ctypes would wrap a larger one silently): VecISS's step(n) of
+        such an n runs every lane to DONE or TIMEOUT, which max_cycles <= 2**40 bounds."""
+        n = min(operator.index(n), (1 << 63) - 1)
         if n > 0:
             self._step(n)
 
