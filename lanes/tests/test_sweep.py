@@ -89,6 +89,77 @@ def test_classify_items_isolates_a_failing_seed(tmp_path, monkeypatch):
     assert (tmp_path / "fail_seed1941.s").exists()
 
 
+@pytest.mark.parametrize("mode", ["cpu", "vector"])
+def test_seed_that_fails_before_routing(tmp_path, mode):
+    """A mismatching seed whose fail_seed file cannot be written (a plain file
+    where its block directory goes) is a classify_error with its diffs, in
+    every mode: its "classify" says why ("setup_failed"), the block summary
+    counts it, and through _Blocks the block is still recorded, complete,
+    with the error listed (the sweep used to abort with KeyError 'why' and
+    lose the block)."""
+    import concurrent.futures as cf
+    import time
+    from types import SimpleNamespace
+    net = {"vec": None, "threads": 2, "cycles": 900, "inputs": "0" * 16}   # never read: nothing is routed
+    (tmp_path / "blk").write_text("")
+    out = sweep.classify_items([(1941, str(tmp_path / "blk"), ["d"], net)], 60, 3, 2, "generic", 0, 64, 1, 16384,
+                               mode, 16)
+    ((seed, r),) = out
+    assert seed == 1941 and r["diffs"] == ["d"] and "FileExistsError" in r["classify_error"]
+    assert r["classify"] == {"path": "cpu", "why": "setup_failed"}
+    assert sweep.classify_summary({1941: r}, mode, 16)["cpu"] == {"setup_failed": 1}
+
+    a = _args(classify=mode, classify_sample=16, blocks=1)
+    (tmp_path / "generic_t2_l60_1-4").write_text("")
+    sink = sweep._Blocks(a, 0, lambda: cf.ThreadPoolExecutor(1), tmp_path, time.perf_counter())
+    for s in (1, 2, 3):
+        sink.matched(SimpleNamespace(seed=s))
+    sink.mismatched(SimpleNamespace(seed=4), ["pout: iss=1 netlist=2"], net)
+    sink.finish(1)
+    sink.close_incomplete()
+    d = json.loads((tmp_path / "generic_t2_l60_1-4.json").read_text())
+    assert (d["matched"], d["mismatched"], d["causes"], d["diffs"]) == (3, [4], {}, {"4": ["pout: iss=1 netlist=2"]})
+    assert "incomplete" not in d and [x["seed"] for x in d["classify_errors"]] == [4]
+    assert "FileExistsError" in d["classify_errors"][0]["error"] and d["classify"]["cpu"] == {"setup_failed": 1}
+    assert sink.done == 1 and not sink.incomplete and [x["seed"] for x in sink.classify_errors] == [4]
+    assert sweep.exit_status(sink, 4, []) == 2
+
+
+@pytest.mark.parametrize("fails", [1, 2])
+def test_block_whose_report_fails_is_not_lost(tmp_path, monkeypatch, fails):
+    """A block whose report raises while it is built stays in the sink:
+    close_incomplete records it if it can (a passing fault: the block
+    complete, as it would have been) and else lists it in incomplete_blocks
+    with the error; the other blocks are recorded either way."""
+    import concurrent.futures as cf
+    import time
+    from types import SimpleNamespace
+    sink = sweep._Blocks(_args(blocks=2), 0, lambda: cf.ThreadPoolExecutor(1), tmp_path, time.perf_counter())
+    real, calls = sweep.classify_summary, []
+
+    def summary(*a):
+        calls.append(1)
+        if len(calls) <= fails:
+            raise RuntimeError("injected")
+        return real(*a)
+    monkeypatch.setattr(sweep, "classify_summary", summary)
+    for s in (1, 2, 3):
+        sink.matched(SimpleNamespace(seed=s))
+    with pytest.raises(RuntimeError):
+        sink.matched(SimpleNamespace(seed=4))           # block 0 settles: its report raises
+    assert 0 in sink.blocks and 0 not in sink.recorded
+    sink.close_incomplete()
+    assert sink.recorded == {0, 1} and not sink.blocks
+    assert json.loads((tmp_path / "generic_t2_l60_5-8.json").read_text())["incomplete"] is True
+    if fails == 1:
+        assert sink.done == 1 and "incomplete" not in json.loads((tmp_path / "generic_t2_l60_1-4.json").read_text())
+    else:
+        assert sink.done == 0 and not (tmp_path / "generic_t2_l60_1-4.json").exists()
+        assert "injected" in sink.incomplete["generic_t2_l60_1-4"]["error"]
+    assert sorted(sink.incomplete) == (["generic_t2_l60_5-8"] if fails == 1 else
+                                       ["generic_t2_l60_1-4", "generic_t2_l60_5-8"])
+
+
 def _drain_supply(sup, kill_after, stall, timeout=240):
     """Consume a Supply, stalling first so the workers block sending full
     batches, and SIGKILL worker 0 once `kill_after` packets have arrived."""

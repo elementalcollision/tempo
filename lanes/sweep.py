@@ -194,7 +194,8 @@ def classify_items(items, length, h2c_words, threads, netlist, time0, post, half
     {"long_matched": True}, {"diffs", "cause", "cause_diffs"} or {"diffs",
     "classify_error"}, each with "classify": {"path": "vector" or "cpu", "why"
     (the CPU's reason: mode, both, long, no_vector, digest, horizon, error,
-    base, new), "cause_vector" (the vector verdict's cause, when there is
+    base, new; setup_failed when the seed's job or fail_seed file could not
+    be made, a classify_error), "cause_vector" (the vector verdict's cause, when there is
     one), "sample": True for a vector verdict to be checked on the CPU later
     (check_items), "check" (_check) when the CPU re-run checked a vector
     verdict here, "digest" {"lane", "rebuilt"} when the inputs differ,
@@ -222,6 +223,7 @@ def classify_items(items, length, h2c_words, threads, netlist, time0, post, half
             with open(os.path.join(bdir, f"fail_seed{seed}.s"), "w") as f:
                 f.write(job.src)
         except Exception:                       # diffs None: a long seed whose re-run failed
+            info.setdefault("why", "setup_failed")   # its job or fail_seed file could not be made: nothing ran
             out.append((seed, {"diffs": diffs, "classify_error": traceback.format_exc(limit=4), "classify": info}))
             continue
         if "why" not in info:
@@ -266,7 +268,8 @@ def classify_summary(results, mode, sample):
             s["vector"] += 1
             s["sampled"] += bool(info.get("sample"))
         else:
-            s["cpu"][info["why"]] = s["cpu"].get(info["why"], 0) + 1
+            why = info.get("why", "unknown")
+            s["cpu"][why] = s["cpu"].get(why, 0) + 1
         if info.get("check") is not None:
             add_check(s, seed, info["check"])
         if "digest" in info:
@@ -565,8 +568,6 @@ class _Blocks:
         if not (complete or force):
             return
         a, tag = self.a, self.tag(blk)
-        del self.blocks[b]
-        self.recorded.add(b)
         res = blk["results"]
         mism = sorted(s for s, r in res.items() if "cause" in r)
         cerr = sorted(s for s, r in res.items() if "classify_error" in r)
@@ -592,8 +593,13 @@ class _Blocks:
             d["incomplete"] = True
             d["settled"] = blk["settled"]
             d["unclassified"] = sorted(s for s in blk["queued"] if s not in res)
-            self.incomplete[tag] = {"settled": blk["settled"], "unclassified": d["unclassified"]}
         _write_json(self.out / f"{tag}.json", d)
+        # only now does the block leave self.blocks: if building or writing its report raised, it is still
+        # there for close_incomplete
+        del self.blocks[b]
+        self.recorded.add(b)
+        if not complete:
+            self.incomplete[tag] = {"settled": blk["settled"], "unclassified": d["unclassified"]}
         if complete:                          # the totals count whole blocks only; findings count always
             self.done += 1
             self.total["seeds"] += a.block
@@ -613,11 +619,24 @@ class _Blocks:
 
     def close_incomplete(self):
         """Record every block of the sweep not recorded yet (a supply worker
-        died, or the sweep was aborted), including blocks no seed of which settled."""
+        died, or the sweep was aborted), including blocks no seed of which
+        settled. A block whose report cannot be built or written is listed
+        in incomplete_blocks with the error, and the others are still
+        recorded."""
         for b in self.expected_blocks():
             if b not in self.recorded:
                 self._block(self.a.start + b * self.a.block)
-                self._maybe_record(b, force=True)
+                try:
+                    self._maybe_record(b, force=True)
+                except Exception:
+                    err = traceback.format_exc(limit=4)
+                    blk = self.blocks.pop(b)
+                    self.recorded.add(b)
+                    self.incomplete[self.tag(blk)] = {
+                        "settled": blk["settled"], "unclassified": sorted(s for s in blk["queued"]
+                                                                          if s not in blk["results"]),
+                        "error": err}
+                    print(f"block {self.tag(blk)}: its report could not be written: {err}", flush=True)
 
     def expected_blocks(self):
         """The blocks this sweep runs: all of --blocks, or those lanes.fleet assigned."""
