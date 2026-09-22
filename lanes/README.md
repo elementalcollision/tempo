@@ -158,9 +158,11 @@ vector.
   investigation, 453 here).
   `tests/test_whatif.py` keeps a 2,048-seed guard (DONE equals DONE+255),
   so a generator change that lets compared state move after DONE fails.
-- **Modes.** `cpu`: the re-run for every seed, as before. `both` (the
-  default until the vector path has run at scale): the re-run is recorded
-  for every seed and the vector verdict checked against it. `vector`: the
+- **Modes.** `cpu`: the re-run for every seed, as before. `both`: the
+  re-run is recorded for every seed and the vector verdict checked against
+  it (the default until the vector path had run at scale: 5,000,000 seeds
+  on the M5 Max and 2,000,000 on the mini, 7,549 mismatches, 0
+  disagreements, 0 digest mismatches). `vector`, the default since: the
   vector verdict is recorded; the re-run still decides "base" and "new" (so
   they mean what they always meant, and "new" keeps its first differing
   edge), a lane whose inputs digest differs from the rebuilt seed's

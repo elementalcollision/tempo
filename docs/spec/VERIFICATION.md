@@ -228,8 +228,10 @@ the RTL under Icarus fail there with the same diff.
     digest differs from the rebuilt seed's or that reached the stimulus
     horizon, and a 1-in-16 sample checked word by word (a disagreement fails
     the sweep). The recorded results are identical in the three modes
-    (`cpu`, `vector`, `both`, the default for now): on 300,000 GPU seeds, 347
-    mismatches, 0 disagreements. Classification CPU per mismatching seed:
+    (`cpu`, `vector`, `both`): on 300,000 GPU seeds, 347 mismatches, 0
+    disagreements. `vector` is the default since 7,000,000 seeds in `both`
+    (5M on the M5 Max, 2M on the mini: 7,549 mismatches, all known causes)
+    gave 0 disagreements. Classification CPU per mismatching seed:
     152 ms before, 129 ms re-run (each ISS class run once), ~30 ms from the
     vector at sweep scale.
 * Mutation and fault simulation at scale: see section 4b.

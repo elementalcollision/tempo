@@ -4,7 +4,7 @@ running total, so a night's run ends with the seeds whose cause is new.
 
     python -m lanes.sweep --start 100001 --blocks 10 [--block 100000] [--threads 2] [--len 60]
                           [--netlist generic] [--lanes 16384] [--workers 16] [--classify-workers 4]
-                          [--classify both|vector|cpu] [--classify-sample 16] [--out lanes/build/sweep]
+                          [--classify vector|cpu|both] [--classify-sample 16] [--out lanes/build/sweep]
 
 All blocks stream through one program supply and one netlist loop (run.Stream),
 so the pipeline fills and drains once per sweep, not once per block.
@@ -39,8 +39,9 @@ counts and timing are totals over the sweep, in sweep_report.json at the end
           last classifications are back: off the block's critical path (the
           checks are reported in sweep_report.json, not the block reports),
           though the sweep waits for them at its end.
-  both    (the default for now) the CPU re-run is recorded for every seed,
-          and the vector verdict is computed too.
+  both    the CPU re-run is recorded for every seed, and the vector verdict
+          is computed too (the default until 2026-09-22, when 7,549 mismatches
+          of 7,000,000 seeds on the M5 Max and the mini gave 0 disagreements).
 Wherever both verdicts exist, the vector is compared word by word with the
 re-run's readout and the causes with each other. With --post below 64 the
 sweep says so and classifies on the CPU. Each block report, and
@@ -78,7 +79,7 @@ from . import run as lrun
 from . import whatif
 
 CLASSIFY_CHUNK = 64      # mismatching seeds per classification task (one CPU netlist)
-MODES = ("both", "vector", "cpu")
+MODES = ("vector", "cpu", "both")
 VECTOR_MIN_POST = 64     # --classify vector/both: the post-halt window verified (latest change after a HALT ~49 cycles)
 SAMPLE = 16              # --classify vector: 1 in SAMPLE of the seeds with a known vector cause re-run on the CPU
 CHECK_TASK = 64          # at most this many sampled seeds per check task: one 64-lane word of one CPU netlist
@@ -705,7 +706,7 @@ def main(argv=None):
     ap.set_defaults(backend="mlx", lanes=16384, workers=16)
     ap.add_argument("--classify-workers", type=int, default=4,
                     help="processes classifying mismatches (and re-running long seeds) during the sweep")
-    ap.add_argument("--classify", default="both", choices=MODES,
+    ap.add_argument("--classify", default="vector", choices=MODES,
                     help="where a mismatch's verdict comes from: the lane's readout vector (vector), the CPU "
                          "re-run (cpu), or the CPU re-run with the vector verdict checked against it (both)")
     ap.add_argument("--classify-sample", type=int, default=SAMPLE,
