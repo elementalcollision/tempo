@@ -32,8 +32,12 @@
  * a negative FI_E* code rather than touch memory it was not given.
  *
  * Build: cc -O2 -shared -fPIC -ffp-contract=off -fvisibility=hidden (there is
- * no floating point). -DFI_MUTANT=k plants test fault k (see mutant()), for
- * the tests that show each check catches what it is meant to.
+ * no floating point). -DFI_MUTANT=k plants test fault k, for the tests that
+ * show each check catches what it is meant to: 1 ADD computes SUB, 2 the
+ * Manchester violation test is inverted, 3 WAITT is left out of the coverage
+ * counters, 4 the readout swaps the LATE bits, 5 the post window is a cycle
+ * short; 6 (a signed overflow) and 7 (a read past the schedule) show that the
+ * UBSan and ASan builds stop on undefined behaviour and bad reads.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -302,6 +306,14 @@ static inline int64_t bit_reverse32(int64_t v) {           /* _bit_reverse32 */
 
 static inline int64_t mask_bits(int64_t width) {           /* (1 << width) - 1, width 0..32 */
     return (INT64_C(1) << width) - 1;
+}
+
+static inline int64_t add(int64_t a, int64_t b) {          /* ADD, before the mask */
+    if (mutant(6)) {
+        int64_t big = INT64_MAX - 1;
+        return big + a + b;                               /* overflows for a + b >= 2: UBSan must stop */
+    }
+    return mutant(1) ? a - b : a + b;
 }
 
 /* ==========================================================================
@@ -894,7 +906,7 @@ static void execute(fi_hdr_t *H, lane_t *L, int tid) {
     switch (mn) {
     /* ---- ALU */
     case NOP: break;
-    case ADD: W(th, rd, mutant(1) ? a - b : a + b); break;
+    case ADD: W(th, rd, add(a, b)); break;
     case SUB: W(th, rd, a - b); break;
     case AND: W(th, rd, a & b); break;
     case OR: W(th, rd, a | b); break;
@@ -1182,6 +1194,11 @@ static void step_cycle(fi_hdr_t *H, lane_t *L) {
 /* apply every due stimulus event (t <= TIME) in schedule order; an event past the lane's horizon
    (t > (time0 & M32) + max_cycles) is not there (VecISS drops them when it attaches the schedule) */
 static void apply_schedule(lane_t *L, const void *sched) {
+    if (mutant(7) && L->sched_n > 0) {                    /* one byte past the schedule: ASan must stop */
+        int64_t end = L->sched_n * (L->sched_fmt == SCHED_PACKED ? 4 : 8);
+        volatile unsigned char past = ((const unsigned char *)sched)[end];
+        (void)past;
+    }
     while (L->sched_ptr < L->sched_n) {
         int64_t t, pin, level;
         if (L->sched_fmt == SCHED_PACKED) {               /* t << 4 | (pin - 19) << 1 | level */

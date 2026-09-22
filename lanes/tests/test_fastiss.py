@@ -1,0 +1,517 @@
+"""lanes.fastiss (fastiss.c: tools/tempo/iss.py's Machine and the lane harness
+in C) equals its references: every lane equal to the iss.py Machine it
+mirrors in every state field after every cycle (gen.py programs with one and
+two threads, random images, post windows, TIMEOUT, TIME near 2**31 and
+2**32); the same readout vectors, status, cycles and coverage counters as
+lanes.iss_vec.VecISS, directly and through the real supply workers; each
+check catches the fault it is there for (planted with -DFI_MUTANT); and
+without it (LANES_FASTISS=0, no compiler, a failed build or self-test, a
+changed reference) the workers use VecISS. python -m lanes.fastiss runs the
+big checks (README)."""
+import collections
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+from lanes import fastiss as F
+from lanes import iss_vec as V
+from lanes import pipeline
+from lanes.paths import ROOT
+
+need = pytest.mark.skipif(not F.available(), reason=f"fastiss unavailable: {F.reason()}")
+
+
+def _ok(r):
+    assert r["bad"] == 0, "\n".join(r["diffs"])
+
+
+# --------------------------------------------------------------------------
+# the library's tables, and the lockstep's comparator
+# --------------------------------------------------------------------------
+
+@need
+def test_tables_match_the_references():
+    """Checked at load too: the mnemonics, isa.py's opcode table, the decode table (all
+    1024 keys against iss_vec.DECODE_TABLE, and against isa.decode), the readout length
+    and the state's field list (every ThreadState / SerState field)."""
+    from tools.tempo import isa
+    lib = F._get()
+    F._check_tables(lib)
+    dec = np.zeros(1024, np.uint8)
+    lib.fi_decode_table(dec.ctypes.data)
+    for key in range(1024):
+        op, rt, f = key >> 4, (key >> 1) & 7, key & 1
+        d = isa.decode((op << 26) | (rt << 17) | (f << 16))
+        name = V.MNEMONICS[dec[key]]
+        if d.illegal:
+            assert name == {isa.SER_OP: "ILL_SER", isa.CRC_OP: "ILL_CRC", isa.SYS_OP: "ILL_SYS"}.get(op, "ILL_OP")
+        else:
+            assert name == d.mnemonic
+    assert F._lib_flat_names(lib) == F.flat_names()
+
+
+@need
+def test_machine_flat_is_machine_snapshot():
+    """The lockstep's fast comparator (the Machine's flat state) holds exactly
+    machine_snapshot's fields, on machines in every kind of state."""
+    from cosim.common import iss_machine
+    from lanes.iss_lockstep import ScalarLane
+    cases = [F.gen_case(s, 60, 2 - s % 2, 1) for s in range(1, 9)] + [F.random_case(s, 2 - s % 2, 900)
+                                                                     for s in range(1, 13)]
+    seen = 0
+    for w, h2c, t0, th, irq, sch in cases:
+        m = iss_machine([int(x) for x in w], h2c, t0, th, irq)
+        sl = ScalarLane(m, F._as_list(sch), 2, 900)
+        hc = [0, 0, 0]
+        for cyc in range(900):
+            sl.tick()
+            v = F.machine_flat(m, hc)
+            if cyc % 37 == 0 or sl.state in (V.DONE, V.TIMEOUT):
+                mem = np.frombuffer(bytes(m.mem), "<u4").tolist()
+                assert F.flat_to_snapshot(v, mem) == V.machine_snapshot(m)
+                seen += 1
+            if sl.state in (V.DONE, V.TIMEOUT):
+                break
+    assert seen > 100
+
+
+# --------------------------------------------------------------------------
+# per-cycle lockstep against iss.py's Machine
+# --------------------------------------------------------------------------
+
+@need
+def test_lockstep_gen_two_threads():
+    r = F.lockstep([F.gen_case(s, 60, 2, 1) for s in range(1, 201)], 2, 16384)
+    _ok(r)
+    assert r["checks"] == r["lane_cycles"] > 150_000       # every cycle of every lane
+
+
+@need
+def test_lockstep_gen_one_thread():
+    r = F.lockstep([F.gen_case(s, 60, 1, 1) for s in range(1, 101)], 2, 16384)
+    _ok(r)
+    assert r["checks"] == r["lane_cycles"] > 100_000
+
+
+@need
+@pytest.mark.parametrize("threads", [1, 2])
+def test_lockstep_random_images(threads):
+    """Random images (every encoding, serializer setups, timed outputs of both threads,
+    waits near TIME; TIME near 2**31 and 2**32 and negative time0; H2C 0..4 words;
+    random IRQ masks; packed schedules or events on every input pad), post windows of 0
+    and 5, max_cycles 700 (TIMEOUTs); every mnemonic retires somewhere in them."""
+    r5 = F.lockstep([F.random_case(s, threads, 700) for s in range(1, 97)], 5, 700)
+    r0 = F.lockstep([F.random_case(s, threads, 700) for s in range(1001, 1097)], 0, 700)
+    _ok(r5)
+    _ok(r0)
+    ret = r5["cov_retired"] + r0["cov_retired"]
+    never = [m for i, m in enumerate(V.MNEMONICS) if not ret[2 * i] + ret[2 * i + 1]]
+    assert len(never) <= 2, never          # WAITSIG(C) need the other thread's SIGSET first
+
+
+@need
+def test_lockstep_time0_post_and_timeout():
+    """gen.py programs started at other TIMEs (the hash rule TIME > time0, TIME past
+    2**32), with post windows 0 and 5, and runs cut by max_cycles."""
+    cases = [F.gen_case(s, 40, 2 - s % 2, t0) for s, t0 in zip(range(300, 340), [0, 3, 30, (1 << 32) - 150, -5] * 8)]
+    _ok(F.lockstep(cases, 0, 16384))
+    _ok(F.lockstep(cases, 5, 16384))
+    r = F.lockstep(cases, 2, 250)
+    _ok(r)
+    assert r["lane_cycles"] <= 40 * 252
+
+
+# --------------------------------------------------------------------------
+# each check catches the fault it is there for
+# --------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def mutant(tmp_path_factory):
+    d = tmp_path_factory.mktemp("fastiss-mutants")
+    return lambda k: F._open(F._build((f"-DFI_MUTANT={k}",), dirs=[d]))
+
+
+@need
+def test_checks_catch_planted_faults(mutant):
+    """1 ADD computes SUB, 2 the Manchester violation test is inverted (rare in
+    programs), 5 the post window is a cycle short: the lockstep catches them; 3 WAITT is
+    left out of the coverage counters: only the comparison with VecISS sees it; 4 the
+    readout's LATE bits are swapped: the result / readout check sees it. The load-time
+    self-test catches every one."""
+    gen2 = [F.gen_case(s, 60, 2, 1) for s in range(1, 25)]
+    for k in (1, 2, 5):
+        lib = mutant(k)
+        assert F.lockstep(gen2 + [F.gen_case(7, 30, 2, 1)], 2, 16384, lib=lib)["bad"] > 0, k
+    lib = mutant(3)
+    assert F.lockstep(gen2, 2, 16384, lib=lib)["bad"] == 0
+    d = F.harness_compare(range(1, 200), lib=lib)
+    assert d["diff"] == 0 and not d["cov_equal"]
+    lib = mutant(4)
+    r = F.lockstep(gen2, 2, 16384, lib=lib)
+    assert r["bad"] > 0 and any("result: status" in x for x in r["diffs"])
+    for k in (1, 2, 3, 4, 5):
+        with pytest.raises(F._Unavailable, match="self-test"):
+            F._self_test(mutant(k))
+
+
+# --------------------------------------------------------------------------
+# the harness: against VecISS
+# --------------------------------------------------------------------------
+
+@need
+@pytest.mark.parametrize("threads", [1, 2])
+def test_harness_equals_vecss(threads):
+    """The worker's loop on both engines: per seed the status, cycles and readout
+    vector, and the coverage counters (retired per thread, blocked)."""
+    r = F.harness_compare(range(1, 1201 if threads == 2 else 601), threads, fast_lanes=256, vec_lanes=512)
+    assert r["diff"] == 0, r["diffs"]
+    assert r["cov_equal"] and r["cov_retired"].sum() > 0 and r["cov_blocked"].sum() > 0
+
+
+def _side_by_side(progs, post, max_cycles, time0=1, step=1, lanes=None):
+    """progs [(words, h2c, threads, irq, sched)] in FastISS and VecISS, stepped together;
+    lane states compared after every step -> (fast, vec)."""
+    n = lanes or len(progs)
+    fast, vec = F.FastISS(n, post, max_cycles), V.VecISS(n, post_cycles=post, max_cycles=max_cycles)
+    for k, (w, h2c, th, irq, sch) in enumerate(progs):
+        fast.load(k, w, h2c, time0, th, irq, sch)
+        vec.load(k, w, h2c, time0, th, irq, sch)
+    while ((vec.state == V.RUN) | (vec.state == V.POST)).any():
+        fast.step(step)
+        vec.step(step)
+        assert np.array_equal(fast.state, vec.state)
+        assert np.array_equal(fast.cycles, vec.cycles)
+    for name in ("run_cycles", "post_count", "threads_used", "time0"):
+        assert np.array_equal(getattr(fast, name), getattr(vec, name)[:n]), name
+    return fast, vec
+
+
+def _same_results(fast, vec, progs):
+    done = np.flatnonzero(vec.state == V.DONE)
+    th = [progs[k][2] for k in done]
+    assert np.array_equal(fast.readout_vectors(done, th), vec.readout_vectors(done, th))
+    for k in done[:12]:
+        assert fast.result(int(k)) == vec.result(int(k))
+    for k in range(len(progs))[:12]:
+        assert fast.snapshot(k) == vec.snapshot(k)
+    assert np.array_equal(fast.cov_retired, vec.cov_retired) and np.array_equal(fast.cov_blocked, vec.cov_blocked)
+
+
+def _progs(seeds, length=40):
+    out = []
+    for s in seeds:
+        w, h2c, _, th, irq, sch = F.gen_case(s, length, 2 - s % 3 % 2, 1)
+        out.append((w, h2c, th, irq, sch))
+    return out
+
+
+@need
+@pytest.mark.parametrize("post", [0, 1, 5])
+def test_post_window_and_timeout(post):
+    """The lane state machine a step at a time: RUN -> POST (post cycles) -> DONE, or
+    straight to DONE without a window, TIMEOUT at max_cycles (HALT wins over it)."""
+    progs = _progs(range(1, 41))
+    fast, vec = _side_by_side(progs, post, 16384)
+    assert (vec.state == V.DONE).all()
+    _same_results(fast, vec, progs)
+    fast, vec = _side_by_side(progs, post, 300)
+    assert (vec.state == V.TIMEOUT).any() and (vec.state == V.DONE).any()
+    assert (fast.cycles[vec.state == V.TIMEOUT] == 300).all()
+    _same_results(fast, vec, progs)
+
+
+@need
+def test_schedules_horizon_and_formats():
+    """The horizon filter (events past (time0 & M32) + max_cycles are dropped, also from
+    unsorted schedules), and a schedule given packed, as another integer array, or as
+    (t, pin, level) triples (negative times, pins beyond 23) runs the same as on VecISS."""
+    import random
+    r = random.Random(5)
+    base = _progs(range(50, 66), 30)
+    progs = []
+    for w, h2c, th, irq, sch in base:
+        progs.append((w, h2c, th, irq, sch))                                  # packed uint32
+        progs.append((w, h2c, th, irq, sch.astype(np.int64)))                 # another dtype
+        ev = F._as_list(sch)
+        progs.append((w, h2c, th, irq, ev))                                   # triples
+        ev2 = list(ev)
+        r.shuffle(ev2)                                                        # unsorted
+        ev2 += [(-3, 16, 1), (2, 0, 0), (5, 27, 1), (400, 21, 1), (100_000, 19, 0)]
+        progs.append((w, h2c, th, irq, ev2))
+    for mc in (16384, 350):
+        fast, vec = _side_by_side(progs, 2, mc, step=3)
+        _same_results(fast, vec, progs)
+    a = F.FastISS(4, 2, 16384)
+    w, h2c, th, irq, sch = base[0]
+    for k, s in enumerate((sch, sch.astype(np.int64), F._as_list(sch), [tuple(x) for x in F._as_list(sch)])):
+        a.load(k, w, h2c, 1, th, irq, s)
+    a.run_until_done()
+    v = a.readout_vectors(range(4), [th] * 4)
+    assert (v == v[0]).all() and len(set(a.cycles.tolist())) == 1
+
+
+@need
+def test_step_size_lane_count_and_neighbours():
+    """A lane's result does not depend on the step size, the number of lanes or its
+    neighbours (lanes stepped one after another in C, cycle by cycle in VecISS)."""
+    progs = [p[1:] for p in F.build_progs(range(400, 520))]
+    ref = None
+    for lanes, step in ((8, 1), (64, 16), (1000, 1000), (37, 7)):
+        res, _ = F.drive(F.FastISS(lanes, 2, F.HORIZON), [(k,) + p for k, p in enumerate(progs)], 2, 1, step)
+        if ref is None:
+            ref = res
+        assert res == ref, (lanes, step)
+
+
+@need
+def test_reload_and_idle_lanes():
+    """load() resets every field: a lane reloaded mid-run, or after a finished program,
+    equals a fresh lane cycle for cycle; IDLE lanes are never stepped."""
+    progs = _progs(range(70, 76))
+    a, b = F.FastISS(3, 2, 16384), F.FastISS(3, 2, 16384)
+    w, h2c, th, irq, sch = progs[0]
+    a.load(0, *progs[1][:2], 1, progs[1][2], progs[1][3], progs[1][4])
+    a.step(137)
+    a.load(1, *progs[2][:2], 1, progs[2][2], progs[2][3], progs[2][4])
+    a.run_until_done()
+    for lane in (0, 1):
+        a.load(lane, w, h2c, 1, th, irq, sch)
+    b.load(0, w, h2c, 1, th, irq, sch)
+    b.load(1, w, h2c, 1, th, irq, sch)
+    idle = a.flat(2), a.memory(2).copy()
+    for _ in range(3000):
+        a.step(1)
+        b.step(1)
+        assert a.flat(0) == b.flat(0) == a.flat(1) and np.array_equal(a.memory(0), b.memory(0))
+        if a.state[0] == V.DONE:
+            break
+    assert a.state[0] == V.DONE and (a.flat(2), a.memory(2).tolist()) == (idle[0], idle[1].tolist())
+    a.state[0] = V.IDLE                   # the worker's write: the lane is not stepped again
+    before = a.flat(0)
+    a.step(50)
+    assert a.flat(0) == before and a.cycles[0] == b.cycles[0]
+
+
+@need
+def test_load_arguments_as_vecss():
+    """load() takes what VecISS.load takes: an image longer than 1024 words wraps (the
+    last write wins), words and H2C words are masked to 32 bits, the IRQ mask to 10
+    bits, more than 4 H2C words is VecISS's AssertionError; the thread count mismatch of
+    readout_vectors is VecISS's ValueError."""
+    rng = np.random.default_rng(3)
+    w = [int(x) for x in rng.integers(0, 1 << 32, 1500)] + [-1, (1 << 40) + 5]
+    fast, vec = F.FastISS(2, 2, 400), V.VecISS(2, post_cycles=2, max_cycles=400)
+    for iss in (fast, vec):
+        iss.load(1, w, [-1, 1 << 33], 5, 2, -1, None)
+    assert fast.snapshot(1) == vec.snapshot(1)
+    with pytest.raises(AssertionError, match="H2C pre-load"):
+        fast.load(0, [0], [1, 2, 3, 4, 5], 1, 1, 0)
+    with pytest.raises(IndexError):
+        fast.load(2, [0], [], 1, 1, 0)
+    fast.run_until_done()
+    vec.run_until_done()
+    with pytest.raises(ValueError, match="threads do not match"):
+        fast.readout_vectors([1], [1])
+    assert np.array_equal(fast.readout_vectors([1], 2), vec.readout_vectors([1], 2))
+
+
+@need
+def test_c_side_checks():
+    """The C side refuses a bad buffer, lane or schedule instead of reading past it."""
+    fast = F.FastISS(2, 2, 400)
+    w, h2c, th, irq, sch = _progs([80])[0]
+    fast.load(0, w, h2c, 1, th, irq, sch)
+    fast._sched_addr[0] = 0                     # a lost schedule address
+    with pytest.raises(RuntimeError, match="bad schedule"):
+        fast.step(1)
+    fast._sched_addr[0] = sch.ctypes.data
+    fast.step(1)
+    lib = fast._lib
+    assert lib.fi_load(fast._p, fast._size, 2, None, 0, None, 0, 0, 1, 0, 0, 0) == -3
+    assert lib.fi_load(fast._p, fast._size, 0, None, 0, None, 5, 0, 1, 0, 0, 0) == -1
+    assert lib.fi_step(fast._p, fast._size - 1, fast._sched_addr.ctypes.data, 2, 1) == -2
+    out = np.zeros(10, np.int64)
+    assert lib.fi_flat(fast._p, fast._size, 0, out.ctypes.data, 10) == -5
+    bad = np.zeros(fast._size, np.uint8)
+    assert lib.fi_step(bad.ctypes.data, fast._size, fast._sched_addr.ctypes.data, 2, 1) == -2
+
+
+def test_keep_events_is_vecss():
+    with pytest.raises(F.Unsupported):
+        F.FastISS(4, 2, 100, keep_events=True)
+    assert isinstance(F.make_iss(4, 2, 100, keep_events=True), V.VecISS)
+    assert F.engine_name(F.make_iss(4, 2, 100)) == ("fastiss" if F.available() else "VecISS")
+
+
+# --------------------------------------------------------------------------
+# through the real supply workers
+# --------------------------------------------------------------------------
+
+def _supply(seeds, threads):
+    cfg = {"iss_lanes": 64, "horizon": 16384, "len": 60, "h2c": 3, "threads": threads, "half": 1, "time0": 1}
+    sup = pipeline.Supply(seeds, cfg, 2, chunk=16)
+    out, retired, blocked, engines = {}, 0, 0, collections.Counter()
+    while True:
+        items = sup.get(block=True)
+        if items is None:
+            break
+        for p in items:
+            if p.iss_status == "cov":
+                retired = retired + p.cov["retired"]
+                blocked = blocked + p.cov["blocked"]
+                engines[p.cov["timing"]["iss"]] += 1
+            else:
+                out[p.seed] = p
+    sup.close()
+    return out, retired, blocked, engines
+
+
+@need
+def test_supply_packets_with_and_without_fastiss(monkeypatch):
+    seeds = list(range(900, 1060))
+    a, ra, ba, ea = _supply(seeds, 2)
+    monkeypatch.setenv("LANES_FASTISS", "0")          # the spawned workers inherit it
+    b, rb, bb, eb = _supply(seeds, 2)
+    assert ea == {"fastiss": 2} and eb == {"VecISS": 2}
+    assert sorted(a) == sorted(b) == seeds
+    for s in seeds:
+        assert a[s].iss_status == b[s].iss_status == "done"
+        assert np.array_equal(a[s].iss, b[s].iss) and a[s].iss_cycles == b[s].iss_cycles, s
+    assert np.array_equal(ra, rb) and np.array_equal(ba, bb) and ra.sum() > 0 and ba.sum() > 0
+
+
+# --------------------------------------------------------------------------
+# unavailable: disabled, no compiler, failed build, failed self-test, changed reference
+# --------------------------------------------------------------------------
+
+def _run_py(code, **env):
+    e = {**os.environ, **env}
+    return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=e, capture_output=True, text=True, timeout=300)
+
+
+_FALLBACK = """
+from lanes import fastiss, iss_vec
+assert not fastiss.available()
+print("REASON", fastiss.reason())
+try:
+    fastiss.FastISS(4)
+    raise SystemExit("no Unsupported")
+except fastiss.Unsupported:
+    pass
+iss = fastiss.make_iss(4, 2, 100)
+assert isinstance(iss, iss_vec.VecISS) and fastiss.engine_name(iss) == "VecISS"
+fastiss.available(); fastiss.reason()
+print("OK")
+"""
+
+
+def test_disabled_by_environment():
+    p = _run_py(_FALLBACK, LANES_FASTISS="0")
+    assert p.returncode == 0, p.stderr
+    assert "REASON disabled by LANES_FASTISS=0" in p.stdout and "OK" in p.stdout
+    assert "unavailable" not in p.stderr                   # an explicit choice is not reported
+
+
+def test_no_compiler_falls_back(tmp_path):
+    p = _run_py(_FALLBACK, LANES_FASTISS_CC=str(tmp_path / "no-such-cc"))
+    assert p.returncode == 0, p.stderr
+    assert "OK" in p.stdout and "not usable" in p.stdout
+    assert p.stderr.count("lanes.fastiss: unavailable") == 1          # said once
+
+
+def test_failed_build_falls_back(tmp_path):
+    cc = tmp_path / "fakecc"
+    cc.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo "fakecc 1.0 $$"; exit 0; fi\n'
+                  'echo "fakecc: error: cannot compile" >&2\nexit 1\n')
+    cc.chmod(0o755)
+    p = _run_py(_FALLBACK, LANES_FASTISS_CC=str(cc), XDG_CACHE_HOME=str(tmp_path / "cache"))
+    assert p.returncode == 0, p.stderr
+    assert "OK" in p.stdout and "build failed" in p.stdout and "cannot compile" in p.stdout
+    assert p.stderr.count("lanes.fastiss: unavailable") == 1
+
+
+@need
+def test_failed_self_test_falls_back(monkeypatch, capsys, tmp_path):
+    """A build that fails the self-test (here: ADD computes SUB) is not used: the workers
+    run VecISS."""
+    d = tmp_path / "m"
+    path = F._build(("-DFI_MUTANT=1",), dirs=[d])
+    try:
+        monkeypatch.setattr(F, "_build", lambda *a, **k: path)
+        F._reset()
+        assert not F.available()
+        assert "self-test" in F.reason() and "lockstep against iss.py" in F.reason()
+        assert capsys.readouterr().err.count("lanes.fastiss: unavailable") == 1
+        assert isinstance(F.make_iss(8, 2, 100), V.VecISS)
+        with pytest.raises(F.Unsupported):
+            F.FastISS(8)
+    finally:
+        monkeypatch.undo()
+        F._reset()
+    assert F.available()
+
+
+@need
+def test_failed_load_falls_back(monkeypatch, capsys, tmp_path):
+    """A cached file that does not load (truncated, not a library) makes fastiss unavailable."""
+    bad = tmp_path / "fastiss-0123.so"
+    bad.write_bytes(b"not a library")
+    try:
+        monkeypatch.setattr(F, "_build", lambda *a, **k: bad)
+        F._reset()
+        assert not F.available() and "cannot load" in F.reason()
+        assert capsys.readouterr().err.count("lanes.fastiss: unavailable") == 1
+        assert isinstance(F.make_iss(8, 2, 100), V.VecISS)
+    finally:
+        monkeypatch.undo()
+        F._reset()
+    assert F.available()
+
+
+def test_reference_fingerprint_is_current():
+    """fastiss.REFERENCE is this checkout's reference. A change to iss.py, isa.py, VecISS's
+    harness, readout.py, events.py or cosim's start / read-out of a run fails here (and
+    makes fastiss unavailable) until fastiss.c is brought up to date, --lockstep and
+    --harness pass and --fingerprint is recorded (README)."""
+    assert F.reference_fingerprint() == F.REFERENCE
+
+
+@need
+def test_changed_reference_disables_fastiss(tmp_path, monkeypatch, capsys):
+    """An edit to iss.py the self-test would not see (a comment) makes fastiss
+    unavailable; --lockstep still checks the port against the reference as it is and
+    says the record differs; --fingerprint shows the change."""
+    text = (ROOT / "tools" / "tempo" / "iss.py").read_text()
+    (tmp_path / "iss.py").write_text(text + "\n# edited\n")
+    monkeypatch.setattr(sys.modules["tools.tempo.iss"], "__file__", str(tmp_path / "iss.py"))
+    monkeypatch.setattr(F, "_ignore_reference", False)
+    try:
+        F._reset()
+        assert not F.available()
+        assert "reference changed" in F.reason() and "tools/tempo/iss.py" in F.reason()
+        assert capsys.readouterr().err.count("lanes.fastiss: unavailable") == 1
+        assert isinstance(F.make_iss(4, 2, 100), V.VecISS)
+        assert F.main(["--lockstep", "1-3", "--processes", "1"]) == 0
+        out = capsys.readouterr().out
+        assert "0 divergent" in out and "differs from fastiss.REFERENCE (tools/tempo/iss.py)" in out
+        assert F.main(["--fingerprint"]) == 1
+        assert "# changed: recorded" in capsys.readouterr().out
+    finally:
+        monkeypatch.undo()
+        F._ignore_reference = False
+        F._reset()
+    assert F.available()
+
+
+def test_cli_small():
+    p = subprocess.run([sys.executable, "-m", "lanes.fastiss", "--lockstep", "1-12", "--harness", "1-400",
+                        "--processes", "1"], cwd=ROOT, capture_output=True, text=True, timeout=300)
+    if not F.available():
+        assert p.returncode != 0
+        return
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "12 programs" in p.stdout and "0 divergent" in p.stdout
+    assert "400 seeds, 0 differ" in p.stdout and "0 tasks with coverage differences" in p.stdout
