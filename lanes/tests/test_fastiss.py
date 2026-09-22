@@ -162,13 +162,26 @@ def test_checks_catch_planted_faults(mutant):
 # --------------------------------------------------------------------------
 
 @need
-@pytest.mark.parametrize("threads", [1, 2])
-def test_harness_equals_vecss(threads):
+@pytest.mark.parametrize("threads,time0", [(2, 0), (1, 0), (2, 1), (1, 1)])
+def test_harness_equals_vecss(threads, time0):
     """The worker's loop on both engines: per seed the status, cycles and readout
-    vector, and the coverage counters (retired per thread, blocked)."""
-    r = F.harness_compare(range(1, 1201 if threads == 2 else 601), threads, fast_lanes=256, vec_lanes=512)
+    vector, and the coverage counters (retired per thread, blocked); at the sweeps' start
+    TIME (SWEEP_TIME0, slot phase 0) and at the other slot phase."""
+    n = (1200 if threads == 2 else 600) // (1 if time0 == F.SWEEP_TIME0 else 2)
+    r = F.harness_compare(range(1, n + 1), threads, time0=time0, fast_lanes=256, vec_lanes=512)
     assert r["diff"] == 0, r["diffs"]
     assert r["cov_equal"] and r["cov_retired"].sum() > 0 and r["cov_blocked"].sum() > 0
+
+
+def test_sweep_time0_is_the_sweeps_start_phase():
+    """SWEEP_TIME0, the equivalence checks' default time0, is the TIME the sweeps start
+    their lanes at (run.calibrate_start on the generic netlist); the load-time comparison
+    with VecISS runs that slot phase and the other one."""
+    from lanes import netlist, run
+    if not (ROOT / "lanes" / "build" / "generic.json").exists():
+        pytest.skip("no generic netlist built")
+    assert run.calibrate_start(netlist.load_program("generic"))[0] == F.SWEEP_TIME0
+    assert {t0 & 1 for *_, t0 in F._SELF_VEC} == {0, 1} and F.SWEEP_TIME0 in {t0 for *_, t0 in F._SELF_VEC}
 
 
 def _side_by_side(progs, post, max_cycles, time0=1, step=1, lanes=None):

@@ -316,10 +316,16 @@ def _check_tables(lib):
         raise _Unavailable(f"self-test: the state's fields differ from iss.py's at entry {i}: {a} / {b}")
 
 
-# the load-time self-test's programs: (seed, len, threads, time0) of gen.py programs, and random images
+# the TIME the sweeps start their lanes at: run.calibrate_start gives align_start(0) on the generic
+# netlist (tests/test_fastiss.py checks it), so a supply worker loads every lane with TIME 0 and
+# slot_phase 0; the equivalence checks default to it (--time0 1 runs the other slot phase)
+SWEEP_TIME0 = 0
+
+# the load-time self-test's programs: (seed, len, threads, time0) of gen.py programs, and random images;
+# against VecISS, both slot phases
 _SELF_LOCKSTEP_GEN = ((7, 30, 2, 1), (183, 30, 1, 1), (12, 16, 2, 3), (8, 24, 1, 0))
 _SELF_LOCKSTEP_RANDOM = ((101, 2), (202, 1))
-_SELF_VEC = ((21, 30, 2), (22, 30, 2), (23, 30, 1), (24, 20, 1))
+_SELF_VEC = ((21, 30, 2, SWEEP_TIME0), (22, 30, 2, 1), (23, 30, 1, SWEEP_TIME0), (24, 20, 1, 1))
 
 
 def _self_test(lib):
@@ -337,23 +343,23 @@ def _self_test(lib):
     if r["bad"]:
         raise _Unavailable(f"self-test: lockstep against iss.py (random images): {r['diffs'][0]}")
     progs = []
-    for s, n, th in _SELF_VEC:
-        w, h2c, _, _, irq, sch = gen_case(s, n, th, 1)
-        progs.append((s, w, h2c, irq, sch, th))
+    for s, n, th, t0 in _SELF_VEC:
+        w, h2c, _, _, irq, sch = gen_case(s, n, th, t0)
+        progs.append((s, w, h2c, irq, sch, th, t0))
     d = _vec_compare(lib, progs)
     if d:
         raise _Unavailable(f"self-test: against VecISS: {d}")
 
 
-def _vec_compare(lib, progs, time0=1):
-    """progs [(seed, words, h2c, irq, sched, threads)] on FastISS and VecISS side by side ->
-    the first difference (str) or None."""
+def _vec_compare(lib, progs):
+    """progs [(seed, words, h2c, irq, sched, threads, time0)] on FastISS and VecISS side by
+    side -> the first difference (str) or None."""
     n = len(progs)
     fast = FastISS(n, 2, 16384, _lib=lib)
     vec = V.VecISS(n, post_cycles=2, max_cycles=16384)
-    for k, (_, w, h, irq, sch, th) in enumerate(progs):
-        fast.load(k, w, h, time0, th, irq, sch)
-        vec.load(k, w, h, time0, th, irq, sch)
+    for k, (_, w, h, irq, sch, th, t0) in enumerate(progs):
+        fast.load(k, w, h, t0, th, irq, sch)
+        vec.load(k, w, h, t0, th, irq, sch)
     for _ in range(200_000):
         fast.step(7)
         vec.step(7)
@@ -1090,7 +1096,7 @@ def lockstep(cases, post_cycles=2, max_cycles=16384, every=1, lib=None, snapshot
 # harness equivalence against VecISS (the worker's loop, both engines)
 # --------------------------------------------------------------------------
 
-def drive(iss, progs, threads, time0=1, step=16):
+def drive(iss, progs, threads, time0=SWEEP_TIME0, step=16):
     """pipeline.worker's ISS loop without the program building: progs [(seed, words, h2c,
     irq_mask, packed schedule)] loaded into free lanes, step(step), finished lanes read
     out -> ({seed: (status, cycles, vector bytes or None)}, seconds in step)."""
@@ -1143,8 +1149,8 @@ def build_progs(seeds, length=60, h2c_words=3, threads=2, horizon=HORIZON):
     return out
 
 
-def harness_compare(seeds, threads=2, length=60, h2c_words=3, horizon=HORIZON, time0=1, fast_lanes=1024,
-                    vec_lanes=8192, fast_step=16, vec_step=16, lib=None, max_diffs=5):
+def harness_compare(seeds, threads=2, length=60, h2c_words=3, horizon=HORIZON, time0=SWEEP_TIME0,
+                    fast_lanes=1024, vec_lanes=8192, fast_step=16, vec_step=16, lib=None, max_diffs=5):
     """The worker's loop on VecISS and on FastISS over the same programs: per seed the
     status, cycles and readout vector, and the coverage totals -> {"n", "diff", "diffs",
     "cov_equal", "vec_s", "fast_s", "cycles", "timeouts", "cov_retired", "cov_blocked"}."""
@@ -1247,8 +1253,8 @@ def _run_pool(fn, tasks, processes, lib_path):
         yield from pool.imap_unordered(fn, tasks)
 
 
-def run_lockstep(seeds, threads=2, random_images=False, length=60, time0=1, horizon=HORIZON, every=1, processes=4,
-                 chunk=32, lib_path=None, progress=True, max_diffs=10):
+def run_lockstep(seeds, threads=2, random_images=False, length=60, time0=SWEEP_TIME0, horizon=HORIZON, every=1,
+                 processes=4, chunk=32, lib_path=None, progress=True, max_diffs=10):
     """--lockstep: (programs, divergent, checks, lane-cycles, diffs, retired and blocked coverage)."""
     seeds = list(seeds)
     kind = "random" if random_images else "gen"
@@ -1274,7 +1280,7 @@ def run_lockstep(seeds, threads=2, random_images=False, length=60, time0=1, hori
     return tot, diffs, cov_r, cov_b
 
 
-def run_harness(seeds, threads=2, length=60, h2c=3, horizon=HORIZON, time0=1, processes=4, chunk=16384,
+def run_harness(seeds, threads=2, length=60, h2c=3, horizon=HORIZON, time0=SWEEP_TIME0, processes=4, chunk=16384,
                 lib_path=None, progress=True, max_diffs=10):
     seeds = list(seeds)
     tasks = [(seeds[i:i + chunk], threads, length, h2c, horizon, time0, k)
@@ -1307,7 +1313,7 @@ def _bench_child(env_on, cfg, tconn, oconn):
     pipeline.worker(cfg, tconn, oconn)
 
 
-def worker_bench(seeds, lanes=8192, threads=2, horizon=HORIZON, time0=1):
+def worker_bench(seeds, lanes=8192, threads=2, horizon=HORIZON, time0=SWEEP_TIME0):
     """The real lanes.pipeline.worker in a child process, with LANES_FASTISS=0 and then
     with fastiss, over the same seeds -> {engine: (timing dict, per-seed packets digest,
     coverage digest, packets)}."""
@@ -1361,7 +1367,9 @@ def main(argv=None):
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--len", type=int, default=60)
     ap.add_argument("--h2c", type=int, default=3)
-    ap.add_argument("--time0", type=int, default=1)
+    ap.add_argument("--time0", type=int, default=SWEEP_TIME0,
+                    help=f"--lockstep (gen.py programs), --harness, --worker-bench: the lanes' start TIME (default "
+                         f"{SWEEP_TIME0}, the sweeps' start phase on the generic netlist; 1 is the other slot phase)")
     ap.add_argument("--horizon", type=int, default=HORIZON)
     ap.add_argument("--lanes", type=int, default=8192, help="--worker-bench: ISS lanes")
     ap.add_argument("--every", type=int, default=1, help="--lockstep: compare every N cycles (and at the end)")
