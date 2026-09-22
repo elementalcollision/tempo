@@ -211,6 +211,8 @@ vector.
   and the rest in one round after the last classifications; it used to send
   one batch beside the last classifications and another after them, both
   in the sweep's tail (19 + 5 and 23 + 1 in the 300,000-seed runs).
+  End to end on the mini (1,000,000 seeds, interleaved): `--classify cpu`
+  89.7 / 91.5 s, `vector` 80.5 / 80.3 s, 15% less CPU in all, identical.
 
 ## Results (2026-09-18)
 
@@ -231,6 +233,8 @@ vector.
 | fleet, after the host-side speed-ups | 4,000,000 two-thread seeds (7,000,001-11,000,000), same machines | 389 s including classification, 10,293 programs/s (M5 Max 140-146 s per million, the mini 194 s): 3,995,667 match; 4,333 mismatches, all known causes (3,086 A1, 961 finding 15, 285 finding 16, 1 finding 15 + A1) |
 | Metal kernel and VecISS rework, the mini (2026-09-21) | 1,000,000 two-thread seeds (2,000,001-3,000,000), `lanes/sweep.py --workers 10`, interleaved with e280b48 (before the rework) | 173.3 / 174.0 s including classification, 5,771 / 5,749 programs/s (e280b48: 196.9 / 197.6 s); identical block by block to the per-block sweep (998,880 match; 1,120 mismatches, all known causes). The kernel's raw rate went from 10.3 to 101 M lane-cycles/s, so only 11% of its lane-cycles are useful (84% before): the workers set the pace (1.08 ms building and 0.42 ms of ISS per program). Also identical: 32,768 lanes 179.3 s, 12 workers 175.9 s (neither helps); `--iss-lanes 8192` 167.4 / 167.8 / 168.1 s, 5,975 programs/s at best (against 173.3-181.9 s for 4,096, interleaved), now the default cap |
 | fastgen, the mini (2026-09-21) | the same 1,000,000 seeds, `lanes/sweep.py --workers 10`, `lanes` (0ede423) and `lanes-fastgen` interleaved | 117.7 / 118.1 s including classification, 8,493 / 8,468 programs/s, against 188.5 / 186.0 s (5,305 / 5,376); identical block by block to the per-block sweep, every one of the million programs built by fastgen. A worker's build went from 1.12 to 0.41 ms per program (its ISS 0.34 ms); the workers now wait for the main process (220 of their 990 s), so 8 or 12 workers (117.9 / 119.9 s) and 32,768 lanes (120.6 s) change nothing, and the kernel's lane-cycles are 19% useful |
+| classification from the lane's vector, the mini (2026-09-22) | the same 1,000,000 seeds, `--classify cpu` and `vector` interleaved (after the 1-in-256 fastgen check) | 89.7 / 91.5 s against 80.5 / 80.3 s (12,428 / 12,452 programs/s), 15% less CPU (user 850-870 s against 725 s); identical block by block; 1,120 verdicts from the vector, 80 sampled CPU checks, 0 disagreements |
+| fastiss, the mini (2026-09-22) | the same 1,000,000 seeds, `LANES_FASTISS=0` and 1 interleaved, at the final source | 80.6 / 79.2 s against 55.7 / 55.5 s: 17,950 / 18,031 programs/s (65 M/hour), identical block by block with the same coverage counts; the workers' ISS 0.30 -> 0.06 ms per program; the GPU's lane-cycles 82% useful instead of 34%, so the netlist is near its limit again |
 | M6 | the RTL mutation catalogue (`test/mutation/campaign.py`) and gate-level stuck-at faults at scale | 33 of the 45 mutants that change the netlist killed with ~4,094 programs each (the campaign's 6-seed co-simulation: 7); the survivors are host-side paths, r0 writes, reset timing, one equivalent mutant and two generator gaps. 4,096 stuck-at faults, one per 32-lane group of one netlist: 74.7% (generic) / 75.8% (signoff) detected with 256 programs each (VERIFICATION.md 4b) |
 
 Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
@@ -597,13 +601,13 @@ the `REFERENCE` gate (after a change to what it mirrors: update
 `--fingerprint`), and the netlist comparison. Not changed: `jobs.run_chunk`
 (mutation, faults, names and their tests) and `iss_lockstep` keep VecISS;
 `whatif`, `trace` and `run.scalar_pair` use the scalar `Machine`. On the
-mini, whose compiler differs, the verification ran `--lockstep` and
-`--harness` at fd60739 (above: 0 differences); the fixes since change
-`fastiss.c` (its checks), so run both there again after syncing (the M4
-Pro shader miscompile is the precedent). Until then `LANES_FASTISS=0`,
-which `remote.sh run` and `lanes.fleet` pass on, keeps the mini's workers
-on VecISS, and the fleet report's `iss_engines` shows which ISS each host
-ran.
+mini, whose compiler differs, at the final source (its own build, which
+passes the self-test): `--lockstep` on 5,000 two-thread and 5,000
+one-thread gen.py programs and 2,000 random images and `--harness` on
+500,000 seeds, 0 differences; and 1M-seed sweeps with `LANES_FASTISS=0`
+and 1 interleaved, identical block by block with the same coverage
+counts, 80.6 / 79.2 s against 55.7 / 55.5 s (the workers' ISS 0.30 ->
+0.06 ms per program; the GPU's lane-cycles 82% useful instead of 34%).
 
 Metal kernel (2026-09-21, M5 Max; medians of interleaved runs in fresh
 processes while other jobs shared the machine, so approximate). The kernel ran

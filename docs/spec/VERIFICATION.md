@@ -257,7 +257,11 @@ the RTL under Icarus fail there with the same diff.
     the fixes: 10,000 lockstep programs at time0 0, 4,000 random images and
     100,000 harness seeds at time0 0, 0 differences (the verification's own
     time0-0 runs, 1,700,000 harness seeds on the mini among them, found none
-    either). It self-tests in every worker process (against VecISS at both
+    either). On the mini at the final source (its own build): 12,000
+    lockstep programs and 500,000 harness seeds, 0 differences; a
+    million-seed sweep there went from 80 to 55.6 s (18,000 programs/s),
+    identical block by block, the classification from the lane's vector
+    having taken it from 90 to 80 s before. It self-tests in every worker process (against VecISS at both
     slot phases) and switches itself off (the workers use VecISS) while
     `iss.py`, `isa.py`, VecISS's harness semantics, the readout layout or
     cosim's start and read-out of a run differ from the versions it was
