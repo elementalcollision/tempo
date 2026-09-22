@@ -234,6 +234,25 @@ the RTL under Icarus fail there with the same diff.
     gave 0 disagreements. Classification CPU per mismatching seed:
     152 ms before, 129 ms re-run (each ISS class run once), ~30 ms from the
     vector at sweep scale.
+  - The ISS in C (`lanes/fastiss.c`, 2026-09-22): a port of `iss.py`'s
+    `Machine`, statement by statement, inside VecISS's lane harness, which
+    the supply workers now run instead of VecISS (0.04 ms of ISS per
+    program in a worker instead of ~0.2 ms). Evidence on the M5 Max: every
+    lane equal to `iss.py` in every state field after every cycle on 50,000
+    gen.py programs (25,000 per thread mode), 5,000 more at length 120 and
+    time0 0 and 24,000 random images (every encoding, both serializers in
+    every mode, TIME past 2^31 and 2^32, post windows 0-5, TIMEOUTs); the
+    same readout vectors, status, cycles and coverage counters as VecISS
+    on 1,250,000 seeds through the workers' loop (1,000,000 of the
+    harness default, 150,000 one-thread, 100,000 with a horizon of 800);
+    ASan and UBSan builds clean on 9,000 lockstep programs and 30,000 harness seeds programs; every planted fault
+    caught by the check meant for it. It self-tests in every worker
+    process and switches itself off (the workers use VecISS) while `iss.py`,
+    `isa.py`, VecISS's harness semantics, the readout layout or cosim's
+    start and read-out of a run differ from the versions it was verified
+    against. The workers run no spot check of it: the netlist comparison
+    checks every vector, and a wrong one is classified `base` (not
+    reproduced) by the scalar re-run (`lanes/README.md`).
 * Mutation and fault simulation at scale: see section 4b.
 
 ## 4. Protocol peer models (L3)
