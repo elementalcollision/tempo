@@ -135,9 +135,10 @@ class Stream:
                                      image, boot waveform and packed schedule
                                      the lane was given (the Packet's; an
                                      engine that loads a lane wrongly is not
-                                     seen here)}. A sink whose mismatched() takes only
-                                     (p, diffs), or whose wants_net is false, is
-                                     called that way (net is not built).
+                                     seen here)}. A sink whose mismatched()
+                                     takes only (p, diffs), or whose
+                                     wants_net is false, is called that way
+                                     (net is not built).
         sink.long(p)                 the ISS ran past the stimulus horizon (never loaded)
         sink.net_timeout(p)          the netlist lane did (TIMEOUT)
         sink.error(seed, message)    the program could not be built

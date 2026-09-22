@@ -192,8 +192,9 @@ vector.
   from the job), 51 ms `vector`. `both` cost 147 ms while the vector verdict
   and the re-run each ran the ISS variants; the re-run now reuses the vector
   verdict's runs (`verdict(runs=)`, also for a vector verdict sent to the
-  CPU), and `both` is `cpu` plus ~3% (3.18 against 3.17 G instructions a
-  seed, 120 against 116 ms in one run, the same verdicts and diffs). Of the
+  CPU), and `both` costs what `cpu` does to within 1% (3.18 against 3.17 G
+  instructions a seed on the 106, 3.00 against 2.99 G on the 347 GPU
+  mismatches below; the same verdicts and diffs). Of the
   51 ms, 24 ms is the vector path (rebuild 6 ms, digest 0.6 ms, ISS variants
   17 ms) and 3.3 s the one check task of 10 sampled seeds. A check task is
   one CPU netlist stepped until its slowest lane is done, so a few seeds

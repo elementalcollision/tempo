@@ -202,11 +202,11 @@ def classify_items(items, length, h2c_words, threads, netlist, time0, post, half
     "classify_error"}, each with "classify": {"path": "vector" or "cpu", "why"
     (the CPU's reason: mode, both, long, no_vector, digest, horizon, error,
     base, new; setup_failed when the seed's job or fail_seed file could not
-    be made, a classify_error), "cause_vector" (the vector verdict's cause, when there is
-    one), "sample": True for a vector verdict to be checked on the CPU later
-    (check_items), "check" (_check) when the CPU re-run checked a vector
-    verdict here, "digest" {"lane", "rebuilt"} when the inputs differ,
-    "error" (a traceback) when the vector verdict failed}."""
+    be made, a classify_error), "cause_vector" (the vector verdict's cause,
+    when there is one), "sample": True for a vector verdict to be checked on
+    the CPU later (check_items), "check" (_check) when the CPU re-run
+    checked a vector verdict here, "digest" {"lane", "rebuilt"} when the
+    inputs differ, "error" (a traceback) when the vector verdict failed}."""
     from .jobs import make_job, whole_schedule
     if mode not in MODES:
         raise ValueError(f"classify mode {mode!r}: one of {MODES}")
@@ -578,8 +578,8 @@ class _Blocks:
             if info.get("sample"):
                 self.check_buf.append((seed, nets[seed], info["cause_vector"]))
             if "digest" in info:
-                print(f"seed {seed}: INPUTS DIGEST MISMATCH: the lane was given {info['digest']['lane']}, the rebuilt "
-                      f"seed gives {info['digest']['rebuilt']} (classified on the CPU)", flush=True)
+                print(f"seed {seed}: INPUTS DIGEST MISMATCH: the lane was given {info['digest']['lane']}, the "
+                      f"rebuilt seed gives {info['digest']['rebuilt']} (classified on the CPU)", flush=True)
             if "error" in info:
                 print(f"seed {seed}: the vector verdict failed (classified on the CPU): {info['error']}", flush=True)
             chk = info.get("check")
