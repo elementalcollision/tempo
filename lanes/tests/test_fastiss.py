@@ -244,12 +244,16 @@ def test_schedules_horizon_and_formats():
     for mc in (16384, 350):
         fast, vec = _side_by_side(progs, 2, mc, step=3)
         _same_results(fast, vec, progs)
-    a = F.FastISS(4, 2, 16384)
+    a = F.FastISS(6, 2, 16384)
     w, h2c, th, irq, sch = base[0]
-    for k, s in enumerate((sch, sch.astype(np.int64), F._as_list(sch), [tuple(x) for x in F._as_list(sch)])):
-        a.load(k, w, h2c, 1, th, irq, s)
+    odd = np.frombuffer(b"\0" + sch.tobytes(), np.uint32, count=sch.size, offset=1)    # a misaligned view
+    wodd = np.frombuffer(b"\0" + w.tobytes(), np.uint32, count=w.size, offset=1)
+    assert not odd.flags.aligned and not wodd.flags.aligned
+    for k, s in enumerate((sch, sch.astype(np.int64), F._as_list(sch), [tuple(x) for x in F._as_list(sch)], odd,
+                           sch[::-1][::-1].copy())):
+        a.load(k, wodd if k == 4 else w, h2c, 1, th, irq, s)
     a.run_until_done()
-    v = a.readout_vectors(range(4), [th] * 4)
+    v = a.readout_vectors(range(6), [th] * 6)
     assert (v == v[0]).all() and len(set(a.cycles.tolist())) == 1
 
 

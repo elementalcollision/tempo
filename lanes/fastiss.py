@@ -1,9 +1,10 @@
 """fastiss: tools/tempo/iss.py's Machine and the lane harness around it, in C,
 for the program supply's workers.
 
-A supply worker (lanes.pipeline.worker) runs every program it builds on
+The supply workers (lanes.pipeline.worker) ran every program on
 lanes.iss_vec.VecISS, a numpy port of iss.py whose cost per cycle is mostly
-fixed. ``fastiss.c`` is a C port of the same thing: iss.py's Machine
+fixed; they now take their ISS from make_iss. ``fastiss.c`` is a C port of
+the same thing: iss.py's Machine
 statement by statement (every unit: core, pins and synchronizer, timed
 outputs, watcher, INT, serializers, CRC, host FIFOs, the pad-edge hash), inside
 VecISS's per-lane harness state machine (RUN / POST / DONE / TIMEOUT, the
@@ -35,7 +36,10 @@ lanes/readout.py and lanes/events.py; cosim.common's start and read-out of a
 run; cosim.stimulus.iss_run_schedule), and fastiss is unavailable while any of
 them differs. To bring it back: update fastiss.c, run ``--lockstep`` and
 ``--harness`` (they check against the reference as it is, recorded or not),
-then record what ``--fingerprint`` prints.
+then record what ``--fingerprint`` prints. The workers do not spot-check
+it: every vector it produces meets the netlist's, and a wrong one is
+classified "base" (not reproduced) by the scalar re-run; lanes/README.md
+says why that suffices, coverage counters included.
 
 API::
 
@@ -542,7 +546,7 @@ class FastISS:
             raise IndexError(f"lane {lane} out of range for {self.L} lanes")
         lane %= self.L
         if isinstance(words, np.ndarray) and words.dtype == np.uint32 and words.ndim == 1 and \
-                words.flags.c_contiguous:
+                words.flags.c_contiguous and words.flags.aligned:
             w = words
         else:
             w = np.ascontiguousarray(np.asarray(words, dtype=np.int64) & M32, dtype=np.uint32)
@@ -567,7 +571,8 @@ class FastISS:
             return SCHED_NONE, 0, None
         horizon = (time0 & M32) + self.max_cycles
         if isinstance(schedule, np.ndarray):
-            if schedule.dtype == np.uint32 and schedule.ndim == 1 and schedule.flags.c_contiguous:
+            if schedule.dtype == np.uint32 and schedule.ndim == 1 and schedule.flags.c_contiguous and \
+                    schedule.flags.aligned:
                 return SCHED_PACKED, schedule.size, schedule      # the horizon is applied in C
             # any other array: VecISS's conversion (t << 4 | (pin - 19) << 1 | level, as int64)
             e = schedule.astype(np.int64).reshape(-1)
