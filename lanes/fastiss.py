@@ -1309,14 +1309,19 @@ def run_harness(seeds, threads=2, length=60, h2c=3, horizon=HORIZON, time0=SWEEP
 
 def _bench_child(env_on, cfg, tconn, oconn):
     os.environ["LANES_FASTISS"] = "1" if env_on else "0"
-    from . import pipeline
+    # as the CLI's own process: the reference as it is now, recorded or not; set on lanes.fastiss,
+    # the module the worker's make_iss uses (under python -m lanes.fastiss this function runs in
+    # a copy of the file, __mp_main__, whose globals the worker never reads)
+    from . import fastiss, pipeline
+    fastiss._set_ignore_reference(True)
     pipeline.worker(cfg, tconn, oconn)
 
 
 def worker_bench(seeds, lanes=8192, threads=2, horizon=HORIZON, time0=SWEEP_TIME0):
     """The real lanes.pipeline.worker in a child process, with LANES_FASTISS=0 and then
-    with fastiss, over the same seeds -> {engine: (timing dict, per-seed packets digest,
-    coverage digest, packets)}."""
+    with fastiss, over the same seeds -> {"VecISS": run, "fastiss": run}, keyed by the
+    engine asked for; run = (the engine the worker used, timing dict, per-seed packets
+    digest, coverage digest, packets)."""
     import hashlib
     import multiprocessing as mp
     out = {}
@@ -1352,8 +1357,18 @@ def worker_bench(seeds, lanes=8192, threads=2, horizon=HORIZON, time0=SWEEP_TIME
         p.join()
         h = hashlib.sha256(repr(sorted(per.items())).encode()).hexdigest()[:16]
         hc = hashlib.sha256(np.asarray(cov["retired"]).tobytes() + np.asarray(cov["blocked"]).tobytes()).hexdigest()
-        out[cov["timing"].get("iss", "VecISS")] = (cov["timing"], h, hc[:16], len(per))
+        out["fastiss" if on else "VecISS"] = (cov["timing"].get("iss", "VecISS"), cov["timing"], h, hc[:16], len(per))
     return out
+
+
+def bench_verdict(r):
+    """worker_bench's result -> (ok, the line to print): each run used the engine asked for
+    and the two gave the same packets and coverage."""
+    wrong = [f"the worker asked for {want} ran {r[want][0]}" for want in ("VecISS", "fastiss") if r[want][0] != want]
+    if wrong:
+        return False, "; ".join(wrong) + " (fastiss unavailable in the worker?): nothing compared"
+    same = r["VecISS"][2:4] == r["fastiss"][2:4]
+    return same, "packets and coverage " + ("identical" if same else "DIFFER") + " between the two engines"
 
 
 def main(argv=None):
@@ -1432,14 +1447,13 @@ def main(argv=None):
     if a.worker_bench:
         seeds = parse_seeds(a.worker_bench)
         r = worker_bench(seeds, a.lanes, a.threads, a.horizon, a.time0)
-        for eng, (tm, h, hc, n) in r.items():
-            print(f"worker ({eng}, {tm['lanes']} lanes, {n} seeds): per program build+load "
+        for eng, tm, h, hc, n in r.values():
+            print(f"worker ({eng}, {tm['lanes']} lanes, {n} seeds, time0={a.time0}): per program build+load "
                   f"{tm['build_s'] / n * 1e3:.3f} ms, ISS {tm['iss_s'] / n * 1e3:.3f} ms, total "
                   f"{tm['total_s'] / n * 1e3:.3f} ms; packets {h}, coverage {hc}")
-        digests = {(h, hc) for (_, h, hc, _) in r.values()}
-        same = len(r) == 2 and len(digests) == 1
-        print("packets and coverage " + ("identical" if same else "DIFFER") + " between the two engines")
-        rc |= 0 if same else 1
+        ok, line = bench_verdict(r)
+        print(line)
+        rc |= 0 if ok else 1
     changed = [k for k, v in reference_fingerprint().items() if REFERENCE.get(k) != v]
     if changed:
         print(f"  the reference differs from fastiss.REFERENCE ({', '.join(changed)}): the workers do not use "

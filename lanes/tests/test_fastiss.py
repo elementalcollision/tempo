@@ -726,6 +726,34 @@ def test_changed_reference_disables_fastiss(tmp_path, monkeypatch, capsys):
     assert F.available()
 
 
+def test_worker_bench_verdict():
+    """--worker-bench compares only when each run used the engine asked for: a worker that
+    fell back to VecISS (fastiss unavailable in it) is said so, not reported as a
+    difference or as identical."""
+    tm = {}
+    r = {"VecISS": ("VecISS", tm, "p", "c", 5), "fastiss": ("fastiss", tm, "p", "c", 5)}
+    assert F.bench_verdict(r) == (True, "packets and coverage identical between the two engines")
+    r["fastiss"] = ("fastiss", tm, "q", "c", 5)
+    ok, line = F.bench_verdict(r)
+    assert not ok and "DIFFER" in line
+    r["fastiss"] = ("VecISS", tm, "p", "c", 5)
+    ok, line = F.bench_verdict(r)
+    assert not ok and "asked for fastiss ran VecISS" in line and "nothing compared" in line
+
+
+def test_bench_child_checks_the_reference_as_the_cli_does(monkeypatch):
+    """The worker --worker-bench spawns checks fastiss against the reference as it is now,
+    as the CLI's own process does (a changed but unrecorded reference does not turn
+    fastiss off in it)."""
+    seen = {}
+    monkeypatch.setattr(pipeline, "worker", lambda cfg, t, o: seen.update(
+        env=os.environ["LANES_FASTISS"], ignore=F._ignore_reference))
+    monkeypatch.setenv("LANES_FASTISS", "0")
+    monkeypatch.setattr(F, "_ignore_reference", False)
+    F._bench_child(True, {}, None, None)
+    assert seen == {"env": "1", "ignore": True}
+
+
 def test_cli_small():
     p = subprocess.run([sys.executable, "-m", "lanes.fastiss", "--lockstep", "1-12", "--harness", "1-400",
                         "--processes", "1"], cwd=ROOT, capture_output=True, text=True, timeout=300)
