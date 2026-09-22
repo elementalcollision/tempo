@@ -2,6 +2,7 @@
 sweep's assignment-driven seed source. (The ssh host path is exercised by hand
 against the Mac mini; here: two sweeps on this machine.)"""
 import json
+import re
 
 from lanes import fleet, sweep
 
@@ -132,3 +133,68 @@ def test_merge_classify_summaries(tmp_path):
                                     "segment": "a"}]
     assert cl["digest_mismatches"][0]["segment"] == "b" and cl["vector_errors"][0]["segment"] == "b"
     assert fleet.merge(segs[2:], 1.0)["classify"] == {}
+
+
+def test_merge_keeps_each_hosts_iss_engines(tmp_path):
+    """The fleet report says which ISS each host's supply workers ran (fastiss or VecISS),
+    per host and summed; a report from before the count has none."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d in (a, b):
+        d.mkdir()
+    (a / "sweep_report.json").write_text(json.dumps({"total": {"seeds": 10},
+                                                     "workers_timing": {"iss_engines": {"fastiss": 3}}}))
+    (b / "sweep_report.json").write_text(json.dumps({"total": {"seeds": 10}}))
+    segs = [{"host": h, "start": 1, "blocks": 1, "block": 10, "out": d, "rc": 0} for h, d in (("a", a), ("b", b))]
+    rep = fleet.merge(segs, 1.0)
+    assert rep["segments"][0]["iss_engines"] == {"fastiss": 3} and "iss_engines" not in rep["segments"][1]
+    assert rep["iss_engines"] == {"fastiss": 3}
+
+
+def test_remote_sweep_gets_the_lanes_switches(tmp_path, monkeypatch):
+    """A remote host's sweep is given LANES_FASTASM / LANES_FASTGEN / LANES_FASTISS when
+    they are set here (so LANES_FASTISS=0 runs its workers on VecISS), nothing otherwise."""
+    import subprocess
+    sent = []
+    monkeypatch.setattr(fleet.Remote, "_ssh", lambda self, cmd, timeout=60, input=None: (
+        sent.append(cmd), subprocess.CompletedProcess([], 0, "started\n", ""))[1])
+    for k in fleet.PASS_ENV:
+        monkeypatch.delenv(k, raising=False)
+    fleet.Remote("mini", "user@host", 2, "run1").start(["--start", "1"], tmp_path / "a")
+    assert "LANES_FAST" not in sent[-1] and "../venv/bin/python -m lanes.sweep" in sent[-1]
+    monkeypatch.setenv("LANES_FASTISS", "0")
+    monkeypatch.setenv("LANES_FASTGEN", "0")
+    fleet.Remote("mini", "user@host", 2, "run2").start(["--start", "1"], tmp_path / "b")
+    assert "LANES_FASTGEN=0 LANES_FASTISS=0 ../venv/bin/python -m lanes.sweep" in sent[-1]
+
+
+def test_remote_sh_keeps_the_hosts_builds_and_passes_the_switches(tmp_path):
+    """lanes/remote.sh sync neither ships this machine's fastgen / fastiss builds nor
+    deletes the remote's own (their names hash the host's compiler) or a build in
+    progress there; run passes LANES_FASTISS (and LANES_FASTASM / LANES_FASTGEN) on.
+    The "remote" here is a local directory and a stand-in ssh."""
+    import os
+    import subprocess
+    from lanes.paths import ROOT
+    dst = tmp_path / "dst:lanes" / "tempo" / "lanes" / "build"     # REMOTE_HOST:lanes/tempo/, a local path
+    dst.mkdir(parents=True)
+    mine = ["fastiss-MINI.so", ".fastiss-MINI.so.123.abc.tmp", "fastgen-MINI.so", ".fastgen-MINI.so.9.x.tmp"]
+    for n in mine:
+        (dst / n).write_text("")
+    env = {**os.environ, "REMOTE_HOST": str(tmp_path / "dst")}
+    p = subprocess.run(["bash", str(ROOT / "lanes" / "remote.sh"), "sync"], env=env, capture_output=True,
+                       text=True, timeout=300)
+    assert p.returncode == 0, p.stderr
+    here = {x.name for x in (ROOT / "lanes" / "build").glob("fast*-*")}
+    got = {x.name for x in dst.iterdir()}
+    assert set(mine) <= got and not (here & got) and "fastiss.c" in {x.name for x in dst.parent.iterdir()}
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "ssh").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {tmp_path / "ssh.args"}\n')
+    (bin_ / "ssh").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "LANES_FASTISS": "0", "LANES_FASTGEN": "0"}
+    env.pop("LANES_FASTASM", None)
+    p = subprocess.run(["bash", str(ROOT / "lanes" / "remote.sh"), "run", "name", "--seeds", "1-10"], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    cmd = (tmp_path / "ssh.args").read_text()
+    assert re.search(r"env +LANES_FASTGEN=0 LANES_FASTISS=0 \.\./venv/bin/python -m lanes\.run", cmd), cmd

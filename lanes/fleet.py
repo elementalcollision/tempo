@@ -14,6 +14,9 @@ lanes/remote.sh sync put in ~/lanes/tempo (synced at the start unless
 --no-sync) with ~/lanes/venv, into ~/lanes/fleet.noindex/<run>/<host>/, copied
 back at the end (".noindex": Spotlight does not index the thousands of report
 files). Options after "--" go to every lanes.sweep (e.g. --lanes 32768).
+LANES_FASTASM, LANES_FASTGEN and LANES_FASTISS in the environment reach every
+host's sweep (a local one inherits them; a remote one is given those that are
+set), so LANES_FASTISS=0 runs every host's workers on VecISS.
 
 Blocks go to a host as files in its sweep's --assign-dir (lanes.sweep
 AssignedBlocks); each host keeps --ahead blocks queued beyond those it has
@@ -26,7 +29,8 @@ error / classification-error seed with its host, the incomplete blocks, the
 hosts' "classify" summaries merged (lanes.sweep --classify: verdicts from the
 vectors, CPU re-runs by reason, samples and checks, every disagreement,
 digest mismatch, failed vector verdict and failed check), summed coverage
-and categories, and each host's blocks, wall time and rate. Exit status as
+and categories, and each host's blocks, wall time, rate and supply workers
+by ISS engine (fastiss or VecISS; summed in "iss_engines"). Exit status as
 lanes.sweep: 2 if a host failed or reported an error, an incomplete block, a
 vector/CPU disagreement, a digest mismatch, or a vector verdict or check that
 failed, else 1 if any seed has a new cause or does not reproduce, else 0. A
@@ -49,6 +53,13 @@ from pathlib import Path
 from .paths import ROOT
 
 MINI = os.environ.get("REMOTE_HOST", "davidgraham@100.127.197.66")
+# the switches a remote sweep is given from this environment (lanes/remote.sh run passes the same)
+PASS_ENV = ("LANES_FASTASM", "LANES_FASTGEN", "LANES_FASTISS")
+
+
+def remote_env():
+    """"NAME=value " for each PASS_ENV variable set here, shell-quoted (a command prefix)."""
+    return "".join(f"{k}={shlex.quote(os.environ[k])} " for k in PASS_ENV if k in os.environ)
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
        "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/lanes-fleet-%C", "-o", "ControlPersist=120"]
 
@@ -118,7 +129,7 @@ class Remote(Host):
     def start(self, argv, out):
         self.out = out
         self.rdir = f"lanes/fleet.noindex/{self.run}/{self.name}"
-        cmd = (f"../venv/bin/python -m lanes.sweep {' '.join(shlex.quote(x) for x in argv)} "
+        cmd = (f"{remote_env()}../venv/bin/python -m lanes.sweep {' '.join(shlex.quote(x) for x in argv)} "
                f"--workers {self.workers} --assign-dir ~/{self.rdir}/assign --out ~/{self.rdir}")
         # a run directory is never reused: old assignment files would be taken as this run's
         r = self._ssh(f"test ! -e ~/{self.rdir} && mkdir -p ~/{self.rdir}/assign && cd ~/lanes/tempo && (nohup bash -c "
@@ -186,6 +197,7 @@ def merge(segments, wall):
     classify = {}
     lists = {k: [] for k in ("new", "not_reproduced", "errors", "classify_errors")}
     incomplete, categories, rows = {}, collections.Counter(), []
+    engines = collections.Counter()
     coverage = {}
     for s in segments:
         rep_file = Path(s["out"]) / "sweep_report.json"
@@ -200,6 +212,10 @@ def merge(segments, wall):
             rows.append(row)
             continue
         row.update({k: rep.get(k) for k in ("wall_s", "programs_per_s", "total", "aborted") if k in rep})
+        eng = (rep.get("workers_timing") or {}).get("iss_engines")
+        if eng is not None:                    # the host's supply workers by ISS engine
+            row["iss_engines"] = eng
+            engines.update(eng)
         rows.append(row)
         total.update(rep.get("total", {}))
         for k in lists:
@@ -219,7 +235,7 @@ def merge(segments, wall):
     seeds = sum(s["blocks"] for s in segments) * (segments[0]["block"] if segments else 0)
     return {"seeds": seeds, "total": dict(total), **lists, "incomplete_blocks": incomplete, "classify": classify,
             "wall_s": round(wall, 1), "programs_per_s": round(total["seeds"] / wall, 1) if wall else None,
-            "segments": rows, "categories": dict(sorted(categories.items())),
+            "segments": rows, "iss_engines": dict(engines), "categories": dict(sorted(categories.items())),
             "never_in_programs": [m for m, v in coverage.items() if not v.get("static")],
             "never_retired": [m for m, v in coverage.items() if not (v.get("retired_t0", 0) + v.get("retired_t1", 0))],
             "coverage": coverage}
@@ -361,6 +377,8 @@ def main(argv=None):
           f"{len(rep['new'])}, not reproduced {len(rep['not_reproduced'])}, errors {len(rep['errors'])}, "
           f"classification errors {len(rep['classify_errors'])}, incomplete blocks {len(rep['incomplete_blocks'])}",
           flush=True)
+    print("supply workers by ISS: " + ", ".join(f"{r['host']} {r.get('iss_engines', 'unknown')}"
+                                                for r in rep["segments"]), flush=True)
     from .sweep import classify_failed
     cl = rep["classify"]
     if cl:
