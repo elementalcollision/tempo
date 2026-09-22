@@ -360,6 +360,43 @@ def test_classify_modes_record_the_same(tmp_path, argv, paths):
         assert cl["disagreements"] == cl["digest_mismatches"] == cl["vector_errors"] == cl["check_errors"] == []
 
 
+def test_horizon_route_with_real_lanes(tmp_path, monkeypatch):
+    """--horizon 1000, two one-seed blocks from assignment files: 1941's ISS
+    run ends at cycle 606 (not a long seed) but its lane reaches DONE only
+    after 1,090 cycles (boot included), at the horizon or past it, so it goes
+    to the CPU by the horizon route; 7359's lane is DONE after 756 and is
+    classified from its vector. The lanes' own cycle counts decide it (no
+    made-up net), and the three modes record the same."""
+    d = tmp_path / "assign"
+    d.mkdir()
+    (d / "assign-000001.json").write_text(json.dumps({"blocks": [0, 7359 - 1941]}))
+    (d / "done").write_text("")
+    cycles, real = {}, sweep._Blocks.mismatched
+
+    def mismatched(self, p, diffs, net=None):
+        if net is not None:
+            cycles[p.seed] = net["cycles"]
+        return real(self, p, diffs, net)
+    monkeypatch.setattr(sweep._Blocks, "mismatched", mismatched)
+    argv = ["--start", "1941", "--blocks", str(7359 - 1941 + 1), "--block", "1", "--horizon", "1000",
+            "--assign-dir", str(d)]
+    runs = {m: _run(tmp_path / m, *argv, "--classify", m) for m in ("cpu", "vector", "both")}
+    assert cycles[1941] >= 1000 > cycles[7359]
+    rc0, ref, rep0 = runs["cpu"]
+    assert sorted(ref) == ["generic_t2_l60_1941-1941.json", "generic_t2_l60_7359-7359.json"]
+    assert all(b["causes"] == {"A1": 1} and b["long"] == [] for b in ref.values())
+    expect = {"cpu": (0, {"mode": 2}, 0), "vector": (1, {"horizon": 1}, 0), "both": (0, {"horizon": 1, "both": 1}, 1)}
+    for m, (rc, blocks, rep) in runs.items():
+        assert rc == 0 and sorted(blocks) == sorted(ref), m
+        for name, b in blocks.items():
+            assert {k: b[k] for k in RECORDED} == {k: ref[name][k] for k in RECORDED}, (m, name)
+        cl = rep["classify"]
+        assert (cl["vector"], cl["cpu"], cl["checks"]) == expect[m], m
+        assert cl["disagreements"] == cl["digest_mismatches"] == cl["vector_errors"] == cl["check_errors"] == []
+    by_block = {b["first"]: b["classify"] for b in runs["vector"][1].values()}
+    assert (by_block[1941]["cpu"], by_block[7359]["vector"]) == ({"horizon": 1}, 1)
+
+
 def _inject(monkeypatch, gpu=None, iss=None, inputs=()):
     """Faults in the main process of an in-process sweep: gpu {seed: (word,
     xor)} flips a word of the lane's readout vector as the engine hands it
