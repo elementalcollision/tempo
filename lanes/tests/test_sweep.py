@@ -191,6 +191,64 @@ def test_abort_while_waiting_keeps_the_count(tmp_path, monkeypatch):
     assert [[i[0] for i in items] for _, items in sink.inflight] == [[4]]
 
 
+class _SyncPool:
+    """Runs each task as it is submitted, logging (task name, number of items)."""
+
+    def __init__(self):
+        self.log = []
+
+    def submit(self, fn, *args):
+        import concurrent.futures as cf
+        self.log.append((fn.__name__, len(args[0])))
+        f = cf.Future()
+        f.set_result(fn(*args))
+        return f
+
+    def shutdown(self, **k):
+        pass
+
+
+def test_sampled_checks_batching(tmp_path, monkeypatch):
+    """The sampled seeds' checks: during the run a task of 64 once 64 wait
+    (so few are left for the end); after the stream, once the last
+    classifications are back, every sample left in one round of tasks of at
+    most 64, not a batch before the last classifications and another after
+    them."""
+    import time
+    from types import SimpleNamespace
+
+    def check_items(items, *a):
+        return [(s, {"cause_vector": c, "cause_cpu": c, "fields": []}) for s, _, c in items]
+
+    def classify_items(items, *a):
+        return [(s, {"diffs": d, "cause": "A1", "cause_diffs": [],
+                     "classify": {"path": "vector", "cause_vector": "A1", "sample": True}}) for s, _, d, _ in items]
+    monkeypatch.setattr(sweep, "check_items", check_items)
+    monkeypatch.setattr(sweep, "classify_items", classify_items)
+    pool = _SyncPool()
+    sink = sweep._Blocks(_args(classify="vector", classify_sample=1), 0, lambda: pool, tmp_path, time.perf_counter())
+    sink.check_buf = [(1000 + i, {}, "A1") for i in range(63)]
+    sink._submit_checks()
+    assert pool.log == [] and len(sink.check_buf) == 63
+    sink.check_buf += [(1100 + i, {}, "A1") for i in range(70)]
+    sink._submit_checks()
+    assert pool.log == [("check_items", 64), ("check_items", 64)] and len(sink.check_buf) == 5
+    sink.tick()
+    pool.log.clear()
+    for s in (1, 2, 3):                                 # three mismatches, each sampled when it comes back
+        sink.mismatched(SimpleNamespace(seed=s), ["d"], {"vec": None})
+    sink.finish(4)
+    assert pool.log == [("classify_items", 1), ("classify_items", 1), ("classify_items", 1), ("check_items", 8)]
+    assert sink.classify["checks"] == 136 and "unchecked" not in sink.report()["classify"]
+    sizes = {}
+    for n in (0, 8, 64, 70, 200):
+        pool.log.clear()
+        sink.check_buf = [(i, {}, "A1") for i in range(n)]
+        sink._submit_checks(final=True)
+        sizes[n] = [k for _, k in pool.log]
+    assert sizes == {0: [], 8: [8], 64: [64], 70: [35, 35], 200: [50, 50, 50, 50]} and not sink.check_buf
+
+
 def _drain_supply(sup, kill_after, stall, timeout=240):
     """Consume a Supply, stalling first so the workers block sending full
     batches, and SIGKILL worker 0 once `kill_after` packets have arrived."""

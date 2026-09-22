@@ -167,8 +167,10 @@ vector.
   (reported), a lane whose cycles reached `--horizon` (below it the lane
   applied only the stimulus events the cut schedule keeps: TIME < cycles),
   and any failure of the vector path; and 1 seed in 16, chosen by a hash of
-  the seed, is re-run as a check, up to 256 in one netlist, off the block's
-  path. A check compares the lane's vector word for word with the re-run's
+  the seed, is re-run as a check: 64 to a netlist during the run, the rest
+  in one round once the last classifications are back, off the block's
+  path (the sweep, and each fleet host, still waits for them at its end).
+  A check compares the lane's vector word for word with the re-run's
   readout, and the causes; a disagreement, a digest mismatch, or a vector
   verdict or check that raised exits 2 (the seed is still classified on the
   CPU, but a vector path failing for every seed would otherwise make
@@ -192,11 +194,16 @@ vector.
   verdict's runs (`verdict(runs=)`, also for a vector verdict sent to the
   CPU), and `both` is `cpu` plus ~3% (3.18 against 3.17 G instructions a
   seed, 120 against 116 ms in one run, the same verdicts and diffs). Of the
-  51 ms, 24 ms is the vector
-  path (rebuild 6 ms, digest 0.6 ms, ISS variants 17 ms) and 3.3 s the one
-  check batch of 10 sampled seeds; a batch of 64 costs ~90 ms a seed, so at
-  sweep scale `vector` is ~30 ms per mismatching seed (36 ms on the 347 GPU
-  mismatches, their 24 samples in one batch).
+  51 ms, 24 ms is the vector path (rebuild 6 ms, digest 0.6 ms, ISS variants
+  17 ms) and 3.3 s the one check task of 10 sampled seeds. A check task is
+  one CPU netlist stepped until its slowest lane is done, so a few seeds
+  cost nearly as much as 64 (~90 ms a seed at 64): the 347 GPU mismatches
+  with their 24 samples in one task take 33 ms a seed (the task 3.7 s), and
+  the same samples as two tasks of 12 take 1.7 times the instructions for
+  2.9 and 3.4 s. So the sweep sends a task of 64 whenever 64 samples wait
+  and the rest in one round after the last classifications; it used to send
+  one batch beside the last classifications and another after them, both
+  in the sweep's tail (19 + 5 and 23 + 1 in the 300,000-seed runs).
 
 ## Results (2026-09-18)
 

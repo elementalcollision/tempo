@@ -34,9 +34,11 @@ counts and timing are totals over the sweep, in sweep_report.json at the end
           run); and an exception in the vector path. A deterministic 1 in
           --classify-sample of the other seeds, chosen by a hash of the
           seed, keeps its vector verdict and is re-run on the CPU as a check,
-          up to 256 seeds in one CPU netlist (a netlist costs nearly as much
-          for a few lanes as for 64), off the block's critical path: the
-          checks are reported in sweep_report.json, not the block reports.
+          64 seeds to one CPU netlist during the run (a netlist costs nearly
+          as much for a few lanes as for 64), the rest in one round once the
+          last classifications are back: off the block's critical path (the
+          checks are reported in sweep_report.json, not the block reports),
+          though the sweep waits for them at its end.
   both    (the default for now) the CPU re-run is recorded for every seed,
           and the vector verdict is computed too.
 Wherever both verdicts exist, the vector is compared word by word with the
@@ -79,7 +81,7 @@ CLASSIFY_CHUNK = 64      # mismatching seeds per classification task (one CPU ne
 MODES = ("both", "vector", "cpu")
 VECTOR_MIN_POST = 64     # --classify vector/both: the post-halt window verified (latest change after a HALT ~49 cycles)
 SAMPLE = 16              # --classify vector: 1 in SAMPLE of the seeds with a known vector cause re-run on the CPU
-CHECK_BATCH = whatif.BATCH   # sampled seeds per check task (one CPU netlist)
+CHECK_TASK = 64          # at most this many sampled seeds per check task: one 64-lane word of one CPU netlist
 
 
 def sampled(seed, rate):
@@ -500,13 +502,13 @@ class _Blocks:
 
     def finish(self, parts):
         """After the stream: send what is left in `parts` pieces, wait for
-        everything, then for the sampled seeds' checks."""
+        everything, then send every sampled seed not checked yet in one
+        round (_submit_checks) and wait for the checks."""
         if self.buf:
             k = -(-len(self.buf) // max(1, parts))
             for i in range(0, len(self.buf), k):
                 self._submit(self.buf[i:i + k])
             self.buf = []
-        self._submit_checks()                   # the samples so far, beside the last classifications
         # a task leaves its list only once it is back, so an abort while waiting (SIGTERM, Ctrl-C) leaves it
         # counted: report()'s "unchecked", close_incomplete's "unclassified"
         while self.inflight:
@@ -514,21 +516,32 @@ class _Blocks:
             cf.wait([fut])
             self.inflight.pop(0)
             self._apply(fut, items)
-        self._submit_checks()                   # the samples those brought
+        self._submit_checks(final=True)         # one round, the last classifications' samples included
         while self.check_inflight:
             fut, items = self.check_inflight[0]
             cf.wait([fut])
             self.check_inflight.pop(0)
             self._apply_checks(fut, items)
 
-    def _submit_checks(self, full_only=False):
-        """Send the sampled seeds for their CPU check, CHECK_BATCH per task
-        (only full batches if full_only)."""
+    def _submit_checks(self, final=False):
+        """Send sampled seeds for their CPU check (check_items: one CPU
+        netlist a task, which steps until its slowest lane is done, so a few
+        seeds cost nearly as much as 64). During the run: a task of
+        CHECK_TASK seeds whenever that many wait, so few are left for the
+        end. final (after the stream): all of them, in as few tasks as
+        CHECK_TASK allows, of even size, which the workers run side by side."""
         a = self.a
-        while self.check_buf and (len(self.check_buf) >= CHECK_BATCH or not full_only):
-            items, self.check_buf = self.check_buf[:CHECK_BATCH], self.check_buf[CHECK_BATCH:]
+        n = len(self.check_buf)
+        if final:
+            size = -(-n // max(1, -(-n // CHECK_TASK)))
+        else:
+            size, n = CHECK_TASK, n - n % CHECK_TASK
+        while n > 0:
+            items = self.check_buf[:min(size, n)]
             fut = self._pool_submit(check_items, items, a.len, a.h2c, a.threads, a.netlist, self.time0, a.post,
                                     a.half)
+            self.check_buf = self.check_buf[len(items):]    # only once sent: an abort leaves them "unchecked"
+            n -= len(items)
             self.check_inflight.append((fut, items))
             print(f"   checking {len(items)} sampled vector verdicts on the CPU", flush=True)
 
@@ -573,7 +586,7 @@ class _Blocks:
             if chk is not None and disagrees(chk):
                 print(f"seed {seed}: VECTOR/CPU DISAGREEMENT: fields {chk['fields']}, cause by vector "
                       f"{chk['cause_vector']}, by the CPU re-run {chk['cause_cpu']}", flush=True)
-        self._submit_checks(full_only=True)
+        self._submit_checks()
         for b in sorted(touched):
             self._maybe_record(b)
 
