@@ -328,6 +328,32 @@ def test_step_takes_any_n_as_vecss():
 
 
 @need
+def test_lockstep_unsorted_schedule_past_horizon():
+    """An unsorted schedule whose first event lies past the horizon: the harness (VecISS,
+    fastiss) drops that event and applies the later ones; the lockstep's scalar side runs
+    on the events the harness keeps (harness_events), so the two agree. For a sorted
+    schedule the reference driver applies exactly those events."""
+    w, h2c, t0, th, irq, sch = F.gen_case(11, 30, 1, 1)
+    ev = [(100_000, 19, 1), (5, 20, 1), (9, 21, 1)] + F._as_list(sch)[:50]
+    assert F.harness_events(ev, t0, 500) == ev[1:]
+    assert F.harness_events(sch, t0, 10 ** 9) == F._as_list(sch) and F.harness_events(None, 0, 1) is None
+    r = F.lockstep([(w, h2c, t0, th, irq, ev)], 2, 500)
+    _ok(r)
+    fast, vec = F.FastISS(1, 2, 500), V.VecISS(1, post_cycles=2, max_cycles=500)
+    for iss in (fast, vec):
+        iss.load(0, w, h2c, t0, th, irq, ev)
+        iss.run_until_done()
+    assert fast.snapshot(0) == vec.snapshot(0)
+    from cosim.common import iss_machine
+    from lanes.iss_lockstep import ScalarLane
+    m = iss_machine([int(x) for x in w], list(h2c), t0, th, irq)
+    sl = ScalarLane(m, ev, 2, 500)                   # the reference driver on the list as given ...
+    while sl.state not in (V.DONE, V.TIMEOUT):
+        sl.tick()
+    assert V.machine_snapshot(m) != fast.snapshot(0)     # ... stops at the dropped event: a real difference
+
+
+@need
 def test_step_size_lane_count_and_neighbours():
     """A lane's result does not depend on the step size, the number of lanes or its
     neighbours (lanes stepped one after another in C, cycle by cycle in VecISS)."""

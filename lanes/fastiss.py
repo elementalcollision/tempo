@@ -84,7 +84,7 @@ from tools.tempo import isa                                                     
 from tools.tempo.iss import SerState, ThreadState                                    # noqa: E402
 
 __all__ = ["Unsupported", "available", "reason", "library_path", "FastISS", "make_iss", "engine_name",
-           "REFERENCE", "reference_fingerprint", "lockstep", "harness_compare"]
+           "REFERENCE", "reference_fingerprint", "lockstep", "harness_events", "harness_compare"]
 
 ABI = 1
 CFLAGS = ("-O2", "-shared", "-fPIC", "-ffp-contract=off", "-fvisibility=hidden")
@@ -991,11 +991,27 @@ def _as_list(sched):
     return list(sched)
 
 
+def harness_events(sched, time0, max_cycles):
+    """The (t, pin, level) events the lane harness keeps of a schedule for a lane started
+    at time0: those past TIME (time0 & M32) + max_cycles are dropped, as VecISS drops them
+    when it attaches the schedule (and fastiss.c skips them). For a TIME-sorted schedule
+    (every real one: stim.schedule_packed, make_schedule) the reference driver,
+    cosim.stimulus.iss_run_schedule, applies exactly these: it stops at max_cycles before
+    any dropped event is due. For an unsorted one it stops applying events at the first
+    one not yet due, a dropped one included, while the harness goes on to the later ones."""
+    ev = _as_list(sched)
+    if ev is None:
+        return None
+    horizon = (time0 & M32) + max_cycles
+    return [e for e in ev if e[0] <= horizon]
+
+
 def lockstep(cases, post_cycles=2, max_cycles=16384, every=1, lib=None, snapshots="flat", max_diffs=5,
              labels=None, dict_every=0):
     """Every case (words, h2c, time0, threads, irq_mask, schedule) in its own lane of one
     FastISS and on its own cosim.common.iss_machine, stepped together a cycle at a time
-    (the Machine driven by iss_lockstep.ScalarLane: iss_run_schedule then run(post));
+    (the Machine driven by iss_lockstep.ScalarLane: iss_run_schedule then run(post), on
+    the events the harness keeps of the schedule, harness_events);
     after every cycle (every `every` cycles and at the end) the lane state and the whole
     state are compared: the flat state and memory ("flat"), or VecISS's snapshot dict
     against machine_snapshot ("dict"; with "flat", also every dict_every cycles when
@@ -1011,7 +1027,7 @@ def lockstep(cases, post_cycles=2, max_cycles=16384, every=1, lib=None, snapshot
     for k, (w, h2c, t0, th, irq, sch) in enumerate(cases):
         fast.load(k, w, h2c, t0, th, irq, sch)
         m = iss_machine([int(x) for x in w], list(h2c), t0, th, irq)
-        lanes.append(ScalarLane(m, _as_list(sch), post_cycles, max_cycles))
+        lanes.append(ScalarLane(m, harness_events(sch, t0, max_cycles), post_cycles, max_cycles))
         hcs.append([0, 0, 0])
     bad, checks, diffs = 0, 0, []
 
