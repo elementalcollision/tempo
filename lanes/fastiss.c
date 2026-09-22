@@ -1427,19 +1427,19 @@ EXPORT int32_t fi_load(void *buf, int64_t size, int64_t lane, const uint32_t *wo
 
 /* VecISS.step(n): up to n rounds of the lane state machine on every RUN / POST lane (lane after
    lane: lanes never interact, and the coverage counters are sums). sched_addr[lane] is the address
-   of the lane's schedule. -> lane-cycles stepped, or FI_E* (nothing stepped past a bad lane). */
+   of the lane's schedule. -> lane-cycles stepped, or FI_E* with nothing stepped: every RUN / POST
+   lane is checked before any is stepped. */
 EXPORT int64_t fi_step(void *buf, int64_t size, const uint64_t *sched_addr, int64_t naddr, int64_t n) {
     fi_t F;
     if (!open_buf(buf, size, &F))
         return FI_EBUF;
     if (!sched_addr || MISALIGNED(sched_addr, uint64_t) || naddr != F.h->L || n < 0)
         return FI_EARG;
-    int64_t total = 0;
     for (int64_t l = 0; l < F.h->L; l++) {
         int8_t st = F.state[l];
         if (st != RUN && st != POST)
             continue;
-        lane_t *L = &F.lanes[l];
+        const lane_t *L = &F.lanes[l];
         if (L->th[0].toq_n < 0 || L->th[0].toq_n > TOQ_DEPTH || L->th[1].toq_n < 0 || L->th[1].toq_n > TOQ_DEPTH)
             return FI_EBUF;                               /* the queue's count indexes toq[] */
         const void *sched = (const void *)(uintptr_t)sched_addr[l];
@@ -1447,7 +1447,14 @@ EXPORT int64_t fi_step(void *buf, int64_t size, const uint64_t *sched_addr, int6
             L->sched_ptr > L->sched_n || (L->sched_fmt == SCHED_NONE && L->sched_n != 0) ||
             (L->sched_n > 0 && (!sched || ((uintptr_t)sched & (L->sched_fmt == SCHED_ROWS ? 7 : 3)))))
             return FI_ESCHED;
-        total += step_lane(F.h, L, &F.state[l], &F.cycles[l], sched, n);
+    }
+    int64_t total = 0;
+    for (int64_t l = 0; l < F.h->L; l++) {
+        int8_t st = F.state[l];
+        if (st != RUN && st != POST)
+            continue;
+        total += step_lane(F.h, &F.lanes[l], &F.state[l], &F.cycles[l],
+                           (const void *)(uintptr_t)sched_addr[l], n);
     }
     return total;
 }

@@ -323,6 +323,41 @@ def test_interrupted_load_leaves_no_stale_schedule():
 
 
 @need
+def test_refused_step_steps_nothing_and_failed_load_is_idle():
+    """A step() refused because of one lane (here lane 1, interrupted as fi_load returns: RUN
+    with no schedule address) advances no lane, not even the lanes before it; and a load that
+    fails on its arguments leaves the lane IDLE instead of running its old program."""
+    progs = _progs([90, 91])
+    fast = F.FastISS(2, 2, 16384)
+    for lane, (w, h2c, th, irq, sch) in enumerate(progs):
+        fast.load(lane, w, h2c, 1, th, irq, sch)
+    fast.step(16)
+    before = fast.cycles.copy()
+    real = fast._lib
+
+    class Interrupted:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def fi_load(self, *args):
+            real.fi_load(*args)
+            raise KeyboardInterrupt
+
+    fast._lib = Interrupted()
+    w, h2c, th, irq, sch = progs[1]
+    with pytest.raises(KeyboardInterrupt):
+        fast.load(1, w, h2c, 1, th, irq, sch)
+    fast._lib = real
+    with pytest.raises(RuntimeError, match="bad schedule"):
+        fast.step(16)
+    assert fast.cycles[0] == before[0] and fast.state[0] == V.RUN      # lane 0 was not stepped either
+    w, h2c, th, irq, sch = progs[0]
+    with pytest.raises(AssertionError):
+        fast.load(0, w, [1, 2, 3, 4, 5], 1, th, irq, sch)               # more H2C words than the FIFO holds
+    assert fast.state[0] == V.IDLE
+
+
+@need
 def test_step_takes_any_n_as_vecss():
     """step(n) with n past int64 (which ctypes would wrap silently) runs every lane to its
     end, as VecISS.step(n) does; n <= 0 steps nothing."""

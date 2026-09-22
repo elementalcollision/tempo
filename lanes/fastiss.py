@@ -547,13 +547,20 @@ class FastISS:
         """Reset lane `lane` to the power-on Machine() state and start it exactly as
         cosim.common.iss_machine does (VecISS.load). schedule: None, packed uint32 events
         (lanes.stim.schedule_packed), another integer array of them, or (t, pin, level)
-        triples; it is copied (VecISS copies it into its row store), so the caller may
-        reuse the array; events past TIME (time0 & M32) + max_cycles are dropped, as
-        VecISS drops them."""
+        triples; it is copied at load, so a lane already loaded does not see later changes to
+        the array (VecISS caches a row per array object: to match it, pass a new array for each
+        load, as the workers do); events past TIME (time0 & M32) + max_cycles are dropped, as
+        VecISS drops them. A load that fails, anywhere, leaves the lane IDLE."""
         lane = operator.index(lane)
         if not -self.L <= lane < self.L:
             raise IndexError(f"lane {lane} out of range for {self.L} lanes")
         lane %= self.L
+        # While the lane is reloaded it has no schedule address and is IDLE, so an exception
+        # anywhere below (bad arguments, or a KeyboardInterrupt raised as fi_load returns) leaves
+        # a lane that fi_step does not step or refuses ("bad schedule"), never one still running
+        # its old program or reading events from an array that is freed or shorter than its count.
+        self._sched_addr[lane] = 0
+        self.state[lane] = IDLE
         if isinstance(words, np.ndarray) and words.dtype == np.uint32 and words.ndim == 1 and \
                 words.flags.c_contiguous and words.flags.aligned:
             w = words
@@ -569,12 +576,6 @@ class FastISS:
         fmt, n, arr = self._schedule(schedule, time0)
         addr = 0 if arr is None else arr.ctypes.data
         old = self._sched_keep[lane]            # alive until the lane no longer points at it
-        # While the lane is reloaded it has no schedule address and is IDLE, so an exception
-        # anywhere in here (a KeyboardInterrupt is raised as fi_load returns) leaves a lane that
-        # fi_step does not step or refuses ("bad schedule"), never one whose events are read from
-        # an array that is freed or shorter than the lane's count. A failed load leaves it IDLE.
-        self._sched_addr[lane] = 0
-        self.state[lane] = IDLE
         rc = self._lib.fi_load(self._p, self._size, lane, w.ctypes.data, w.size, h.ctypes.data, h.size, time0,
                                threads, irq, fmt, n)
         if rc != 0:
