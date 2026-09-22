@@ -134,7 +134,8 @@ class Stream:
                                      DONE, "inputs": jobs.inputs_digest of the
                                      image, boot waveform and packed schedule it
                                      ran}. A sink whose mismatched() takes only
-                                     (p, diffs) is called that way.
+                                     (p, diffs), or whose wants_net is false, is
+                                     called that way (net is not built).
         sink.long(p)                 the ISS ran past the stimulus horizon (never loaded)
         sink.net_timeout(p)          the netlist lane did (TIMEOUT)
         sink.error(seed, message)    the program could not be built
@@ -188,7 +189,7 @@ class Stream:
     def run(self, sink, t_start):
         eng, supply, step, L = self.eng, self.supply, self.step, self.L
         tick = getattr(sink, "tick", None)
-        net_arg = _takes_net(sink.mismatched)
+        net_arg = _takes_net(sink.mismatched) and getattr(sink, "wants_net", True)
         queue = collections.deque()
         lane_pk = [None] * L
         held = np.zeros(L, bool)         # lane_pk[i] is not None
@@ -295,7 +296,7 @@ class _Collect:
     def matched(self, p):
         self.matched_n += 1
 
-    def mismatched(self, p, diffs, net=None):
+    def mismatched(self, p, diffs):              # no net: run.main re-runs its mismatches on the CPU
         self.mismatched_l.append((p.seed, diffs))
 
     def long(self, p):

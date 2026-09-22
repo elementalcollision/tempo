@@ -115,3 +115,31 @@ def test_stream_old_sink():
             seen.append((p.seed, len(diffs)))
     lrun.Stream(_Eng(64, vecs), _Supply(pk), 64).run(Old(), 0.0)
     assert seen == [(11, 1), (13, 1)]
+
+
+def test_stream_net_only_when_wanted(monkeypatch):
+    """A sink that takes net but says wants_net = False (lanes.sweep with
+    --classify cpu) is called with (p, diffs), and the net is not built (no
+    inputs digest); run.main's sink does not take net at all."""
+    from lanes import sweep
+    from types import SimpleNamespace
+    pk, vecs = _packets()
+    seen, digests = [], []
+    real = lrun.inputs_digest
+    monkeypatch.setattr(lrun, "inputs_digest", lambda *a: digests.append(1) or real(*a))
+
+    class Sink:
+        wants_net = False
+
+        def matched(self, p):
+            pass
+
+        def mismatched(self, p, diffs, net=None):
+            seen.append((p.seed, net))
+    lrun.Stream(_Eng(64, vecs), _Supply(pk), 64).run(Sink(), 0.0)
+    assert seen == [(11, None), (13, None)] and digests == []
+    assert not lrun._takes_net(lrun._Collect().mismatched)
+    a = SimpleNamespace(classify_sample=16)
+    for mode, wants in (("cpu", False), ("vector", True), ("both", True)):
+        a.classify = mode
+        assert sweep._Blocks(a, 0, lambda: None, None, 0.0).wants_net is wants

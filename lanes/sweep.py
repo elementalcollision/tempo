@@ -393,6 +393,7 @@ class _Blocks:
         self.total = collections.Counter()
         self.new, self.not_reproduced, self.errors, self.classify_errors = [], [], [], []
         self.mode, self.sample = getattr(a, "classify", "cpu"), getattr(a, "classify_sample", SAMPLE)
+        self.wants_net = self.mode != "cpu"     # run.Stream builds a mismatch's net only if it is used
         self.classify = add_summary({}, classify_summary({}, self.mode, self.sample))
         self.check_buf = []               # (seed, net, cause by vector) of sampled seeds not yet sent
         self.check_inflight = []          # (future, items) of check_items tasks
