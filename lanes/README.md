@@ -165,8 +165,11 @@ and a digest of the image, boot waveform and packed schedule it ran, and
   and any failure of the vector path; and 1 seed in 16, chosen by a hash of
   the seed, is re-run as a check, up to 256 in one netlist, off the block's
   path. A check compares the lane's vector word for word with the re-run's
-  readout, and the causes; a disagreement or a digest mismatch exits 2. The
-  vector modes need `--post 64`; with less the sweep falls back to `cpu`.
+  readout, and the causes; a disagreement, a digest mismatch, or a vector
+  verdict or check that raised exits 2 (the seed is still classified on the
+  CPU, but a vector path failing for every seed would otherwise make
+  `vector` a quiet `cpu`). The vector modes need `--post 64`; with less the
+  sweep falls back to `cpu`.
   The recorded fields are the same in every mode; a "classify" summary
   beside them (block reports, `sweep_report.json`, the fleet report) counts
   the paths and lists every disagreement.

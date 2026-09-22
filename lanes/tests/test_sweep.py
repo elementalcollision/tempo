@@ -504,7 +504,7 @@ def test_sample_and_exit_status():
 
     def sink(**k):
         cl = {"disagreements": k.pop("disagreements", []), "digest_mismatches": k.pop("digest_mismatches", []),
-              "check_errors": k.pop("check_errors", [])}
+              "vector_errors": k.pop("vector_errors", []), "check_errors": k.pop("check_errors", [])}
         d = dict(errors=[], classify_errors=[], incomplete={}, total={"seeds": 10}, new=[], not_reproduced=[],
                  classify=cl)
         d.update(k)
@@ -515,6 +515,12 @@ def test_sample_and_exit_status():
     assert sweep.exit_status(sink(not_reproduced=[{"seed": 3}], disagreements=[{"seed": 3}]), 10, []) == 2
     assert sweep.exit_status(sink(digest_mismatches=[{"seed": 3}]), 10, []) == 2
     assert sweep.exit_status(sink(check_errors=[{"seed": 3}]), 10, []) == 2
+    # a vector verdict that raised: the seed was classified on the CPU, but the vector path is not working
+    assert sweep.exit_status(sink(vector_errors=[{"seed": 3, "error": "x"}]), 10, []) == 2
+    # the fleet's test on its merged summary (a summary from before --classify has none of the keys)
+    assert not sweep.classify_failed({}) and not sweep.classify_failed(sweep.classify_summary({}, "vector", 16))
+    for k in ("disagreements", "digest_mismatches", "vector_errors", "check_errors"):
+        assert sweep.classify_failed({k: [{"seed": 3}]})
     assert sweep.exit_status(sink(classify_errors=[{"seed": 3}]), 10, []) == 2
     assert sweep.exit_status(sink(), 12, []) == 2 and sweep.exit_status(sink(), 10, [{"pid": 1}]) == 2
 

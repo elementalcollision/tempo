@@ -25,10 +25,11 @@ The merged fleet_report.json has the totals, every new / not reproduced /
 error / classification-error seed with its host, the incomplete blocks, the
 hosts' "classify" summaries merged (lanes.sweep --classify: verdicts from the
 vectors, CPU re-runs by reason, samples and checks, every disagreement,
-digest mismatch and failed check), summed coverage and categories, and each host's blocks, wall time
-and rate. Exit status as lanes.sweep: 2 if a host failed or reported an
-error, an incomplete block, a vector/CPU disagreement, a digest mismatch or
-a failed check, else 1 if any seed has a new cause or does not reproduce, else 0. A host that fails keeps the blocks it had (reported incomplete, or
+digest mismatch, failed vector verdict and failed check), summed coverage
+and categories, and each host's blocks, wall time and rate. Exit status as
+lanes.sweep: 2 if a host failed or reported an error, an incomplete block, a
+vector/CPU disagreement, a digest mismatch, or a vector verdict or check that
+failed, else 1 if any seed has a new cause or does not reproduce, else 0. A host that fails keeps the blocks it had (reported incomplete, or
 missing); the others go on with the rest. SIGTERM or Ctrl-C stops every host
 (each sweep writes its report, marked aborted) and merges what there is.
 """
@@ -359,15 +360,17 @@ def main(argv=None):
           f"{len(rep['new'])}, not reproduced {len(rep['not_reproduced'])}, errors {len(rep['errors'])}, "
           f"classification errors {len(rep['classify_errors'])}, incomplete blocks {len(rep['incomplete_blocks'])}",
           flush=True)
+    from .sweep import classify_failed
     cl = rep["classify"]
     if cl:
         print(f"classification ({cl.get('mode')}): {cl.get('vector', 0)} verdicts from the lanes' vectors, CPU "
               f"re-runs {cl.get('cpu', {})}, {cl.get('checks', 0)} checked on the CPU, "
               f"{len(cl.get('disagreements', []))} disagreements, {len(cl.get('digest_mismatches', []))} digest "
-              "mismatches", flush=True)
+              f"mismatches, {len(cl.get('vector_errors', []))} vector verdicts and {len(cl.get('check_errors', []))} "
+              "checks that failed", flush=True)
     bad = any(h.failed or h.rc not in (0, 1) for h in hosts) or rep["errors"] or rep["classify_errors"] \
         or rep["incomplete_blocks"] or queue or rep["total"].get("seeds", 0) != rep["seeds"] \
-        or cl.get("disagreements") or cl.get("digest_mismatches") or cl.get("check_errors")
+        or classify_failed(cl)
     if bad:
         return 2
     return 1 if (rep["new"] or rep["not_reproduced"]) else 0

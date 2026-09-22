@@ -52,9 +52,9 @@ seed, and a seed that still fails is reported under "classify_errors" with its
 diffs; a block that cannot complete (a supply worker died, or the sweep was
 aborted) still gets its JSON, marked "incomplete", with what it found. Exit
 status: 2 if any seed could not be built, run or classified, a block is
-incomplete, or the vector and the CPU re-run disagree, a digest differs or a
-sampled check failed; else 1 if a mismatch has a new cause or does not reproduce on the scalar
-re-run; else 0.
+incomplete, or the vector and the CPU re-run disagree, a digest differs, or
+a vector verdict or a sampled check failed (raised); else 1 if a mismatch
+has a new cause or does not reproduce on the scalar re-run; else 0.
 """
 from __future__ import annotations
 
@@ -757,15 +757,24 @@ def _sweep(a, out):
     return exit_status(sink, n_seeds, supply.dead)
 
 
+def classify_failed(cl):
+    """Whether a classify summary (a sweep's, or the fleet's merged one) holds
+    a problem that fails the run: a vector/CPU disagreement, a digest
+    mismatch, a vector verdict that raised (the seed was classified on the
+    CPU, but a vector path that fails for every seed would otherwise turn
+    --classify vector into cpu unnoticed) or a sampled check that failed."""
+    return bool(cl.get("disagreements") or cl.get("digest_mismatches") or cl.get("vector_errors")
+                or cl.get("check_errors"))
+
+
 def exit_status(sink, n_seeds, dead):
     """2 if a seed could not be built, run or classified, a block is
-    incomplete, a supply worker died, or the vector and CPU verdicts disagree,
-    a lane's inputs digest differs from the rebuilt seed's or a sampled check
-    failed; else 1 if a
+    incomplete, a supply worker died, or classify_failed (the vector and CPU
+    verdicts disagree, a lane's inputs digest differs from the rebuilt
+    seed's, a vector verdict or a sampled check failed); else 1 if a
     mismatch has a new cause or does not reproduce on the CPU re-run; else 0."""
-    cl = sink.classify
     if sink.errors or sink.classify_errors or sink.incomplete or dead or sink.total["seeds"] != n_seeds \
-            or cl["disagreements"] or cl["digest_mismatches"] or cl.get("check_errors"):
+            or classify_failed(sink.classify):
         return 2
     return 1 if (sink.new or sink.not_reproduced) else 0
 
