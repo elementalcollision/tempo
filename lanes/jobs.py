@@ -92,17 +92,21 @@ class Job:
 def make_job(args):
     seed, length, h2c_words, threads, horizon = args
     src, words, h2c, uses = fast_make_program(seed, length, set(ALL_OPS), h2c_words, threads, stim=True)
-    # the events of make_schedule(seed, MAX_CYCLES) with t < horizon, as a list of [t, pin, level]
+    # the events of make_schedule(seed, MAX_CYCLES) with t < horizon (all of them for None), as a list
+    # of [t, pin, level]; job.horizon is that cut (0 keeps no event), which whole_schedule relies on
+    horizon = MAX_CYCLES if horizon is None else horizon
     sch = stim.schedule(seed, MAX_CYCLES, keep=horizon).tolist()
     static = collections.Counter(isa.decode(w).mnemonic for w in words if w)
-    return Job(seed, threads, words, h2c, irq_mask_for(seed), sch, horizon or MAX_CYCLES, uses, dict(static), src)
+    return Job(seed, threads, words, h2c, irq_mask_for(seed), sch, horizon, uses, dict(static), src)
 
 
 def whole_schedule(job):
     """The seed's whole stimulus schedule, make_schedule(seed, MAX_CYCLES):
-    job.schedule when the job carries all of it (make_job without a horizon;
-    the same events as [t, pin, level] lists, lanes/tests/test_stim.py), so
-    the classifier does not draw it a second time; else make_schedule."""
+    job.schedule when the job carries all of it (make_job without a horizon,
+    or with one of MAX_CYCLES or more: job.horizon is the cut its schedule
+    was made with; the same events as [t, pin, level] lists,
+    lanes/tests/test_stim.py), so the classifier does not draw it a second
+    time; else make_schedule."""
     if getattr(job, "horizon", 0) >= MAX_CYCLES and getattr(job, "schedule", None) is not None:
         return job.schedule
     from cosim.stimulus import make_schedule                           # noqa: E402

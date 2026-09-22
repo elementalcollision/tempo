@@ -27,3 +27,21 @@ def test_run_chunk_iss_verdicts():
         j = make_job((p.seed, 60, 3, 2, 30_000))
         exp = cmp.from_iss_state(iss_run(j.words, j.h2c, 0, 2, j.schedule, j.irq_mask))
         assert (to_vector(exp, 2) == p.iss).all()
+
+
+def test_whole_schedule_follows_the_cut():
+    """whole_schedule reuses job.schedule only when make_job kept every event:
+    without a horizon (or with MAX_CYCLES) the job carries make_schedule(seed,
+    MAX_CYCLES) itself; with a horizon, 0 included (no event kept), the whole
+    schedule is drawn again."""
+    from cosim.common import MAX_CYCLES
+    from cosim.stimulus import make_schedule
+    from lanes.jobs import whole_schedule
+    full = [list(e) for e in make_schedule(1941, MAX_CYCLES)]
+    for horizon in (None, MAX_CYCLES):
+        j = make_job((1941, 60, 3, 2, horizon))
+        assert j.horizon == MAX_CYCLES and whole_schedule(j) is j.schedule and j.schedule == full
+    for horizon in (0, 1000):
+        j = make_job((1941, 60, 3, 2, horizon))
+        assert j.horizon == horizon and all(e[0] < horizon for e in j.schedule) and len(j.schedule) < len(full)
+        assert [list(e) for e in whole_schedule(j)] == full
