@@ -496,14 +496,18 @@ class _Blocks:
                 self._submit(self.buf[i:i + k])
             self.buf = []
         self._submit_checks()                   # the samples so far, beside the last classifications
+        # a task leaves its list only once it is back, so an abort while waiting (SIGTERM, Ctrl-C) leaves it
+        # counted: report()'s "unchecked", close_incomplete's "unclassified"
         while self.inflight:
-            fut, items = self.inflight.pop(0)
+            fut, items = self.inflight[0]
             cf.wait([fut])
+            self.inflight.pop(0)
             self._apply(fut, items)
         self._submit_checks()                   # the samples those brought
         while self.check_inflight:
-            fut, items = self.check_inflight.pop(0)
+            fut, items = self.check_inflight[0]
             cf.wait([fut])
+            self.check_inflight.pop(0)
             self._apply_checks(fut, items)
 
     def _submit_checks(self, full_only=False):

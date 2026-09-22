@@ -160,6 +160,37 @@ def test_block_whose_report_fails_is_not_lost(tmp_path, monkeypatch, fails):
                                        ["generic_t2_l60_1-4", "generic_t2_l60_5-8"])
 
 
+def test_abort_while_waiting_keeps_the_count(tmp_path, monkeypatch):
+    """SIGTERM or Ctrl-C while finish() waits for a task: the task is still
+    counted, the sampled checks as "unchecked" in the report and the
+    classification in flight (close_incomplete lists its seeds as
+    unclassified)."""
+    import concurrent.futures as cf
+    import time
+
+    class Stuck:                                        # a pool whose tasks never finish
+        def submit(self, fn, *args):
+            return cf.Future()
+
+        def shutdown(self, **k):
+            pass
+
+    def interrupted(fs, *a, **k):                       # what the SIGTERM handler raises in the main thread
+        raise SystemExit(143)
+    sink = sweep._Blocks(_args(classify="vector"), 0, Stuck, tmp_path, time.perf_counter())
+    sink.check_buf = [(s, {"vec": None}, "A1") for s in (1, 2, 3)]
+    monkeypatch.setattr(sweep.cf, "wait", interrupted)
+    with pytest.raises(SystemExit):
+        sink.finish(1)
+    assert sink.report()["classify"]["unchecked"] == 3
+    sink.check_buf, sink.check_inflight = [], []
+    sink.buf = [(4, str(tmp_path / "b"), ["d"], None)]
+    sink._block(4)[1]["queued"].append(4)
+    with pytest.raises(SystemExit):
+        sink.finish(1)
+    assert [[i[0] for i in items] for _, items in sink.inflight] == [[4]]
+
+
 def _drain_supply(sup, kill_after, stall, timeout=240):
     """Consume a Supply, stalling first so the workers block sending full
     batches, and SIGKILL worker 0 once `kill_after` packets have arrived."""
