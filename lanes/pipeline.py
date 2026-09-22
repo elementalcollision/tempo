@@ -1,6 +1,8 @@
 """Streaming program supply for the harness: long-lived worker processes that
-each build programs and run them on one large vectorised ISS, refilling its
-lanes as programs finish, and send finished packets to the main process.
+each build programs and run them on one many-lane ISS (lanes.fastiss, a C
+port of tools/tempo/iss.py, or lanes.iss_vec's VecISS when fastiss is
+unavailable), refilling its lanes as programs finish, and send finished
+packets to the main process.
 
 Why: a worker per chunk of seeds (jobs.run_chunk) restarts the vectorised ISS
 for every chunk and waits for the chunk's slowest program with most lanes
@@ -17,6 +19,11 @@ run. Building a program is also cheaper than jobs.make_job:
     schedule      lanes.stim.schedule_packed straight into the packed format
                   both simulators load
     static counts from the ISS's decode table, vectorised
+    ISS           lanes.fastiss.make_iss: a FastISS when fastiss is available
+                  (built, self-tested, its reference unchanged), else a VecISS,
+                  for the whole worker (never a mix); both give the same
+                  packets and coverage (tests/test_fastiss.py), and the worker's
+                  timing says which one ran ("iss")
 
 Both simulators run the words a worker builds, so a wrong word would never
 show as a mismatch: a sample of the seeds is checked, and a difference fails
@@ -63,6 +70,11 @@ try:                                 # LANES_FASTGEN=0 (or no C compiler): gen.p
     from . import fastgen            # compiled and self-tested on first use, not on import
 except ImportError:
     fastgen = None
+
+try:                                 # LANES_FASTISS=0 (or no C compiler): VecISS, as before
+    from . import fastiss            # compiled and self-tested on first use (make_iss), not on import
+except ImportError:
+    fastiss = None
 
 
 def _assemble_two(src0, src1):
@@ -266,7 +278,9 @@ def worker(cfg, task_conn, out_conn):
     step = cfg.get("iss_step", 16)
     asm_check = cfg.get("asm_check", 64)
     fastgen_check = cfg.get("fastgen_check", FASTGEN_CHECK)
-    iss = VecISS(L, post_cycles=2, max_cycles=horizon)
+    # one engine for the whole worker: FastISS when fastiss is available, else VecISS
+    iss = fastiss.make_iss(L, post_cycles=2, max_cycles=horizon) if fastiss is not None else \
+        VecISS(L, post_cycles=2, max_cycles=horizon)
     lane_job = [None] * L
     free = list(range(L))[::-1]
     pending = collections.deque()
@@ -349,6 +363,7 @@ def worker(cfg, task_conn, out_conn):
     tm["lanes"] = L
     tm["fastgen"] = BUILT_BY["fastgen"]           # programs that came from lanes.fastgen (the rest: gen.py)
     tm["gen_py"] = BUILT_BY["gen.py"]
+    tm["iss"] = getattr(iss, "engine", "VecISS")    # the ISS this worker ran: "fastiss" or "VecISS"
     out_conn.send([Packet(-1, threads, None, None, None, None, "cov", 0, {}, {}, cov={**_cov(iss), "timing": tm,
                                                                                 "uses": dict(uses_total),
                                                                                 "static": dict(static_total)})])

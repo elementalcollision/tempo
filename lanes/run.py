@@ -106,6 +106,7 @@ def _sum_timing(ts):
     out = {k: round(sum(t[k] for t in ts), 1) for k in ("total_s", "build_s", "iss_s", "wait_s", "put_s")}
     out["built"] = sum(t["built"] for t in ts)
     out["built_by_fastgen"] = sum(t.get("fastgen", 0) for t in ts)      # the rest came from gen.py (fallback)
+    out["iss_engines"] = dict(collections.Counter(t.get("iss", "VecISS") for t in ts))   # workers by ISS
     out["iss_lanes"] = ts[0]["lanes"]
     out["build_ms_per_program"] = round(1e3 * out["build_s"] / max(out["built"], 1), 2)
     out["iss_ms_per_program"] = round(1e3 * out["iss_s"] / max(out["built"], 1), 2)
@@ -348,9 +349,11 @@ def print_stream_stats(st, a):
     """The lines run.main prints after its verdict line, from stream_stats."""
     wt = st["workers_timing"]
     if wt:
-        print(f"workers ({a.workers} x {wt['iss_lanes']} ISS lanes): {wt['build_ms_per_program']} ms building and "
-              f"{wt['iss_ms_per_program']} ms of ISS per program; of {wt['total_s']} worker-s, {wt['build_s']} building, "
-              f"{wt['iss_s']} ISS, {wt['wait_s']} waiting for seeds, {wt['put_s']} waiting for the main process")
+        engines = ", ".join(f"{n} {e}" for e, n in sorted(wt.get("iss_engines", {}).items()))
+        print(f"workers ({a.workers} x {wt['iss_lanes']} ISS lanes; {engines}): {wt['build_ms_per_program']} ms "
+              f"building and {wt['iss_ms_per_program']} ms of ISS per program; of {wt['total_s']} worker-s, "
+              f"{wt['build_s']} building, {wt['iss_s']} ISS, {wt['wait_s']} waiting for seeds, "
+              f"{wt['put_s']} waiting for the main process")
     print(f"netlist ({a.netlist}, {a.backend}, {a.lanes} lanes): {st['netlist_useful_lane_cycles']:,} useful lane-cycles "
           f"in {st['netlist_s']:.1f} s = {st['netlist_lane_cycles_per_s'] / 1e6:.2f} M lane-cycles/s "
           f"({st['lane_utilisation']:.0%} of lane-cycles useful; raw {st['netlist_raw_lane_cycles_per_s'] / 1e6:.2f} M); "
