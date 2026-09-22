@@ -409,8 +409,10 @@ class aborting:
         return False
 
 
-# the default vectorised-ISS lanes per worker at most: 8,192 amortizes a VecISS cycle's fixed cost over twice
-# the lanes of 4,096 (a million-seed sweep on the mini 168 s against 173-182 s, ~40 MB more per worker)
+# the default ISS lanes per worker at most. For VecISS (the fallback) 8,192 amortizes a cycle's fixed cost
+# over twice the lanes of 4,096 (a million-seed sweep on the mini 168 s against 173-182 s, ~40 MB more per
+# worker); fastiss's cost per program does not depend on the lane count (0.040 ms of ISS at 1,024 lanes,
+# 0.041 at 8,192: lanes/README.md), so the default is chosen for VecISS
 ISS_LANES_MAX = 8192
 
 
@@ -428,7 +430,8 @@ def add_harness_args(ap):
     ap.add_argument("--step", type=int, default=None, help="netlist cycles between refills (default 64 cpu, 256 mlx)")
     ap.add_argument("--chunk", type=int, default=256, help="seeds per worker request")
     ap.add_argument("--iss-lanes", type=int, default=None,
-                    help=f"vectorised-ISS lanes per worker (default: seeds / (3 x workers), 256..{ISS_LANES_MAX})")
+                    help=f"ISS lanes per worker, fastiss or VecISS (default: seeds / (3 x workers), "
+                         f"256..{ISS_LANES_MAX}: VecISS amortizes a fixed cost per cycle over them, fastiss has none)")
     ap.add_argument("--iss-step", type=int, default=16, help="ISS cycles between refills in a worker")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--nice", type=int, default=0,
