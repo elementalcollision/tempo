@@ -29,9 +29,10 @@ digest mismatch, failed vector verdict and failed check), summed coverage
 and categories, and each host's blocks, wall time and rate. Exit status as
 lanes.sweep: 2 if a host failed or reported an error, an incomplete block, a
 vector/CPU disagreement, a digest mismatch, or a vector verdict or check that
-failed, else 1 if any seed has a new cause or does not reproduce, else 0. A host that fails keeps the blocks it had (reported incomplete, or
-missing); the others go on with the rest. SIGTERM or Ctrl-C stops every host
-(each sweep writes its report, marked aborted) and merges what there is.
+failed, else 1 if any seed has a new cause or does not reproduce, else 0. A
+host that fails keeps the blocks it had (reported incomplete, or missing);
+the others go on with the rest. SIGTERM or Ctrl-C stops every host (each
+sweep writes its report, marked aborted) and merges what there is.
 """
 from __future__ import annotations
 

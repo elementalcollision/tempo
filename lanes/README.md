@@ -139,8 +139,12 @@ Classifying from the lane (`sweep.py --classify`, 2026-09-21). The re-run
 used to be the netlist state the variants are tried against, but the lane
 of the main run already holds that state: `run.Stream` hands the sink, with
 each mismatch, the readout vector it compared, the lane's cycles to DONE
-and a digest of the image, boot waveform and packed schedule it ran, and
-`whatif.vector_verdict` tries the variants against the vector.
+and a digest of the image, boot waveform and packed schedule the lane was
+given (its packet's: a packet carrying another seed's inputs is caught
+there, an engine that loads a lane wrongly is not; one injected that way
+got the vector verdict "new", went to the CPU re-run and was reported as a
+disagreement), and `whatif.vector_verdict` tries the variants against the
+vector.
 - **Why it is exact.** Nothing compared changes once a lane is DONE. The
   core is halted and the host port idle; the edge hash stops at DONE; the
   one writer left, the timed-output queue (POUT), fires at most ~49 cycles

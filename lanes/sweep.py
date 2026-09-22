@@ -26,8 +26,9 @@ counts and timing are totals over the sweep, in sweep_report.json at the end
           The CPU re-run still runs, and gives the recorded verdict, for: a
           vector verdict "base" or "new" (so those mean what they always
           meant, and "new" keeps the edge-list diffs); a lane whose inputs
-          digest (the image, boot waveform and packed schedule it ran) differs
-          from the rebuilt seed's; a lane whose cycles from load to DONE
+          digest (of the image, boot waveform and packed schedule the lane was
+          given: its Packet's, not read back from the engine) differs from
+          the rebuilt seed's; a lane whose cycles from load to DONE
           reached --horizon (TIME < cycles, so a lane below it applied only
           stimulus events the horizon keeps: its run is the whole-schedule
           run); and an exception in the vector path. A deterministic 1 in
@@ -564,7 +565,7 @@ class _Blocks:
             if info.get("sample"):
                 self.check_buf.append((seed, nets[seed], info["cause_vector"]))
             if "digest" in info:
-                print(f"seed {seed}: INPUTS DIGEST MISMATCH: the lane ran {info['digest']['lane']}, the rebuilt "
+                print(f"seed {seed}: INPUTS DIGEST MISMATCH: the lane was given {info['digest']['lane']}, the rebuilt "
                       f"seed gives {info['digest']['rebuilt']} (classified on the CPU)", flush=True)
             if "error" in info:
                 print(f"seed {seed}: the vector verdict failed (classified on the CPU): {info['error']}", flush=True)

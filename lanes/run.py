@@ -132,8 +132,10 @@ class Stream:
                                      lane's readout vector (a copy), "threads",
                                      "cycles": the lane's cycles from its load to
                                      DONE, "inputs": jobs.inputs_digest of the
-                                     image, boot waveform and packed schedule it
-                                     ran}. A sink whose mismatched() takes only
+                                     image, boot waveform and packed schedule
+                                     the lane was given (the Packet's; an
+                                     engine that loads a lane wrongly is not
+                                     seen here)}. A sink whose mismatched() takes only
                                      (p, diffs), or whose wants_net is false, is
                                      called that way (net is not built).
         sink.long(p)                 the ISS ran past the stimulus horizon (never loaded)
