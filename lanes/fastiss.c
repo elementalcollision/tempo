@@ -15,7 +15,8 @@
  * every cycle) and with VecISS (readout vectors, status, cycles, coverage).
  *
  * State lives in one buffer the caller owns (no heap; the only globals are
- * constant tables), laid out as
+ * constant tables, the decode table among them, built once when the library
+ * is loaded), laid out as
  *
  *     fi_hdr_t | int8_t state[L] | int64_t cycles[L] | lane_t lanes[L]
  *
@@ -28,8 +29,16 @@
  * byte address a is bits 8 * (a & 3) of word a >> 2, as iss.py's little-endian
  * bytearray, whatever the host's byte order.
  *
- * Every entry point checks the buffer's header and its arguments and returns
- * a negative FI_E* code rather than touch memory it was not given.
+ * Every entry point checks the buffer's whole header (magic, ABI, layout,
+ * post_cycles and max_cycles; it holds nothing else execution reads but the
+ * coverage counters) and its arguments (pointers present and aligned for
+ * their type, counts, lane numbers) and returns a negative FI_E* code rather
+ * than touch memory it was not given. A lane's contents are the port's own:
+ * only fi_load and fi_step write them (the wrapper's views of them are
+ * read-only), and fi_step checks the fields that index memory (the
+ * schedule's, the timed-output queue's count) before it steps a lane; the
+ * rest of a lane is trusted. The counters the wrapper exposes writable
+ * (cycles, coverage) wrap modulo 2**64 as VecISS's numpy int64 arrays do.
  *
  * Build: cc -O2 -shared -fPIC -ffp-contract=off -fvisibility=hidden (there is
  * no floating point). -DFI_MUTANT=k plants test fault k, for the tests that
@@ -147,6 +156,11 @@ static void build_decode(uint8_t dec[1024]) {
 
 static inline int decode_key(uint32_t w) { return (int)(((w >> 22) & 0x3F0u) | ((w >> 16) & 0xFu)); }
 
+/* the decode table execute uses (and fi_decode_table returns for the checks): built when the library
+   is loaded, never written after, so no buffer a caller hands in can change how a word decodes */
+static uint8_t DEC[1024];
+__attribute__((constructor)) static void init_decode(void) { build_decode(DEC); }
+
 /* ==========================================================================
  * State (iss.py ThreadState, SerState, Machine; VecISS's harness fields)
  * ========================================================================== */
@@ -212,10 +226,18 @@ typedef struct {
     int64_t size, off_state, off_cycles, off_lanes, lane_size;
     int64_t cov_retired[2 * NMN];    /* [mnemonic * 2 + thread]: completed attempts */
     int64_t cov_blocked[NMN];        /* attempts that did not complete, both threads */
-    uint8_t dec[1024];
 } fi_hdr_t;
 
 static inline int64_t align64(int64_t x) { return (x + 63) & ~INT64_C(63); }
+
+/* a pointer a caller passed is misaligned for its type T (dereferencing it would be undefined) */
+#define MISALIGNED(p, T) (((uintptr_t)(p) & (_Alignof(T) - 1)) != 0)
+
+/* post_cycles and max_cycles in the ranges fi_init takes (FastISS's, and VecISS's in practice) */
+static inline int cycles_ok(int64_t post_cycles, int64_t max_cycles) {
+    return post_cycles >= 0 && post_cycles <= (INT64_C(1) << 31) && max_cycles >= 0 &&
+           max_cycles <= (INT64_C(1) << 40);
+}
 
 /* the layout for L lanes: {size, off_state, off_cycles, off_lanes}; 0 when L is out of range */
 static int layout(int64_t L, int64_t out[4]) {
@@ -238,7 +260,8 @@ typedef struct {
     lane_t *lanes;
 } fi_t;
 
-/* the buffer's parts, or 0 when its header is not a valid one of at most `size` bytes */
+/* the buffer's parts, or 0 when its header is not a valid one of at most `size` bytes: every field
+   but the coverage counters is checked */
 static int open_buf(const void *cbuf, int64_t size, fi_t *F) {
     char *buf = (char *)(uintptr_t)cbuf;                  /* read-only callers only read through F */
     if (!buf || ((uintptr_t)buf & 7) || size < (int64_t)sizeof(fi_hdr_t))
@@ -247,7 +270,7 @@ static int open_buf(const void *cbuf, int64_t size, fi_t *F) {
     int64_t lay[4];
     if (h->magic != FI_MAGIC || h->abi != FI_ABI || !layout(h->L, lay) || h->size != lay[0] ||
         h->off_state != lay[1] || h->off_cycles != lay[2] || h->off_lanes != lay[3] ||
-        h->lane_size != (int64_t)sizeof(lane_t) || size < h->size)
+        h->lane_size != (int64_t)sizeof(lane_t) || size < h->size || !cycles_ok(h->post_cycles, h->max_cycles))
         return 0;
     F->h = h;
     F->state = (int8_t *)(buf + h->off_state);
@@ -265,6 +288,9 @@ static inline int64_t sext(int64_t v, int bits) {          /* isa.sign_extend(v,
     return ((v & ((INT64_C(1) << bits) - 1)) ^ sb) - sb;
 }
 static inline int64_t s32(int64_t v) { return sext(v, 32); }
+
+/* += 1 modulo 2**64 (numpy's int64 +=): the cycles and coverage counters are writable from outside */
+static inline void inc(int64_t *p) { *p = (int64_t)((uint64_t)*p + 1); }
 
 /* Python's floor >> of an int64 (C's >> of a negative value is implementation-defined) */
 static inline int64_t sar(int64_t x, int s) { return x >= 0 ? x >> s : ~((~x) >> s); }
@@ -892,7 +918,7 @@ static void execute(fi_hdr_t *H, lane_t *L, int tid) {
         return;                                           /* idle turn */
     }
 
-    int mn = H->dec[decode_key(instr)];
+    int mn = DEC[decode_key(instr)];
     const int64_t w = instr;
     const int64_t rd = (w >> 23) & 7, rs = (w >> 20) & 7, rt = (w >> 17) & 7, f = (w >> 16) & 1;
     const int64_t imm = w & 0xFFFF, simm = sext(imm, 16);
@@ -1143,7 +1169,7 @@ static void execute(fi_hdr_t *H, lane_t *L, int tid) {
     case ILL_SER:
     case ILL_SYS: W(th, rd, 0); break;
     case ILL_CRC: W(th, rd, crc_value(th) & M32); break;
-    default: break;                                       /* unreachable: dec holds ids < NMN */
+    default: break;                                       /* unreachable: DEC holds ids < NMN */
     }
 
     if (done) {
@@ -1152,12 +1178,12 @@ static void execute(fi_hdr_t *H, lane_t *L, int tid) {
         th->retired += 1;
         th->step_arm = 0;
         if (!(mutant(3) && mn == WAITT))
-            H->cov_retired[mn * 2 + tid]++;
+            inc(&H->cov_retired[mn * 2 + tid]);
     } else {
         th->ir = w;
         th->ir_valid = 1;
         if (!(mutant(3) && mn == WAITT))
-            H->cov_blocked[mn]++;
+            inc(&H->cov_blocked[mn]);
     }
 }
 
@@ -1242,10 +1268,10 @@ static int64_t step_lane(fi_hdr_t *H, lane_t *L, int8_t *state, int64_t *cycles,
             apply_schedule(L, sched);
             L->run_cycles++;
             step_cycle(H, L);
-            (*cycles)++;
+            inc(cycles);
         } else if (*state == POST) {
             step_cycle(H, L);
-            (*cycles)++;
+            inc(cycles);
             L->post_count++;
             if (L->post_count >= H->post_cycles - (mutant(5) ? 1 : 0))
                 *state = DONE;
@@ -1280,7 +1306,7 @@ EXPORT int32_t fi_vlen(void) { return VLEN; }
 
 /* the mnemonic id's name and isa.OPCODE_TABLE entry (sub, f: -1 for None); NULL past the end */
 EXPORT const char *fi_mnemonic(int32_t id, int32_t *opcode, int32_t *sub, int32_t *f) {
-    if (id < 0 || id >= NMN)
+    if (id < 0 || id >= NMN || MISALIGNED(opcode, int32_t) || MISALIGNED(sub, int32_t) || MISALIGNED(f, int32_t))
         return NULL;
     if (opcode)
         *opcode = MN_DEFS[id].opcode;
@@ -1293,7 +1319,7 @@ EXPORT const char *fi_mnemonic(int32_t id, int32_t *opcode, int32_t *sub, int32_
 
 EXPORT void fi_decode_table(uint8_t *out) {
     if (out)
-        build_decode(out);
+        memcpy(out, DEC, sizeof DEC);
 }
 
 /* sizes and offsets the wrapper builds its views from: see the names */
@@ -1308,7 +1334,7 @@ EXPORT const char *fi_layout_name(int32_t i) { return (i >= 0 && i < N_LAYOUT) ?
 
 EXPORT int32_t fi_layout(int64_t L, int64_t *out, int32_t cap) {
     int64_t lay[4];
-    if (!out || cap < N_LAYOUT || !layout(L, lay))
+    if (!out || MISALIGNED(out, int64_t) || cap < N_LAYOUT || !layout(L, lay))
         return FI_EARG;
     int64_t v[] = {
         lay[0], lay[1], lay[2], lay[3], (int64_t)sizeof(lane_t),
@@ -1333,7 +1359,7 @@ EXPORT int32_t fi_init(void *buf, int64_t size, int64_t L, int64_t post_cycles, 
     int64_t lay[4];
     if (!buf || ((uintptr_t)buf & 63) || !layout(L, lay) || size < lay[0])
         return FI_EARG;
-    if (post_cycles < 0 || post_cycles > (INT64_C(1) << 31) || max_cycles < 0 || max_cycles > (INT64_C(1) << 40))
+    if (!cycles_ok(post_cycles, max_cycles))
         return FI_EARG;
     memset(buf, 0, (size_t)lay[0]);
     fi_hdr_t *h = (fi_hdr_t *)buf;
@@ -1347,7 +1373,6 @@ EXPORT int32_t fi_init(void *buf, int64_t size, int64_t L, int64_t post_cycles, 
     h->off_cycles = lay[2];
     h->off_lanes = lay[3];
     h->lane_size = (int64_t)sizeof(lane_t);
-    build_decode(h->dec);
     return FI_OK;
 }
 
@@ -1364,7 +1389,8 @@ EXPORT int32_t fi_load(void *buf, int64_t size, int64_t lane, const uint32_t *wo
         return FI_EBUF;
     if (lane < 0 || lane >= F.h->L)
         return FI_ELANE;
-    if (nwords < 0 || (nwords > 0 && !words) || nh2c < 0 || nh2c > FIFO_DEPTH || (nh2c > 0 && !h2c) ||
+    if (nwords < 0 || (nwords > 0 && (!words || MISALIGNED(words, uint32_t))) || nh2c < 0 || nh2c > FIFO_DEPTH ||
+        (nh2c > 0 && (!h2c || MISALIGNED(h2c, uint32_t))) ||
         irq_mask < 0 || irq_mask > 0x3FF || sched_fmt < SCHED_NONE || sched_fmt > SCHED_ROWS || nsched < 0 ||
         (sched_fmt == SCHED_NONE && nsched != 0))
         return FI_EARG;
@@ -1406,7 +1432,7 @@ EXPORT int64_t fi_step(void *buf, int64_t size, const uint64_t *sched_addr, int6
     fi_t F;
     if (!open_buf(buf, size, &F))
         return FI_EBUF;
-    if (!sched_addr || naddr != F.h->L || n < 0)
+    if (!sched_addr || MISALIGNED(sched_addr, uint64_t) || naddr != F.h->L || n < 0)
         return FI_EARG;
     int64_t total = 0;
     for (int64_t l = 0; l < F.h->L; l++) {
@@ -1414,6 +1440,8 @@ EXPORT int64_t fi_step(void *buf, int64_t size, const uint64_t *sched_addr, int6
         if (st != RUN && st != POST)
             continue;
         lane_t *L = &F.lanes[l];
+        if (L->th[0].toq_n < 0 || L->th[0].toq_n > TOQ_DEPTH || L->th[1].toq_n < 0 || L->th[1].toq_n > TOQ_DEPTH)
+            return FI_EBUF;                               /* the queue's count indexes toq[] */
         const void *sched = (const void *)(uintptr_t)sched_addr[l];
         if (L->sched_fmt < SCHED_NONE || L->sched_fmt > SCHED_ROWS || L->sched_n < 0 || L->sched_ptr < 0 ||
             L->sched_ptr > L->sched_n || (L->sched_fmt == SCHED_NONE && L->sched_n != 0) ||
@@ -1431,7 +1459,7 @@ EXPORT int32_t fi_readout(const void *buf, int64_t size, const int64_t *lanes, i
     fi_t F;
     if (!open_buf(buf, size, &F))
         return FI_EBUF;
-    if (n < 0 || (n > 0 && (!lanes || !out)))
+    if (n < 0 || (n > 0 && (!lanes || !out || MISALIGNED(lanes, int64_t) || MISALIGNED(out, uint32_t))))
         return FI_EARG;
     for (int64_t r = 0; r < n; r++)
         if (lanes[r] < 0 || lanes[r] >= F.h->L)
@@ -1572,6 +1600,8 @@ static const lane_t ZERO_LANE = {0};
 
 /* the flat state's (group, name) entries -> their number (all of them are written when cap allows) */
 EXPORT int64_t fi_flat_names(int32_t *grp, const char **names, int64_t cap) {
+    if (MISALIGNED(grp, int32_t) || MISALIGNED(names, const char *))
+        return FI_EARG;
     flat_t f = {NULL, grp, names, 0, cap < 0 ? 0 : cap};
     flatten(&f, &ZERO_LANE);
     return f.n;
@@ -1584,7 +1614,7 @@ EXPORT int64_t fi_flat(const void *buf, int64_t size, int64_t lane, int64_t *out
         return FI_EBUF;
     if (lane < 0 || lane >= F.h->L)
         return FI_ELANE;
-    if (!out || cap < 0)
+    if (!out || MISALIGNED(out, int64_t) || cap < 0)
         return FI_EARG;
     flat_t f = {out, NULL, NULL, 0, cap};
     flatten(&f, &F.lanes[lane]);

@@ -343,6 +343,113 @@ def test_c_side_checks():
     assert lib.fi_step(bad.ctypes.data, fast._size, fast._sched_addr.ctypes.data, 2, 1) == -2
 
 
+@need
+def test_header_checked_by_every_entry_point():
+    """Every field of the buffer's header but the coverage counters is checked by every
+    entry point: a corrupt one (post_cycles and max_cycles too) is FI_EBUF, never a
+    changed run. Nothing else in the buffer outside the lanes steers execution (the decode
+    table is the library's, not a header field): bytes between the counters and the
+    state changed at will change nothing."""
+    w, h2c, th, irq, sch = _progs([80])[0]
+    fast, ref = F.FastISS(2, 2, 400), F.FastISS(2, 2, 400)
+    lib = fast._lib
+    hdr = fast._state_mem[:80].view(np.int64)
+    assert fast._lay["hdr.cov_retired"] == 80
+    lanes = np.zeros(1, np.int64)
+    vec = np.zeros((1, F.R.VLEN), np.uint32)
+    flat = np.zeros(F._NFLAT, np.int64)
+
+    def calls():
+        return (lib.fi_step(fast._p, fast._size, fast._sched_addr.ctypes.data, 2, 0),
+                lib.fi_load(fast._p, fast._size, 1, None, 0, None, 0, 0, 1, 0, 0, 0),
+                lib.fi_readout(fast._p, fast._size, lanes.ctypes.data, 1, vec.ctypes.data),
+                lib.fi_flat(fast._p, fast._size, 0, flat.ctypes.data, F._NFLAT))
+    # magic, abi, L, post_cycles, max_cycles, size, off_state, off_cycles, off_lanes, lane_size
+    corrupt = {0: [0], 1: [2], 2: [0, 3], 3: [-1, (1 << 31) + 1], 4: [-1, (1 << 40) + 1], 5: [fast._size + 64],
+               6: [0], 7: [8], 8: [8], 9: [8]}
+    for i, values in corrupt.items():
+        keep = int(hdr[i])
+        for v in values:
+            hdr[i] = v
+            assert calls() == (-2, -2, -2, -2), (i, v)
+        hdr[i] = keep
+    assert calls() == (0, 0, 0, F._NFLAT)
+    end = fast._lay["hdr.cov_blocked"] + 8 * F.NMN               # where the header used to keep a decode table
+    assert end <= fast._lay["off_state"]
+    fast._state_mem[end:fast._lay["off_state"]] = 0xFF
+    for iss in (fast, ref):
+        iss.load(0, w, h2c, 1, th, irq, sch)
+        iss.state[1] = V.IDLE
+        iss.run_until_done()
+    assert fast.flat(0) == ref.flat(0) and fast.cycles[0] == ref.cycles[0]
+    assert np.array_equal(fast.cov_retired, ref.cov_retired) and np.array_equal(fast.cov_blocked, ref.cov_blocked)
+
+
+@need
+def test_queue_count_checked_before_stepping():
+    """fi_step checks the lane fields that index memory before it steps a lane: a timed-output
+    queue count outside 0..2 (only a raw write into the buffer makes one) is FI_EBUF."""
+    w, h2c, th, irq, sch = _progs([82])[0]
+    fast = F.FastISS(1, 2, 400)
+    fast.load(0, w, h2c, 1, th, irq, sch)
+    toq_n = fast._lay["off_lanes"] + fast._lay["lane.th"] + 8 * (len(F._TH_NAMES) + 8)   # after scalars, regs
+    for t in (0, 1):
+        at = toq_n + t * fast._lay["th_size"]
+        cell = fast._state_mem[at:at + 8].view(np.int64)
+        keep = int(cell[0])
+        for v in (-3, 3):
+            cell[0] = v
+            assert dict(zip(F._FLAT, fast.flat(0)))[(1 + t, "toq#n")] == v
+            with pytest.raises(RuntimeError, match="bad state buffer"):
+                fast.step(1)
+        cell[0] = keep
+    assert fast.cycles[0] == 0
+    fast.step(1)
+    assert fast.cycles[0] == 1
+
+
+@need
+def test_counters_wrap_as_vecss():
+    """The counters the wrapper exposes writable (cycles, coverage) wrap at 2**63 as
+    VecISS's int64 arrays do (no signed overflow in C)."""
+    w, h2c, th, irq, sch = _progs([81])[0]
+    fast, vec = F.FastISS(1, 2, 16384), V.VecISS(1, post_cycles=2, max_cycles=16384)
+    big = np.iinfo(np.int64).max
+    for iss in (fast, vec):
+        iss.load(0, w, h2c, 1, th, irq, sch)
+        iss.cycles[0] = big
+        iss.cov_retired[:] = big
+        iss.cov_blocked[:] = big
+        iss.step(40)
+    assert fast.cycles[0] == vec.cycles[0] == np.iinfo(np.int64).min + 39
+    assert np.array_equal(fast.cov_retired, vec.cov_retired) and np.array_equal(fast.cov_blocked, vec.cov_blocked)
+    assert (fast.cov_retired < 0).any()
+
+
+@need
+def test_misaligned_pointers_refused():
+    """Every entry point refuses a pointer misaligned for its type (FI_EARG; for
+    fi_mnemonic NULL) instead of dereferencing it, as fi_step refuses a misaligned schedule."""
+    fast = F.FastISS(2, 2, 400)
+    lib = fast._lib
+    raw = np.zeros(1 << 16, np.uint8)
+    a = raw.ctypes.data + (-raw.ctypes.data) % 64               # 64-aligned scratch memory
+    p, n = fast._p, fast._size
+    assert lib.fi_load(p, n, 0, a + 1, 4, None, 0, 0, 1, 0, 0, 0) == -1           # words
+    assert lib.fi_load(p, n, 0, a, 4, a + 4096 + 2, 2, 0, 1, 0, 0, 0) == -1       # h2c
+    assert lib.fi_load(p, n, 0, a, 4, a + 4096 + 4, 2, 0, 1, 0, 0, 0) == 0
+    assert lib.fi_readout(p, n, a + 4, 1, a + 8192) == -1                          # lanes (int64)
+    assert lib.fi_readout(p, n, a, 1, a + 8192 + 2) == -1                          # out (uint32)
+    assert lib.fi_readout(p, n, a, 1, a + 8192) == 0
+    assert lib.fi_flat(p, n, 0, a + 8192 + 4, F._NFLAT) == -1
+    assert lib.fi_flat(p, n, 0, a + 8192, F._NFLAT) == F._NFLAT
+    assert lib.fi_step(p, n, fast._sched_addr.ctypes.data + 4, 2, 1) == -1
+    assert lib.fi_layout(2, a + 4, 64) == -1 and lib.fi_layout(2, a, 64) == len(F._LAYOUT_NAMES)
+    assert lib.fi_flat_names(a + 2, None, 0) == -1 and lib.fi_flat_names(None, a + 4, 0) == -1
+    assert lib.fi_flat_names(None, None, 0) == F._NFLAT
+    assert lib.fi_mnemonic(0, a + 2, None, None) is None and lib.fi_mnemonic(0, a, None, None) == b"NOP"
+
+
 def test_keep_events_is_vecss():
     with pytest.raises(F.Unsupported):
         F.FastISS(4, 2, 100, keep_events=True)
