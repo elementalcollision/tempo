@@ -75,19 +75,15 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
-import platform
 import random
-import shutil
-import signal
 import struct
-import subprocess
 import sys
 import threading
 import time
-import uuid
 from pathlib import Path
 
 from .paths import ROOT  # noqa: F401  (tools.tempo and test/cosim importable)
+from . import cbuild
 from cosim.gen import Gen, FIFO_DEPTH, gen_kwargs, ALL_OPS          # noqa: E402
 from cosim.common import T1_ORG, DATA_WORD0                          # noqa: E402
 
@@ -152,10 +148,7 @@ class Unsupported(Exception):
     the Python path (gen.py + an assembler)."""
 
 
-class _Unavailable(Exception):
-    def __init__(self, msg, quiet=False):
-        super().__init__(msg)
-        self.quiet = quiet
+_Unavailable = cbuild.Unavailable
 
 
 class _Result(ctypes.Structure):
@@ -190,39 +183,21 @@ _FLAGS_CACHE = {}
 # build, load, self-test
 # --------------------------------------------------------------------------
 
+# the build: lanes.cbuild's functions with fastgen's source, prefix, compiler variable, flags and ABI
+# (module-level, so the tests can replace any of them)
+
 def _cache_dirs():
-    yield Path(__file__).resolve().parent / "build"
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    yield Path(base) / "lanes"
+    return cbuild.cache_dirs()
 
 
 def _compiler():
-    cc = os.environ.get("LANES_FASTGEN_CC") or shutil.which("cc")
-    if not cc:
-        raise _Unavailable("no C compiler (cc not found on PATH)")
-    try:
-        ver = subprocess.run([cc, "--version"], capture_output=True, timeout=120)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise _Unavailable(f"C compiler {cc!r} not usable: {e}")
-    if ver.returncode != 0:
-        raise _Unavailable(f"C compiler {cc!r} not usable: --version exited with {ver.returncode}")
-    return cc, ver.stdout + ver.stderr
+    return cbuild.compiler("LANES_FASTGEN_CC")
 
 
 def _build_name():
     """(compiler, source bytes, cache file name): the name hashes the source, the
     compiler's identity, the platform, the flags and the ABI."""
-    try:
-        src = SRC.read_bytes()
-    except OSError as e:
-        raise _Unavailable(f"cannot read {SRC}: {e}")
-    cc, ident = _compiler()
-    h = hashlib.sha256()
-    for part in (src, cc.encode(), ident, sys.platform.encode(), platform.machine().encode(),
-                 platform.platform().encode(), " ".join(CFLAGS).encode(), str(ABI).encode()):
-        h.update(part)
-        h.update(b"\0")
-    return cc, src, f"fastgen-{h.hexdigest()[:24]}{'.dll' if sys.platform == 'win32' else '.so'}"
+    return cbuild.build_name(SRC, "fastgen", _compiler, CFLAGS, ABI)
 
 
 _BUILD_TIMEOUT = 600          # seconds for one compile
@@ -230,87 +205,20 @@ _STALE_TMP = 3600             # seconds: a builder's temporary file this old was
 
 
 def _sweep(d):
-    """Remove temporary files that builds killed mid-compile left in d (SIGKILL, a
-    worker's os._exit, a compiler still writing after its parent went)."""
-    now = time.time()
-    try:
-        tmps = list(d.glob(".fastgen-*.tmp"))
-    except OSError:
-        return
-    for f in tmps:
-        try:
-            if now - f.stat().st_mtime > _STALE_TMP:
-                f.unlink()
-        except OSError:
-            pass
+    """Remove temporary files that builds killed mid-compile left in d."""
+    cbuild.sweep(d, "fastgen", _STALE_TMP)
 
 
 def _compile(cmd, src):
     """Run cmd with src on stdin -> (returncode, output); on a timeout the compiler's
     whole process group (driver, cc1, ld) is killed, not only the driver."""
-    posix = os.name == "posix"
-    try:
-        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             start_new_session=posix)
-    except OSError as e:
-        raise _Unavailable(f"build failed: {' '.join(cmd)}: {e}")
-    try:
-        out, _ = p.communicate(src, timeout=_BUILD_TIMEOUT)
-    except BaseException as e:             # the timeout, or KeyboardInterrupt
-        try:
-            if posix:
-                os.killpg(p.pid, signal.SIGKILL)
-            else:
-                p.kill()
-        except OSError:
-            pass
-        p.wait()
-        if isinstance(e, subprocess.TimeoutExpired):
-            raise _Unavailable(f"build failed: {' '.join(cmd)}: no result after {_BUILD_TIMEOUT} s")
-        raise
-    return p.returncode, out
+    return cbuild.run_compiler(cmd, src, _BUILD_TIMEOUT)
 
 
 def _build():
     """The compiled library's path: a build cached in any of the cache directories, or
     one compiled now into the first writable one."""
-    cc, src, name = _build_name()
-    dirs = list(_cache_dirs())
-    for d in dirs:
-        if (d / name).is_file():
-            _sweep(d)
-            return d / name
-    errors = []
-    for d in dirs:
-        path = d / name
-        try:
-            d.mkdir(parents=True, exist_ok=True)
-            _sweep(d)
-            tmp = d / f".{name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
-            with open(tmp, "xb"):          # writable? (mkdir succeeds on an existing read-only directory)
-                pass
-        except OSError as e:
-            errors.append(f"{d}: {e}")
-            continue
-        try:
-            # the bytes hashed above, from stdin: an edit saved meanwhile is not cached under this name
-            cmd = [cc, *CFLAGS, "-x", "c", "-o", str(tmp), "-"]
-            rc, out = _compile(cmd, src)
-            if rc != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
-                tail = out.decode(errors="replace").strip().splitlines()[-8:]
-                raise _Unavailable(f"build failed ({' '.join(cmd)}): " + " | ".join(tail))
-            try:
-                os.replace(tmp, path)           # atomic: concurrent builders all rename identical files
-            except OSError as e:
-                errors.append(f"{d}: {e}")
-                continue
-            return path
-        finally:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-    raise _Unavailable("no writable cache directory for the build: " + "; ".join(errors))
+    return cbuild.build(_build_name, _cache_dirs, _sweep, _compile, CFLAGS)
 
 
 def _bind(lib):
@@ -378,24 +286,7 @@ _SELF_TEST = (
 
 def _top_level_source(data, names):
     """The source of the top-level functions / classes / assignments called names."""
-    import ast
-    text = data.decode()
-    tree = ast.parse(text)
-    parts = []
-    for n in names:
-        seg = None
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                hit = node.name == n
-            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                hit = any(isinstance(x, ast.Name) and x.id == n for t in targets for x in ast.walk(t))
-            else:
-                hit = False
-            if hit:
-                seg = ast.get_source_segment(text, node)
-        parts.append(f"{n}: {seg}")
-    return "\n".join(parts).encode()
+    return cbuild.top_level_source(data, names)
 
 
 def reference_fingerprint():
