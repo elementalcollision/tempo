@@ -33,7 +33,7 @@ on:
 
 env:
   # RETRACE is pinned to a reviewed commit; bump deliberately.
-  RETRACE_SHA: 00910882a365aef558953a5b7763982ef1c01410
+  RETRACE_SHA: 586f20c895b0f160038b3a0caa495cabffee2bce
   # Same IHP-Open-PDK revision as TinyTapeout/tt-gds-action@ihp-cmos5l installs.
   IHP_PDK_REV: 2bbec755dc67ca3db0261c3d6163e15735d66710
 

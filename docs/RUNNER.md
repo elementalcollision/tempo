@@ -68,8 +68,11 @@ does the same.
   sprint-6h signoff both times; 2026-09-21: 2 h 21 min on the `v0.3-signoff`
   tag run, run 35644092696, output identical to the local option-C
   hardening, normalised GDS hash da2f004d33660ca0).
-* `lvs`: RETRACE (pinned in `lvs.yaml`, 0091088) passes on the
-  `v0.3-signoff` build: 62,262 of 62,262 placements, 20 passed, 1 skipped.
+* `lvs`: RETRACE (pinned in `lvs.yaml`) passes on the `v0.3-signoff`
+  build: 62,262 of 62,262 placements, 20 passed, 1 skipped (in the tag run
+  at 0091088; checked locally at 586f20c on 2026-09-23, whose extractor also
+  binds via shapes drawn directly in the top cell: the report on v0.3 is
+  identical, and the fire drill finds all six planted faults).
 * `precheck`: failed up to `v0.2-signoff` on the two known SRAM-macro checks
   (`docs/PRECHECK.md`), everything else passing. Since then the Layer check
   is fixed upstream and `v0.3-signoff`'s power grid passes the Pin check
