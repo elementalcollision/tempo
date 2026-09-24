@@ -179,11 +179,10 @@ __attribute__((constructor)) static void init_decode(void) { build_decode(DEC); 
     X(out_pin) X(in_pin) X(clk_pin) X(tx_en) X(rx_en) X(clk_src) X(clk_gen) X(cpol) X(cpha) X(msb_first)     \
     X(linecode) X(diff) X(idle) X(period) X(t0) X(t_next) X(frac) X(running) X(t_half) X(t_q1) X(t_q3)       \
     X(cur_bit_start) X(mid_done) X(rx_q1_done) X(rx_q3_done) X(rx_sample1) X(rx_sample2) X(tx_hold)          \
-    X(tx_hold_nbits) X(tx_hold_valid) X(tx_shift) X(tx_bits_left) X(tx_cur_bit) X(tx_line_level)             \
-    X(tx_started) X(tx_underrun) X(tx_last_active) X(rx_armed) X(rx_nbits) X(rx_shift) X(rx_count)           \
-    X(rx_data) X(rx_valid) X(tx_hold_time) X(rx_arm_time) X(rx_overrun) X(rx_prev_level) X(manch_viol)       \
-    X(clk_prev) X(clk_level) X(pend_stop) X(tx_active) X(tx_done) X(tx_pos) X(tx_samp) X(tx_nbits_idx)       \
-    X(tx_data) X(clk_cell_active)
+    X(tx_hold_nbits) X(tx_hold_valid) X(tx_cur_bit) X(tx_line_level) X(tx_started) X(tx_underrun)            \
+    X(tx_last_active) X(rx_armed) X(rx_nbits) X(rx_shift) X(rx_count) X(rx_data) X(rx_valid) X(tx_hold_time) \
+    X(rx_arm_time) X(rx_pop_time) X(rx_overrun) X(rx_prev_level) X(manch_viol) X(clk_prev) X(clk_level)      \
+    X(pend_stop) X(tx_active) X(tx_done) X(tx_pos) X(tx_samp) X(tx_nbits_idx) X(tx_data) X(clk_cell_active)
 
 #define DECL(name) int64_t name;
 
@@ -482,67 +481,68 @@ static inline int rx_active(const lane_t *L, const ser_t *s) {
     return s->rx_armed && s->rx_arm_time < L->time;
 }
 
-static int64_t ser_shift_out_bit(ser_t *s) {
-    int64_t bit;
-    if (s->msb_first) {
-        bit = bit_of(s->tx_shift, s->tx_bits_left - 1);
-    } else {
-        bit = s->tx_shift & 1;
-        s->tx_shift >>= 1;
-    }
-    s->tx_bits_left -= 1;
-    return bit;
-}
-
-static void ser_rx_push_bit(ser_t *s, int64_t bit) {
+/* _ser_rx_push_bit: the bit is written in place at index msb_first ? nbits-1-count : count (& 31, as
+   Python's & 31 of a negative index), with the msb_first in force now; the register is cleared only by
+   the arming SIN, and a completed word is the whole register (tempo_ser.v:249-251, finding 16). A word
+   completing in the cycle a SIN popped the result register (rx_pop_time == TIME) finds it still full:
+   dropped, overrun set (tempo_ser.v:468, finding 15). */
+static void ser_rx_push_bit(const lane_t *L, ser_t *s, int64_t bit) {
     if (!s->rx_armed)
         return;
-    if (s->msb_first)
-        s->rx_shift = ((s->rx_shift << 1) | bit) & M32;
-    else
-        s->rx_shift = (s->rx_shift | ((s->rx_count >= 0 && s->rx_count < 32) ? bit << s->rx_count : 0)) & M32;
+    int64_t widx = (s->msb_first ? (s->rx_nbits - 1 - s->rx_count) : s->rx_count) & 31;
+    s->rx_shift = ((s->rx_shift & ~(INT64_C(1) << widx)) | ((bit & 1) << widx)) & M32;
     s->rx_count += 1;
     if (s->rx_count >= s->rx_nbits) {
-        int64_t word = s->rx_shift & (s->rx_nbits < 32 ? (mask_bits(s->rx_nbits < 0 ? 0 : s->rx_nbits) & M32) : M32);
-        if (!s->rx_valid) {
-            s->rx_data = word;
+        if (!s->rx_valid && s->rx_pop_time != L->time) {
+            s->rx_data = s->rx_shift;
             s->rx_valid = 1;
         } else {
             s->rx_overrun = 1;
         }
-        s->rx_shift = 0;
         s->rx_count = 0;
     }
 }
 
+/* _ser_boundary_tx: a timeline boundary's transmit step on the word register of every mode (finding 20),
+   not gated by tx_en (finding 19); position tx_pos goes out as bit msb_first ? nbits-1-pos : pos, the
+   first bit through load_idx at the load (& 31 of a negative index is 31, as in Python; finding 16) */
 static void ser_boundary_tx(const lane_t *L, ser_t *s) {
-    if (s->tx_bits_left == 0) {
-        if (ser_hold_visible(L, s)) {
-            s->tx_shift = s->tx_hold;
-            s->tx_bits_left = s->tx_hold_nbits;
-            s->tx_hold_valid = 0;
-        } else if (s->tx_started) {
-            s->tx_underrun = 1;
-        }
-    }
-    if (s->tx_bits_left > 0) {
-        int64_t bit = ser_shift_out_bit(s);
-        s->tx_started = 1;
-        s->tx_last_active = 1;
-        s->tx_cur_bit = bit;
-        if (s->linecode == 0)
-            s->tx_line_level = bit;
-        else if (s->linecode == 1) {
-            if (bit == 0)
-                s->tx_line_level = 1 - s->tx_line_level;
-        } else if (s->linecode == 2)
-            s->tx_line_level = 1 - bit;
-        else
-            s->tx_line_level = bit;
+    int hold_vis = ser_hold_visible(L, s);
+    int load = !s->tx_active && hold_vis;
+    int64_t bit, will;
+    if (load) {
+        bit = (s->tx_hold >> ((uint64_t)(s->msb_first ? s->tx_hold_nbits - 1 : 0) & 31)) & 1;
+        will = 1;
     } else {
-        s->tx_last_active = 0;
-        if (s->linecode != 1)
-            s->tx_line_level = s->idle;
+        bit = (s->tx_data >> ((uint64_t)(s->msb_first ? s->tx_nbits_idx - s->tx_pos : s->tx_pos) & 31)) & 1;
+        will = s->tx_active && !s->tx_done;
+    }
+    if (!s->tx_active && !hold_vis && s->tx_started)
+        s->tx_underrun = 1;
+    if (load) {
+        s->tx_data = s->tx_hold;
+        s->tx_nbits_idx = s->tx_hold_nbits - 1;
+        s->tx_hold_valid = 0;
+        s->tx_started = 1;
+        s->tx_done = 0;
+        s->tx_samp = 0;
+        s->tx_active = s->tx_nbits_idx > 0;               /* a 1-bit word is sent by the load alone */
+        s->tx_pos = s->tx_active ? 1 : 0;
+    } else if (s->tx_active && !s->tx_done && s->tx_pos <= s->tx_nbits_idx) {
+        if (s->tx_pos == s->tx_nbits_idx)
+            s->tx_active = 0;                             /* its last bit goes out now */
+        else
+            s->tx_pos += 1;
+    }
+    s->tx_cur_bit = bit;
+    s->tx_last_active = will;
+    if (s->linecode == 1) {                               /* NRZI holds the line when no bit goes out */
+        if (will && bit == 0)
+            s->tx_line_level = 1 - s->tx_line_level;
+    } else if (!will) {
+        s->tx_line_level = s->idle;
+    } else {
+        s->tx_line_level = s->linecode == 2 ? 1 - bit : bit;
     }
 }
 
@@ -558,14 +558,14 @@ static void ser_mid_tx(ser_t *s) {                        /* the Manchester seco
 static void ser_boundary_rx_simple(const lane_t *L, ser_t *s) {
     int64_t level = bit_of(L->pins_tick, s->in_pin);
     s->rx_prev_level = level;
-    ser_rx_push_bit(s, level);
+    ser_rx_push_bit(L, s, level);
 }
 
-static void ser_rx_manchester_finish(ser_t *s) {
+static void ser_rx_manchester_finish(const lane_t *L, ser_t *s) {
     int viol = mutant(2) ? s->rx_sample1 != s->rx_sample2 : s->rx_sample1 == s->rx_sample2;
     if (viol)
         s->manch_viol = 1;
-    ser_rx_push_bit(s, s->linecode == 2 ? s->rx_sample2 : 1 - s->rx_sample2);
+    ser_rx_push_bit(L, s, s->linecode == 2 ? s->rx_sample2 : 1 - s->rx_sample2);
 }
 
 /* _ser_tick_timeline: sub-events on exact equality of the unmasked TIME with the targets
@@ -578,16 +578,15 @@ static void ser_tick_timeline(const lane_t *L, ser_t *s) {
     int manchester_rx = manchester && s->rx_en;
     if (manchester_rx && rx_on && L->time == s->t_q1)
         s->rx_sample1 = bit_of(L->pins_tick, s->in_pin);
-    if (manchester && s->tx_en && L->time == s->t_half)
+    if (manchester && L->time == s->t_half)              /* not gated by tx_en (finding 19) */
         ser_mid_tx(s);
     if (manchester_rx && rx_on && L->time == s->t_q3) {
         s->rx_sample2 = bit_of(L->pins_tick, s->in_pin);
-        ser_rx_manchester_finish(s);
+        ser_rx_manchester_finish(L, s);
     }
     if (reached(L->time, s->t_next)) {
         ser_latch_targets(s, s->t_next);
-        if (s->tx_en)
-            ser_boundary_tx(L, s);
+        ser_boundary_tx(L, s);
         if (rx_on && !manchester_rx)
             ser_boundary_rx_simple(L, s);
         ser_advance(s);
@@ -605,12 +604,11 @@ static void ser_tick_clocked(const lane_t *L, ser_t *s, int master) {
             ser_latch_targets(s, s->t_next);
             ser_advance(s);
         }
-    } else {
+    } else {                                              /* clk_prev: the previous cycle's level */
         int64_t level = bit_of(L->pins_tick, s->clk_pin);
         int64_t cpol = s->cpol ? 1 : 0;
         lead = s->clk_prev == cpol && level != cpol;
         trail = s->clk_prev != cpol && level == cpol;
-        s->clk_prev = level;
     }
     int drive_ev = s->cpha ? lead : trail;
     int samp_ev = s->cpha ? trail : lead;
@@ -629,8 +627,9 @@ static void ser_tick_clocked(const lane_t *L, ser_t *s, int master) {
     int64_t load_bit = (s->tx_hold >> ((uint64_t)load_idx & 31)) & 1;
     int64_t active_bit = load_bypass ? load_bit : cont_bit;
     int tx_will_output = load_bypass || (s->tx_active && !s->tx_done && !go_idle);
-    int clk_active = s->tx_en ? ((s->tx_active && !go_idle) || load_fire) : (s->rx_en && s->rx_armed);
     int rx_on = rx_active(L, s);
+    /* a receive-only master's clock on the registered arm, rx_armed_q (tempo_ser.v:238, finding 21) */
+    int clk_active = s->tx_en ? ((s->tx_active && !go_idle) || load_fire) : (s->rx_en && rx_on);
     int64_t pin_in = bit_of(L->pins_tick, s->in_pin);
 
     /* register updates */
@@ -655,11 +654,15 @@ static void ser_tick_clocked(const lane_t *L, ser_t *s, int master) {
         s->tx_active = 1;
         s->tx_pos = load_bypass ? 1 : 0;
     } else if (adv_fire) {
-        s->tx_pos += 1;
+        s->tx_pos = (s->tx_pos + 1) & 31;                 /* 5 bits, as tx_pos_q (tempo_ser.v:78, finding 18) */
     }
     if (!master && go_idle)
         s->tx_underrun = 1;                               /* slave only: a master never underruns */
-    if (s->tx_en && (drive_ev || load_fire || go_idle))
+    if (drive_ev) {                                       /* tx_event of a clocked-like unit */
+        s->tx_cur_bit = active_bit;
+        s->tx_last_active = tx_will_output;
+    }
+    if (drive_ev || load_fire || go_idle)                 /* not gated by tx_en (finding 19) */
         s->tx_line_level = tx_will_output ? active_bit : s->idle;
     if (master) {
         int64_t cell_was_active = s->clk_cell_active;
@@ -671,11 +674,11 @@ static void ser_tick_clocked(const lane_t *L, ser_t *s, int master) {
             s->clk_level = s->cpol ? 1 : 0;
     }
     if (rx_on && samp_ev)
-        ser_rx_push_bit(s, pin_in);
+        ser_rx_push_bit(L, s, pin_in);
 }
 
 /* _ser_apply_pending: the cycle's SCFG / SPER / SSTART / SSTOP, after the unit's tick */
-static void ser_apply_pending(const lane_t *L, ser_t *s) {
+static void ser_apply_pending(ser_t *s) {
     if (s->pend_cfg_v) {
         int64_t v = s->pend_cfg;
         s->pend_cfg_v = 0;
@@ -709,19 +712,19 @@ static void ser_apply_pending(const lane_t *L, ser_t *s) {
         s->running = 1;
         s->tx_line_level = s->idle;
         s->clk_level = s->cpol ? 1 : 0;
+        s->tx_last_active = 0;      /* tempo_ser.v:281 (finding 20) */
         s->clk_cell_active = 0;
-        s->clk_prev = bit_of(L->pins_tick, s->clk_pin);
     } else if (s->pend_stop) {
         s->running = 0;
         s->tx_en = 0;
         s->rx_en = 0;
         s->clk_gen = 0;
-        s->tx_bits_left = 0;
         s->tx_hold_valid = 0;
         s->tx_started = 0;
         s->tx_underrun = 0;
         s->tx_line_level = s->idle;
         s->clk_level = s->cpol ? 1 : 0;
+        s->tx_last_active = 0;      /* tempo_ser.v:269 */
         s->rx_armed = 0;
         s->rx_valid = 0;
         s->rx_overrun = 0;
@@ -743,8 +746,11 @@ static void tick_serializers(lane_t *L) {
             else
                 ser_tick_clocked(L, s, !s->clk_src);
         }
+        /* clkpin_prev_q: every cycle, in every mode, running or not, with the clk_pin in force before this
+           cycle's SCFG (tempo_ser.v:264, finding 22) */
+        s->clk_prev = bit_of(L->pins_tick, s->clk_pin);
         if (s->pend_cfg_v | s->pend_period_v | s->pend_start_v | s->pend_stop)   /* else a no-op */
-            ser_apply_pending(L, s);
+            ser_apply_pending(s);
     }
 }
 
@@ -840,15 +846,9 @@ static int wait_attempt(const lane_t *L, th_t *th, int64_t rd, int64_t rs_field,
     return 1;
 }
 
-static int64_t ser_status(const ser_t *s) {                    /* SSTAT */
-    int64_t busy, left;
-    if (s->clk_src || s->clk_gen) {
-        busy = s->tx_active != 0;
-        left = s->tx_active ? (s->tx_nbits_idx - s->tx_pos + 1) : 0;
-    } else {
-        busy = s->tx_bits_left > 0;
-        left = s->tx_bits_left;
-    }
+static int64_t ser_status(const ser_t *s) {                    /* SSTAT, every mode (finding 20) */
+    int64_t busy = s->tx_active != 0;
+    int64_t left = s->tx_active ? (s->tx_nbits_idx - s->tx_pos + 1) : 0;
     int64_t rx_left = 0;
     if (s->rx_armed)
         rx_left = s->rx_nbits - s->rx_count > 0 ? s->rx_nbits - s->rx_count : 0;
@@ -1095,6 +1095,7 @@ static void execute(fi_hdr_t *H, lane_t *L, int tid) {
         if (s->rx_valid) {
             W(th, rd, s->rx_data);
             s->rx_valid = 0;
+            s->rx_pop_time = L->time;                     /* finding 15: the register is full until the edge */
         } else {
             done = 0;
         }
@@ -1293,6 +1294,7 @@ static void reset_lane(lane_t *L) {
         L->ser[u].msb_first = 1;
         L->ser[u].tx_hold_time = -1;
         L->ser[u].rx_arm_time = -1;
+        L->ser[u].rx_pop_time = -1;
     }
 }
 
@@ -1378,7 +1380,8 @@ EXPORT int32_t fi_init(void *buf, int64_t size, int64_t L, int64_t post_cycles, 
 
 /* VecISS.load: reset the lane to Machine() and start it as cosim.common.iss_machine does:
    the image (wrapped at 1024 words), irq_mask, the pad baseline, the H2C words, run for the
-   started threads, TIME = time0 & M32 with thread 0 issuing on it. words and h2c are already
+   started threads, TIME = time0 & M32 with thread 0 issuing on it, and the pad synchronizers and
+   pins_prev settled to the pads (align_start, finding 17). words and h2c are already
    32-bit, irq_mask already & 0x3FF. The schedule (nsched events in format sched_fmt) is
    passed to fi_step by address. */
 EXPORT int32_t fi_load(void *buf, int64_t size, int64_t lane, const uint32_t *words, int64_t nwords,
@@ -1413,6 +1416,13 @@ EXPORT int32_t fi_load(void *buf, int64_t size, int64_t lane, const uint32_t *wo
     }
     L->time = time0 & M32;                                /* align_start(time0) */
     L->slot_phase = time0 & 1;
+    /* ... and its settled pad synchronizers (tempo_tio.v:109-139, finding 17): both stages and
+       pins_prev hold the pads as they stand, bits [15:8] POUT */
+    int64_t settled = raw_pad_vector(L) & 0xFF00FF;
+    L->sync0 = settled;
+    L->sync1 = settled;
+    L->pins_tick = pins_q(L);
+    L->pins_prev = pins_q(L);
     L->time0 = time0;
     L->sched_fmt = sched_fmt;
     L->sched_n = nsched;

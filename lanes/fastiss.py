@@ -106,9 +106,9 @@ _ERRORS = {-1: "bad argument", -2: "bad state buffer", -3: "lane out of range", 
 # brought up to date, python -m lanes.fastiss --lockstep and --harness pass, and the values
 # python -m lanes.fastiss --fingerprint prints are recorded here (README).
 REFERENCE = {
-    "tools/tempo/iss.py": "c57cb441fedd5621",
+    "tools/tempo/iss.py": "457563a12cbef865",
     "tools/tempo/isa.py": "be2b77abe8a880c4",
-    "lanes/iss_vec.py:harness": "a47b597872c9eaf2",
+    "lanes/iss_vec.py:harness": "e4a1651be4a6c932",
     "lanes/readout.py": "2a22edffe95561d8",
     "lanes/events.py": "41720790a5a4fe0b",
     "test/cosim/common.py:iss_machine,iss_state,iss_run,iss_pin_events,PAD_PINS,RUN_WORD,RUN_WORD2,DATA_WORD0,"
@@ -330,16 +330,29 @@ _SELF_LOCKSTEP_RANDOM = ((101, 2), (202, 1))
 _SELF_VEC = ((21, 30, 2, SWEEP_TIME0), (22, 30, 2, 1), (23, 30, 1, SWEEP_TIME0), (24, 20, 1, 1))
 
 
+def _directed_cases(progs=None):
+    """The directed reproducers of VERIFICATION.md section 8, findings 15-22
+    (tools/tempo/tests/cosim_findings.py; progs: others of that form) at both slot phases,
+    as lockstep cases: the gen.py programs above do not reach 15, 18, 16's transmit side
+    (a mid-word bit-order change) or 19-22, a port missing any of them diverges on these."""
+    from tools.tempo import asm as tasm
+    from tools.tempo.tests.cosim_findings import REPRODUCERS
+    return [(tasm.assemble(src), [], t0, 1, 0, None) for _, src, _ in (progs or REPRODUCERS) for t0 in (0, 1)]
+
+
 def _self_test(lib):
     """Per-cycle lockstep against iss.py's Machine (every state field, every cycle; the
-    snapshot dicts as lanes.iss_vec compares them every 64 cycles and at the end), a post
-    window of 2 and 0, a TIMEOUT; then readout vectors, status, cycles and coverage
-    against VecISS."""
+    snapshot dicts as lanes.iss_vec compares them every 64 cycles and at the end) on gen.py
+    programs, the directed programs of findings 15-22 and random images, a post window of
+    2 and 0, a TIMEOUT; then readout vectors, status, cycles and coverage against VecISS."""
     _check_tables(lib)
     cases = [gen_case(s, n, th, t0) for s, n, th, t0 in _SELF_LOCKSTEP_GEN]
     r = lockstep(cases, post_cycles=2, max_cycles=16384, lib=lib, dict_every=64)
     if r["bad"]:
         raise _Unavailable(f"self-test: lockstep against iss.py: {r['diffs'][0]}")
+    r = lockstep(_directed_cases(), post_cycles=2, max_cycles=4096, lib=lib, dict_every=64)
+    if r["bad"]:
+        raise _Unavailable(f"self-test: lockstep against iss.py (findings 15-22): {r['diffs'][0]}")
     cases = [random_case(s, th) for s, th in _SELF_LOCKSTEP_RANDOM]
     r = lockstep(cases, post_cycles=0, max_cycles=400, lib=lib, dict_every=64)
     if r["bad"]:
@@ -1020,9 +1033,9 @@ def lockstep(cases, post_cycles=2, max_cycles=16384, every=1, lib=None, snapshot
     """Every case (words, h2c, time0, threads, irq_mask, schedule) in its own lane of one
     FastISS and on its own cosim.common.iss_machine, stepped together a cycle at a time
     (the Machine driven by iss_lockstep.ScalarLane: iss_run_schedule then run(post), on
-    the events the harness keeps of the schedule, harness_events);
-    after every cycle (every `every` cycles and at the end) the lane state and the whole
-    state are compared: the flat state and memory ("flat"), or VecISS's snapshot dict
+    the events the harness keeps of the schedule, harness_events); the snapshot dicts
+    are compared at load, then after every cycle (every `every` cycles and at the end) the
+    lane state and the whole state: the flat state and memory ("flat"), or VecISS's snapshot dict
     against machine_snapshot ("dict"; with "flat", also every dict_every cycles when
     set). At the end the snapshot dicts, result() against iss_state (hashed) and the
     readout vector against readout.to_vector are compared too.
@@ -1046,7 +1059,14 @@ def lockstep(cases, post_cycles=2, max_cycles=16384, every=1, lib=None, snapshot
         if len(diffs) < max_diffs:
             diffs.append(f"case {labels[k]}: {what}")
 
-    live = list(range(n))
+    live = []
+    for k, sl in enumerate(lanes):      # the start state: pins_prev and pins_tick as loaded are never read
+        a, b = fast.snapshot(k), V.machine_snapshot(sl.m)
+        if a != b:
+            d = V.diff_snapshots(a, b)
+            diverged(k, "at load: " + "; ".join(f"{p}: {x} / {y}" for p, x, y in d[:6]))
+        else:
+            live.append(k)
     cyc = 0
     while live:
         fast.step(1)

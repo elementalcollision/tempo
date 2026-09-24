@@ -9,8 +9,8 @@ per seed, both started from make_program(seed, len, ALL_OPS, 3, threads,
 stim=True), make_schedule(seed, MAX_CYCLES) and irq_mask_for(seed). Each
 VecISS.step() is mirrored on every scalar lane with exactly the
 stimulus.iss_run_schedule + Machine.run(post) semantics (ScalarLane.tick),
-and snapshot(lane) == machine_snapshot(m) is checked every --every cycles
-(and at the end); a finished lane's result() is checked against
+and snapshot(lane) == machine_snapshot(m) is checked at load, every --every
+cycles and at the end; a finished lane's result() is checked against
 cosim.common.iss_state (pin_events hashed). A divergence prints the seed, the
 cycle and the differing fields, and stops that seed. Exit status 1 on any
 divergence.
@@ -99,6 +99,14 @@ def lockstep(seeds, threads=2, length=60, every=1, time0=1, max_cycles=MAX_CYCLE
         lanes.append(ScalarLane(m, sched, post_cycles, max_cycles))
     live = set(range(L))
     bad = set()
+    for k, sl in enumerate(lanes):      # the start state: pins_prev and pins_tick as loaded are never read
+        d = diff_snapshots(vec.snapshot(k), machine_snapshot(sl.m))
+        if d:
+            out(f"seed {seeds[k]}: DIVERGENCE at load: {len(d)} field(s)")
+            for path, x, y in d[:20]:
+                out(f"    {path}: vec={x} scalar={y}")
+            bad.add(k)
+            live.discard(k)
     checks = 0
     cyc = 0
     while live:

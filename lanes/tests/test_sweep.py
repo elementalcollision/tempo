@@ -602,11 +602,11 @@ def test_classify_items_routes(tmp_path):
     # the sampled seeds' later check: the lane's vector against the CPU re-run's readout, word for word
     bad = vec.copy()
     bad[-1] ^= 1
-    chk = sweep.check_items([(1941, ok, "A1"), (1941, {**ok, "vec": bad}, "A1"), (1941, ok, "F15")],
+    chk = sweep.check_items([(1941, ok, "A1"), (1941, {**ok, "vec": bad}, "A1"), (1941, ok, "X")],
                             60, 3, 2, "generic", 0, 64, 1)
     assert [c for _, c in chk] == [{"cause_vector": "A1", "cause_cpu": "A1", "fields": []},
                                    {"cause_vector": "A1", "cause_cpu": "A1", "fields": ["data"]},
-                                   {"cause_vector": "F15", "cause_cpu": "A1", "fields": []}]
+                                   {"cause_vector": "X", "cause_cpu": "A1", "fields": []}]
     assert [sweep.disagrees(c) for _, c in chk] == [False, True, True]
 
 

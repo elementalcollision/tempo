@@ -132,10 +132,21 @@ condition in TX terms ("holding register empties and no word is in
 flight"). Taken completely literally, a master session with `tx_en=0,
 rx_en=1` would never generate a single clock edge (nothing is ever "in
 flight"), making RX-only master mode permanently non-functional.
-Resolved: `clk_active = (tx_en && (tx_active_q || load_fire)) || (rx_en
-&& rx_armed_q)` — the clock also runs whenever the receiver is armed with
-nothing to transmit, parking at `cpol` only when both sides are idle.
-Exercised directly by `test_h_master_rx_cpha0`/`cpha1` (`tx_en=0`).
+Resolved: `clk_active = tx_en ? ((tx_active_q && !go_idle) || load_fire)
+: (rx_en && rx_armed_q)` (`tempo_ser.v:238`) — `tx_en` selects the gate. A
+unit with `tx_en` set runs the clock for a word in flight, through the
+clock cycle in which its last bit is sampled (cpha 0: the trailing edge
+after that sample; cpha 1: the sampling trailing edge itself), and not for
+an armed receiver with no word; one with `tx_en` clear (RX-only) runs it
+while `rx_en` is set and the receiver is armed, whatever the transmitter
+does, so a word sent with `tx_en` clear goes out with no clock (unless an
+`rx_en` receiver is armed). `clk_active` is read only on leading pulses:
+`clk_cell_active_q` latches it there (`tempo_ser.v:312`) and gates the
+trailing edge that follows. (The OR of the two conditions first written
+here, `(tx_en && (tx_active_q || load_fire)) || (rx_en &&
+rx_armed_q)`, was the original RTL; 3080f82 made it this mux.
+VERIFICATION.md section 8, entries 19 and 21.) Exercised directly by
+`test_h_master_rx_cpha0`/`cpha1` (`tx_en=0`).
 
 **S9. Same-unit pin-overlap priority (`out_pin == out_pin+1 == clk_pin`
 misconfiguration) is `out_pin` > `out_pin+1` (diff) > `clk_pin`.** Not

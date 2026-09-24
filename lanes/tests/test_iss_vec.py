@@ -214,7 +214,8 @@ def test_reload_resets_every_field():
                                                                                             keep=16384))
         dirty.run_until_done()
     names = _lane_state(fresh, 0)
-    assert len(names) > 140 and {"t_pc", "t_crc_width", "s_msb_first", "s_tx_hold_time", "time", "ext"} <= set(names)
+    assert len(names) > 140 and {"t_pc", "t_crc_width", "s_msb_first", "s_tx_hold_time", "s_rx_pop_time",
+                                 "s_tx_pos", "s_clk_prev", "time", "ext"} <= set(names)
     for lane, (seed, threads, time0) in enumerate([(5, 2, 0), (6, 1, 1), (7, 2, 5), (8, 1, 0), (9, 2, 3), (10, 2, 0)]):
         j = make_job((seed, 60, 3, threads, 16384))
         sch = stim.schedule_packed(seed, 300_000, keep=16384)
@@ -304,3 +305,33 @@ def test_readout_vectors_match_result():
         for k, lane in enumerate(lanes):
             exp = to_vector(vec.result(lane), th[k])
             assert got.dtype == exp.dtype and np.array_equal(got[k], exp), lane
+
+
+# ---------------------------------------------------------------- (7) findings 15-22
+
+def test_lockstep_findings_15_22():
+    """VERIFICATION.md 15-22: the directed reproducers and their controls (one thread,
+    no stimulus, IRQ mask 0, tools/tempo/tests/cosim_findings.py) stay equal to iss.py
+    on every cycle at both start phases and end with the RTL's values at TIME 0; so do
+    sweep seeds that exercise them (15: a SIN pop in the cycle a word completes, two
+    threads; 18: the 5-bit clocked transmit position, one thread; 16's receive side in
+    both, its transmit side and 19-22 in no sweep seed; 17 is in every lane's start
+    state)."""
+    from tools.tempo import asm
+    from tools.tempo.tests.cosim_findings import CONTROLS, REPRODUCERS
+    progs = REPRODUCERS + CONTROLS
+    cases = [(asm.assemble(src), [], 0, None) for _, src, _ in progs]
+    for time0 in (0, 1):
+        msgs = []
+        nbad, checks, total = lockstep(range(len(cases)), threads=1, every=1, time0=time0, out=msgs.append,
+                                       cases=cases)
+        assert nbad == 0 and checks == total, "\n".join(msgs)
+    vec = V.VecISS(len(cases))
+    for k, (w, h, i, s) in enumerate(cases):
+        vec.load(k, w, h, 0, 1, i, s)
+    vec.run_until_done()
+    for k, (name, _, want) in enumerate(progs):
+        regs = vec.result(k)["regs"]
+        assert {r: regs[r - 1] for r, _ in want} == dict(want), name
+    for threads, seeds in ((2, [4656, 7212, 9294]), (1, [18176, 41804, 46982])):
+        _lockstep(seeds, threads)

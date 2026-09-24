@@ -92,8 +92,8 @@ class ThreadState:
 
     retired: int = 0
 
-    # timed-output FIFO (ISA.md 4.5): entries {t, val16, mask16}
-    toq: List[Tuple[int, int, int, int]] = field(default_factory=list)   # (t, val, mask, enqueue cycle)
+    # timed-output FIFO (ISA.md 4.5): entries {t, val16, mask16}, and the enqueue TIME (-1 after a time_rst)
+    toq: List[Tuple[int, int, int, int]] = field(default_factory=list)   # (t, val, mask, enqueue TIME)
 
     # INT sample (ARCH.md sec 6)
     int_armed: bool = False
@@ -193,17 +193,15 @@ class SerState:
     tx_hold: int = 0
     tx_hold_nbits: int = 0
     tx_hold_valid: bool = False
-    tx_shift: int = 0
-    tx_bits_left: int = 0
-    tx_cur_bit: int = 0
+    tx_cur_bit: int = 0      # tx_last_bit_q: the bit of the last transmit event
     tx_line_level: int = 0
     tx_started: bool = False
     tx_underrun: bool = False
-    tx_last_active: bool = False   # a bit was output at the last boundary (Manchester mid-bit needs it)
+    tx_last_active: bool = False   # a bit was output at the last transmit event (Manchester mid-bit needs it)
 
     rx_armed: bool = False
     rx_nbits: int = 0
-    rx_shift: int = 0
+    rx_shift: int = 0        # rx_shreg_q: written in place, cleared only by the arming SIN
     rx_count: int = 0
     rx_data: int = 0
     rx_valid: bool = False
@@ -212,6 +210,16 @@ class SerState:
     # boundary in the same cycle still sees the previous state.
     tx_hold_time: int = -1
     rx_arm_time: int = -1
+    # ... and a SIN's pop likewise: the RTL tests the registered
+    # rx_result_valid_q (tempo_ser.v:468), so a word completing in the cycle
+    # a SIN pops the result register is dropped and sets overrun
+    # (VERIFICATION.md section 8, finding 15). The three, and the enqueue
+    # stamp of each timed-output queue entry (ThreadState.toq), are TIMEs of
+    # past cycles: a time_rst clears them (write_csr), as nothing registered
+    # in an earlier cycle is pending after it (the RTL keeps no stamp; a
+    # queued entry fires once the restarted TIME reaches its target,
+    # tempo_tio.v:241).
+    rx_pop_time: int = -1
     rx_overrun: bool = False
     rx_prev_level: int = 0
     manch_viol: bool = False
@@ -226,14 +234,20 @@ class SerState:
     pend_period: Optional[int] = None
     pend_start: Optional[int] = None
     pend_stop: bool = False
-    # clocked-like (SPI master/slave) word lifecycle, as in tempo_ser.v: a
-    # word is active until its last bit has been SAMPLED (tx_done), the next
-    # word loads immediately when idle or at the drive event after the last
-    # sample (gapless), the master clock runs only while a word is in flight
-    # (or the receiver is armed on an RX-only unit).
+    # The in-flight word: one register for every mode, as the RTL's tx_data_q,
+    # tx_nbits_q, tx_pos_q, tx_active_q and tx_done_q (tempo_ser.v:76-79, 218),
+    # so a word in flight carries across an SCFG mode switch (finding 20). The
+    # word is never shifted: position tx_pos goes out as bit msb_first ?
+    # nbits-1-pos : pos (cont_idx, the msb_first in force then; finding 16).
+    # Timeline: loaded at a boundary with the shifter idle, active until the
+    # boundary of its last bit. Clocked-like (SPI master/slave): active until
+    # its last bit has been SAMPLED (tx_done); the next word loads immediately
+    # when idle or at the drive event after the last sample (gapless); a
+    # master's clock runs, with tx_en set, while a word is in flight and, with
+    # tx_en clear, while an rx_en receiver is armed (tempo_ser.v:238).
     tx_active: bool = False
     tx_done: bool = False
-    tx_pos: int = 0
+    tx_pos: int = 0          # 5 bits, as tx_pos_q (tempo_ser.v:78)
     tx_samp: int = 0
     tx_nbits_idx: int = 0
     tx_data: int = 0
@@ -265,6 +279,7 @@ class Machine:
         self.dir = 0         # DIR[7:0]
         self.od = 0          # OD[7:0]
         self._ext_drive = [1] * 24   # external driver per pin index (default weak pull-up = 1)
+        # 0 from reset; align_start settles these four to the pads (VERIFICATION.md section 8, finding 17)
         self._sync0 = 0              # synchronizer stage 1 (24-bit raw pad vector)
         self._sync1 = 0              # synchronizer stage 2 == pins_q's [7:0]/[23:16]
         self._pins_tick = 0          # PINS as registered for the current cycle (see step_cycle)
@@ -570,7 +585,10 @@ class Machine:
         block): a unit claims out_pin (and out_pin+1 with `diff`) while
         tx_en is set and clk_pin while clk_gen is set, whether or not it is
         running; a stopped unit shows idle / cpol. Within a unit the data
-        pin wins over the clock pin; between units, unit 1 wins."""
+        pin wins over the clock pin; between units, unit 1 wins. out_pin
+        16-31 is reserved (ISA.md 4.7): the RTL computes out_pin+1 in 5 bits
+        (tempo_ser.v:525-526), so out_pin 31 with diff claims pin 0 there
+        and nothing here (VERIFICATION.md section 8, entry 23)."""
         mask = 0
         val = 0
         for s in self.ser:
@@ -1045,7 +1063,16 @@ class Machine:
                 if (value >> (8 + tid)) & 1:
                     self._thread_reset(tid)            # rst pulse (also clears run, done in _thread_reset via fresh ThreadState)
             if (value >> 16) & 1:
-                self.time = 0                          # time_rst pulse
+                # time_rst pulse: only time_q restarts (tempo_tio.v:103). The thread slot
+                # toggles every cycle whatever TIME (tempo_core.v:109-112), so the next cycle
+                # keeps the alternation; and the registration stamps, TIMEs of earlier
+                # cycles, are cleared (finding 15)
+                self.slot_phase = (self.slot_phase + self.time) & 1
+                self.time = 0
+                for s in self.ser:
+                    s.tx_hold_time = s.rx_arm_time = s.rx_pop_time = -1
+                for th in self.threads:
+                    th.toq = [(t, v, m, -1) for t, v, m, _ in th.toq]
             if (value >> 17) & 1:
                 self.illegal = False                   # clr_illegal pulse
         elif idx == 0x04:
@@ -1111,6 +1138,7 @@ class Machine:
             if s.rx_valid:
                 th.write(d.operands["rd"], s.rx_data)
                 s.rx_valid = False
+                s.rx_pop_time = m.time      # finding 15 (rx_pop_0, tempo_ser_block.v:93)
                 return _StepOutcome(True)
             return _StepOutcome(False)
         t["SIN"] = h_sin
@@ -1118,16 +1146,12 @@ class Machine:
         def h_sstat(m, tid, d, first):
             th = m.threads[tid]
             s = m.ser[d.operands["u"]]
-            if s.clk_src or s.clk_gen:      # clocked-like: tx_active / tx_pos bookkeeping
-                busy = s.tx_active
-                left = (s.tx_nbits_idx - s.tx_pos + 1) if s.tx_active else 0
-            else:
-                busy = s.tx_bits_left > 0
-                left = s.tx_bits_left
+            # every mode: tx_active and tx_nbits_q - tx_pos_q + 1 (tempo_ser.v:499, 508; finding 20)
+            left = (s.tx_nbits_idx - s.tx_pos + 1) if s.tx_active else 0
             status = (
                 (1 if s.rx_valid else 0)
                 | ((1 if s.rx_overrun else 0) << 1)
-                | ((1 if busy else 0) << 2)
+                | ((1 if s.tx_active else 0) << 2)
                 | ((1 if s.tx_hold_valid else 0) << 3)
                 | ((1 if s.running else 0) << 4)
                 | ((1 if s.tx_underrun else 0) << 5)
@@ -1144,31 +1168,25 @@ class Machine:
             return _StepOutcome(True)
         t["SSTOP"] = h_sstop
 
-    def _ser_shift_out_bit(self, s: SerState) -> int:
-        if s.msb_first:
-            bit = (s.tx_shift >> (s.tx_bits_left - 1)) & 1
-        else:
-            bit = s.tx_shift & 1
-            s.tx_shift >>= 1
-        s.tx_bits_left -= 1
-        return bit
-
     def _ser_rx_push_bit(self, s: SerState, bit: int) -> None:
+        # The word is assembled in place, as tempo_ser.v:249-251 does it
+        # (NOTES-ser.md S6, an indexed mux): the k-th bit of a word replaces
+        # bit msb_first ? nbits-1-k : k, with the msb_first in force at this
+        # commit; the register is cleared only by the arming SIN (h_sin,
+        # tempo_ser.v:463), not when a word completes, and the completed word
+        # is the whole register (finding 16). The result register is free only
+        # if no SIN popped it this cycle (tempo_ser.v:468, finding 15).
         if not s.rx_armed:
             return
-        if s.msb_first:
-            s.rx_shift = ((s.rx_shift << 1) | bit) & 0xFFFFFFFF
-        else:
-            s.rx_shift = (s.rx_shift | (bit << s.rx_count)) & 0xFFFFFFFF
+        widx = ((s.rx_nbits - 1 - s.rx_count) if s.msb_first else s.rx_count) & 31
+        s.rx_shift = ((s.rx_shift & ~(1 << widx)) | ((bit & 1) << widx)) & 0xFFFFFFFF
         s.rx_count += 1
         if s.rx_count >= s.rx_nbits:
-            word = s.rx_shift & (_mask32((1 << s.rx_nbits) - 1) if s.rx_nbits < 32 else 0xFFFFFFFF)
-            if not s.rx_valid:
-                s.rx_data = word
+            if not s.rx_valid and s.rx_pop_time != self.time:
+                s.rx_data = s.rx_shift
                 s.rx_valid = True
             else:
                 s.rx_overrun = True
-            s.rx_shift = 0
             s.rx_count = 0
 
     @staticmethod
@@ -1184,35 +1202,54 @@ class Machine:
     def _rx_active(self, s: SerState) -> bool:
         # the RTL's rx_fire is rx_armed_q && commit event: rx_en does not gate
         # plain sampling (it gates the Manchester receive path and the clock
-        # of a receive-only master)
+        # of a master with tx_en clear, a receive-only master)
         return s.rx_armed and s.rx_arm_time < self.time
 
     def _ser_boundary_tx(self, s: SerState) -> None:
-        if s.tx_bits_left == 0:
-            if self._ser_hold_visible(s):
-                s.tx_shift = s.tx_hold
-                s.tx_bits_left = s.tx_hold_nbits
-                s.tx_hold_valid = False
-            elif s.tx_started:
-                s.tx_underrun = True
-        if s.tx_bits_left > 0:
-            bit = self._ser_shift_out_bit(s)
-            s.tx_started = True
-            s.tx_last_active = True
-            s.tx_cur_bit = bit
-            if s.linecode == 0:
-                s.tx_line_level = bit
-            elif s.linecode == 1:
-                if bit == 0:
-                    s.tx_line_level = 1 - s.tx_line_level
-            elif s.linecode == 2:
-                s.tx_line_level = 1 - bit
-            else:
-                s.tx_line_level = bit
+        """A timeline boundary's transmit step (tempo_ser.v:221-231, 284-310,
+        410-440), on the word register of every mode (finding 20) and whether
+        or not tx_en is set: the word lifecycle and the line level do not read
+        tx_en, which gates the pin override (_ser_override,
+        tempo_ser.v:533-534; finding 19) and, in master mode, selects what runs
+        the generated clock (tempo_ser.v:238, _ser_tick_clocked; finding 21).
+        A word loads at a boundary with the shifter idle and its first bit
+        goes out through load_idx; each later boundary sends position tx_pos
+        through cont_idx, with the msb_first in force then, so a flip mid-word
+        sends the rest of the word from the other end (finding 16). & 31:
+        both indices are 5 bits."""
+        hold_vis = self._ser_hold_visible(s)
+        load = not s.tx_active and hold_vis
+        if load:
+            bit = (s.tx_hold >> (((s.tx_hold_nbits - 1) if s.msb_first else 0) & 31)) & 1
+            will = True
         else:
-            s.tx_last_active = False
-            if s.linecode != 1:
-                s.tx_line_level = s.idle
+            bit = (s.tx_data >> (((s.tx_nbits_idx - s.tx_pos) if s.msb_first else s.tx_pos) & 31)) & 1
+            will = s.tx_active and not s.tx_done
+        if not s.tx_active and not hold_vis and s.tx_started:
+            s.tx_underrun = True
+        if load:
+            s.tx_data = s.tx_hold
+            s.tx_nbits_idx = s.tx_hold_nbits - 1
+            s.tx_hold_valid = False
+            s.tx_started = True
+            s.tx_done = False
+            s.tx_samp = 0
+            s.tx_active = s.tx_nbits_idx > 0        # a 1-bit word is sent by the load alone
+            s.tx_pos = 1 if s.tx_active else 0
+        elif s.tx_active and not s.tx_done and s.tx_pos <= s.tx_nbits_idx:
+            if s.tx_pos == s.tx_nbits_idx:
+                s.tx_active = False                 # its last bit goes out now
+            else:
+                s.tx_pos += 1
+        s.tx_cur_bit = bit
+        s.tx_last_active = will
+        if s.linecode == 1:                         # NRZI holds the line when no bit goes out
+            if will and bit == 0:
+                s.tx_line_level = 1 - s.tx_line_level
+        elif not will:
+            s.tx_line_level = s.idle
+        else:
+            s.tx_line_level = (1 - bit) if s.linecode == 2 else bit
 
     def _ser_mid_tx(self, s: SerState) -> None:
         # Manchester second half-bit; idle when no bit is in flight (RTL half_ev)
@@ -1248,7 +1285,7 @@ class Machine:
         manchester_rx = manchester and s.rx_en      # RTL manchester_rx_active
         if manchester_rx and rx_on and self.time == s.t_q1:
             s.rx_sample1 = (self._pins_tick >> s.in_pin) & 1
-        if manchester and s.tx_en and self.time == s.t_half:
+        if manchester and self.time == s.t_half:        # not gated by tx_en (finding 19)
             self._ser_mid_tx(s)
         if manchester_rx and rx_on and self.time == s.t_q3:
             s.rx_sample2 = (self._pins_tick >> s.in_pin) & 1
@@ -1256,8 +1293,7 @@ class Machine:
 
         if isa.sign_extend(self.time - s.t_next, 32) >= 0:
             self._ser_latch_targets(s, s.t_next)
-            if s.tx_en:
-                self._ser_boundary_tx(s)
+            self._ser_boundary_tx(s)
             if rx_on and not manchester_rx:
                 self._ser_boundary_rx_simple(s)
             combined = (s.t_next << 8) | s.frac
@@ -1286,15 +1322,16 @@ class Machine:
         tempo_ser.v word lifecycle exactly (NOTES-ser.md S1, S8): NRZI /
         Manchester do not apply, a word is loaded the moment the shifter is
         idle (cpha=0 also drives its first bit right away) or at the drive
-        event after its last sample, and it stays active until that sample."""
+        event after its last sample, and it stays active until that sample.
+        The word register is the timeline path's too (finding 20)."""
         if master:
             lead, trail = self._ser_master_events(s)
         else:
+            # clk_prev is the previous cycle's level (_tick_serializers)
             level = (self._pins_tick >> s.clk_pin) & 1
             cpol = 1 if s.cpol else 0
             lead = s.clk_prev == cpol and level != cpol
             trail = s.clk_prev != cpol and level == cpol
-            s.clk_prev = level
         drive_ev = lead if s.cpha else trail
         samp_ev = trail if s.cpha else lead
 
@@ -1312,11 +1349,11 @@ class Machine:
         load_bit = (s.tx_hold >> (load_idx & 31)) & 1
         active_bit = load_bit if load_bypass else cont_bit
         tx_will_output = load_bypass or (s.tx_active and not s.tx_done and not go_idle)
+        rx_on = self._rx_active(s)
         if s.tx_en:
             clk_active = (s.tx_active and not go_idle) or load_fire
         else:
-            clk_active = s.rx_en and s.rx_armed
-        rx_on = self._rx_active(s)
+            clk_active = s.rx_en and rx_on      # the registered arm, rx_armed_q (tempo_ser.v:238; finding 21)
         pin_in = (self._pins_tick >> s.in_pin) & 1
 
         # ---- register updates (all computed from the pre-cycle state above)
@@ -1339,10 +1376,13 @@ class Machine:
             s.tx_active = True
             s.tx_pos = 1 if load_bypass else 0
         elif adv_fire:
-            s.tx_pos += 1
+            s.tx_pos = (s.tx_pos + 1) & 31   # 5 bits (tempo_ser.v:78, 436): wraps after bit 32 (finding 18)
         if (not master) and go_idle:
             s.tx_underrun = True             # slave mode only; a master never underruns
-        if s.tx_en and (drive_ev or load_fire or go_idle):
+        if drive_ev:                         # tx_event of a clocked-like unit (tempo_ser.v:195, 284-287)
+            s.tx_cur_bit = active_bit
+            s.tx_last_active = tx_will_output
+        if drive_ev or load_fire or go_idle:   # not gated by tx_en (tempo_ser.v:294; finding 19)
             s.tx_line_level = active_bit if tx_will_output else s.idle
         if master:
             cell_was_active = s.clk_cell_active
@@ -1386,8 +1426,8 @@ class Machine:
             s.running = True
             s.tx_line_level = s.idle
             s.clk_level = 1 if s.cpol else 0
+            s.tx_last_active = False        # half-bits idle until a tx_event (tempo_ser.v:281; finding 20)
             s.clk_cell_active = False
-            s.clk_prev = (self._pins_tick >> s.clk_pin) & 1
         elif s.pend_stop:
             # ISA.md 4.7 "stop, flush buffers, release its pins to POUT", as
             # the RTL does it (NOTES-ser.md S4/S12): the enable bits are
@@ -1398,12 +1438,12 @@ class Machine:
             s.tx_en = False
             s.rx_en = False
             s.clk_gen = False
-            s.tx_bits_left = 0
             s.tx_hold_valid = False
             s.tx_started = False
             s.tx_underrun = False
             s.tx_line_level = s.idle
             s.clk_level = 1 if s.cpol else 0
+            s.tx_last_active = False        # tempo_ser.v:269 (finding 20)
             s.rx_armed = False
             s.rx_valid = False
             s.rx_overrun = False
@@ -1421,6 +1461,10 @@ class Machine:
                     self._ser_tick_timeline(s)
                 else:
                     self._ser_tick_clocked(s, master=not s.clk_src)
+            # clkpin_prev_q <= pins[clk_pin] every cycle, in every mode, running
+            # or not, with the clk_pin in force before this cycle's SCFG
+            # (tempo_ser.v:264; finding 22)
+            s.clk_prev = (self._pins_tick >> s.clk_pin) & 1
             self._ser_apply_pending(s)
 
     # ---------------------------------------------------------------
@@ -1628,9 +1672,22 @@ class Machine:
         the CTRL write that sets run/time_rst. TIME and the thread slot
         parity are set together so that every TIME-relative behaviour
         (RDTIME, WAITT, timed outputs, serializer timelines, watcher stamps)
-        lines up with the RTL from the first instruction on."""
+        lines up with the RTL from the first instruction on.
+
+        The pad synchronizers and the edge-detect register are cleared only
+        by the chip reset (tempo_tio.v:109-139) and clock through the host's
+        boot (program load, CTRL write), so at the first instruction they
+        hold the settled pads: both stages, PINS and pins_prev are loaded
+        here from the pad vector as it stands, so set the pad inputs first
+        (VERIFICATION.md section 8, finding 17). A Machine never aligned (the
+        standalone ISS) starts them at 0, as straight out of reset."""
         self.time = time0 & 0xFFFFFFFF
         self.slot_phase = time0 & 1
+        v = self._raw_pad_vector() & 0xFF00FF      # [15:8] of PINS is POUT; bit 9 (IRQ) never enters it
+        self._sync0 = v
+        self._sync1 = v
+        self._pins_tick = self.pins_q
+        self._pins_prev = self.pins_q
 
     def run_until_halted(self, max_cycles: int) -> bool:
         for _ in range(max_cycles):

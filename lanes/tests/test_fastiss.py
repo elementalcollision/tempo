@@ -125,6 +125,27 @@ def test_lockstep_time0_post_and_timeout():
     assert r["lane_cycles"] <= 40 * 252
 
 
+@need
+def test_lockstep_findings_15_to_22():
+    """VERIFICATION.md 15-22: the directed reproducers and their controls
+    (tools/tempo/tests/cosim_findings.py) stay equal to iss.py on every cycle at both
+    slot phases and end with the RTL's values at TIME 0 (random programs reach 15 and
+    18 only on a few seeds and 16's transmit side and 19-22 on none; the load-time
+    self-test runs the reproducers too)."""
+    from tools.tempo.tests.cosim_findings import CONTROLS, REPRODUCERS
+    progs = REPRODUCERS + CONTROLS
+    cases = F._directed_cases(progs)
+    _ok(F.lockstep(cases, 2, 4096))
+    fast = F.FastISS(len(progs), 2, 4096)
+    for k, (w, h2c, t0, th, irq, sch) in enumerate(cases[::2]):
+        assert t0 == 0
+        fast.load(k, w, h2c, t0, th, irq, sch)
+    fast.run_until_done()
+    for k, (name, _, want) in enumerate(progs):
+        regs = fast.result(k)["regs"]
+        assert {r: regs[r - 1] for r, _ in want} == dict(want), name
+
+
 # --------------------------------------------------------------------------
 # each check catches the fault it is there for
 # --------------------------------------------------------------------------

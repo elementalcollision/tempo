@@ -68,6 +68,11 @@ A 24-bit vector `PINS[23:0]`:
   latency), and bits `[15:8]` are `POUT[15:8]` (own driven value, no delay).
   All timestamps in TEMPO are measured in this synchronized domain, so
   they are mutually consistent.
+* The `PINS` synchronizers and the edge-detect register (the previous
+  cycle's `PINS`, 4.6) run continuously from reset; starting threads or
+  restarting `TIME` does not reset them, so at a thread's first instruction
+  `PINS` already reflects the pads: a pin held high since before the start
+  reads 1 and has no rising edge.
 
 ### 1.5 Time
 * `TIME` is a free-running 32-bit counter, common to both threads. It is 0
@@ -293,16 +298,16 @@ Configuration word (`SCFG`):
 
 | Bits | Field | Meaning |
 |---|---|---|
-| `[4:0]` | `out_pin` | pin-space index of TX data (0..15) |
+| `[4:0]` | `out_pin` | pin-space index of TX data (0..15; 16..31 reserved, undefined) |
 | `[9:5]` | `in_pin` | pin-space index of RX data (0..23) |
 | `[14:10]` | `clk_pin` | clock pin: output if `clk_gen`, input if `clk_src=1` |
-| `[15]` | `tx_en` | enable transmitter (SER drives `out_pin`, overriding `POUT`) |
+| `[15]` | `tx_en` | connect the transmitter to `out_pin` (SER drives it, overriding `POUT`); the transmitter runs either way; in master mode it also selects what runs the clock (cycle-level rules below) |
 | `[16]` | `rx_en` | enable receiver |
 | `[17]` | `clk_src` | 0 = internal timeline (period-based), 1 = external clock on `clk_pin` |
 | `[18]` | `clk_gen` | drive `clk_pin` with the generated bit clock (SPI master) |
 | `[19]` | `cpol` | idle clock level |
 | `[20]` | `cpha` | 0: sample on leading edge, drive on trailing; 1: drive on leading, sample on trailing |
-| `[21]` | `msb_first` | bit order within a word |
+| `[21]` | `msb_first` | bit order within a word, applied bit by bit (cycle-level rules below) |
 | `[23:22]` | `linecode` | 0 NRZ, 1 NRZI (0 ⇒ transition, 1 ⇒ hold; USB), 2 Manchester (IEEE 802.3: 0 = high→low, 1 = low→high), 3 Manchester inverted |
 | `[24]` | `diff` | also drive pin `out_pin+1` with the complement of `out_pin` |
 | `[25]` | `idle` | level driven on `out_pin` when the transmitter is idle |
@@ -332,29 +337,89 @@ neighbouring bits). Manchester RX samples at `T_k + period/4` and
 
 Cycle-level rules (what the RTL does, and what the ISS models):
 
-* `SCFG`, `SPER`, `SSTART` and `SSTOP`, a word written by `SOUT` and an
-  arming by `SIN` take effect from the cycle after the instruction
+* `SCFG`, `SPER`, `SSTART` and `SSTOP`, a word written by `SOUT`, and an
+  arming or a pop by `SIN` take effect from the cycle after the instruction
   executes; a bit boundary or sampling event in that same cycle still sees
-  the previous configuration and state. The mid-bit and quarter-bit events
-  of a cell are fixed when the cell starts, so a period change moves only
-  later cells.
+  the previous configuration and state. So a word that completes in the
+  cycle a `SIN` pops the result register finds it still full: the word is
+  dropped and `overrun` set. The mid-bit and quarter-bit events of a cell
+  are fixed when the cell starts, so a period change moves only later
+  cells.
+* Bit order is applied bit by bit, with the `msb_first` in force when the
+  bit is sent or committed: the k-th bit of a word (k = 0 first) is bit
+  `msb_first ? nbits-1-k : k` of the word register. A received bit is
+  written at that index; the receive register is cleared only by the
+  arming `SIN`, not when a word completes, and a completed word is the
+  whole register, so after a mid-word change of `msb_first` the bits
+  already received stay where they are and positions not written in the
+  current word keep the previous word's bits (0 after the arm). A word
+  being sent is held unshifted from its load to its last bit and each bit
+  is read at that index, so after a mid-word change the rest of the word is
+  sent from the other end: some bits are sent twice and others not at all.
 * The serializer's line and clock levels, like `POUT`, are registers updated
   at the end of the cycle of the event, so the pad changes in the next cycle
   and, through the two-flop input synchronizer, `PINS` (`INP`, `INT`, the
   watcher, a receiver on the same pin) sees it three cycles after the event.
-* In master mode the generated clock runs only while a word is in flight
-  (or, on a receive-only unit, while the receiver is armed); a word stays in
-  flight until its last bit has been sampled; a master never sets
-  `underrun`, a slave sets it when a word ends with no successor loaded.
+* In master mode `tx_en` selects what runs the generated clock: with
+  `tx_en` set it runs only while a word is in flight; with `tx_en` clear (a
+  receive-only unit) only while an `rx_en` receiver is armed, from the
+  cycle after the arming `SIN`, whatever the transmitter does. So a
+  master's word sent with `tx_en` clear goes out with no clock (unless an
+  `rx_en` receiver is armed), and with `tx_en` set an armed receiver gets
+  no clock between words; the unit itself samples at its timeline events
+  (boundaries for cpha 0, half-bits for cpha 1) whether or not the clock
+  runs. A word stays in flight until its last bit has been sampled; a
+  master never sets `underrun`, a slave sets it when a word ends with no
+  successor loaded.
+* In slave mode a clock edge is a change of `PINS[clk_pin]` from the
+  previous cycle. Every unit records that level every cycle, in every mode,
+  running or not (from the `clk_pin` in force then), so a unit switched to
+  slave mode by `SCFG` sees an edge only if the level changed from the
+  cycle before.
+* `tx_en` connects the transmitter to its pins and, in master mode,
+  selects the clock's gate (above); the transmitter runs either way. With
+  `tx_en` clear a started unit still loads its words (a `SOUT` waits for
+  the holding register as usual), sends them unseen, keeps its line level
+  and, in timeline and slave mode, sets `underrun`, so clearing `tx_en` in
+  the middle of a word does not pause the word, and the pin shows the line
+  again from the cycle after the `SCFG` that sets it.
+* The transmitter has one word register for all modes. An `SCFG` that
+  switches between timeline, master and slave with a word in flight does
+  not end or restart the word: the new mode sends the rest from the word's
+  current position by its own rules, and the holding register loads only
+  once the word has ended. A timeline word ends at the boundary of its last
+  bit. A clocked word ends at the drive edge after as many sample edges as
+  it has bits, counted from its load (timeline boundaries do not count),
+  so after the last bit of a word switched from timeline to a clocked mode
+  the line carries, at each further drive edge, bit `nbits` of the word
+  register (LSB first) or bit 31 (MSB first); a 32-bit word, whose 5-bit
+  position wraps, repeats its own first bits. A clocked word whose bits
+  have all been driven, switched to timeline, is not ended by the
+  boundaries: until `SSTOP` it sends that bit at every boundary, or, once
+  its last bit has also been sampled, goes to `idle` (NRZ/Manchester) or
+  holds (NRZI) (a 32-bit word not yet fully
+  sampled is sent again, whole, and then ends). Stop the unit before
+  changing its mode.
+* A Manchester half-bit sends the second half of the bit of the unit's
+  last transmit event (a timeline boundary, or a drive edge while the unit
+  was in a clocked mode), or `idle` if that event sent no bit. `SSTART`
+  and `SSTOP` clear that record, so a half-bit before the next transmit
+  event drives `idle`.
 * `SSTOP` clears `tx_en`, `rx_en` and `clk_gen` (releasing the pins), the
   holding register, an unread received word and every sticky status flag.
 * An armed receiver keeps sampling on its commit events until `SSTOP`, also
   after `rx_en` is cleared by a later `SCFG`; `rx_en` gates the Manchester
   receive path and the clock of a receive-only master.
 * In clocked modes the data line after a word's last bit, and before that
-  bit has been sampled, is not defined: an extra drive edge there shows a
-  bit of the unused part of the 32-bit word. Keep the clock's edges within
-  the word, or stop the unit, before reconfiguring.
+  bit has been sampled, is not defined: an extra drive edge there shows bit
+  `nbits` of the word register (LSB first) or bit 31 (MSB first), and a
+  32-bit word's own first bits again. `tx_bits_left` (the bits not yet
+  driven) comes from a 5-bit position counter, which the drive of a 32-bit
+  word's last bit wraps: from that drive until the word ends (at the first
+  drive edge after its last bit is sampled, or `SSTOP`) it reads 32, or
+  31, 30, ... after each further drive edge before the sample; a shorter
+  word reads 0 there. Keep the clock's edges within the word, or stop the
+  unit, before reconfiguring.
 
 Double buffering: `SOUT` writes a holding register; the shifter loads it
 when the previous word ends, giving gapless streams if software keeps up.

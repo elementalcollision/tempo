@@ -250,7 +250,8 @@ def _ext_loaded():
 
 _EXT_LOADED = _ext_loaded()
 
-# per-lane int64 fields that load() sets to 0 (the others: ext and the schedule pointers)
+# per-lane int64 fields that _reset_lane sets to 0 (load() then sets ext, the synchronizers and pins_prev
+# (VERIFICATION.md section 8, finding 17) and the schedule pointers)
 _LANE_ZEROED = ("time", "slot_phase", "pout", "dir", "od", "sync0", "sync1", "pins_tick", "pins_prev",
                 "prev_drive", "pinlog_len", "pin_count", "signals", "host_flags", "irq_mask", "scratch",
                 "c2h_head", "c2h_n", "h2c_head", "h2c_n", "time0", "threads_used", "cycles",
@@ -428,6 +429,13 @@ class VecISS:
                 self.t_halted[2 * lane + tid] = False
         self.time[lane] = time0 & M32
         self.slot_phase[lane] = time0 & 1
+        # Machine.align_start's settled pad synchronizers (finding 17): dir, od, POUT and the serializers are
+        # idle here, so [7:0] and [23:16] are the external drives
+        settled = _EXT_LOADED & 0xFF00FF
+        self.sync0[lane] = settled
+        self.sync1[lane] = settled
+        self.pins_tick[lane] = settled
+        self.pins_prev[lane] = settled
         self.time0[lane] = time0
         if schedule is not None:
             self._attach_schedule(lane, schedule, (time0 & M32) + self.max_cycles)
@@ -1147,15 +1155,13 @@ class VecISS:
                 X.res[idx] = s.s_rx_data[q]
                 X.wr[idx] = True
                 s.s_rx_valid[q] = False
+                s.s_rx_pop_time[q] = X.T[sl][valid]         # finding 15
         H["SIN"] = h_sin
 
         def h_sstat(sl):
             su = su_of(sl)
-            clocked = s.s_clk_src[su] | s.s_clk_gen[su]
-            act = s.s_tx_active[su]
-            bl = s.s_tx_bits_left[su]
-            busy = np.where(clocked, act, bl > 0)
-            left = np.where(clocked, np.where(act, s.s_tx_nbits_idx[su] - s.s_tx_pos[su] + 1, 0), bl)
+            busy = s.s_tx_active[su]                # every mode (finding 20)
+            left = np.where(busy, s.s_tx_nbits_idx[su] - s.s_tx_pos[su] + 1, 0)
             rxl = np.where(s.s_rx_armed[su], np.maximum(0, s.s_rx_nbits[su] - s.s_rx_count[su]), 0)
             st = (s.s_rx_valid[su].astype(np.int64)
                   | (s.s_rx_overrun[su].astype(np.int64) << 1)
@@ -1397,6 +1403,16 @@ class VecISS:
                 self._rx_push(*rxq[0])
             elif rxq:
                 self._rx_push(np.concatenate([q for q, _ in rxq]), np.concatenate([b for _, b in rxq]))
+        # clkpin_prev_q: every unit of the stepped lanes, every cycle, running or not, with the clk_pin in force
+        # before a pending SCFG (finding 22)
+        if allact:
+            for u in (0, 1):
+                self.s_clk_prev[u::2] = (self.pins_tick >> self.s_clk_pin[u::2]) & 1
+        elif lanes.dtype == np.bool_:
+            np.copyto(self.s_clk_prev, (np.repeat(self.pins_tick, 2) >> self.s_clk_pin) & 1, where=lanes)
+        else:
+            su = (2 * lanes[:, None] + np.array([0, 1])).ravel()
+            self.s_clk_prev[su] = (self.pins_tick[su >> 1] >> self.s_clk_pin[su]) & 1
         pend = self.s_pend_cfg_v | self.s_pend_period_v | self.s_pend_start_v | self.s_pend_stop
         q = self._units(lanes, allact, pend)
         if q.size:
@@ -1420,23 +1436,23 @@ class VecISS:
             su, bit = su[arm], bit[arm]
         if su.size == 0:
             return
-        msb = self.s_msb_first[su]
         sh = self.s_rx_shift[su]
         cnt = self.s_rx_count[su]
-        sh = np.where(msb, ((sh << 1) | bit) & M32, (sh | (bit << (cnt & 63))) & M32)
-        cnt = cnt + 1
         nb = self.s_rx_nbits[su]
+        # finding 16: bit k of a word is written in place at msb_first ? nbits-1-k : k (the msb_first in force
+        # at that bit); rx_shift is cleared only by the arming SIN, and a word is the whole register
+        widx = np.where(self.s_msb_first[su], nb - 1 - cnt, cnt) & 31
+        sh = ((sh & ~(_ONE << widx)) | ((bit & 1) << widx)) & M32
+        cnt = cnt + 1
         full = cnt >= nb
         if full.any():
             f = su[full]
-            nbf = nb[full]
-            word = sh[full] & np.where(nbf < 32, (np.left_shift(_ONE, nbf & 63) - 1) & M32, M32)
-            valid = self.s_rx_valid[f]
-            nv = f[~valid]
-            self.s_rx_data[nv] = word[~valid]
+            # finding 15: the result register still reads full in the cycle a SIN pops it
+            busy = self.s_rx_valid[f] | (self.s_rx_pop_time[f] == self.time[f >> 1])
+            nv = f[~busy]
+            self.s_rx_data[nv] = sh[full][~busy]
             self.s_rx_valid[nv] = True
-            self.s_rx_overrun[f[valid]] = True
-            sh = np.where(full, 0, sh)
+            self.s_rx_overrun[f[busy]] = True
             cnt = np.where(full, 0, cnt)
         self.s_rx_shift[su] = sh
         self.s_rx_count[su] = cnt
@@ -1455,7 +1471,7 @@ class VecISS:
                 q = su[m]
                 self.s_rx_sample1[q] = self._pin(ln[m], self.s_in_pin[q])
         if manch.any():
-            m = manch & self.s_tx_en[su] & (T == self.s_t_half[su])
+            m = manch & (T == self.s_t_half[su])      # not gated by tx_en (finding 19)
             if m.any():
                 q = su[m]
                 la = self.s_tx_last_active[q]
@@ -1477,9 +1493,7 @@ class VecISS:
         if bnd.any():
             b = su[bnd]
             self._latch_targets(b, self.s_t_next[b])
-            txm = self.s_tx_en[b]
-            if txm.any():
-                self._boundary_tx(b[txm], T[bnd][txm])
+            self._boundary_tx(b, T[bnd])
             rxm = (rx_on & ~mrx)[bnd]
             if rxm.any():
                 q = b[rxm]
@@ -1489,43 +1503,48 @@ class VecISS:
             self._advance(b)
 
     def _boundary_tx(self, q, T):
-        bl = self.s_tx_bits_left[q]
-        z = bl == 0
-        if z.any():
-            hv = self.s_tx_hold_valid[q] & (self.s_tx_hold_time[q] < T)
-            ld = z & hv
-            if ld.any():
-                ql = q[ld]
-                self.s_tx_shift[ql] = self.s_tx_hold[ql]
-                bl = np.where(ld, self.s_tx_hold_nbits[q], bl)
-                self.s_tx_hold_valid[ql] = False
-            ur = z & ~hv & self.s_tx_started[q]
+        """Machine._ser_boundary_tx for the units q (a boundary this cycle; T their lanes' TIME): the
+        word register of every mode (finding 20), not gated by tx_en (finding 19), position tx_pos
+        sent as bit msb_first ? nbits-1-pos : pos (finding 16)."""
+        act = self.s_tx_active[q]
+        done = self.s_tx_done[q]
+        hv = self.s_tx_hold_valid[q] & (self.s_tx_hold_time[q] < T)
+        load = ~act & hv
+        msb = self.s_msb_first[q]
+        pos = self.s_tx_pos[q]
+        nidx = self.s_tx_nbits_idx[q]
+        hold = self.s_tx_hold[q]
+        hnb = self.s_tx_hold_nbits[q]
+        bit = np.where(load, hold >> (np.where(msb, hnb - 1, 0) & 31),
+                       self.s_tx_data[q] >> (np.where(msb, nidx - pos, pos) & 31)) & 1
+        will = load | (act & ~done)
+        ur = ~act & ~hv & self.s_tx_started[q]
+        if ur.any():
             self.s_tx_underrun[q[ur]] = True
-        out = bl > 0
+        if load.any():
+            ql = q[load]
+            n1 = hnb[load] - 1
+            one = n1 > 0                            # a 1-bit word is sent by the load alone
+            self.s_tx_data[ql] = hold[load]
+            self.s_tx_nbits_idx[ql] = n1
+            self.s_tx_hold_valid[ql] = False
+            self.s_tx_started[ql] = True
+            self.s_tx_done[ql] = False
+            self.s_tx_samp[ql] = 0
+            self.s_tx_active[ql] = one
+            self.s_tx_pos[ql] = one.astype(np.int64)
+        adv = act & ~done & (pos <= nidx)          # act excludes load
+        if adv.any():
+            qa = q[adv]
+            last = pos[adv] == nidx[adv]
+            self.s_tx_active[qa[last]] = False     # its last bit goes out now
+            self.s_tx_pos[qa[~last]] += 1
+        self.s_tx_cur_bit[q] = bit
+        self.s_tx_last_active[q] = will
         lc = self.s_linecode[q]
-        if out.any():
-            qo = q[out]
-            blo = bl[out]
-            shf = self.s_tx_shift[qo]
-            msb = self.s_msb_first[qo]
-            bit = np.where(msb, (shf >> ((blo - 1) & 63)) & 1, shf & 1)
-            self.s_tx_shift[qo] = np.where(msb, shf, shf >> 1)
-            bl[out] = blo - 1
-            self.s_tx_started[qo] = True
-            self.s_tx_last_active[qo] = True
-            self.s_tx_cur_bit[qo] = bit
-            lvl = self.s_tx_line_level[qo]
-            lco = lc[out]
-            lvl = np.where(lco == 0, bit, np.where(lco == 1, np.where(bit == 0, 1 - lvl, lvl),
-                                                   np.where(lco == 2, 1 - bit, bit)))
-            self.s_tx_line_level[qo] = lvl
-        no = ~out
-        if no.any():
-            qn = q[no]
-            self.s_tx_last_active[qn] = False
-            k = lc[no] != 1
-            self.s_tx_line_level[qn[k]] = self.s_idle[qn[k]]
-        self.s_tx_bits_left[q] = bl
+        lvl = self.s_tx_line_level[q]
+        self.s_tx_line_level[q] = np.where(lc == 1, np.where(will & (bit == 0), 1 - lvl, lvl),
+                                           np.where(~will, self.s_idle[q], np.where(lc == 2, 1 - bit, bit)))
 
     def _ser_clocked(self, su):
         ln = su >> 1
@@ -1551,7 +1570,6 @@ class VecISS:
             cp = self.s_cpol[qs].astype(np.int64)
             lead[sl] = (prev == cp) & (level != cp)
             trail[sl] = (prev != cp) & (level == cp)
-            self.s_clk_prev[qs] = level
         hold_vis = self.s_tx_hold_valid[su] & (self.s_tx_hold_time[su] < T)
         active = self.s_tx_active[su]
         # Only units with a clock edge (lead / trail) or a visible hold word
@@ -1587,9 +1605,9 @@ class VecISS:
         load_bit = (hold >> (load_idx & 31)) & 1
         active_bit = np.where(load_bypass, load_bit, cont_bit)
         tx_will = load_bypass | (active & ~done & ~go_idle)
-        tx_en = self.s_tx_en[su]
-        clk_active = np.where(tx_en, (active & ~go_idle) | load_fire, self.s_rx_en[su] & self.s_rx_armed[su])
         rx_on = self.s_rx_armed[su] & (self.s_rx_arm_time[su] < T)
+        # a receive-only master's clock on the registered arm (finding 21)
+        clk_active = np.where(self.s_tx_en[su], (active & ~go_idle) | load_fire, self.s_rx_en[su] & rx_on)
 
         # register updates
         m = active & ~done & samp_ev
@@ -1614,11 +1632,16 @@ class VecISS:
             self.s_tx_active[q] = True
             self.s_tx_pos[q] = load_bypass[load_fire].astype(np.int64)
         if adv_fire.any():
-            self.s_tx_pos[su[adv_fire]] += 1
+            q = su[adv_fire]
+            self.s_tx_pos[q] = (self.s_tx_pos[q] + 1) & 31      # 5 bits, as tx_pos_q (finding 18)
         ur = ~master & go_idle
         if ur.any():
             self.s_tx_underrun[su[ur]] = True
-        lv = tx_en & (drive_ev | load_fire | go_idle)
+        if drive_ev.any():
+            q = su[drive_ev]
+            self.s_tx_cur_bit[q] = active_bit[drive_ev]
+            self.s_tx_last_active[q] = tx_will[drive_ev]
+        lv = drive_ev | load_fire | go_idle          # not gated by tx_en (finding 19)
         if lv.any():
             q = su[lv]
             self.s_tx_line_level[q] = np.where(tx_will[lv], active_bit[lv], self.s_idle[q])
@@ -1677,16 +1700,15 @@ class VecISS:
             self.s_running[q] = True
             self.s_tx_line_level[q] = self.s_idle[q]
             self.s_clk_level[q] = self.s_cpol[q].astype(np.int64)
+            self.s_tx_last_active[q] = False    # tempo_ser.v:281 (finding 20)
             self.s_clk_cell_active[q] = False
-            self.s_clk_prev[q] = self._pin(q >> 1, self.s_clk_pin[q])
         stp = ~sv & self.s_pend_stop[su]
         if stp.any():
             q = su[stp]
             for name in ("running", "tx_en", "rx_en", "clk_gen", "tx_hold_valid", "tx_started", "tx_underrun",
                          "rx_armed", "rx_valid", "rx_overrun", "manch_viol", "tx_active", "tx_done",
-                         "clk_cell_active"):
+                         "clk_cell_active", "tx_last_active"):    # tx_last_active: tempo_ser.v:269
                 getattr(self, "s_" + name)[q] = False
-            self.s_tx_bits_left[q] = 0
             self.s_tx_samp[q] = 0
             self.s_tx_line_level[q] = self.s_idle[q]
             self.s_clk_level[q] = self.s_cpol[q].astype(np.int64)

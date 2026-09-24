@@ -143,7 +143,16 @@ hash. The start-phase probe gives the RTL harness's calibration
 (`align_start(0)`). A mismatch is re-run scalar (the scalar ISS against one
 netlist lane keeping its edge list) and classified against the known causes
 (`lanes/whatif.py`). All 20 mismatching seeds checked with `test_cosim` on
-the RTL under Icarus fail there with the same diff.
+the RTL under Icarus fail there with the same diff. The counts by cause below
+were made before the ISS took the fixes of findings 15-18 (2026-09-24,
+section 8); since then the generator artefact A1 is the only known cause,
+and the seeds section 8 names for 15-18 match. Sweeps at scale on the fixed ISS (2026-09-24, the Mac mini, the generic
+netlist): the benchmark million (2,000,001-3,000,000, two threads) gives
+999,209 matches and 791 mismatches, all A1, with every verdict re-run on
+the CPU (`--classify both`: 0 disagreements); 3,000,001-7,000,000 gives
+3,055 A1 and 500,000 single-thread seeds (100,001-600,000) 253 A1, the A1
+counts of the earlier sweeps of the same seeds with nothing else; no new
+cause and no seed that mismatches only in the lanes.
 
 * 10,000 seeds (two threads, all categories, stimulus, random `IRQ_MASK`),
   4,096 CPU lanes, on the mini: 9,992 match; the 8 mismatches are 5 × A1 and
@@ -424,8 +433,10 @@ state the rules:
 7. (master/slave pairs) The ISS masked a transmit word to its length; the
    RTL keeps the full register and, in clocked modes, a drive event that
    lands after the last bit was driven but before it was sampled re-indexes
-   the word past its length and shows a bit of the unused part. Both models
-   now show the same bit; the corner is noted in ISA.md 4.7.
+   the word past its length and shows bit nbits of the register (LSB
+   first) or bit 31 (MSB first); a 32-bit word, whose 5-bit position wraps,
+   repeats its own first bits. Both models now show the same bit; the
+   corner is noted in ISA.md 4.7.
 8. The RTL samples whenever the receiver is armed; `rx_en` only gates the
    Manchester receive path and the clock of a receive-only master. The ISS
    stopped sampling with `rx_en` clear, which differed for a unit left armed
@@ -521,32 +532,76 @@ signoff netlist: 92 seeds mismatch, the same on both netlists, and every one
 checked (20 seeds, all causes) fails `test_cosim` on the RTL under Icarus
 with the same diff. Two causes are ISS modelling errors (the RTL is right,
 entries 15 and 16) and one is a generator artefact (A1, no model
-difference). `lanes/` does not change the ISS, the generator or ISA.md,
-which stay the reference of the existing sweeps; the entries give the change
-each would need, and `lanes/whatif.py` models 15, 16 and A1 so that later sweeps
-report only mismatches with a new cause (all 92 of the 100,000-seed run are
-explained by them). A second run of 50,000 single-thread seeds
-(`threads=1`: both serializer units in one thread, including master/slave
-pairs through the uio loopback) gave 67 mismatches: 31 A1, 8 × entry 15, and
-28 with two more causes, entries 17 and 18, neither an error in a per-cycle
-rule of the ISS: 17 is the ISS's start state in the co-simulation, 18 a
-counter-width corner of the RTL. `F17Machine` models 15 to 18; with it all
-67 are explained, and seeds 1-400 with one and two threads still match.
-Eight of the 28 were re-run on the RTL with `test_cosim` (`COSIM_THREADS=1`)
-and fail there with the same diffs.
+difference). `lanes/` itself changes neither the ISS, the generator nor
+ISA.md; while the entries were open, `lanes/whatif.py` modelled 15, 16 and
+A1 so that later sweeps reported only mismatches with a new cause (all 92 of
+the 100,000-seed run are explained by them). A second run of 50,000
+single-thread seeds (`threads=1`: both serializer units in one thread,
+including master/slave pairs through the uio loopback) gave 67 mismatches:
+31 A1, 8 × entry 15, and 28 with two more causes, entries 17 and 18, neither
+an error in a per-cycle rule of the ISS: 17 is the ISS's start state in the
+co-simulation, 18 a counter-width corner of the RTL. `F17Machine` modelled 15
+to 18; with it all 67 were explained, and seeds 1-400 with one and two
+threads still matched. Eight of the 28 were re-run on the RTL with
+`test_cosim` (`COSIM_THREADS=1`) and failed there with the same diffs (on
+the ISS before the fixes).
 
-15. (lane-parallel netlist sweep, 23 of the 100,000 seeds) A `SIN` that pops
-    the receive result register in the same cycle as a new word
-    completing. The RTL tests "result register free" on the registered
+Entries 15-18 are resolved (2026-09-24); A1 stays open. `tools/tempo/iss.py`
+takes the changes of 15, 16 (receive and, found since, transmit) and 18, and
+`Machine.align_start` gives the co-simulation's start state of 17; its ports
+take the same changes, `lanes/iss_vec.py` (VecISS, lockstep-identical) and
+`lanes/fastiss.c` (`fastiss.REFERENCE` re-recorded, the load-time self-test
+running the directed reproducers at both slot phases). ISA.md 1.4 and 4.7
+state the rules; the RTL is unchanged. `lanes/whatif.py` keeps two variants,
+base and A1; before its subclasses were deleted, the changed `Machine`
+(without the transmit change) was compared with `F17Machine` every cycle on
+the finding seeds and seeds 1-60, one and two threads, both slot phases: no
+difference. The 43 seeds the entries name now match the netlist, on the
+scalar re-run and in the lanes. The review of these changes, with directed
+and random programs on the generic netlist, found one defect in the change
+of 15 (its pop stamp outlived a host `time_rst`, entry 15) and four older
+differences in the serializers' transmit and clock paths that no generated
+program reaches, entries 19-22; they are resolved the same way
+(2026-09-24), with ISA.md 4.7 stating the rules. An adversarial recheck of
+19-22 found three more differences next to them, resolved the same way:
+`SSTART` and `SSTOP` clear the record of the last bit a Manchester half-bit
+repeats (entry 20), and a host `time_rst` keeps the thread slots
+alternating and clears the timed-output queue's enqueue stamps too (entry
+15); it corrected what 19-22 and ISA.md 4.7 say `tx_en` does in master mode
+and how a word ends after a mode switch, and recorded one difference in a
+reserved configuration, left as it is (entry 23). The directed reproducers
+and their controls are in `tools/tempo/tests/cosim_findings.py`, run on the
+ISS by `tools/tempo/tests/test_iss_cosim_findings.py`, on the generic
+netlist by `lanes/tests/test_whatif.py` and on the RTL under Icarus by
+`test/cosim/test_findings_probe.py`: all 31 programs give the recorded RTL
+values and the ISS matches the RTL on every key, pad edges included. Sweeps at scale on the fixed ISS (2026-09-24, the Mac mini, the generic
+netlist): the benchmark million (2,000,001-3,000,000, two threads) gives
+999,209 matches and 791 mismatches, all A1, with every verdict re-run on
+the CPU (`--classify both`: 0 disagreements); 3,000,001-7,000,000 gives
+3,055 A1 and 500,000 single-thread seeds (100,001-600,000) 253 A1, the A1
+counts of the earlier sweeps of the same seeds with nothing else; no new
+cause and no seed that mismatches only in the lanes. These ran before the
+recheck's changes, which leave every generated program as it was (the ISS
+with and without the `SSTART`/`SSTOP` clear agrees on every key on `gen.py`
+seeds 1-2,000 at one and two threads; the co-simulation's only host write
+comes before `align_start`).
+`test_cosim` on the RTL under Icarus matches the fixed ISS for the finding
+seeds 4656, 7212, 9294, 10285, 11796 (two threads) and 3759, 4128, 4728,
+10701, 10793 (one thread), and for the default 24.
+
+15. (lane-parallel netlist sweep, 23 of the 100,000 seeds; resolved
+    2026-09-24) A `SIN` that pops the receive result register in the same
+    cycle as a new word completing. The RTL tests "result register free"
+    on the registered
     `rx_result_valid_q` (`src/tempo_ser.v:468`), which is still 1 in the pop
     cycle, so the new word takes the overrun branch (`tempo_ser.v:472-473`):
     it is dropped, `overrun` is set and the pop clears `valid` at the clock
     edge. The pop is `rx_pop_0 = is_sin && sel0 && rx_valid_0`
     (`src/tempo_ser_block.v:93`), in the `SIN`'s execute cycle. The ISS
-    clears `rx_valid` inside `h_sin` (execute phase), and the same cycle's
-    `_ser_rx_push_bit` then finds the register free and keeps the word
-    without setting `overrun`. From then on the models hold different words,
-    and every later `SIN` returns a different value (seed 9294: `sin r3, 0,
+    cleared `rx_valid` inside `h_sin` (execute phase), and the same cycle's
+    `_ser_rx_push_bit` then found the register free and kept the word
+    without setting `overrun`. From then on the models held different words,
+    and every later `SIN` returned a different value (seed 9294: `sin r3, 0,
     22` returns 0x16 on the RTL, 0xf on the ISS). The RTL follows the spec:
     ISA.md 4.7 moves a completed word to the result register "if it is free,
     else dropped and `overrun` set", and its cycle-level rule that
@@ -554,13 +609,52 @@ and fail there with the same diffs.
     from the cycle after the instruction applies to the pop in the same way;
     it is the serializer counterpart of item 13 (a consumer's clear takes
     effect at the end of its cycle, and a coincident producer event sees the
-    old state and sets `overrun`). ISA.md's list should name the pop ("... and
-    an arming or a pop by `SIN` take effect from the cycle after the
-    instruction executes"). ISS change: record the cycle of the last pop and
-    treat the register as full for a word completing in that cycle
-    (`lanes/whatif.py`, `F15Machine`; timeline, clocked and Manchester
-    receive all go through the same completion path). Directed reproducer
-    (one thread; NRZ timeline receiver on pin 3, 1-bit words, period 4.5):
+    old state and sets `overrun`). ISA.md 4.7's list now names the pop ("...
+    and an arming or a pop by `SIN` take effect from the cycle after the
+    instruction executes"). ISS change (2026-09-24; modelled until then by
+    `lanes/whatif.py`'s `F15Machine`): `h_sin` records the cycle of its pop
+    (`SerState.rx_pop_time`, `tools/tempo/iss.py:1141`) and
+    `_ser_rx_push_bit` treats the result register as full for a word
+    completing in that cycle (`iss.py:1185`; timeline, clocked and Manchester
+    receive all go through that completion path); VecISS and `fastiss.c` do
+    the same. The review of the change found that the stamp, a TIME like the
+    `SOUT` and arm stamps `tx_hold_time` and `rx_arm_time`, outlived a host
+    `time_rst`: a word completing when the restarted TIME again equalled the
+    pop's was dropped as if popped (the old `SOUT` and arm stamps, compared
+    with `<`, kept a word or an arm invisible until TIME passed them again).
+    A `time_rst` now clears the three stamps, and (from the recheck of
+    19-22) the enqueue stamp of each timed-output queue entry, compared with
+    `<` in `_fire_timed` the same way: the RTL keeps no such record and fires
+    the head once TIME reaches its target (`tempo_tio.v:241`), so an entry
+    queued late in the pulse cycle fires when the restarted TIME reaches its
+    target, where the ISS held it until TIME passed its old enqueue TIME. The
+    recheck also found the ISS's host `time_rst` breaking the thread-slot
+    alternation: the RTL's issuing slot toggles every cycle whatever TIME
+    (`tempo_core.v:109-112`) and the pulse restarts only `time_q`
+    (`tempo_tio.v:103`), while the ISS picks the issuer from TIME and
+    `slot_phase`, so after a pulse at an even TIME it issued the same thread
+    twice and ran one cycle off the RTL from then on (RDTIME, a pop, a
+    load); `write_csr` now carries the alternation over in `slot_phase`
+    (`iss.py:1065-1075`). With the host's CTRL write in mid-run, the generic
+    netlist (pulse at TIME 99 and 100) and the RTL under Icarus (487 and 488)
+    give, after an odd pulse and after an even one: the program of
+    `test_time_rst_clears_the_registration_stamps` r2 1 and `SSTAT` 0x10010
+    at both, its `RDTIME` 0x1d and 0x1c (the ISS before 0x1d at both), a
+    `WAITT 900` probe's `RDTIME` 0x387 and 0x386 (before, 0x387 at both);
+    and a `SETPT` to TIME 39 queued in the pulse cycle (99 and 487) shows
+    on the pad at the restarted TIME 40 (before, not until TIME passed the
+    pulse's, after the program's halt). The ISS matched on every key, pad
+    edges included, in a scratch run on the netlist and the RTL; the named
+    tests (`test_iss_cosim_findings.py`:
+    `test_time_rst_clears_the_registration_stamps` and
+    `test_time_rst_keeps_the_thread_slot_alternation` at both pulse
+    parities, `test_time_rst_clears_the_timed_output_stamps`) pin the ISS
+    to the RTL's values of r2, `SSTAT` and `RDTIME` (and the pin 0 edge).
+    VecISS and `fastiss.c` model no host CSR writes, and the
+    co-simulation's only one comes before `align_start`, which sets TIME
+    and `slot_phase` itself.
+    Directed reproducer (one thread; NRZ timeline receiver on pin 3, 1-bit
+    words, period 4.5):
 
         li r3, 0x10060
         scfg 0, r3
@@ -575,7 +669,7 @@ and fail there with the same diffs.
         nop
         nop
         sin r6, 0, 1        ; pops the waiting word in the cycle the next word completes
-        sstat r4, 0         ; RTL 0x10012 (overrun), ISS 0x10011
+        sstat r4, 0         ; RTL 0x10012 (overrun), ISS before the fix 0x10011
         halt 1
 
     With two or four NOPs the models agree. Seeds 4656 (SPI master loopback,
@@ -583,7 +677,8 @@ and fail there with the same diffs.
     reaches the pads through `OUTP`) and 9294 (timeline, 5-bit words) were
     the first three; with the ISS change each matches on every key, and seeds
     1-1000 still match.
-16. (lane-parallel netlist sweep, 12 of the 100,000 seeds) An `SCFG` that
+16. (lane-parallel netlist sweep, 12 of the 100,000 seeds; the transmit
+    side found by directed programs; resolved 2026-09-24) An `SCFG` that
     flips `msb_first` while an armed receiver is in the middle of a word.
     The RTL does not shift received bits: `rx_shreg_q` holds each bit at a
     fixed position (NOTES-ser.md S6, "an indexed mux, not a physical shift
@@ -594,37 +689,36 @@ and fail there with the same diffs.
     `rx_shreg_q` is cleared only when `SIN` arms the receiver
     (`tempo_ser.v:459-463`); a completed word resets only `rx_pos_q`, and the
     result register takes the whole merged register (`tempo_ser.v:464-470`).
-    The ISS (`_ser_rx_push_bit`) shifts left for MSB-first, ORs the bit in at
-    `rx_count` for LSB-first, masks the word to `nbits` and clears
+    The ISS (`_ser_rx_push_bit`) shifted left for MSB-first, ORed the bit in
+    at `rx_count` for LSB-first, masked the word to `nbits` and cleared
     `rx_shift` after every word. While the bit order stays the same for a
     whole word every position 0..nbits-1 is written exactly once and the two
     agree. After a mid-word flip the RTL writes the rest of the word from the
     other end: positions that already hold bits of this word are
     overwritten, positions no bit of this word reaches keep the previous
-    word's bits (or 0 after the arm); the ISS moves the bits already
+    word's bits (or 0 after the arm); the ISS moved the bits already
     received. Seed 74307: word 1 is all ones and `scfg 0, 0x3d802a` sets
     `msb_first` at bit 13 of a 28-bit word, so bits 26..14 are never
     rewritten; the next `SIN` returns 0x7ff8000 on the RTL and 0 on the ISS.
-    ISA.md 4.7 defines `msb_first` only as "bit order within a word", and its
+    ISA.md 4.7 defined `msb_first` only as "bit order within a word", and its
     cycle-level rules make reconfiguring an armed receiver legal (`SCFG`
     takes effect from the next cycle, an armed receiver keeps sampling until
-    `SSTOP`), but it does not say what a bit-order change does to a word in
+    `SSTOP`), but it did not say what a bit-order change does to a word in
     flight. The RTL implements the documented design (NOTES-ser.md S6), so
-    the ISS is the side to change; ISA.md 4.7 should state the rule ("the
+    the ISS was the side to change (declaring a mid-word bit-order change
+    undefined, and keeping the generator from producing it, was the
+    alternative). ISA.md 4.7 now states the rule, for both directions: the
     k-th bit of a received word is written at index `msb_first ? nbits-1-k :
     k` of a word register, with the `msb_first` in force at that bit; the
     register is cleared by the arming `SIN` only, so after a mid-word change
     of `msb_first` the bits already received stay where they are and
-    positions not written in the current word keep their previous value"),
-    or declare a mid-word bit-order change undefined and keep the generator
-    from producing it. ISS change: write each bit at that index, drop the
-    clear at word end and store the whole register as the word
-    (`lanes/whatif.py`, `F16Machine`, which includes finding 15). The
-    transmit side uses the same live index (`cont_idx`, `tempo_ser.v:201`)
-    while the ISS shifts `tx_shift` right for LSB-first, so a mid-word flip
-    on transmit may differ the same way; no seed has shown it and it has not
-    been checked. Directed reproducer (one thread; NRZ timeline receiver on
-    SER1, pin 0 driven by `POUT`, period 8.0):
+    positions not written in the current word keep their previous value. ISS
+    change (2026-09-24; modelled until then by `F16Machine`, which included
+    finding 15): `_ser_rx_push_bit` writes each bit at that index
+    (`iss.py:1181-1182`), `h_sin`'s arm is the only clear, and the whole
+    register is stored as the word; VecISS and `fastiss.c` do the same.
+    Directed reproducer (one thread; NRZ timeline receiver on SER1, pin 0
+    driven by `POUT`, period 8.0):
 
         li r1, 255
         pincfg r1
@@ -643,102 +737,196 @@ and fail there with the same diffs.
         li r1, 0x210000     ; the same configuration with msb_first, no SSTOP
         scfg 1, r1
         clrp 1              ; the last three bits of word 2 are 0
-        sin r3, 1, 8        ; netlist 0x18, ISS 0xf8
+        sin r3, 1, 8        ; RTL 0x18, ISS before the fix 0xf8
         halt 0
 
-    The five ones land LSB-first at indices 0..4; the netlist then writes
-    the three zeros at indices 2, 1, 0 (0x18), the ISS shifts 0x1f left three
-    times (0xf8). Seeds 10285, 11796, 24683, 26203, 42654, 44573, 59147,
+    The five ones land LSB-first at indices 0..4; the RTL then writes the
+    three zeros at indices 2, 1, 0 (0x18), the old ISS shifted 0x1f left
+    three times (0xf8). Seeds 10285, 11796, 24683, 26203, 42654, 44573, 59147,
     64331, 67269, 74307, 86688 and 87067 mix timeline NRZ and Manchester
     receives, both units, both directions of the flip, 17- to 32-bit words;
     each is a unit left armed by an earlier `SIN` (no `SSTOP`) and then
     reconfigured, usually from a subroutine, the same pattern as item 6. All
-    twelve fail `test_cosim` on the RTL under Icarus with the same register
-    diff; with the ISS change each matches on every key, and seeds 1-400 and
-    the finding-15 seeds still match.
+    twelve failed `test_cosim` on the RTL under Icarus with the same register
+    diff before the ISS change; with it each matches on every key, and seeds
+    1-400 and the finding-15 seeds still match.
+
+    The transmit side differs the same way (checked 2026-09-24 with directed
+    programs on the RTL under Icarus and on the generic netlist). The RTL does
+    not shift the word it sends either: it keeps it in `tx_data_q` and sends
+    position `tx_pos_q` as bit `cont_idx = msb_first ? tx_nbits_q - tx_pos_q :
+    tx_pos_q` (`tempo_ser.v:201-203`, the live `msb_first`; a word's first bit
+    goes out through `load_idx` with the `msb_first` of the load). The ISS's
+    clocked path already used that index; its timeline path
+    (`_ser_shift_out_bit`) read bit `tx_bits_left-1` of `tx_shift` for
+    MSB-first but shifted `tx_shift` right for LSB-first. After a flip at
+    position K of an n-bit word B the ISS therefore sent B[n-1..K] where the
+    RTL sends B[n-1-K..0] (LSB to MSB first), and B[0..n-1-K] where the RTL
+    sends B[K..n-1] (MSB to LSB first; for K <= n/2 bits n-K..n-1 go out twice
+    and bits 0..K-1 never). SER0 sending 0x5a3c then B = 0xb2e1 on uio[2],
+    SER1 receiving them LSB first through the loopback, the flip inside B gave
+    (RTL / ISS): NRZ at bit 5, 0x8741 / 0xe9a1 (LSB to MSB) and 0xb2ed /
+    0x5c2d (MSB to LSB); at bit 11, 0x82e1 / 0x6ae1 and 0xb74d / 0x0f4d; NRZI,
+    0x286a / 0x0dca and 0x3b0e / 0x614e; Manchester, 0x8741 / 0xe9a1 and
+    0xb2ed / 0x5c2d; inverted Manchester, 0x78be / 0x165e; the pad edges
+    differ too. A flip during B's last bit, and an SPI master (cpol 0, cpha 0)
+    into an external-clock slave, agree. No generated program sends a timeline
+    bit after a mid-word bit-order change (seeds 1-30,000, one and two
+    threads), so no sweep seed can show it; the directed programs guard it.
+    ISS change (2026-09-24): the timeline word stays unshifted, and a
+    boundary sends position `pos` as bit `(msb_first ? nbits-1-pos : pos) &
+    31`. The change was first made on the timeline path's own fields
+    (`tx_shift`, `tx_bits_left` and a new `tx_tl_nbits_idx`); since entry 20
+    the timeline path uses the clocked path's word register, `tx_data`,
+    `tx_nbits_idx` and `tx_pos` (`_ser_boundary_tx`, `iss.py:1208-1252`), as
+    the RTL's `cont_idx` does. VecISS and `fastiss.c` do the same. With it
+    the ISS matches the RTL on every key in the reproducers below and their
+    control (`test_findings_probe.py`). Directed reproducer (one thread; SER0
+    sends two 16-bit NRZ words on uio[2], SER1 receives them LSB first
+    through the uio loopback, period 16.0; `cosim_findings.F16_TX_SRC`):
+
+        li r1, 255
+        pincfg r1           ; uio[7:0] outputs: SER1 reads uio[2] back
+        li r1, 0x8002       ; SER0: tx_en, out_pin 2, NRZ timeline, LSB first
+        scfg 0, r1
+        li r1, 0x10040      ; SER1: rx_en, in_pin 2, NRZ timeline, LSB first
+        scfg 1, r1
+        li r1, 0x1000       ; SPER 16.0
+        sper 0, r1
+        sper 1, r1
+        li r2, 0x5a3c       ; word A
+        sout 0, r2, 16
+        li r2, 0xb2e1       ; word B
+        li r6, 0x208002     ; SER0's configuration with msb_first
+        rdtime r1
+        addi r1, r1, 40
+        addi r5, r1, 8      ; SER1 samples mid-cell
+        sstart 1, r5
+        sstart 0, r1
+        sout 0, r2, 16      ; B follows A with no gap
+        sin r3, 1, 16       ; arm; word A: 0x5a3c on both
+        waitt r1, 332       ; inside B's bit 4
+        scfg 0, r6          ; msb_first from B's bit 5 on, no SSTOP
+        sin r4, 1, 16       ; word B as sent: RTL 0x8741, ISS before the fix 0xe9a1
+        waitt r1, 520       ; the line back at idle (B ends at r1 + 512)
+        halt 0
+
+    Bits 0-4 of B (1, 0, 0, 0, 0) go out LSB first on both. From bit 5 the
+    RTL sends B[10..0] and the old ISS sent B[15..5]: on uio[2], as (TIME,
+    level) after (344, 0), the RTL shows (424, 1) (440, 0) (456, 1) (504, 0)
+    (568, 1) (584, 0), the old ISS (408, 1) (424, 0) (440, 1) (472, 0)
+    (504, 1) (520, 0) (536, 1) (584, 0). Starting MSB first (0x208002,
+    flipping to 0x8002; `F16_TX_REV_SRC`) gives A 0x3c5a on both and B 0xb2ed
+    on the RTL, 0x5c2d on the old ISS; Manchester (0x808002 and 0xa08002, SPER
+    32.0, SER1 started at r1 + 24, `waitt r1, 664`, drain `waitt r1, 1040`;
+    `F16_TX_MANCH_SRC`) gives 0x8741 and 0xe9a1. The trailing `WAITT` puts the
+    last idle edge inside `test_cosim`'s window (halt + 2).
 
 17. (lane-parallel netlist sweep, 20 of the 50,000 single-thread seeds; not
-    an ISS rule error) The state of the pad synchronizers at the first
-    instruction. In the RTL, `uio_sync0/1`, `ui_sync0/1` and `pins_prev`
-    (`src/tempo_tio.v:109-139`) are cleared only by `rst`. They clock every
-    cycle through reset release, the host's SPI program load and the CTRL
-    write, and neither `run` nor `time_rst` touches them (`time_rst` clears
-    only `time_q`, `tempo_tio.v:98-107`). So at TIME 0 the netlist already has
-    `pins_q = 0x0200ff`: the uio pull-ups read 0xff and `ui[1]` (CS_n) reads 1.
-    The cosim and lanes ISS runs (`iss_run`, `iss_run_with`) start the
-    `Machine` as if the program came straight out of reset. Its `_sync0`,
-    `_sync1`, `_pins_tick` and `_pins_prev` are 0 (`tools/tempo/iss.py:268-271`),
-    so PINS reads 0 in TIME 0-1 and reaches the pads only at TIME 2. Only the
-    first instructions can see this, in two ways. An `INP` at TIME 1 reads 0
-    on the ISS and 0x200ff on the RTL (10 seeds). A rising-edge `WATCH` issued
-    by the first instruction on a pulled-up uio pin sees prev 0 and level 1 at
-    TIME 2 on the ISS, so it latches a phantom edge stamped 2 and `WAITE`
-    returns 2; the RTL sees no edge and the wait times out with `TO` set
-    (10 seeds; the later register, data and pin-event diffs follow from it).
-    ISA.md 1.4 defines PINS [7:0] and [23:16] as the pads through a 2-flop
-    synchronizer, and 4.6 compares this cycle's registered vector with the
-    previous one. Neither says that starting threads or restarting TIME
-    resets them, nor what they hold at the first instruction. The spec's
-    model of PINS as a delayed copy of the pads implies the RTL's behaviour:
-    a pin held high since long before the run reads 1 and has no rising
-    edge. The RTL is right. The fix belongs in the harness start state, not in
-    the ISS's per-cycle rules: `iss_machine`/`align_start` should preload
-    both synchronizer stages and `pins_prev` with the settled pad vector
-    (bits [15:8] are POUT). ISA.md 1.4 should say: "The PINS synchronizers
-    and the edge-detect register run continuously from reset; starting
-    threads or restarting TIME does not reset them, so at a thread's first
-    instruction PINS already reflects the pads." (`lanes/whatif.py`, `F17Machine.align_start`.) On the netlist harness `pins_prev` is still
-    0x0000ff during TIME 0, because CS_n reaches `pins_q` only one cycle
-    earlier. No program can see this: the earliest `WATCH` takes effect at
-    the end of TIME 1, and by then `pins_prev = pins_q = 0x0200ff`. Directed
-    reproducers (one thread, no stimulus, IRQ mask 0):
+    an ISS rule error; resolved 2026-09-24) The state of the pad
+    synchronizers at the first instruction. In the RTL, `uio_sync0/1`,
+    `ui_sync0/1` and `pins_prev` (`src/tempo_tio.v:109-139`) are cleared
+    only by `rst`. They clock every cycle through reset release, the host's
+    SPI program load and the CTRL write, and neither `run` nor `time_rst`
+    touches them (`time_rst` clears only `time_q`, `tempo_tio.v:98-107`). So
+    at TIME 0 the netlist already has `pins_q = 0x0200ff`: the uio pull-ups
+    read 0xff and `ui[1]` (CS_n) reads 1. The cosim and lanes ISS runs
+    (`iss_run`, `iss_run_with`) started the `Machine` as if the program came
+    straight out of reset. Its `_sync0`, `_sync1`, `_pins_tick` and
+    `_pins_prev` were 0 (`tools/tempo/iss.py:283-286`, still their reset
+    values), so PINS read 0 in TIME 0-1 and reached the pads only at TIME 2.
+    Only the first instructions can see this, in two ways. An `INP` at TIME 1
+    read 0 on the ISS and 0x200ff on the netlist, of which the generator keeps
+    PINS [15:0], 0xff (10 seeds). A rising-edge `WATCH` issued by the first
+    instruction on a pulled-up uio pin saw prev 0 and level 1 at TIME 2 on the
+    ISS, so it latched a phantom edge stamped 2 and `WAITE` returned 2; the
+    RTL sees no edge and the wait times out with `TO` set (10 seeds; the later
+    register, data and pin-event diffs follow from it). ISA.md 1.4 defined
+    PINS [7:0] and [23:16] as the pads through a 2-flop synchronizer, and 4.6
+    compares this cycle's registered vector with the previous one. Neither
+    said that starting threads or restarting TIME resets them, nor what they
+    hold at the first instruction. The spec's model of PINS as a delayed copy
+    of the pads implies the RTL's behaviour: a pin held high since long before
+    the run reads 1 and has no rising edge. The RTL is right. The fix belongs
+    in the harness start state, not in the ISS's per-cycle rules. ISS change
+    (2026-09-24; modelled until then by `lanes/whatif.py`'s
+    `F17Machine.align_start`): `Machine.align_start` (`iss.py:1669-1690`),
+    which `cosim.common.iss_machine` and `lanes/whatif.py` call after the
+    CTRL write, loads both synchronizer stages, PINS and `pins_prev` from the
+    pad vector as it stands (bits [15:8] are POUT); a `Machine` never aligned
+    (the standalone ISS) still starts them at 0. VecISS's `load` and
+    `fastiss.c`'s `fi_load` do the same. ISA.md 1.4 now says: "The `PINS`
+    synchronizers and the edge-detect register (the previous cycle's `PINS`,
+    4.6) run continuously from reset; starting threads or restarting `TIME`
+    does not reset them, so at a thread's first instruction `PINS` already
+    reflects the pads: a pin held high since before the start reads 1 and has
+    no rising edge." On the netlist harness
+    `pins_prev` is still 0x0000ff during TIME 0, because CS_n reaches `pins_q`
+    only one cycle earlier. No program can see this: the earliest `WATCH`
+    takes effect at the end of TIME 1, and by then `pins_prev = pins_q =
+    0x0200ff`. Directed reproducers (one thread, no stimulus, IRQ mask 0):
 
         watch 0, 2          ; TIME 1: rising edge on uio[0] (pulled up, never moves)
         li r3, 40
-        waite r2, r3        ; RTL 0x29 (timeout), ISS 0x2 (phantom edge)
-        rdstat r4           ; RTL 0x2 (TO), ISS 0x0
+        waite r2, r3        ; RTL 0x29 (timeout), ISS before the fix 0x2 (phantom edge)
+        rdstat r4           ; RTL 0x2 (TO), ISS before the fix 0x0
         halt 0
 
-        inp r1              ; TIME 1: RTL 0x200ff, ISS 0x0
-        inp r2              ; TIME 3: 0x200ff on both
+        inp r1              ; TIME 1: RTL 0xff, ISS before the fix 0x0
+        inp r2              ; TIME 3: 0xff on both
+        andi r1, r1, 65535  ; PINS [15:0]
+        andi r2, r2, 65535
         halt 0
 
+    The `INP` reproducer keeps PINS [15:0], as the generator does
+    (`INP_MASK`): bits [18:16] are the host's SPI pins, idle on the lanes
+    harness (SCK = clk/2; the netlist reads 0x200ff at TIME 1 and 3) but
+    still carrying the end of the CTRL write under `test_cosim`'s SpiHost
+    (SCK = clk/8; the RTL reads 0x100ff at TIME 1 and 0xff at TIME 3), where
+    the ISS's settled pads (0x200ff) are right only once the host is idle.
     With the settled start state the ISS gives the RTL's values in both.
     Seeds 4728, 10701, 10793, 14003, 20600, 21659, 26608, 30918, 44040 and
     45643 (first `INP`), and 13245, 13309, 14083, 20314, 24784, 26741, 40212,
     44647, 45161 and 47133 (phantom edge). Each matches on every key with the
     change, and seeds 1-400 (one and two threads) still match.
-18. (lane-parallel netlist sweep, 8 of the 50,000 single-thread seeds) The
-    `tx_bits_left` field of `SSTAT` for a 32-bit word in a clocked mode (SPI
-    master or external-clock slave), between the drive of its last bit and
-    the sample of that bit. The RTL's transmit position counter is 5 bits
-    (`reg [4:0] tx_pos_q`, `src/tempo_ser.v:78`). `tx_nbits_q` holds nbits-1,
-    and `adv_fire` requires `tx_pos_q <= tx_nbits_q` (`tempo_ser.v:229`),
-    which is always true when `tx_nbits_q` = 31. The clocked branch advances
-    the counter on every drive edge with no bound (`tempo_ser.v:436`, "done is
-    decided by sampling"). So the drive edge after the 32nd bit wraps
-    `tx_pos_q` from 31 to 0, and later drive edges, while the last bit is
-    still unsampled, advance it further. `tx_bits_left = tx_nbits_q -
-    tx_pos_q + 1` (`tempo_ser.v:499`) then reads 32, 31 and so on. The ISS's
-    `tx_pos` is an unbounded integer (`iss.py:1340-1342`) that stops at 32,
-    so it reads 0 (`iss.py:1121-1123`). The data line is the same on both
-    sides, because the ISS already indexes the word with `cont_idx & 31`
-    (item 7). Words shorter than 32 bits never reach the wrap, and both sides
-    report 0. The timeline path stops the counter at `tx_pos_q == tx_nbits_q`
-    (`tempo_ser.v:437`) and never overflows. ISA.md 4.7 lists `[15:8]
-    tx_bits_left` without a formula. The corner rule for this window (item 7)
-    defines only the data line, so the spec does not decide the case.
+18. (lane-parallel netlist sweep, 8 of the 50,000 single-thread seeds;
+    resolved 2026-09-24) The `tx_bits_left` field of `SSTAT` for a 32-bit
+    word in a clocked mode (SPI master or external-clock slave), between the
+    drive of its last bit and the sample of that bit. The RTL's transmit
+    position counter is 5 bits (`reg [4:0] tx_pos_q`, `src/tempo_ser.v:78`).
+    `tx_nbits_q` holds nbits-1, and `adv_fire` requires `tx_pos_q <=
+    tx_nbits_q` (`tempo_ser.v:229`), which is always true when
+    `tx_nbits_q` = 31. The clocked branch advances the counter on every
+    drive edge with no bound (`tempo_ser.v:436`, "done is decided by
+    sampling"). So the drive edge that sends the 32nd bit wraps `tx_pos_q`
+    (the next bit to drive) from 31 to 0, and later drive edges, while the
+    last bit is still unsampled, advance it further. `tx_bits_left =
+    tx_nbits_q - tx_pos_q + 1` (`tempo_ser.v:499`) then reads 32, 31 and so
+    on. The ISS's `tx_pos` was an unbounded integer that stopped at 32, so
+    it read 0 (`SSTAT`, `iss.py:1146-1164`). The data line is the same on
+    both sides, because the ISS already indexes the word with `cont_idx &
+    31` (item 7).
+    Words shorter than 32 bits never reach the wrap, and both sides report 0.
+    The timeline path stops the counter at `tx_pos_q == tx_nbits_q`
+    (`tempo_ser.v:437`) and never overflows. ISA.md 4.7 listed `[15:8]
+    tx_bits_left` without a formula, and the corner rule for this window
+    (item 7) defined only the data line, so the spec did not decide the case.
     NOTES-ser.md S3 ("bit counters run 0..nbits-1 ..., status fields are
     computed as nbits_m1 - pos + 1") implies a count down to 0. The RTL's 32
     is therefore a 5-bit overflow, against the RTL's own design note, and not
     an intended value. The RTL is signed off, so the precedent of item 14
-    applies: document the corner in ISA.md 4.7 ("in clocked modes, after the
-    last bit of a 32-bit word is driven and before it is sampled, further
-    drive edges wrap the position counter, and `tx_bits_left` reads 32, 31,
-    ...") and mask the ISS's `tx_pos` to 5 bits in the clocked tick
-    (`lanes/whatif.py`, `F17Machine._ser_tick_clocked`). If the RTL is changed
-    instead, widen `tx_pos_q` to 6 bits or stop `adv_fire` one past
-    `tx_nbits_q`. Either way `cont_idx` must stay 5 bits (the item 7
+    applies: ISA.md 4.7 now documents the corner (in clocked modes, from the
+    drive of a 32-bit word's last bit until the word ends, at the first drive
+    edge after that bit's sample or `SSTOP`, `tx_bits_left` reads 32, or 31,
+    30, ... after each further drive edge before the sample; the first
+    wording ended the window at the sample, but the word stays active, and
+    reads 32, after its last sample, also at the end of every complete 32-bit
+    clocked transfer). ISS change
+    (2026-09-24; modelled until then by `lanes/whatif.py`'s
+    `F17Machine._ser_tick_clocked`): the clocked tick masks `tx_pos` to 5 bits
+    (`iss.py:1379`); VecISS and `fastiss.c` do the same. Changing the RTL
+    instead would mean widening `tx_pos_q` to 6 bits or stopping `adv_fire`
+    one past `tx_nbits_q`, with `cont_idx` kept at 5 bits (the item 7
     re-index). In every seed the unit is an external-clock slave whose master
     sent fewer clock edges than the word needs or used a different cpol/cpha,
     so the last bit is never sampled. The `SSTAT` value then reaches
@@ -761,7 +949,7 @@ and fail there with the same diffs.
         djnz r4, L1
         nop
         nop
-        sstat r3, 0          ; RTL 0x2014 (tx_bits_left 32), ISS 0x14 (0)
+        sstat r3, 0          ; RTL 0x2014 (tx_bits_left 32), ISS before the fix 0x14 (0)
         halt 0
 
     After 31 edge pairs all 32 bits have been driven and 31 sampled. With 30
@@ -772,6 +960,198 @@ and fail there with the same diffs.
     0 -> 1: `tx_bits_left` 31, `r5` 0x71f14 against 0x70014) and 46982
     (data[32] 0x22800000 against 0x2800000). Each matches on every key with
     the ISS change, and seeds 1-400 (one and two threads) still match.
+
+19. (review of 15-18, directed programs on the generic netlist and the RTL
+    under Icarus; resolved 2026-09-24) `tx_en` clear while a unit is
+    sending. In the RTL `tx_en` (`cfg_q[15]`) gates the pin override
+    (`hit_out`, `hit_out2`, `src/tempo_ser.v:533-534`) and, in master mode,
+    selects what runs the generated clock (`clk_active`, `tempo_ser.v:238`:
+    with `tx_en` set the clock runs for a word in flight, with it clear only
+    while an `rx_en` receiver is armed, from the cycle after the arming
+    `SIN`; entry 21). The word lifecycle (`load_tl`, `adv_fire`, `und_fire`,
+    `tempo_ser.v:221-231, 410-440`) and the line level (`out_lvl_q`,
+    `tempo_ser.v:284-310`) do not read it, so with `tx_en` clear a started
+    unit still loads, sends and ends its words unseen, and a master's word
+    goes out with no clock (unless an `rx_en` receiver is armed). The ISS
+    already modelled the clock rule; the recheck of 19-22 confirmed it on the
+    netlist and the RTL (an SPI master sending 0xf0f0 with `tx_en` clear, set
+    at t0 + 60: no clock edge before that `SCFG`, `SSTAT` 0x714 at t0 + 60,
+    9 bits sent). The ISS ran the timeline boundary and the Manchester
+    half-bit only with `tx_en` set, and updated a clocked unit's line level
+    only with `tx_en` set: it froze the word, sent the rest of it once
+    `tx_en` was set again, and never loaded a waiting word (a second `SOUT`
+    blocked forever). ISA.md 4.7 called `tx_en` "enable transmitter"; it now
+    says that `tx_en` connects the transmitter to its pins, that the
+    transmitter runs either way, and that in master mode `tx_en` also
+    selects the clock's gate (a receive-only unit being one with `tx_en`
+    clear). ISS change: `_ser_mid_tx` and `_ser_boundary_tx` run at every
+    half-bit and boundary, and a clocked unit's line level follows every
+    drive, load and idle event, whatever `tx_en` (`iss.py:1288, 1296, 1385`);
+    `_ser_override` still gates the pins. VecISS and `fastiss.c` do the same.
+    Directed reproducers (`cosim_findings.F19_SRC`, `F19_MANCH_SRC`,
+    `F19_HOLD_SRC`, `F19_SLAVE_SRC`): SER0 sends 0xf0f0 (16 bits, NRZ,
+    period 8.0) on uio[2], `scfg 0, 0x2` inside bit 4 clears `tx_en`, and
+    `SSTAT` inside bit 9 reads 0x614 on the RTL (6 bits left) and 0xb14 on
+    the ISS before the fix (11 left); with `tx_en` set again the RTL shows
+    bits 10-15 (uio[2] edges (126, 1) (158, 0)), the old ISS sent bits 5-15
+    ((110, 1) (142, 0) (174, 1) (206, 0)). Manchester (period 16.0) gives
+    0x614 and 0xb14 too. With `tx_en` clear from the start, a second 8-bit
+    `SOUT` completes on the RTL (`SSTAT` 0x71c: the first word loaded at the
+    first boundary, the second held) and never on the old ISS. An
+    external-clock slave with `tx_en` clear drives bit 0 of a word on its
+    load (cpha 0): after `tx_en` is set, `INP` reads it on uio[2] (0x4) on
+    the RTL and the idle level (0) on the old ISS. No generated program
+    clears `tx_en` (every configuration `gen.py` writes sets it).
+20. (review of 15-18, directed and random programs on the generic netlist;
+    resolved 2026-09-24) An `SCFG` that changes a unit's mode (timeline, SPI
+    master, external-clock slave) with a word in flight. The RTL has one
+    transmit word register for all modes, `tx_data_q`, `tx_nbits_q`,
+    `tx_pos_q`, `tx_active_q` (`tempo_ser.v:76-79`) and `tx_done_q`
+    (`tempo_ser.v:218`), and `SSTAT`'s `tx_busy` and `tx_bits_left` read it
+    in every mode (`tempo_ser.v:499, 508`). After a switch the word goes on
+    from its position under the new mode's rules: a clocked mode sends the
+    rest on its drive edges (a master with `tx_en` runs its clock for it)
+    and ends the word after as many sample edges as it has bits, counted
+    from its load (`tx_samp_q`, `tempo_ser.v:400-402`; timeline boundaries
+    do not count), so after the last bit of a word switched from timeline
+    each further drive edge drives bit nbits of the register (LSB first) or
+    bit 31 (MSB first), and a 32-bit word, whose 5-bit position wraps,
+    repeats its own first bits; a timeline unit sends the rest of a clocked
+    word at its boundaries (`adv_fire`), and a clocked word whose bits have
+    all been driven is not ended by them: until `SSTOP` it sends that bit at
+    every boundary, or, once its last bit has also been sampled, the idle
+    level (NRZI: it holds the line) (`tempo_ser.v:229, 234, 289-297`; a 32-bit one not yet fully sampled is
+    sent again, whole, and then ends); and the holding register loads only
+    once the word has ended (`load_tl` waits for `!tx_active_q`,
+    `tempo_ser.v:221`). The ISS kept the timeline word in fields of its own
+    (`tx_shift`, `tx_bits_left` and, from entry 16, `tx_tl_nbits_idx`)
+    apart from the clocked path's, and read `SSTAT` from one or the other
+    by mode: a switch abandoned the word in flight, and its timeline path
+    loaded a new word while a clocked one was still active.
+    The review's random programs with mid-word mode switches and a fixed
+    `msb_first` differed from the netlist on 103 of 128 (timeline and
+    master) and 105 of 128 (timeline and slave), the same seeds on the ISS
+    before entry 16's transmit change. ISS change: the timeline path is a
+    port of the RTL's timeline branch on the clocked path's word register
+    (`SerState`, `iss.py:237-254`; `_ser_boundary_tx`, `iss.py:1208-1252`:
+    a load at a boundary with the shifter idle, the first bit through
+    `load_idx`, then position `tx_pos` through `cont_idx`, the word ending
+    when `tx_pos` reaches nbits-1), `SSTAT` reads that register in every
+    mode (`iss.py:1146-1164`), and a clocked drive edge records the bit sent
+    as the RTL's `tx_event` does (`tx_last_bit_q`, `tx_last_active_q`,
+    `tempo_ser.v:195, 284-287`), which a Manchester half-bit after a switch
+    to timeline mode reads. VecISS and `fastiss.c` do the same. The recheck
+    of 19-22 found that record kept across `SSTART` and `SSTOP` in the ISS
+    and both ports (older than this change), where the RTL clears
+    `tx_last_active_q` on both (`tempo_ser.v:269, 281`): a Manchester
+    half-bit before the unit's next transmit event after a restart repeated
+    a stale bit where the RTL drives the idle level (a unit restarted in
+    mid-word as an SPI master with cpha 0, whose boundary is a sample edge,
+    and switched back before the master's half-bit; 4 of 1,536 and 199 of
+    9,216 of the recheck's random mode-switch programs on the generic
+    netlist, all matching with the clear). `_ser_apply_pending` now clears
+    it on both (`iss.py:1429, 1446`), VecISS and `fastiss.c` the same;
+    `SSTOP`'s own clear shows on no pin, as a half-bit needs the `SSTART`
+    that clears it too. ISA.md 4.7 now states the rules (the half-bit's
+    record and its clear among them) and asks for `SSTOP` before a mode
+    change. Directed reproducers: `F20_SRC` switches SER0 from NRZ timeline
+    to SPI master (clock on uo[5], pin 13) inside bit 4 of 0xf0f0, and
+    `SSTAT` 24 cycles later reads 0x814 on the RTL (the word goes on, the
+    clock runs from TIME 70) and 0x10 on the ISS before the fix (no word, no
+    clock); `F20_REV_SRC` switches an SPI master with a second word queued to
+    NRZ timeline: 0x71c on the RTL (the master's word goes on, the queued one
+    waits), 0x514 on the old ISS (the queued word loaded at once). A clocked
+    word whose bits have all been driven stays busy in timeline mode, as
+    ISA.md 4.7 now says (`F20_DRIVEN_SRC`: an 8-bit slave word after 7 edge
+    pairs, switched to NRZ timeline; `SSTAT` 200 cycles later reads 0x14 on
+    the RTL, 0x30 on the old ISS). `F20_MANCH_SRC`: an SPI master (cpha 0)
+    sending 0x5a on uio[2], switched to Manchester timeline between its
+    boundary at t0 + 16 and its half-bit at t0 + 24, which repeats bit 1,
+    driven at t0 + 8: `INP` then reads uio[2] 0x4 on the RTL, 0 on an ISS
+    without the drive-edge record (the idle level, pad edges (56, 2, 0)
+    (64, 2, 1) against none), and `SSTAT` 0x514 (the ISS before the fix 0 and
+    0x30). `F20_LASTACT_SRC`: SER0 sends 0xff in Manchester timeline, is
+    switched to an SPI master (cpha 0) at bit 3's boundary, drives bit 4 at
+    TIME 83, is restarted by `SSTART` at TIME 89 (no `SSTOP`), then switched
+    back before the master's first half-bit: `INP` reads the idle level on
+    the RTL (0, `SSTAT` 0x314) and the stale bit on the ISS before the clear
+    (0x4, with a uio[2] pulse (106, 2, 1) (122, 2, 0) the RTL does not
+    have); `F20_LASTACT_SSTOP` the same with an `SSTOP` inside bit 2 (TIME
+    69), before the switch: 0 against 0x4, `SSTAT` 0x10.
+21. (review of 15-18, random master-mode receive programs on the generic
+    netlist; resolved 2026-09-24) The clock of a receive-only SPI master in
+    the cycle a `SIN` arms it. The RTL gates the clock of a master without
+    `tx_en` on the registered arm, `clk_active = tx_en ? ... : (rx_en &&
+    rx_armed_q)` (`tempo_ser.v:238`). The ISS read `rx_armed`, which `h_sin`
+    sets in the execute phase of the arming cycle, so when that cycle was a
+    boundary it drove the clock one bit period early (an extra first pulse);
+    its sampling used the registered arm (`_rx_active`) and was right, so
+    the extra pulse showed only on the clock pin and in whatever reads that
+    pin: with the clock on a uio pin, `INP`, the watcher or an
+    external-clock slave on it sees one extra clock pulse, a leading and a
+    trailing edge, so a slave samples and drives one extra bit (the recheck
+    of 19-22: 56 of 288 loopback programs on the generic netlist, a slave's
+    `SSTAT` with overrun set by an extra word).
+    In F21 (clock on uo[5]) and the review's programs only the pad edges
+    differed. ISS change: `clk_active = rx_en and _rx_active(s)`
+    (`iss.py:1356`); VecISS and `fastiss.c` do the same. ISA.md 4.7's rule
+    that a `SIN` arm takes effect from the next cycle covered this; the
+    master-mode rule now says so too. With that change the review's 78 master
+    and timeline receive programs all matched the netlist (14 had differed).
+    Directed reproducer (`F21_SRC`; SER1 a receive-only master, clock on
+    uo[5], period 4.0, the arm in a boundary cycle): pin 13 edges from TIME
+    22 on the RTL and from TIME 18 on the ISS before the fix, with the same
+    registers (r2 0xf, r3 0x40010); with one more `NOP` before the `SIN` both
+    start at 22.
+22. (review of 15-18, a mode-switch probe on the generic netlist; resolved
+    2026-09-24) The previous clock level of a unit switched to external-clock
+    slave mode by `SCFG`. The RTL registers `clkpin_prev_q <= pins_q[clk_pin]`
+    every cycle, in every mode, running or not (`tempo_ser.v:264`). The ISS
+    updated `clk_prev` only in the slave tick and at `SSTART`, so a running
+    unit whose `clk_pin` level changed after its `SSTART` and that was then
+    reconfigured as a slave (no `SSTOP`) saw an edge the RTL does not, and an
+    armed receiver sampled a bit. The stale level could also hide an edge
+    the RTL sees (an `SCFG` that also changes `clk_pin`, the old pin high and
+    the new one low under cpol 1: `SSTAT` 0x30010 on the RTL, 0x40010 on the
+    ISS before the fix), and a phantom drive edge moved a transmitter on by
+    a bit (a timeline word switched to a slave with cpha 1: 0x514 against
+    0x414), both confirmed by the recheck of 19-22 on the generic netlist
+    and the RTL under Icarus. ISS change: `_tick_serializers` records
+    `clk_prev` for every unit at the end of every cycle, with the `clk_pin`
+    in force before that cycle's `SCFG` (`iss.py:1467`), and `SSTART` no
+    longer sets it; VecISS and `fastiss.c` do the same. ISA.md 4.7 now
+    states the rule. Directed reproducer (`F22_SRC`): SER1, an armed NRZ
+    timeline receiver with `clk_pin` 12 (uo[4], POUT bit 12) set but unused,
+    sees `setp 0x1000` and then `scfg 1, 0x33000` (the same unit as a slave,
+    cpol 0): `SSTAT` reads 0x40010 on the RTL (4 bits left) and 0x30010 on
+    the ISS before the fix (the phantom edge sampled a bit).
+
+    None of 19-22 is reached by a generated program: the ISS before and
+    after the four changes agrees on every key on `gen.py` seeds 1-2,000 at
+    one and at two threads (time0 0) and 1-1,000 at one thread (time0 1),
+    and so does the ISS with and without the recheck's `SSTART`/`SSTOP`
+    clear on seeds 1-2,000 at one and at two threads.
+    Each finding has a control where the two always agreed
+    (`F19_TX_EN_KEPT`, `F20_NO_SWITCH`, `F21_1_NOP`, `F22_PIN_LOW`).
+
+23. (recheck of 19-22, a directed program on the generic netlist and the
+    RTL under Icarus; not changed: a reserved configuration) `out_pin` 31
+    with `diff`. The RTL computes the complement pin in 5 bits,
+    `out_pin2 = out_pin + 5'd1` (`tempo_ser.v:525-526`), so `out_pin` 31
+    wraps to 0, which passes `out_pin2 <= 15`: a unit with `tx_en` and
+    `diff` claims pin 0 and drives it with the complement of its line
+    (`hit_out2`, `tempo_ser.v:534`). The ISS claims nothing for `out_pin` 31
+    (`_ser_override`, `iss.py:602`: `out_pin < 15`), nor do VecISS and
+    `fastiss.c`. Program: `PINCFG` 255, `setp 0x1`, `SCFG` SER0 0x300801F
+    (`out_pin` 31, `tx_en`, `diff`, idle 1), four `NOP`s, `INP` & 1: 0 on the
+    RTL and the netlist, with a pad edge (12, 0, 0), and 1 on the ISS, with
+    no edge (`out_pin` 30 with `diff`, whose `out_pin2` 31 fails the range
+    check, gives 1 on the netlist and the ISS). ISA.md 4.7 gives `out_pin`
+    as 0..15 and now says that 16-31 are reserved (undefined), so the models
+    are left as they are: a known ISS-vs-RTL difference outside the defined
+    configurations. `gen.py` and `fastgen.c` write `out_pin` 0..15 only, so
+    no co-simulation reaches it (fastiss's random images do, in runs of the
+    ISS against its ports only).
 
 A1. (generator artefact, 57 of the 100,000 seeds; not a model difference) A
     timed output (`SETPT`, `CLRPT`, `OUTT`) still queued at `HALT`, firing

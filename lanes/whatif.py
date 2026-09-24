@@ -8,18 +8,14 @@ A mismatch is re-run scalar with the whole schedule: one CPU netlist lane
     A1     the same ISS with a post-halt window as long as the netlist's:
            a timed output still queued at HALT (a generator artefact, not a
            model disagreement) matches then
-    F15    an ISS with finding 15's RTL behaviour (a word completing in the
-           cycle a SIN pops the result register is dropped and sets overrun),
-           window 2 and window long
-    F16    an ISS with findings 15 and 16 (the receive register assembled in
-           place at msb_first ? nbits-1-pos : pos, cleared only by the arm)
-    F17    an ISS with findings 15-18 (17: the pad synchronizer settled at the
-           start as the RTL's is after the boot; 18: the 5-bit transmit position
-           counter of clocked modes)
 
 The first variant that matches the netlist on every key names the cause;
-"new" means none does and the seed needs a human. tools/tempo/iss.py itself is
-not changed: F15Machine, F16Machine and F17Machine are subclasses used only here.
+"new" means none does and the seed needs a human. Findings 15-18 were
+variants here (F15Machine, F16Machine, F17Machine) until tools/tempo/iss.py
+took their fixes (17 in Machine.align_start, the co-simulation's start
+state); their seeds now match (base). A finding under investigation is
+handled the same way: a Machine subclass here, one variant at halt + 2 and
+one at halt + post, until the ISS takes the fix.
 
 The netlist lane is ~95% of the cost of classifying a seed (a scalar netlist
 cycle costs about as much for 64 lanes as for one), so classify_many runs up
@@ -27,12 +23,13 @@ to BATCH seeds in the lanes of one CPU netlist and reads each lane out in the
 cycle it finishes: exactly the state classify's one-lane run reads, since the
 lanes of sim_cpu are independent bit positions (tests/test_whatif.py).
 
-The eight variants use four Machine classes, each at halt + 2 and at halt +
-post, so verdict() runs each class once (IssRuns): to halt + 2, where the
-state is read from a copy (iss_state pops C2H and reads STATUS), then on to
-halt + post. iss_run_with applies no stimulus after the halt and Machine.run
-is a plain cycle loop, so this is exactly the separate runs of _verdict (the
-reference, kept for the tests), at about 60% of their cost.
+Each Machine class of VARIANTS is compared at halt + 2 and at halt + post,
+so verdict() runs each class once (IssRuns): to halt + 2, where the state is
+read from a copy (iss_state pops C2H and reads STATUS), then on to halt +
+post. iss_run_with applies no stimulus after the halt and Machine.run is a
+plain cycle loop, so this is exactly the separate runs of _verdict (the
+reference, kept for the tests), with one ISS run to the halt per class
+instead of one per variant.
 
 vector_verdict() gives the verdict for a netlist readout vector
 (lanes.readout) instead of a CPU re-run: lanes.sweep --classify vector uses the
@@ -54,94 +51,6 @@ from tools.tempo.iss import Machine          # noqa: E402
 from cosim.common import (CSR_IRQ_MASK, CSR_CTRL, RUN_WORD, RUN_WORD2, MAX_CYCLES,   # noqa: E402
                           iss_state)
 from cosim.stimulus import iss_run_schedule                                             # noqa: E402
-
-
-def _mask32(v):
-    return v & 0xFFFFFFFF
-
-
-class F15Machine(Machine):
-    """Machine plus finding 15: the receive result register is still full in the
-    cycle a SIN pops it (tempo_ser.v tests the registered rx_result_valid_q),
-    so a word completing in that cycle is dropped and sets overrun."""
-
-    def __init__(self, *a, **k):
-        super().__init__(*a, **k)
-        for s in self.ser:
-            s.rx_pop_time = -1
-        sin = self._exec_table["SIN"]
-
-        def h_sin(m, tid, d, first):
-            s = m.ser[d.operands["u"]]
-            had = s.rx_valid
-            out = sin(m, tid, d, first)
-            if had and out.done and not s.rx_valid:
-                s.rx_pop_time = m.time
-            return out
-        self._exec_table["SIN"] = h_sin
-
-    def _ser_rx_push_bit(self, s, bit):
-        if not s.rx_armed:
-            return
-        if s.msb_first:
-            s.rx_shift = ((s.rx_shift << 1) | bit) & 0xFFFFFFFF
-        else:
-            s.rx_shift = (s.rx_shift | (bit << s.rx_count)) & 0xFFFFFFFF
-        s.rx_count += 1
-        if s.rx_count >= s.rx_nbits:
-            word = s.rx_shift & (_mask32((1 << s.rx_nbits) - 1) if s.rx_nbits < 32 else 0xFFFFFFFF)
-            if not s.rx_valid and getattr(s, "rx_pop_time", -1) != self.time:
-                s.rx_data = word
-                s.rx_valid = True
-            else:
-                s.rx_overrun = True
-            s.rx_shift = 0
-            s.rx_count = 0
-
-
-class F16Machine(F15Machine):
-    """Machine plus findings 15 and 16. 16: tempo_ser.v assembles a received
-    word in place: each committed bit overwrites bit msb_first ? nbits-1-pos
-    : pos of rx_shreg_q (msb_first read from the configuration in force at
-    the commit), and rx_shreg_q is cleared only when SIN arms the receiver
-    (h_sin clears rx_shift there too), not when a word completes; the
-    completed word is the whole register."""
-
-    def _ser_rx_push_bit(self, s, bit):
-        if not s.rx_armed:
-            return
-        widx = ((s.rx_nbits - 1 - s.rx_count) if s.msb_first else s.rx_count) & 31
-        s.rx_shift = ((s.rx_shift & ~(1 << widx)) | ((bit & 1) << widx)) & 0xFFFFFFFF
-        s.rx_count += 1
-        if s.rx_count >= s.rx_nbits:
-            if not s.rx_valid and getattr(s, "rx_pop_time", -1) != self.time:   # finding 15
-                s.rx_data = s.rx_shift
-                s.rx_valid = True
-            else:
-                s.rx_overrun = True
-            s.rx_count = 0
-
-
-class F17Machine(F16Machine):
-    """Machine plus findings 15-18. 17 (the ISS start state of the co-simulation):
-    tempo_tio.v's pad synchronizers and pins_prev reset only with rst and clock
-    through the host boot, so at the first instruction PINS and the edge-detect
-    register hold the settled pads (0x0200ff); the Machine starts them at 0.
-    Settled at align_start from the pad vector (bits [15:8] are POUT). 18: in
-    clocked modes the RTL's transmit position counter is 5 bits and wraps
-    after the 32nd bit of a 32-bit word (SSTAT tx_bits_left reads 32, 31, ...)."""
-
-    def align_start(self, time0):
-        super().align_start(time0)
-        v = self._raw_pad_vector() & 0xFF00FF
-        self._sync0 = v
-        self._sync1 = v
-        self._pins_tick = self.pins_q
-        self._pins_prev = self.pins_q
-
-    def _ser_tick_clocked(self, s, master):
-        super()._ser_tick_clocked(s, master)
-        s.tx_pos &= 31
 
 
 def _iss_to_halt(cls, words, h2c, time0, threads, schedule, irq_mask):
@@ -173,9 +82,7 @@ def iss_run_with(cls, words, h2c, time0, threads, schedule, irq_mask, post=2):
     return cmp.from_iss_state(iss_state(m))
 
 
-VARIANTS = (("base", Machine, 2), ("A1", Machine, None), ("F15", F15Machine, 2), ("F15+A1", F15Machine, None),
-            ("F16", F16Machine, 2), ("F16+A1", F16Machine, None),
-            ("F17", F17Machine, 2), ("F17+A1", F17Machine, None))
+VARIANTS = (("base", Machine, 2), ("A1", Machine, None))
 
 
 BATCH = 256          # seeds per CPU netlist in classify_many (4 x 64 lanes)
@@ -400,7 +307,7 @@ def report_netlist(d, default="generic"):
 
 
 def main(argv=None):
-    """python -m lanes.whatif --seeds 1941,4656 [--json run.json] [--netlist generic] [--workers 8]:
+    """python -m lanes.whatif --seeds 1941,3846 [--json run.json] [--netlist generic] [--workers 8]:
     classify seeds (or the "mismatched" list of a lanes.run --json summary)."""
     import argparse
     import collections

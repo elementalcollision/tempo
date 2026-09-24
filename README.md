@@ -114,7 +114,7 @@ widths from the records. Both are checked on the RTL in `test/system/test_firmwa
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
-python -m pytest tools/tempo/tests -q                    # toolchain (1183 tests)
+python -m pytest tools/tempo/tests -q                    # toolchain (1218 tests)
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # firmware vs. protocol peer models

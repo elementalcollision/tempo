@@ -1,6 +1,7 @@
 """The mismatch classifier names the known causes (VERIFICATION.md section 8):
-seed 1941 is the A1 artefact (a timed output still queued at HALT), 4656 is
-finding 15 (a SIN pop in the cycle a word completes), 5 matches outright."""
+seed 1941 is the A1 artefact (a timed output still queued at HALT); 5 matches
+outright, and so do 4656 and 10285 (findings 15 and 16) now that iss.py has
+the fixes of findings 15-18."""
 
 import pytest
 
@@ -9,121 +10,43 @@ from lanes.tests.buildenv import REASON, can_load
 from lanes import whatif
 from lanes.jobs import make_job
 from lanes.netlist import load_program
+from tools.tempo.iss import Machine
+from tools.tempo.tests import cosim_findings as CF
 
 pytestmark = pytest.mark.skipif(not can_load("generic"), reason=REASON)
 
 
-@pytest.mark.parametrize("seed,cause", [(1941, "A1"), (4656, "F15"), (5, "base")])
+@pytest.mark.parametrize("seed,cause", [(1941, "A1"), (4656, "base"), (5, "base")])
 def test_classify(seed, cause):
     prog = load_program("generic")
     got, diffs = whatif.classify(prog, make_job((seed, 60, 3, 2, None)))
     assert got == cause, diffs
 
 
-F15_SRC = """
-        li r3, 0x10060
-        scfg 0, r3
-        li r3, 0x480
-        sper 0, r3
-        rdtime r3
-        addi r3, r3, 4
-        sstart 0, r3
-        sin r1, 0, 1
-        sin r2, 0, 1
-        nop
-        nop
-        nop
-        sin r6, 0, 1
-        sstat r4, 0
-        halt 1
-"""
-
-F16_SRC = """
-        li r1, 255
-        pincfg r1
-        clrp 1
-        li r1, 0x10000
-        scfg 1, r1
-        li r1, 0x800
-        sper 1, r1
-        rdtime r1
-        addi r1, r1, 8
-        sstart 1, r1
-        sin r2, 1, 8
-        setp 1
-        rdtime r4
-        waitt r4, 28
-        li r1, 0x210000
-        scfg 1, r1
-        clrp 1
-        sin r3, 1, 8
-        halt 0
-"""
+# the directed reproducers of findings 15-22 (tools/tempo/tests/cosim_findings.py)
+F15_SRC, F16_SRC, F17_WATCH, F17_INP, F18_SRC = CF.F15_SRC, CF.F16_SRC, CF.F17_WATCH_SRC, CF.F17_INP_SRC, CF.F18_SRC
 
 
-@pytest.mark.parametrize("src,reg,netlist,iss,fixed", [
-    (F15_SRC, 3, 0x10012, 0x10011, "F15Machine"),       # SSTAT: overrun on the netlist
-    (F16_SRC, 2, 0x18, 0xF8, "F16Machine"),              # the word after a mid-word msb_first flip
-])
-def test_directed_reproducers(src, reg, netlist, iss, fixed):
-    """VERIFICATION.md 15 and 16: the netlist differs from iss.py as recorded,
-    and the what-if ISS that models the finding matches it on every key."""
+@pytest.mark.parametrize("name,src,checks", [pytest.param(*c, id=c[0]) for c in CF.REPRODUCERS + CF.CONTROLS])
+def test_directed_reproducers(name, src, checks):
+    """VERIFICATION.md 15-22: the netlist gives the value recorded for the RTL, and
+    iss.py, which has the fixes, matches it on every key at the co-simulation's
+    window and at the netlist's (the controls: the same programs where the two
+    always agreed)."""
     from lanes import compare as cmp
     from lanes import sim_cpu
+    from cosim.common import iss_run
     from tools.tempo import asm
-    from tools.tempo.iss import Machine
     prog = load_program("generic")
     w = asm.assemble(src)
     nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=64, keep_events=True)
     nl.load(0, w, [], 1, 0, [])
     nl.run_until_done()
     got = nl.result(0)
-    assert got["regs"][reg] == netlist
-    assert whatif.iss_run_with(Machine, w, [], 0, 1, [], 0, 64)["regs"][reg] == iss
-    assert cmp.compare(whatif.iss_run_with(getattr(whatif, fixed), w, [], 0, 1, [], 0, 64), got) == []
-
-
-F17_WATCH = "watch 0, 2\nli r3, 40\nwaite r2, r3\nrdstat r4\nhalt 0\n"
-F17_INP = "inp r1\ninp r2\nhalt 0\n"
-F18_SRC = """
-        li r1, 176226
-        scfg 0, r1
-        sstart 0, r0
-        li r2, 0x89ABCDEF
-        sout 0, r2, 32
-        nop
-        nop
-        li r4, 31
-L1:
-        setp 0x1000
-        clrp 0x1000
-        djnz r4, L1
-        nop
-        nop
-        sstat r3, 0
-        halt 0
-"""
-
-
-@pytest.mark.parametrize("src,reg,netlist,iss", [
-    (F17_WATCH, 1, 0x29, 0x2),        # 17: no phantom rising edge on a pulled-up pin at the first instruction
-    (F17_INP, 0, 0x200FF, 0x0),       # 17: PINS already settled at TIME 1
-    (F18_SRC, 2, 0x2014, 0x14),       # 18: tx_bits_left 32 after the 5-bit position counter wraps
-])
-def test_directed_reproducers_17_18(src, reg, netlist, iss):
-    from lanes import compare as cmp
-    from lanes import sim_cpu
-    from tools.tempo import asm
-    from tools.tempo.iss import Machine
-    prog = load_program("generic")
-    w = asm.assemble(src)
-    nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=64, keep_events=True)
-    nl.load(0, w, [], 1, 0, [])
-    nl.run_until_done()
-    got = nl.result(0)
-    assert got["regs"][reg] == netlist
-    assert whatif.iss_run_with(Machine, w, [], 0, 1, [], 0, 64)["regs"][reg] == iss
-    assert cmp.compare(whatif.iss_run_with(whatif.F17Machine, w, [], 0, 1, [], 0, 64), got) == []
+    assert {r: got["regs"][r - 1] for r, _ in checks} == dict(checks)
+    for exp in (cmp.from_iss_state(iss_run(w, [], 0, 1, [], 0)),
+                whatif.iss_run_with(Machine, w, [], 0, 1, [], 0, 64)):
+        assert cmp.compare(exp, got) == []
 
 
 def _one_lane(prog, job, sch):
@@ -138,8 +61,41 @@ def _one_lane(prog, job, sch):
 def test_classify_many_matches_classify():
     """Batched classification gives classify's verdict and diffs, seed by seed."""
     prog = load_program("generic")
-    jobs = [make_job((s, 60, 3, 2, None)) for s in (1941, 4656, 10285, 5)]
+    jobs = [make_job((s, 60, 3, 2, None)) for s in (1941, 3846, 7359, 4656, 10285, 5)]
     assert whatif.classify_many(prog, jobs) == [whatif.classify(prog, j) for j in jobs]
+
+
+# every seed VERIFICATION.md names for findings 15-18
+FINDING_SEEDS = {
+    2: (4656, 7212, 9294,                                                       # 15
+        10285, 11796, 24683, 26203, 42654, 44573, 59147, 64331, 67269, 74307, 86688, 87067),   # 16
+    1: (4728, 10701, 10793, 14003, 20600, 21659, 26608, 30918, 44040, 45643,    # 17, first INP
+        13245, 13309, 14083, 20314, 24784, 26741, 40212, 44647, 45161, 47133,   # 17, phantom edge
+        3759, 4128, 18176, 22848, 35203, 37892, 41804, 46982),                  # 18
+}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("threads", [2, 1])
+def test_finding_seeds_match(threads):
+    """VERIFICATION.md 15-18: every seed the entries name matches the netlist on the
+    scalar re-run (whatif: base) and in the lanes (the vectorised ISS's readout vector
+    against the netlist's, as lanes.run compares them)."""
+    import numpy as np
+    from lanes import sim_cpu
+    from lanes.jobs import run_chunk
+    prog = load_program("generic")
+    seeds = FINDING_SEEDS[threads]
+    got = whatif.classify_many(prog, [make_job((s, 60, 3, threads, None)) for s in seeds])
+    assert {s: v[0] for s, v in zip(seeds, got)} == dict.fromkeys(seeds, "base")
+    pk = run_chunk((list(seeds), 60, 3, threads, 16384, 1, 0, 64))
+    assert [q.seed for q in pk] == list(seeds) and all(q.iss_status == "done" for q in pk)
+    nl = sim_cpu.NetlistLanes(prog, 1, post_cycles=64, max_cycles=16384)
+    for lane, q in enumerate(pk):
+        nl.load_arrays(lane, q.words, q.wave, q.sch, q.threads, q.seed)
+    nl.run_until_done()
+    vec = nl.result_vectors(np.arange(len(pk)))
+    assert [q.seed for q, v in zip(pk, vec) if not np.array_equal(v, q.iss)] == []
 
 
 def test_netlist_results_lanes_independent():
@@ -192,7 +148,7 @@ def _cases():
     from types import SimpleNamespace
     from tools.tempo import asm
     out = []
-    for s in (1941, 4656, 10285, 5):
+    for s in (1941, 3846, 4656, 10285, 5):
         job = make_job((s, 60, 3, 2, None))
         out.append((str(s), job, job.schedule))
     for name, src in (("F15_SRC", F15_SRC), ("F16_SRC", F16_SRC), ("F17_WATCH", F17_WATCH), ("F17_INP", F17_INP),
@@ -201,8 +157,8 @@ def _cases():
     return out
 
 
-CAUSES = {"1941": "A1", "4656": "F15", "10285": "F16", "5": "base",
-          "F15_SRC": "F15", "F16_SRC": "F16", "F17_WATCH": "F17", "F17_INP": "F17", "F18_SRC": "F17"}
+CAUSES = {"1941": "A1", "3846": "A1", "4656": "base", "10285": "base", "5": "base",
+          "F15_SRC": "base", "F16_SRC": "base", "F17_WATCH": "base", "F17_INP": "base", "F18_SRC": "base"}
 DELAYS = (0, 63, 255)                  # cycles after DONE: the CPU backend's worst harvest delay, the GPU's
 
 
@@ -233,35 +189,64 @@ def stepped():
 
 
 def _perturbed(got):
-    """A result no variant matches (one data word flipped): the verdict tries all eight."""
+    """A result no variant matches (one data word flipped): the verdict tries every variant."""
     bad = dict(got)
     bad["data"] = [got["data"][0] ^ 1] + list(got["data"][1:])
     return bad
 
 
+class _R1Flipped(Machine):
+    """A what-if ISS for the tests (as a finding under investigation gets one):
+    thread 0's r1 read back with bit 0 flipped. regs() is an accessor only
+    iss_state reads, so the run is Machine's."""
+
+    def regs(self, tid):
+        r = super().regs(tid)
+        if tid == 0:
+            r[1] ^= 1
+        return r
+
+
+def _flip_r1(got):
+    """The result _R1Flipped gives where Machine gives `got`."""
+    bad = dict(got)
+    bad["regs"] = [got["regs"][0] ^ 1] + list(got["regs"][1:])
+    return bad
+
+
+X = (("X", _R1Flipped, 2), ("X+A1", _R1Flipped, None))
+
+
+@pytest.mark.parametrize("extra", [(), X], ids=["variants", "with_whatif"])
 @pytest.mark.parametrize("post", [1, 2, 64])
-def test_verdict_shares_runs_exactly(stepped, post):
+def test_verdict_shares_runs_exactly(stepped, post, extra, monkeypatch):
     """verdict() gives _verdict's cause and diffs (one ISS run per variant) on
-    every case, and on a perturbed result that makes it try all eight
-    variants; it runs each Machine class once (a post-halt window below 2
-    gets a run of its own)."""
+    every case, and on a perturbed result that makes it try every variant; it
+    runs each Machine class once (a post-halt window below 2 gets a run of its
+    own), also with a what-if class added to VARIANTS."""
+    monkeypatch.setattr(whatif, "VARIANTS", whatif.VARIANTS + extra)
+    classes = len({cls for _, cls, _ in whatif.VARIANTS})
     for name, job, sch, got, _ in stepped:
-        for g in (got, _perturbed(got)):
+        for g in (got, _flip_r1(got), _perturbed(got)):
             runs = whatif.IssRuns(job, sch, 0, post)
             v = whatif.verdict(job, sch, g, 0, post, runs)
             assert v == whatif._verdict(job, sch, g, 0, post), (name, post)
         assert v[0] == "new"
-        assert runs.runs == (8 if post < 2 else 4)
+        assert runs.runs == classes * (2 if post < 2 else 1)
     if post == 64:
         assert {name: whatif.verdict(job, sch, got, 0, 64)[0] for name, job, sch, got, _ in stepped} == CAUSES
+        if extra:
+            assert ({name: whatif.verdict(job, sch, _flip_r1(got), 0, 64)[0] for name, job, sch, got, _ in stepped}
+                    == {n: "X+A1" if c == "A1" else "X" for n, c in CAUSES.items()})
 
 
-def test_iss_runs_snapshot_then_continue(stepped):
+def test_iss_runs_snapshot_then_continue(stepped, monkeypatch):
     """IssRuns' halt + 2 state (read from a copy) and the state after going on
     to halt + 64 equal separate iss_run_with runs, for every Machine class,
     edge lists included."""
+    monkeypatch.setattr(whatif, "VARIANTS", whatif.VARIANTS + X)
     for name, job, sch, _, _ in stepped:
-        for cls in (whatif.Machine, whatif.F15Machine, whatif.F16Machine, whatif.F17Machine):
+        for cls in (whatif.Machine, _R1Flipped):
             runs = whatif.IssRuns(job, sch, 0, 64)
             for w in (2, 64):
                 assert runs.state(cls, w) == whatif.iss_run_with(cls, job.words, job.h2c, 0, job.threads, sch,
@@ -288,6 +273,16 @@ def test_vector_verdict_after_done(stepped):
         assert exp[1] == cmp.compare(base, from_vector(v0, job.threads))
 
 
+def test_whatif_starts_the_iss_as_cosim_does(stepped):
+    """whatif's base run is cosim.common.iss_run: the same start (finding 17's
+    settled pad synchronizers included) and window."""
+    from lanes import compare as cmp
+    from cosim.common import iss_run
+    for name, job, sch, _, _ in stepped:
+        assert (whatif.iss_run_with(whatif.Machine, job.words, job.h2c, 0, job.threads, sch, job.irq_mask, 2)
+                == cmp.from_iss_state(iss_run(job.words, job.h2c, 0, job.threads, sch, job.irq_mask))), name
+
+
 def test_cpu_verdict_reuses_the_vector_verdicts_runs(stepped):
     """classify_many and classify reuse the IssRuns a vector_verdict of the
     same job filled (the sweep's --classify both, and a vector verdict sent
@@ -296,7 +291,7 @@ def test_cpu_verdict_reuses_the_vector_verdicts_runs(stepped):
     from lanes.jobs import whole_schedule
     from lanes.readout import to_vector
     prog = load_program("generic")
-    jobs = [job for name, job, _, _, _ in stepped if name in ("1941", "4656", "10285", "5")]
+    jobs = [job for name, job, _, _, _ in stepped if name in ("1941", "3846", "4656", "10285", "5")]
     exp = whatif.classify_many(prog, jobs)
     runs = [whatif.IssRuns(j, whole_schedule(j), 0, 64) for j in jobs]
     for j, e, r in zip(jobs, exp, runs):
