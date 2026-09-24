@@ -27,15 +27,29 @@ output ports is dropped; inverters are absorbed into their neighbours
 renumbered so that each (level, op) group writes one contiguous range of
 nets. Net names are kept (`Program.names`), so state can be read and poked
 by RTL name (`u_top.u_core.rf[3]`, `u_top.time_q`, ...).
+
+Caching (`load_program`): the Yosys JSON and the compiled program are kept in
+lanes/build. Next to each JSON, `<which>.sources.json` records the SHA-256 of
+the design files it was made from (the RTL and its includes, or the routed
+netlist and the macro stub; not the liberty file or the Yosys script) and of
+the JSON itself. A JSON without such a record, or whose sources have changed
+since, is rebuilt, or refused where Yosys is not installed; a missing source
+is an error. So a new routed netlist or RTL is not simulated as the old one.
+The program records the same hashes (`Program.stats["sources"]`,
+`"source_digest"`), and the run, sweep and fault reports carry them.
 """
 from __future__ import annotations
 
 import collections
+import contextlib
+import fcntl
+import hashlib
 import itertools
 import json
 import os
 import pickle
 import re
+import shutil
 import subprocess
 import warnings
 from dataclasses import dataclass, field
@@ -45,7 +59,8 @@ import numpy as np
 from . import liberty
 from .paths import ROOT
 
-__all__ = ["OPS", "Program", "compile_json", "load_program", "synth_generic", "read_signoff"]
+__all__ = ["OPS", "Program", "compile_json", "load_program", "synth_generic", "read_signoff",
+           "netlist_sources", "hash_sources"]
 
 TOP = "tt_um_elementalcollision_tempo"
 MACRO = "RM_IHPSG13_1P_1024x32_c2_bm_bist"
@@ -806,10 +821,12 @@ def _absorb_inverters(gates, roots):
 # Yosys front ends and caching
 # ==========================================================================
 
-def synth_generic(out=None, yosys="yosys", src_dir=None):
+def synth_generic(out=None, yosys="yosys", src_dir=None, log=None):
     """Synthesize the RTL (info.yaml's sources, the SRAM macro as the blackbox
     stub, -DTEMPO_MEM_IHP so tempo_mem instantiates it) to generic gates;
-    src_dir (default src/) lets a mutated copy of the RTL be synthesized."""
+    src_dir (default src/) lets a mutated copy of the RTL be synthesized.
+    Writing load_program's cache path (the default `out`) this way leaves the
+    JSON without a record of its sources, so load_program rebuilds it."""
     out = out or BUILD / "generic.json"
     BUILD.mkdir(parents=True, exist_ok=True)
     sd = str(src_dir) if src_dir is not None else "src"
@@ -820,51 +837,198 @@ def synth_generic(out=None, yosys="yosys", src_dir=None):
               "flatten\n"
               "opt -purge\n"
               f"write_json {out}\n")
-    subprocess.run([yosys, "-q", "-l", str(out) + ".log", "-p", script.replace("\n", "; ")],
+    subprocess.run([yosys, "-q", "-l", str(log or str(out) + ".log"), "-p", script.replace("\n", "; ")],
                    cwd=ROOT, check=True)
     return out
 
 
-def read_signoff(netlist=None, out=None, yosys="yosys", lib=LIB):
+def read_signoff(netlist=None, out=None, yosys="yosys", lib=LIB, log=None):
     """Read the signoff (post-route) netlist back into Yosys JSON; cell
-    functions stay in the liberty file (compile_json parses them)."""
-    netlist = netlist or ROOT / "test" / "gate_level_netlist.v"
+    functions stay in the liberty file (compile_json parses them). A relative
+    `netlist` is taken from the current directory."""
+    netlist = pathlib_file(netlist).resolve() if netlist else ROOT / "test" / "gate_level_netlist.v"
     out = out or BUILD / "signoff.json"
     BUILD.mkdir(parents=True, exist_ok=True)
     script = (f"read_liberty -lib {lib}; read_verilog -lib src/{MACRO}.v; read_verilog {netlist}; "
               f"hierarchy -top {TOP}; flatten; write_json {out}")
-    subprocess.run([yosys, "-q", "-l", str(out) + ".log", "-p", script], cwd=ROOT, check=True)
+    subprocess.run([yosys, "-q", "-l", str(log or str(out) + ".log"), "-p", script], cwd=ROOT, check=True)
     return out
 
 
-def load_program(which="generic", rebuild=False, **kw):
-    """Compile (and cache) the generic or signoff program."""
+def netlist_sources(which="generic", netlist=None):
+    """The design files `which`'s Yosys JSON is made from, as {name: path}:
+    the RTL sources and their includes for "generic", the routed netlist
+    (default test/gate_level_netlist.v; a relative path is taken from the
+    current directory) and the macro stub it is read with otherwise. Not
+    included: the liberty file and the Yosys script. Names are relative to the
+    repository root, absolute outside it."""
+    if which == "generic":
+        files = [ROOT / "src" / s for s in RTL_SOURCES] + [
+            p for p in sorted((ROOT / "src").glob("*.vh"))      # the includes; not editor lock files or links
+            if not p.name.startswith(".") and not p.is_symlink() and p.is_file()]
+    else:
+        files = [pathlib_file(netlist or ROOT / "test" / "gate_level_netlist.v"), ROOT / "src" / f"{MACRO}.v"]
+    out = {}
+    for p in files:
+        p = pathlib_file(p).resolve()
+        try:
+            out[str(p.relative_to(ROOT.resolve()))] = p
+        except ValueError:
+            out[str(p)] = p
+    return out
+
+
+def _sha256(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def hash_sources(srcs):
+    """{"digest", "sources"}: each file's SHA-256 and one digest over their
+    contents (not their names, so a copy elsewhere hashes the same); None if a
+    file is missing."""
+    hashes = {}
+    for name, p in srcs.items():
+        if not p.is_file():
+            return None
+        hashes[name] = _sha256(p)
+    return {"digest": hashlib.sha256(json.dumps(sorted(hashes.values())).encode()).hexdigest(),
+            "sources": hashes}
+
+
+def _stamp_path(js):
+    return js.with_name(js.stem + ".sources.json")
+
+
+def _stamp(js):
+    """What `js` records about its sources ({"digest", "sources",
+    "json_sha256"}), or None: no record, an unreadable one, or one written for
+    another JSON than the one there now."""
+    try:
+        with open(_stamp_path(js)) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not (isinstance(st, dict) and isinstance(st.get("digest"), str) and isinstance(st.get("sources"), dict)):
+        return None
+    return st if js.is_file() and st.get("json_sha256") == _sha256(js) else None
+
+
+@contextlib.contextmanager
+def _locked(path):
+    """One process at a time checks, rebuilds and compiles a program."""
+    with open(path, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def _write_replace(path, data):
+    """Write `data` (bytes) next to `path` and move it into place, so no
+    reader sees half a file."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def load_program(which="generic", rebuild=False, netlist=None, yosys="yosys", expect=None, build=True, **kw):
+    """Compile (and cache) the generic or signoff program; `netlist` is the
+    routed netlist for a signoff program (default test/gate_level_netlist.v).
+
+    The cached JSON is used only if its record (`<which>.sources.json`, see
+    the module docstring) was written for that JSON and names the current
+    sources; otherwise it is rebuilt, which needs Yosys, and without Yosys the
+    load fails. A missing source file is an error. build=False: never run
+    Yosys (a stale cache is an error). `expect`: the source digest of the
+    program the calling run loaded (a sweep passes it to its classification
+    workers): the program is then taken from the cache if the cache still
+    holds it, whatever the sources are now, and nothing is rebuilt; a cache
+    that holds another program is an error. Compiling a signoff program needs
+    the liberty file; without it an out-of-date one is refused."""
+    build = build and expect is None
     BUILD.mkdir(parents=True, exist_ok=True)
     js = BUILD / f"{which}.json"
     pk = BUILD / f"{which}.prog.pkl"
-    if rebuild or not js.exists():
-        (synth_generic if which == "generic" else read_signoff)(js)
-    deps = [js, pathlib_file(__file__), pathlib_file(liberty.__file__)]
-    if which != "generic":
-        deps.append(pathlib_file(__file__).parent / "names.py")
-    if pk.exists() and not rebuild and all(pk.stat().st_mtime >= p.stat().st_mtime for p in deps):
-        with open(pk, "rb") as f:
-            return pickle.load(f)
-    prog = compile_json(js, **kw)
-    if which != "generic":
-        # names the netlist lost (placement renames some flops): recovered by
-        # matching simulation traces against the generic netlist (lanes.names)
-        from . import names as _names
-        from .readout import READOUT_NAMES
-        ref = load_program("generic")
-        rec = _names.recover(prog, ref, READOUT_NAMES)
-        prog.names.update(rec)
-        if not _names.verify(prog, ref, READOUT_NAMES):
-            raise RuntimeError("recovered names do not trace like the generic netlist")
-        prog.stats["recovered_names"] = {k: [int(x) for x in v] for k, v in rec.items()}
-        prog.stats["recovered_ambiguous"] = {k: [int(x) for x in v] for k, v in getattr(_names.recover, "ambiguous", {}).items()}
-    with open(pk, "wb") as f:
-        pickle.dump(prog, f)
+    srcs = netlist_sources(which, netlist)
+    with _locked(BUILD / f".{which}.lock"):
+        stamp = _stamp(js)
+        if expect is not None:
+            # a run's worker: the run's program from the cache, whatever the sources are now
+            if rebuild or stamp is None or stamp["digest"] != expect:
+                raise RuntimeError(f"{which} program: the run loaded sources {expect[:16]}, but {js.name} "
+                                   + ("has no record of its sources that matches it" if stamp is None
+                                      else f"now holds sources {stamp['digest'][:16]}") + "; not rebuilt here")
+            cur, fresh = stamp, True
+        else:
+            cur = hash_sources(srcs)
+            if cur is None:
+                missing = [name for name, p in srcs.items() if not p.is_file()]
+                raise FileNotFoundError(f"{which} netlist: {', '.join(missing)} not found")
+            fresh = stamp is not None and stamp["digest"] == cur["digest"]
+        if rebuild or not fresh:
+            if not build or shutil.which(yosys) is None:
+                why = ("is to be rebuilt" if rebuild and fresh else "was made from other sources" if stamp
+                       else "has no record of its sources that matches it" if js.exists() else "is missing")
+                need = "Yosys" if which == "generic" else "Yosys, the routed netlist and the liberty file"
+                raise RuntimeError(f"{js} {why}, and " + (f"rebuilding it needs {yosys}, which is not installed here"
+                                                          if build else "it is not rebuilt in this process")
+                                   + f": run load_program({which!r}) where {need} are and copy lanes/build/{which}.json, "
+                                   f"{_stamp_path(js).name} and {pk.name}"
+                                   + (" (and the generic ones)" if which != "generic" else ""))
+            _stamp_path(js).unlink(missing_ok=True)      # a build that fails half way leaves no record
+            tmp = js.with_name(f".{js.name}.{os.getpid()}.tmp")
+            try:
+                if which == "generic":
+                    synth_generic(tmp, yosys=yosys, log=str(js) + ".log")
+                else:
+                    read_signoff(next(iter(srcs.values())), tmp, yosys=yosys, log=str(js) + ".log")
+                if hash_sources(srcs) != cur:
+                    raise RuntimeError(f"{which} netlist: a source changed while Yosys read it; not recorded")
+                os.replace(tmp, js)
+            finally:
+                tmp.unlink(missing_ok=True)
+            stamp = {**cur, "json_sha256": _sha256(js)}
+            _write_replace(_stamp_path(js), (json.dumps(stamp, indent=1, sort_keys=True) + "\n").encode())
+        deps = [js, pathlib_file(__file__), pathlib_file(liberty.__file__)]
+        if which != "generic":
+            deps.append(pathlib_file(__file__).parent / "names.py")
+        if pk.exists() and not rebuild and all(pk.stat().st_mtime >= p.stat().st_mtime for p in deps):
+            with open(pk, "rb") as f:
+                prog = pickle.load(f)
+            if prog.stats.get("source_digest") == stamp["digest"]:
+                return prog
+        if which != "generic" and not os.path.exists(kw.get("lib", LIB)):
+            raise RuntimeError(f"{pk} is missing or out of date, and compiling {js.name} needs the liberty file "
+                               f"{kw.get('lib', LIB)}, which is not here: run load_program({which!r}) where it is "
+                               f"and copy {pk.name} with {js.name} and {_stamp_path(js).name}")
+        prog = compile_json(js, **kw)
+        if _sha256(js) != stamp["json_sha256"]:      # replaced by a writer that takes no lock (a sync)
+            raise RuntimeError(f"{js} changed while it was compiled; not recorded")
+        prog.stats["source_digest"], prog.stats["sources"] = stamp["digest"], stamp["sources"]
+        if which != "generic":
+            # names the netlist lost (placement renames some flops): recovered by
+            # matching simulation traces against the generic netlist (lanes.names);
+            # the generic program's digest is recorded, not required on reuse (the
+            # names are nets of this netlist, checked when they were recovered)
+            from . import names as _names
+            from .readout import READOUT_NAMES
+            ref = load_program("generic", yosys=yosys, build=build)
+            rec = _names.recover(prog, ref, READOUT_NAMES)
+            prog.names.update(rec)
+            if not _names.verify(prog, ref, READOUT_NAMES):
+                raise RuntimeError("recovered names do not trace like the generic netlist")
+            prog.stats["recovered_names"] = {k: [int(x) for x in v] for k, v in rec.items()}
+            prog.stats["recovered_ambiguous"] = {k: [int(x) for x in v] for k, v in getattr(_names.recover, "ambiguous", {}).items()}
+            prog.stats["reference_digest"] = ref.stats["source_digest"]
+        _write_replace(pk, pickle.dumps(prog))
     for w in prog.stats["warnings"]:
         warnings.warn(w)
     return prog

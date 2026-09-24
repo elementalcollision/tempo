@@ -398,6 +398,7 @@ class _Blocks:
 
     def __init__(self, a, time0, pool_factory, out, t0):
         self.a, self.time0, self.out, self.t0 = a, time0, out, t0
+        self.netlist_digest = self.netlist_sources = None     # set by main from the loaded program
         self.pool_factory = pool_factory
         self.pool = pool_factory()
         self.blocks = {}
@@ -425,6 +426,11 @@ class _Blocks:
     def tag(self, blk):
         return f"{self.a.netlist}_t{self.a.threads}_l{self.a.len}_{blk['first']}-{blk['last']}"
 
+    def _netlist(self):
+        """What the classification workers load: the run's program by name and
+        source digest, so a worker never uses (or rebuilds) another."""
+        return self.a.netlist if self.netlist_digest is None else (self.a.netlist, self.netlist_digest)
+
     def _pool_submit(self, fn, *args):
         try:
             return self.pool.submit(fn, *args)
@@ -435,8 +441,8 @@ class _Blocks:
 
     def _submit(self, items):
         a = self.a
-        fut = self._pool_submit(classify_items, items, a.len, a.h2c, a.threads, a.netlist, self.time0, a.post,
-                                a.half, a.horizon, self.mode, self.sample)
+        fut = self._pool_submit(classify_items, items, a.len, a.h2c, a.threads, self._netlist(), self.time0,
+                                a.post, a.half, a.horizon, self.mode, self.sample)
         self.inflight.append((fut, items))
         print(f"   classifying {len(items)} seeds ({sum(1 for i in items if i[2] is None)} past the horizon, "
               f"re-run scalar first); {len(self.inflight)} tasks in flight", flush=True)
@@ -539,8 +545,8 @@ class _Blocks:
             size, n = CHECK_TASK, n - n % CHECK_TASK
         while n > 0:
             items = self.check_buf[:min(size, n)]
-            fut = self._pool_submit(check_items, items, a.len, a.h2c, a.threads, a.netlist, self.time0, a.post,
-                                    a.half)
+            fut = self._pool_submit(check_items, items, a.len, a.h2c, a.threads, self._netlist(), self.time0,
+                                    a.post, a.half)
             self.check_buf = self.check_buf[len(items):]    # only once sent: an abort leaves them "unchecked"
             n -= len(items)
             self.check_inflight.append((fut, items))
@@ -615,7 +621,8 @@ class _Blocks:
              "new": new,
              "not_reproduced": not_reproduced, "classify_errors": classify_errors,
              "settled_s": blk.get("settled_s"), "recorded_s": round(time.perf_counter() - self.t0, 1),
-             "netlist": a.netlist, "backend": a.backend, "lanes": a.lanes, "threads": a.threads, "len": a.len,
+             "netlist": a.netlist, "netlist_digest": self.netlist_digest,
+             "backend": a.backend, "lanes": a.lanes, "threads": a.threads, "len": a.len,
              "h2c": a.h2c, "post": a.post, "horizon": a.horizon, "half": a.half, "time0": self.time0,
              "workers": a.workers, "classify": classify_summary(res, self.mode, self.sample)}
         if not complete:
@@ -685,7 +692,8 @@ class _Blocks:
             cl["unchecked"] = unchecked
         rep = {"blocks_done": self.done, "total": dict(self.total), "new": self.new,
                "not_reproduced": self.not_reproduced, "errors": self.errors,
-               "classify_errors": self.classify_errors, "classify": cl, "hours": self.hours()}
+               "classify_errors": self.classify_errors, "classify": cl, "hours": self.hours(),
+               "netlist_digest": self.netlist_digest, "netlist_sources": self.netlist_sources}
         if self.incomplete:
             rep["incomplete_blocks"] = self.incomplete
         return rep
@@ -744,6 +752,7 @@ def _sweep(a, out):
                                           initializer=_classify_init, initargs=(a.nice,))
         sink = _Blocks(a, time0, pool, out, t0)
         sink.source = source
+        sink.netlist_digest, sink.netlist_sources = prog.stats["source_digest"], prog.stats["sources"]
         stream = lrun.Stream(eng, supply, step, total=None if source is not None else len(seeds))
         stream.run(sink, t0)
         supply.close()

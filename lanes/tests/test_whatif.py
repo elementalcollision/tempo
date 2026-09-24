@@ -1,18 +1,16 @@
 """The mismatch classifier names the known causes (VERIFICATION.md section 8):
 seed 1941 is the A1 artefact (a timed output still queued at HALT), 4656 is
 finding 15 (a SIN pop in the cycle a word completes), 5 matches outright."""
-import shutil
 
 import pytest
 
-from lanes.netlist import BUILD
+from lanes.tests.buildenv import REASON, can_load
 
 from lanes import whatif
 from lanes.jobs import make_job
 from lanes.netlist import load_program
 
-pytestmark = pytest.mark.skipif(shutil.which("yosys") is None and not (BUILD / "generic.json").exists(),
-                                reason="neither yosys nor a compiled generic netlist")
+pytestmark = pytest.mark.skipif(not can_load("generic"), reason=REASON)
 
 
 @pytest.mark.parametrize("seed,cause", [(1941, "A1"), (4656, "F15"), (5, "base")])

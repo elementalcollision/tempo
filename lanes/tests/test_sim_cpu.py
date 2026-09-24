@@ -3,11 +3,10 @@ evaluator reproduces cosim.common.iss_run (the ISS equals the RTL on these
 seeds, so it is a valid oracle): one lane per seed for seeds 1..8, then 64
 lanes carrying 64 different seeds; plus the boot over SPI and the start-phase
 calibration."""
-import shutil
 
 import pytest
 
-from lanes.netlist import BUILD
+from lanes.tests.buildenv import REASON, can_load
 
 from lanes import compare as cmp
 from lanes import sim_cpu
@@ -17,8 +16,7 @@ from lanes.run import calibrate_start
 from tools.tempo import asm
 from cosim.common import iss_run, PROBE_SRC, calibrate
 
-pytestmark = pytest.mark.skipif(shutil.which("yosys") is None and not (BUILD / "generic.json").exists(),
-                                reason="neither yosys nor a compiled generic netlist")
+pytestmark = pytest.mark.skipif(not can_load("generic"), reason=REASON)
 
 
 @pytest.fixture(scope="module")

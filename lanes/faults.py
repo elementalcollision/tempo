@@ -138,7 +138,8 @@ def main(argv=None):
         for b, n in enumerate(nets):
             if n >= 0:
                 names.setdefault(int(n), f"{nm}[{b}]")
-    summary = {"netlist": a.netlist, "sites": len(sites), "faults": nfault, "rounds": a.rounds,
+    summary = {"netlist": a.netlist, "netlist_digest": prog.stats["source_digest"],
+               "netlist_sources": prog.stats["sources"], "sites": len(sites), "faults": nfault, "rounds": a.rounds,
                "programs_per_fault": 32 * a.rounds, "detected": int(detected.sum()), "hung": int(hung.sum()),
                "curve": curve, "undetected_named": [(names[s], v) for s, v in und if s in names][:200],
                "undetected": len(und), "wall_s": round(time.perf_counter() - t0, 1)}

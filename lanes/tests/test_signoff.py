@@ -3,21 +3,19 @@ macro as the per-lane array) as the simulated design: same start phase, the
 same compared state as the generic-gate netlist lane for lane, the recovered
 names trace like the generic netlist, and the Metal evaluator is bit-identical
 to the CPU evaluator on it."""
-import os
-import shutil
 
 import numpy as np
 import pytest
 
 from lanes import sim_cpu
 from lanes.jobs import run_chunk
-from lanes.netlist import load_program, LIB
-from lanes.paths import ROOT
+from lanes.netlist import load_program
 from lanes.run import calibrate_start
+from lanes.tests.buildenv import REASON, can_load
 
-pytestmark = [pytest.mark.skipif(shutil.which("yosys") is None, reason="yosys not installed"),
-              pytest.mark.skipif(not os.path.exists(ROOT / "test" / "gate_level_netlist.v") or not os.path.exists(LIB),
-                                 reason="signoff netlist or liberty file missing")]
+# built here, or copied with lanes/build/*.sources.json (load_program refuses a copy whose recorded
+# sources are not the routed netlist and RTL here)
+pytestmark = pytest.mark.skipif(not (can_load("generic") and can_load("signoff")), reason=REASON)
 
 
 @pytest.fixture(scope="module")

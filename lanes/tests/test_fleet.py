@@ -73,6 +73,21 @@ def test_merge_reports_problems(tmp_path):
     assert rep["never_retired"] == ["SIN"] and rep["never_in_programs"] == ["SIN"]
 
 
+def test_merge_compares_the_hosts_netlists(tmp_path):
+    """Each segment's netlist digest reaches the fleet report; segments that simulated
+    different netlists (or one from before the digest was recorded) are listed apart."""
+    segs = []
+    for name, dig in (("a", "d1"), ("b", "d1"), ("c", "d2"), ("d", None)):
+        (tmp_path / name).mkdir()
+        rep = {"total": {"seeds": 1, "matched": 1}, **({"netlist_digest": dig} if dig else {})}
+        (tmp_path / name / "sweep_report.json").write_text(json.dumps(rep))
+        segs.append({"host": name, "start": 1, "blocks": 1, "block": 1, "out": tmp_path / name, "rc": 0})
+    assert fleet.merge(segs[:2], 1.0)["netlist_digests"] == ["d1"]
+    assert fleet.merge(segs[:3], 1.0)["netlist_digests"] == ["d1", "d2"]
+    assert fleet.merge([segs[0], segs[3]], 1.0)["netlist_digests"] == [None, "d1"]
+    assert [r["netlist_digest"] for r in fleet.merge(segs, 1.0)["segments"]] == ["d1", "d1", "d2", None]
+
+
 def test_sweep_idle_with_classification_pending(tmp_path):
     """A streamed sweep that has settled all its assigned seeds, with a
     classification still running, must still record the block: the fleet
@@ -168,9 +183,11 @@ def test_remote_sweep_gets_the_lanes_switches(tmp_path, monkeypatch):
 
 
 def test_remote_sh_keeps_the_hosts_builds_and_passes_the_switches(tmp_path):
-    """lanes/remote.sh sync neither ships this machine's fastgen / fastiss builds nor
-    deletes the remote's own (their names hash the host's compiler) or a build in
-    progress there; run passes LANES_FASTISS (and LANES_FASTASM / LANES_FASTGEN) on.
+    """lanes/remote.sh sync brings the compiled programs up to date here first (a
+    failure is a warning: the remote refuses a stale program itself), neither
+    ships this machine's fastgen / fastiss builds nor deletes the remote's own
+    (their names hash the host's compiler) or a build in progress there; run
+    passes LANES_FASTISS (and LANES_FASTASM / LANES_FASTGEN) on.
     The "remote" here is a local directory and a stand-in ssh."""
     import os
     import subprocess
@@ -180,10 +197,19 @@ def test_remote_sh_keeps_the_hosts_builds_and_passes_the_switches(tmp_path):
     mine = ["fastiss-MINI.so", ".fastiss-MINI.so.123.abc.tmp", "fastgen-MINI.so", ".fastgen-MINI.so.9.x.tmp"]
     for n in mine:
         (dst / n).write_text("")
-    env = {**os.environ, "REMOTE_HOST": str(tmp_path / "dst")}
+    # sync first brings the programs up to date here (a stand-in python that fails: sync warns and goes on)
+    py = tmp_path / "python"
+    py.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {tmp_path / "py.args"}\nexit 1\n')
+    py.chmod(0o755)
+    env = {**os.environ, "REMOTE_HOST": str(tmp_path / "dst"), "PYTHON": str(py)}
+    env.pop("LANES_PROGRAMS", None)
     p = subprocess.run(["bash", str(ROOT / "lanes" / "remote.sh"), "sync"], env=env, capture_output=True,
                        text=True, timeout=300)
     assert p.returncode == 0, p.stderr
+    built = (tmp_path / "py.args").read_text()
+    routed = (ROOT / "test" / "gate_level_netlist.v").exists()
+    assert "load_program('generic')" in built and ("load_program('signoff')" in built) == routed
+    assert "the generic program could not be brought up to date" in p.stderr
     here = {x.name for x in (ROOT / "lanes" / "build").glob("fast*-*")}
     got = {x.name for x in dst.iterdir()}
     assert set(mine) <= got and not (here & got) and "fastiss.c" in {x.name for x in dst.parent.iterdir()}

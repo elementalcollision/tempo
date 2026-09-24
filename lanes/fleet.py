@@ -212,6 +212,7 @@ def merge(segments, wall):
             rows.append(row)
             continue
         row.update({k: rep.get(k) for k in ("wall_s", "programs_per_s", "total", "aborted") if k in rep})
+        row["netlist_digest"] = rep.get("netlist_digest")
         eng = (rep.get("workers_timing") or {}).get("iss_engines")
         if eng is not None:                    # the host's supply workers by ISS engine
             row["iss_engines"] = eng
@@ -233,7 +234,10 @@ def merge(segments, wall):
             c.update(v)
     coverage = {mn: dict(c) for mn, c in coverage.items()}
     seeds = sum(s["blocks"] for s in segments) * (segments[0]["block"] if segments else 0)
+    # the segments' netlists by source digest: more than one means the hosts did not simulate the same design
+    digests = sorted({r["netlist_digest"] for r in rows if "netlist_digest" in r}, key=str)
     return {"seeds": seeds, "total": dict(total), **lists, "incomplete_blocks": incomplete, "classify": classify,
+            "netlist_digests": digests,
             "wall_s": round(wall, 1), "programs_per_s": round(total["seeds"] / wall, 1) if wall else None,
             "segments": rows, "iss_engines": dict(engines), "categories": dict(sorted(categories.items())),
             "never_in_programs": [m for m, v in coverage.items() if not v.get("static")],
@@ -267,8 +271,19 @@ def main(argv=None):
     if out.exists() and any(out.iterdir()):
         ap.error(f"{out} is not empty: a run directory is never reused (choose another --out)")
     out.mkdir(parents=True, exist_ok=True)
+    specs = a.host or ["local:16", "mini:10"]
+    if not a.no_sync and any(not sp.rpartition(":")[0].startswith("local") for sp in specs):
+        # lanes/build goes to the remote hosts with the tree, and they have no Yosys: bring the program the
+        # sweeps load up to date here first (a stale one would be refused there)
+        from .netlist import load_program
+        nl = next((extra[i + 1] for i, x in enumerate(extra[:-1]) if x == "--netlist"),
+                  next((x.split("=", 1)[1] for x in extra if x.startswith("--netlist=")), "generic"))
+        try:
+            load_program(nl)
+        except Exception as e:
+            ap.error(f"cannot build the {nl} program here before syncing: {type(e).__name__}: {e}")
     hosts = []
-    for spec in a.host or ["local:16", "mini:10"]:
+    for spec in specs:
         name, _, w = spec.rpartition(":")
         if not name or not w.isdigit():
             ap.error(f"--host {spec}: expected NAME:WORKERS")
@@ -278,7 +293,7 @@ def main(argv=None):
             target = MINI if name == "mini" else name
             if not a.no_sync:
                 subprocess.run(["bash", str(ROOT / "lanes" / "remote.sh"), "sync"], check=True,
-                               env={**os.environ, "REMOTE_HOST": target})
+                               env={**os.environ, "REMOTE_HOST": target, "LANES_PROGRAMS": ""})  # built above
             hosts.append(Remote(name, target, int(w), run))
     if len({h.name for h in hosts}) != len(hosts):
         ap.error("host names must be distinct")
@@ -387,9 +402,12 @@ def main(argv=None):
               f"{len(cl.get('disagreements', []))} disagreements, {len(cl.get('digest_mismatches', []))} digest "
               f"mismatches, {len(cl.get('vector_errors', []))} vector verdicts and {len(cl.get('check_errors', []))} "
               "checks that failed", flush=True)
+    if len(rep["netlist_digests"]) > 1:
+        print(f"the hosts simulated different netlists (source digests {rep['netlist_digests']}): "
+              "their results cannot be merged", flush=True)
     bad = any(h.failed or h.rc not in (0, 1) for h in hosts) or rep["errors"] or rep["classify_errors"] \
         or rep["incomplete_blocks"] or queue or rep["total"].get("seeds", 0) != rep["seeds"] \
-        or classify_failed(cl)
+        or classify_failed(cl) or len(rep["netlist_digests"]) > 1
     if bad:
         return 2
     return 1 if (rep["new"] or rep["not_reproduced"]) else 0

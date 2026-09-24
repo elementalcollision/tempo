@@ -179,8 +179,9 @@ def test_sweep_time0_is_the_sweeps_start_phase():
     their lanes at (run.calibrate_start on the generic netlist); the load-time comparison
     with VecISS runs that slot phase and the other one."""
     from lanes import netlist, run
-    if not (ROOT / "lanes" / "build" / "generic.json").exists():
-        pytest.skip("no generic netlist built")
+    from lanes.tests.buildenv import REASON, can_load
+    if not can_load("generic"):
+        pytest.skip(REASON)
     assert run.calibrate_start(netlist.load_program("generic"))[0] == F.SWEEP_TIME0
     assert {t0 & 1 for *_, t0 in F._SELF_VEC} == {0, 1} and F.SWEEP_TIME0 in {t0 for *_, t0 in F._SELF_VEC}
 

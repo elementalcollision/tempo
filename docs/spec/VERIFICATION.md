@@ -153,6 +153,21 @@ the RTL under Icarus fail there with the same diff.
 * The same 100,000 seeds on the signoff netlist: for every seed the compared
   state (every field, and the pad-edge hash) equals the generic netlist's,
   and the same 92 mismatches come out with the same diffs.
+* The same on the `v0.3-signoff` routed netlist (2026-09-24, the Mac mini;
+  the tag run's `tt_submission` netlist of 42399f0, 30,736 gates and 2,832
+  flops once compiled), with the `v0.2-signoff` netlist above as the
+  control: every program's compared state equals the generic netlist's for
+  1,200,000 programs on both (seeds 1-100,000 with two threads and with one,
+  and 2,000,001-3,000,000), with the same mismatching seeds and diffs (92,
+  116, 1,120); the classified sweep of the million is identical block by
+  block to the generic one (791 A1, 259 finding 15, 70 finding 16, none
+  new). As everywhere in `lanes/`, this is a zero-delay functional check
+  (buffers and delay cells are wires, the SRAM a behavioural array, the cell
+  functions from the typical liberty file); timing is STA's. The programs
+  are tied to their sources: `lanes/netlist.py` records the SHA-256 of the
+  routed netlist (or the RTL) next to the compiled JSON, rebuilds or refuses
+  a JSON made from other files, and the reports name the netlist they
+  simulated.
 * One million further two-thread seeds (300,001-1,300,000) in 19 minutes
   with every mismatch classified (`lanes/sweep.py`): 998,866 match; the 1,134
   mismatches are 756 A1, 282 finding 15 and 96 finding 16, none new.
@@ -324,7 +339,9 @@ Gate-level faults (`lanes/faults.py`): 4,096 stuck-at faults (stuck-at-0 and
 -1 on 2,048 random gate outputs) planted one per 32-lane group of one
 netlist, every group running the same programs as fault-free groups on the
 GPU (131,200 lanes). With 256 programs per fault **74.7% are detected on the
-generic netlist and 75.8% on the signoff netlist** (about 900 of them by a
+generic netlist and 75.8% on the signoff netlist** (`v0.2-signoff`; 76.4% on
+`v0.3-signoff`, 2026-09-24: sites drawn from its own netlist, and the same
+within one standard error) (about 900 of them by a
 program that no longer halts); the curve is nearly flat after 128 programs
 (67% after 32), so the rest is out of reach of this harness rather than of
 more programs. By the registers their same-cycle fan-out reaches, the

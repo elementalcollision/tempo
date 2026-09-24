@@ -1,20 +1,18 @@
 """The Metal kernel's threadgroups (sim_mlx: PARTS SIMD groups over 32 words)
 with several of them in one launch, a partial last one, and other part counts
 than the default: still bit-identical to the CPU evaluator, state and results."""
-import shutil
 
 import numpy as np
 import pytest
 
-from lanes.netlist import BUILD
+from lanes.tests.buildenv import REASON, can_load
 
 from lanes import sim_cpu
 from lanes.jobs import make_job
 from lanes.netlist import load_program
 
 mx = pytest.importorskip("mlx.core")
-pytestmark = pytest.mark.skipif(shutil.which("yosys") is None and not (BUILD / "generic.json").exists(),
-                                reason="neither yosys nor a compiled generic netlist")
+pytestmark = pytest.mark.skipif(not can_load("generic"), reason=REASON)
 from lanes import sim_mlx  # noqa: E402
 
 

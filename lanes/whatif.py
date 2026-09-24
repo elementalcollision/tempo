@@ -350,9 +350,14 @@ _PROG = {}
 
 
 def _prog(netlist):
+    """The program of `netlist`: a name ("generic", "signoff"), or (name,
+    source digest) to require the program the calling run loaded (a sweep's
+    classification workers): then nothing is rebuilt here, and other sources
+    are an error (netlist.load_program's `expect`)."""
     from .netlist import load_program
     if netlist not in _PROG:
-        _PROG[netlist] = load_program(netlist)
+        name, expect = (netlist, None) if isinstance(netlist, str) else netlist
+        _PROG[netlist] = load_program(name, expect=expect)
     return _PROG[netlist]
 
 
@@ -386,6 +391,14 @@ def chunk_tasks(seeds, workers, length, h2c_words, threads, netlist, time0, post
             for i in range(0, len(seeds), size)]
 
 
+def report_netlist(d, default="generic"):
+    """What to classify a run report's seeds with: (netlist, source digest)
+    when the report records the digest (the run's own program, never another
+    one), else the netlist's name."""
+    name = d.get("netlist", default)
+    return (name, d["netlist_digest"]) if d.get("netlist_digest") else name
+
+
 def main(argv=None):
     """python -m lanes.whatif --seeds 1941,4656 [--json run.json] [--netlist generic] [--workers 8]:
     classify seeds (or the "mismatched" list of a lanes.run --json summary)."""
@@ -413,7 +426,13 @@ def main(argv=None):
         a.h2c = d.get("h2c", a.h2c)
     time0 = d.get("time0", 0) if a.json else 0
     half = d.get("half", 1) if a.json else 1
-    tasks = chunk_tasks(seeds, a.workers, a.len, a.h2c, a.threads, a.netlist, time0, a.post, half)
+    netlist = report_netlist(d, a.netlist) if a.json else a.netlist
+    if isinstance(netlist, tuple):
+        print(f"classifying with the run's {netlist[0]} program (sources {netlist[1][:16]})", flush=True)
+    elif a.json:
+        print(f"warning: {a.json} does not record its netlist's sources: classifying with the {a.netlist} "
+              "program as the sources here make it", flush=True)
+    tasks = chunk_tasks(seeds, a.workers, a.len, a.h2c, a.threads, netlist, time0, a.post, half)
     with mp.get_context("spawn").Pool(a.workers) as pool:
         res = [r for chunk in pool.imap_unordered(classify_chunk_task, tasks) for r in chunk]
     by = collections.defaultdict(list)

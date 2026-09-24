@@ -452,7 +452,8 @@ def start(a, seeds):
               "programs (zsh: setopt NO_BG_NICE, or start the job from bash)", flush=True)
     prog = load_program(a.netlist)
     time0, probe = calibrate_start(prog, a.half)
-    print(f"netlist {a.netlist}: {prog.stats['gates']} gates, {prog.stats['flops']} flops, "
+    print(f"netlist {a.netlist} (sources {prog.stats['source_digest'][:16]}): {prog.stats['gates']} gates, "
+          f"{prog.stats['flops']} flops, "
           f"{prog.stats['levels']} levels; start-phase probe {tuple(probe)} -> ISS align_start({time0}); "
           f"{a.backend}, {a.lanes} lanes, {a.workers} workers", flush=True)
     eng = make_engine(prog, a.lanes, a.backend, a.post, a.horizon, a.half, step)
@@ -532,7 +533,8 @@ def _main(argv=None):
     summary = {
         "seeds": len(seeds), "matched": matched, "mismatched": [s for s, _ in mismatched],
         "long": [p.seed for p in long_all],
-        "netlist": a.netlist, "backend": a.backend, "lanes": L, "threads": a.threads, "len": a.len,
+        "netlist": a.netlist, "netlist_digest": prog.stats["source_digest"], "netlist_sources": prog.stats["sources"],
+        "backend": a.backend, "lanes": L, "threads": a.threads, "len": a.len,
         "post": a.post, "horizon": a.horizon, "half": a.half, "time0": time0, "workers": a.workers, "h2c": a.h2c,
         "errors": [{"seed": s, "error": e} for s, e in errors],
         **stream_stats(stream, wall, len(seeds)),

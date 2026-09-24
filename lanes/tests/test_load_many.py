@@ -8,20 +8,18 @@ again after stepping both engines hundreds of cycles; the error cases raise
 the same exception and leave the same buffers. And run.main gives the same
 results with LANES_LOAD_MANY=0 (lane by lane) and 1 (batched)."""
 import json
-import shutil
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from lanes.netlist import BUILD
+from lanes.tests.buildenv import REASON, can_load
 
 from lanes import sim_cpu
 from lanes.jobs import run_chunk
 from lanes.netlist import load_program
 
-pytestmark = pytest.mark.skipif(shutil.which("yosys") is None and not (BUILD / "generic.json").exists(),
-                                reason="neither yosys nor a compiled generic netlist")
+pytestmark = pytest.mark.skipif(not can_load("generic"), reason=REASON)
 
 
 @pytest.fixture(scope="module")
