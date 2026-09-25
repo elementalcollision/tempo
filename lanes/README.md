@@ -27,7 +27,7 @@ section 8); the existing sweeps keep running as they are.
 | `stim.py` | `stimulus.make_schedule` reproduced bit for bit with numpy's MT19937 (0.6 ms instead of 8 ms per seed); `schedule_packed` goes straight to the packed event format both simulators load (0.13 ms on the M5 Max): the generator is seeded with MT19937's `init_by_array` as `random.seed` does it (no Python `Random` state copied), and each pin's last draw is found in running sums of the gaps kept at block boundaries, so only the kept events are cumulated. |
 | `fastasm.py` | An assembler for the language `test/cosim/gen.py` emits, word-identical to `tools/tempo/asm.py` (0.07 ms instead of 1.3 ms per two-thread program): per-line actions cached by text, one pass, fix-ups at the end. Anything outside its subset, and anything asm.py rejects, raises `Unsupported` and the caller falls back to asm.py. |
 | `fastgen.py` | `test/cosim/gen.py`'s program generation plus the assembly of its text, in C (`fastgen.c`, built with `cc` on first use into `lanes/build/` under a name hashed from the source, compiler and platform, loaded with ctypes): the same image, thread-0 length, category counts and H2C words as `pipeline.make_program` for every seed and configuration, or its `AssertionError`, in ~15 us instead of ~0.34 ms (gen.py + `fastasm`). A port, not a model: `random.Random` bit for bit (MT19937, CPython 3.12's seeding, `_randbelow`, weighted `choices`, `sample`), `Gen` statement by statement in Python's evaluation order (its text is gen.py's, character for character), asm.py's encoding of exactly gen.py's lines. What it does not reproduce raises `Unsupported` and the caller uses gen.py; no compiler, or a failed build or load-time self-test, makes it unavailable (said once per process); `LANES_FASTGEN=0` turns it off. It also records a fingerprint of the reference it follows (`gen.py`, `asm.py`, `isa.py`, `make_program` in `common.py` and `pipeline.py`) in `fastgen.REFERENCE` and is unavailable while the checkout's differs, so an edit to the generator is never met with a port of the old one: bring `fastgen.c` up to date, run `--check` (it compares with the reference as it is: `cosim.common.make_program` itself, the files of the imported modules), then record what `python -m lanes.fastgen --fingerprint` prints. `python -m lanes.fastgen --check SEEDS` compares it with the reference in parallel processes, `--bench` times it. |
-| `fastiss.py` | `tools/tempo/iss.py`'s `Machine` and the lane harness around it, in C (`fastiss.c`, built with `cc` on first use through `cbuild.py`, the build and cache code it shares with `fastgen`): the ISS the supply workers run. `FastISS` has VecISS's interface and gives exactly what VecISS gives: every lane equal to the `Machine` it mirrors in every state field after every cycle, and the same readout vectors, status, cycles and coverage counters, at ~0.04 ms of ISS per program in a worker instead of VecISS's ~0.2 ms. A port, not a model: every unit statement by statement in iss.py's order, every field an `int64_t` holding the Python int it mirrors (TIME never masked), one pointer-free buffer per engine, every entry point checking the buffer's header and its arguments (pointers aligned for their type included). A load-time self-test (about 0.27 s: a per-cycle lockstep against `Machine` on gen.py programs of both thread modes, the directed reproducers of findings 15-22, 24 and 25 at both slot phases (`tools/tempo/tests/cosim_findings.py`) and random images, then vectors, status, cycles and coverage against VecISS at both slot phases) and a fingerprint of what it mirrors (`fastiss.REFERENCE`: `iss.py`, `isa.py`, VecISS's harness, decode table, coverage keying, readout and snapshot, `readout.py`, `events.py`, cosim's start and read-out of a run) gate it: without a compiler, on a failed build, load or self-test, or while the reference differs it is unavailable (said once per process) and the workers use VecISS; `LANES_FASTISS=0` turns it off (`remote.sh run` and `lanes.fleet` pass it on to the mini). `python -m lanes.fastiss --lockstep SEEDS [--random] [--threads 1]` and `--harness SEEDS` are the big checks (below; at the sweeps' start TIME, time0 0, unless `--time0` says otherwise), `--worker-bench SEEDS` times the real worker with both engines. |
+| `fastiss.py` | `tools/tempo/iss.py`'s `Machine` and the lane harness around it, in C (`fastiss.c`, built with `cc` on first use through `cbuild.py`, the build and cache code it shares with `fastgen`): the ISS the supply workers run. `FastISS` has VecISS's interface and gives exactly what VecISS gives: every lane equal to the `Machine` it mirrors in every state field after every cycle, and the same readout vectors, status, cycles and coverage counters, at ~0.04 ms of ISS per program in a worker instead of VecISS's ~0.2 ms. A port, not a model: every unit statement by statement in iss.py's order, every field an `int64_t` holding the Python int it mirrors (TIME never masked), one pointer-free buffer per engine, every entry point checking the buffer's header and its arguments (pointers aligned for their type included). A load-time self-test (about 0.27 s: a per-cycle lockstep against `Machine` on gen.py programs of both thread modes, the directed reproducers of findings 15-22 and 24-26 at both slot phases (`tools/tempo/tests/cosim_findings.py`) and random images, then vectors, status, cycles and coverage against VecISS at both slot phases) and a fingerprint of what it mirrors (`fastiss.REFERENCE`: `iss.py`, `isa.py`, VecISS's harness, decode table, coverage keying, readout and snapshot, `readout.py`, `events.py`, cosim's start and read-out of a run) gate it: without a compiler, on a failed build, load or self-test, or while the reference differs it is unavailable (said once per process) and the workers use VecISS; `LANES_FASTISS=0` turns it off (`remote.sh run` and `lanes.fleet` pass it on to the mini). `python -m lanes.fastiss --lockstep SEEDS [--random] [--threads 1]` and `--harness SEEDS` are the big checks (below; at the sweeps' start TIME, time0 0, unless `--time0` says otherwise), `--worker-bench SEEDS` times the real worker with both engines. |
 | `pipeline.py` | The harness's program supply: long-lived worker processes, each building programs (`fastgen`, or `make_program` with `fastasm`, `schedule_packed`, the boot waveform, static counts) into one many-lane ISS (`fastiss`, or VecISS without it; never both in one worker) whose lanes are refilled as programs finish, and a reader thread in the main process that hands out seeds and drains the packets continuously. Each worker has its own seed and packet pipes, so a worker that dies (even mid-send) costs only the seeds it held, which are reported; workers exit with their parent. |
 | `jobs.py` | A seed's program as `test/cosim` builds it (`fast_make_program`: `common.make_program` with one assembly instead of two, identical output) and the per-chunk worker task (packets for a list of seeds) that `names.py`, `whatif.py` and the tests use. |
 | `readout.py` | The compared state of a lane as a fixed 284-word vector, extracted for thousands of lanes at once. |
@@ -244,7 +244,7 @@ vector.
 The counts by cause above were made before `iss.py` took the fixes of
 findings 15-18 (2026-09-24, VERIFICATION.md section 8). The seeds that
 section names for them match on the fixed ISS, and A1 is the only known
-cause left. On the fixed ISS (the mini, repeated on 2026-09-25 with findings 24 and 25, the same counts each time): the benchmark million gives 999,209 matches and 791 A1 (`--classify both`, 0 disagreements), 3,000,001-7,000,000 gives 3,055 A1 and 500,000 single-thread seeds 253 A1, the A1 counts of the earlier sweeps of the same seeds with nothing else. The ports at that source, on the mini: `fastiss --lockstep` 0 divergent on 20,000 two-thread and 10,000 one-thread gen.py programs, 5,000 at time0 1 and 15,000 random images; `--harness` 0 differ on 1,400,000 seeds; VecISS lockstep 0 divergent on 2,500 seeds (2.7 M lane-cycles).
+cause left. On the fixed ISS (the mini, repeated on 2026-09-25 with findings 24, 25 and 26, the same counts each time): the benchmark million gives 999,209 matches and 791 A1 (`--classify both`, 0 disagreements), 3,000,001-7,000,000 gives 3,055 A1 and 500,000 single-thread seeds 253 A1, the A1 counts of the earlier sweeps of the same seeds with nothing else. The ports at that source, on the mini: `fastiss --lockstep` 0 divergent on 20,000 two-thread and 10,000 one-thread gen.py programs, 5,000 at time0 1 and 15,000 random images; `--harness` 0 differ on 1,400,000 seeds; VecISS lockstep 0 divergent on 2,500 seeds (2.7 M lane-cycles).
 
 Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
 
@@ -582,9 +582,9 @@ committed, whose checks defaulted to time0 1, except where said):
   `fi_load` settles the pad synchronizers as `align_start` does;
   `REFERENCE` re-recorded. The self-test also runs the directed
   reproducers at both slot phases (40 cases after the recheck of 19-22, 44
-  since finding 24, 54 since finding 25):
-  its gen.py programs do not reach 15, 18, the transmit side of 16, 19-22,
-  24 or 25. Here:
+  since finding 24, 54 since finding 25, 64 since finding 26):
+  its gen.py programs do not reach 15, 18, the transmit side of 16, 19-22
+  or 24-26. Here:
   `--lockstep` on gen.py seeds 1-300 per thread mode at time0 0 and 1-200
   at time0 1, random images 1-5,000 (two threads) and 1-3,000 (one
   thread), and `--harness` on seeds 1-3,000 per thread mode at time0 0
@@ -662,6 +662,32 @@ committed, whose checks defaulted to time0 1, except where said):
   `--harness` on seeds 1-300 (two threads) and 1-200 (one thread) at
   time0 0 and 1-200 at time0 1: 0 differences; VecISS on seeds 1-64 per
   thread mode at time0 0 and 1: 0 divergent.
+- Finding 26 (2026-09-25, from the review of 25): the 55 mnemonics outside
+  the f pairs that isa.py defined with f = 0 only decode with either f
+  (`f_value` None; VecISS's decode table is built from it, `fastiss.c`'s
+  `MN_DEFS` has f -1 for them), and a unit op without a destination writes
+  its unit's read data to a non-zero rd field when it completes (`iss.py`'s
+  `UNIT_OPS_WITHOUT_RD`: 0, or the CRC value before the op; VecISS wraps
+  those handlers, `with_u_rd`; `fastiss.c` writes rd after its switch from
+  `crc_before`). `REFERENCE` is re-recorded (the `iss.py` and `isa.py`
+  keys), and so is `fastgen.REFERENCE`'s `isa.py` key (the encodings are
+  unchanged: `fastgen --check` on seeds 1-3,000 per thread mode and, with
+  `--ops` limited to the `illegal` category (two threads: with mem, sig and
+  crc), 1-2,000 per thread mode, 0 mismatches). The self-test runs the five new
+  reproducers (`F26_F1`, `F26_F1_TIO`, `F26_RD`, `F26_RD_TIMED`,
+  `F26_F1_RD`); builds without the rd write, with the CRC value read after
+  the op, with rd written on a blocked attempt, or with the old decode are
+  all refused at load, and the random images alone catch the first three
+  (164, 15 and 54 of 200 divergent). Here: `--lockstep` on gen.py seeds
+  1-600 per thread mode at time0 0 and 1-300 per thread mode at time0 1,
+  random images 1-3,000 (two threads) and 1-1,500 (one thread), and
+  `--harness` on seeds 1-4,000 (two threads) and 1-3,000 (one thread) at
+  time0 0 and 1-1,500 per thread mode at time0 1: 0 differences; VecISS
+  (`lanes.iss_lockstep`) on seeds 1-128 per thread mode at time0 0 and 1-64
+  (two threads) at time0 1, and against `Machine` on fastiss's random
+  images 1-800 (two threads) and 1-500 (one thread) at time0 0 and
+  801-1,100 (two threads) at time0 1: 0 divergent (74 of the first 100
+  diverge without the rd write).
 - `tests/test_fastiss.py` (44 tests, 35 s) runs a few hundred programs of
   each kind at both slot phases, the supply through real workers with
   `LANES_FASTISS=0` and 1 (identical packets and coverage), every fallback

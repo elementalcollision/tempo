@@ -307,15 +307,15 @@ def test_readout_vectors_match_result():
             assert got.dtype == exp.dtype and np.array_equal(got[k], exp), lane
 
 
-# ---------------------------------------------------------------- (7) findings 15-22, 24, 25
+# ---------------------------------------------------------------- (7) findings 15-22, 24-26
 
 def test_lockstep_findings_15_22():
-    """VERIFICATION.md 15-22, 24 and 25: the directed reproducers and their controls (one thread,
+    """VERIFICATION.md 15-22 and 24-26: the directed reproducers and their controls (one thread,
     no stimulus, IRQ mask 0, tools/tempo/tests/cosim_findings.py) stay equal to iss.py
     on every cycle at both start phases and end with the RTL's values at TIME 0; so do
     sweep seeds that exercise them (15: a SIN pop in the cycle a word completes, two
     threads; 18: the 5-bit clocked transmit position, one thread; 16's receive side in
-    both, its transmit side, 19-22, 24 and 25 in no sweep seed; 17 is in every lane's start
+    both, its transmit side, 19-22 and 24-26 in no sweep seed; 17 is in every lane's start
     state)."""
     from tools.tempo import asm
     from tools.tempo.tests.cosim_findings import CONTROLS, REPRODUCERS

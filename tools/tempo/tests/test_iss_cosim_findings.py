@@ -1,8 +1,8 @@
-"""Co-simulation findings 15-22, 24 and 25 (VERIFICATION.md section 8): the directed
+"""Co-simulation findings 15-22 and 24-26 (VERIFICATION.md section 8): the directed
 reproducers and their controls (cosim_findings.py) give the RTL's values on the ISS
 started as the co-simulation starts it (the harness's pad baseline, the CTRL write with
 run0 + time_rst, align_start(0)). 17 depends on that start (the settled pad
-synchronizers); 15, 16 (receive and transmit side), 18-22, 24 and 25 do not."""
+synchronizers); 15, 16 (receive and transmit side), 18-22 and 24-26 do not."""
 
 import pytest
 
@@ -136,6 +136,35 @@ def test_f24_power_on_configuration_is_scfg_0():
         m._ser_apply_pending(s)
     assert m.ser == [iss.SerState(0), iss.SerState(1)]
     assert not any(s.msb_first for s in iss.Machine().ser)
+
+
+def test_f26_unit_ops_without_rd():
+    """26 (b): the unit ops that write their unit's read data to a non-zero rd field without a
+    destination of their own: every TIO, SER, CRC and SYS mnemonic but the twelve with one
+    (tempo_core.v:381-383, 397); the CRC four write the value before the op, the rest 0."""
+    assert iss.UNIT_OPS_WITHOUT_RD == {
+        "OUTP", "OUTPB", "OUTT", "OUTTB", "SETP", "SETPT", "CLRP", "CLRPT", "PINCFG", "WAITT", "WATCH",
+        "SCFG", "SPER", "SSTART", "SOUT", "SSTOP", "CRCCFG", "CRCINIT", "CRCPOLY", "CRCFEED",
+        "PUSH", "PUSHNB", "SIGSET", "SIGCLR", "WAITSIG", "WAITSIGC", "IRQ"}
+
+
+def test_f26_rd_written_when_the_op_completes():
+    """26 (b): a blocked op writes rd only in the slot it completes, so a WAITT whose rd is its
+    own rs keeps reading the old rs until then (F26_RD's last WAITT, stepped cycle by cycle)."""
+    m = cosim_boot("""
+        rdtime r7
+        .word 0xf3f00014    ; waitt r7, 20, rd = r7
+        halt 0
+""")
+    seen = []                            # (TIME after the cycle, r7)
+    while not m.halted(0):
+        m.step_cycle()
+        seen.append((m.time, m.regs(0)[7]))
+    vals = [v for _, v in seen]
+    t = vals[1]                          # RDTIME's value, written in the first cycle
+    k = vals.index(0, 1)
+    assert t != 0 and set(vals[1:k]) == {t} and not any(vals[k:])
+    assert seen[k][0] - 1 == t + 20      # written in the cycle TIME reaches the old r7 + 20
 
 
 # 15, after a host restart of TIME: SER0 as an external-clock slave (clock ui[3] = pin 19, data

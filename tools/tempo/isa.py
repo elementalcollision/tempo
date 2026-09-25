@@ -22,9 +22,10 @@ Word layout (see ISA.md section 2)::
 * ``rd``    3 bits, bits [25:23]  (register 0..7)
 * ``rs``    3 bits, bits [22:20]
 * ``rt``    3 bits, bits [19:17]
-* ``f``     1 bit,  bit  [16]     (selects an instruction variant, is a
-                                   free "unit select" operand, or is ignored
-                                   (CRC) -- see below)
+* ``f``     1 bit,  bit  [16]     (selects between the two members of a
+                                   defined pair, is SER's free "unit select"
+                                   operand, or is ignored by every other
+                                   instruction -- see below)
 * ``imm16`` 16 bits, bits [15:0]  (meaning depends on the instruction; see
                                    the ``imm_kind`` codecs below)
 
@@ -38,7 +39,11 @@ Public API
 ``decode(word) -> Decoded``
     Take any 32-bit word apart. Lenient by design (mirrors the hardware,
     which simply *ignores* bits that a given instruction does not use): it
-    never raises. An unrecognised opcode decodes to a ``Decoded`` with
+    never raises. f picks a mnemonic only in the defined pairs (BTO/BNTO,
+    OUTP/OUTPB, OUTT/OUTTB, SETP/SETPT, CLRP/CLRPT, PUSH/PUSHNB, POP/POPNB,
+    WAITSIG/WAITSIGC, RDSTAT/RDSTATC); every other mnemonic decodes with
+    either f, as the RTL runs it (VERIFICATION.md section 8, findings 25
+    and 26). An unrecognised opcode decodes to a ``Decoded`` with
     ``illegal=True`` and ``mnemonic="NOP"`` (undefined opcodes execute as
     NOP and set ``STATUS.illegal``, per ISA.md section 3).
 
@@ -157,9 +162,13 @@ class EncodeError(ValueError):
 # ISA.md's table; the core exports it to the units as `u_sub[2:0]`). `f`
 # keeps its normal per-instruction role (SER's unit select, or the usual
 # blocking/clearing variant selector for the SYS pairs that have one); the
-# CRC unit never reads it (u_f is unused, src/tempo_crc_block.v:40), so the
-# CRC members decode with either f (VERIFICATION.md section 8, finding 25).
-# Per ISA.md 2: unit ops without a real destination carry rd = 0.
+# CRC unit never reads it (u_f is unused, src/tempo_crc_block.v:40), nor
+# does SYS for SIGSET, SIGCLR and IRQ (src/tempo_sys.v reads u_f only at
+# :167, 199, 215, 226), so those decode with either f (VERIFICATION.md
+# section 8, findings 25 and 26). Per ISA.md 2: unit ops without a real
+# destination carry rd = 0; the RTL writes the unit's read data to a
+# non-zero rd field (src/tempo_core.v:381-383, 397; finding 26), and so
+# does the ISS (tools/tempo/iss.py, UNIT_OPS_WITHOUT_RD).
 # --------------------------------------------------------------------------
 
 SER_OP = 0x1D
@@ -174,10 +183,20 @@ class InstrDef:
     opcode: int                 # 6-bit opcode (SER_OP/CRC_OP/SYS_OP for
                                  # group members -- see note above)
     fmt: str                    # documentation only: R / I / B / J / P / '-'
-    f_value: Optional[int]      # 0 or 1 if this mnemonic fixes f (a variant
-                                 # selector); None if f is the free 'u' operand
-                                 # (SER) or is ignored (CRC); encode() writes
-                                 # f = 0 for None unless 'u' sets it
+    f_value: Optional[int]      # 0 or 1 for the two members of a defined
+                                 # pair (f selects between them: BTO/BNTO,
+                                 # OUTP/OUTPB, OUTT/OUTTB, SETP/SETPT,
+                                 # CLRP/CLRPT, PUSH/PUSHNB, POP/POPNB,
+                                 # WAITSIG/WAITSIGC, RDSTAT/RDSTATC); None if
+                                 # f is the free 'u' operand (SER) or is
+                                 # ignored (every other mnemonic: the RTL
+                                 # reads f only for those pairs and SER's
+                                 # unit, src/tempo_core.v:310,
+                                 # tempo_tio.v:175-183, 229, 455-459,
+                                 # tempo_sys.v:167, 199, 215, 226,
+                                 # tempo_ser_block.v:49-50; findings 25,
+                                 # 26); encode() writes f = 0 for None
+                                 # unless 'u' sets it
     operand_names: Tuple[str, ...]  # asm-syntax operand order
     imm_kind: str                # key into _PACK / _UNPACK
     doc: str = ""
@@ -189,69 +208,69 @@ class InstrDef:
 # fmt: off
 _TABLE_ROWS: List[InstrDef] = [
     # mnemonic   opcode  fmt f_value operands                          imm_kind   doc
-    InstrDef("NOP",     0x00, "-", 0, (),                               "none",   "no operation"),
-    InstrDef("ADD",     0x01, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = rs + rt"),
-    InstrDef("SUB",     0x02, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = rs - rt"),
-    InstrDef("AND",     0x03, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = rs & rt"),
-    InstrDef("OR",      0x04, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = rs | rt"),
-    InstrDef("XOR",     0x05, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = rs ^ rt"),
-    InstrDef("SLL",     0x06, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = rs << rt[4:0]"),
-    InstrDef("SRL",     0x07, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = rs >> rt[4:0] (logical)"),
-    InstrDef("SRA",     0x08, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = rs >> rt[4:0] (arithmetic)"),
-    InstrDef("SLT",     0x09, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = (signed rs < signed rt)"),
-    InstrDef("SLTU",    0x0A, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = (rs < rt unsigned)"),
-    InstrDef("ROR",     0x0B, "R", 0, ("rd", "rs", "rt"),                "none",   "rd = rotate_right(rs, rt[4:0])"),
-    InstrDef("BREV",    0x0C, "R", 0, ("rd", "rs"),                      "none",   "rd = bit_reverse32(rs)"),
-    InstrDef("SEXT",    0x0D, "I", 0, ("rd", "rs", "bit"),                "uimm5",  "rd = sign-extend rs from bit `bit`"),
-    InstrDef("BFE",     0x0E, "I", 0, ("rd", "rs", "pos", "width"),       "bfe",    "bit-field extract"),
+    InstrDef("NOP",     0x00, "-", None, (),                            "none",   "no operation"),
+    InstrDef("ADD",     0x01, "R", None, ("rd", "rs", "rt"),             "none",   "rd = rs + rt"),
+    InstrDef("SUB",     0x02, "R", None, ("rd", "rs", "rt"),             "none",   "rd = rs - rt"),
+    InstrDef("AND",     0x03, "R", None, ("rd", "rs", "rt"),             "none",   "rd = rs & rt"),
+    InstrDef("OR",      0x04, "R", None, ("rd", "rs", "rt"),             "none",   "rd = rs | rt"),
+    InstrDef("XOR",     0x05, "R", None, ("rd", "rs", "rt"),             "none",   "rd = rs ^ rt"),
+    InstrDef("SLL",     0x06, "R", None, ("rd", "rs", "rt"),             "none",   "rd = rs << rt[4:0]"),
+    InstrDef("SRL",     0x07, "R", None, ("rd", "rs", "rt"),             "none",   "rd = rs >> rt[4:0] (logical)"),
+    InstrDef("SRA",     0x08, "R", None, ("rd", "rs", "rt"),             "none",   "rd = rs >> rt[4:0] (arithmetic)"),
+    InstrDef("SLT",     0x09, "R", None, ("rd", "rs", "rt"),             "none",   "rd = (signed rs < signed rt)"),
+    InstrDef("SLTU",    0x0A, "R", None, ("rd", "rs", "rt"),             "none",   "rd = (rs < rt unsigned)"),
+    InstrDef("ROR",     0x0B, "R", None, ("rd", "rs", "rt"),             "none",   "rd = rotate_right(rs, rt[4:0])"),
+    InstrDef("BREV",    0x0C, "R", None, ("rd", "rs"),                   "none",   "rd = bit_reverse32(rs)"),
+    InstrDef("SEXT",    0x0D, "I", None, ("rd", "rs", "bit"),             "uimm5",  "rd = sign-extend rs from bit `bit`"),
+    InstrDef("BFE",     0x0E, "I", None, ("rd", "rs", "pos", "width"),    "bfe",    "bit-field extract"),
     # 0x0F is not a real opcode (MOV is an assembler pseudo -- see asm.py).
-    InstrDef("ADDI",    0x10, "I", 0, ("rd", "rs", "imm"),               "simm16", "rd = rs + simm16"),
-    InstrDef("ANDI",    0x11, "I", 0, ("rd", "rs", "imm"),               "uimm16", "rd = rs & uimm16"),
-    InstrDef("ORI",     0x12, "I", 0, ("rd", "rs", "imm"),               "uimm16", "rd = rs | uimm16"),
-    InstrDef("XORI",    0x13, "I", 0, ("rd", "rs", "imm"),               "uimm16", "rd = rs ^ uimm16"),
-    InstrDef("SLLI",    0x14, "I", 0, ("rd", "rs", "shamt"),             "uimm5",  "rd = rs << shamt"),
-    InstrDef("SRLI",    0x15, "I", 0, ("rd", "rs", "shamt"),             "uimm5",  "rd = rs >> shamt (logical)"),
-    InstrDef("SRAI",    0x16, "I", 0, ("rd", "rs", "shamt"),             "uimm5",  "rd = rs >> shamt (arithmetic)"),
-    InstrDef("LUI",     0x17, "I", 0, ("rd", "imm"),                     "uimm16", "rd = uimm16 << 16"),
-    InstrDef("SLTI",    0x18, "I", 0, ("rd", "rs", "imm"),               "simm16", "rd = (signed rs < simm16)"),
-    InstrDef("SLTIU",   0x19, "I", 0, ("rd", "rs", "imm"),               "simm16", "rd = (rs < sext(simm16) unsigned)"),
-    InstrDef("RORI",    0x1A, "I", 0, ("rd", "rs", "shamt"),             "uimm5",  "rd = rotate_right(rs, shamt)"),
-    InstrDef("BEQ",     0x20, "B", 0, ("rs", "rt", "off"),               "simm16", "if rs == rt: PC += 1+off"),
-    InstrDef("BNE",     0x21, "B", 0, ("rs", "rt", "off"),               "simm16", "if rs != rt"),
-    InstrDef("BLT",     0x22, "B", 0, ("rs", "rt", "off"),               "simm16", "if signed rs < rt"),
-    InstrDef("BGE",     0x23, "B", 0, ("rs", "rt", "off"),               "simm16", "if signed rs >= rt"),
-    InstrDef("BLTU",    0x24, "B", 0, ("rs", "rt", "off"),               "simm16", "if rs < rt unsigned"),
-    InstrDef("BGEU",    0x25, "B", 0, ("rs", "rt", "off"),               "simm16", "if rs >= rt unsigned"),
-    InstrDef("J",       0x26, "J", 0, ("target",),                      "target", "PC = target"),
-    InstrDef("JAL",     0x27, "J", 0, ("rd", "target"),                  "target", "rd = PC+1; PC = target"),
-    InstrDef("JR",      0x28, "R", 0, ("rs",),                          "none",   "PC = rs[9:0]"),
-    InstrDef("JALR",    0x29, "R", 0, ("rd", "rs"),                      "none",   "rd = PC+1; PC = rs[9:0]"),
-    InstrDef("DJNZ",    0x2A, "B", 0, ("rd", "off"),                     "simm16", "rd -= 1; if rd != 0: PC += 1+off"),
-    InstrDef("BTO",     0x2B, "B", 0, ("off",),                         "simm16", "branch if TO flag set"),
-    InstrDef("BNTO",    0x2B, "B", 1, ("off",),                         "simm16", "branch if TO flag clear"),
-    InstrDef("BBS",     0x2C, "B", 0, ("rs", "bit", "off"),              "bbs",    "branch if rs[bit] == 1"),
-    InstrDef("BBC",     0x2D, "B", 0, ("rs", "bit", "off"),              "bbs",    "branch if rs[bit] == 0"),
-    InstrDef("HALT",    0x2E, "I", 0, ("imm",),                         "uimm8",  "halt; imm visible as HALTCODE"),
-    InstrDef("LW",      0x30, "I", 0, ("rd", "rs", "imm"),               "simm16", "rd = mem32[(rs+simm16) & ~3]"),
-    InstrDef("SW",      0x31, "I", 0, ("rt", "rs", "imm"),               "simm16", "mem32[(rs+simm16) & ~3] = rt"),
-    InstrDef("LB",      0x32, "I", 0, ("rd", "rs", "imm"),               "simm16", "rd = zero-extended byte"),
-    InstrDef("SB",      0x33, "I", 0, ("rt", "rs", "imm"),               "simm16", "byte store of rt[7:0]"),
-    InstrDef("INP",     0x34, "R", 0, ("rd",),                          "none",   "rd = PINS[23:0]"),
-    InstrDef("INT",     0x35, "R", 0, ("rd", "rs"),                      "none",   "rd = PINS sampled at TIME == rs"),
-    InstrDef("OUTP",    0x36, "P", 0, ("rs", "mask"),                    "uimm16", "POUT = (POUT & ~mask) | (rs & mask)"),
-    InstrDef("OUTPB",   0x36, "P", 1, ("rs", "mask"),                    "uimm16", "as OUTP, but broadcast rs[0] to every masked bit"),
-    InstrDef("OUTT",    0x37, "P", 0, ("rs", "rt", "mask"),               "uimm16", "as OUTP, at TIME == rt"),
-    InstrDef("OUTTB",   0x37, "P", 1, ("rs", "rt", "mask"),               "uimm16", "as OUTT, but broadcast rs[0] to every masked bit"),
-    InstrDef("SETP",    0x38, "P", 0, ("mask",),                        "uimm16", "POUT |= mask"),
-    InstrDef("SETPT",   0x38, "P", 1, ("rt", "mask"),                    "uimm16", "POUT |= mask at TIME == rt"),
-    InstrDef("CLRP",    0x39, "P", 0, ("mask",),                        "uimm16", "POUT &= ~mask"),
-    InstrDef("CLRPT",   0x39, "P", 1, ("rt", "mask"),                    "uimm16", "POUT &= ~mask at TIME == rt"),
-    InstrDef("PINCFG",  0x3A, "R", 0, ("rs",),                          "none",   "{OD,DIR} = rs[15:0]"),
-    InstrDef("RDTIME",  0x3B, "R", 0, ("rd",),                          "none",   "rd = TIME"),
-    InstrDef("WAITT",   0x3C, "I", 0, ("rs", "imm"),                     "simm16", "block until TIME reaches rs+simm16"),
-    InstrDef("WATCH",   0x3D, "I", 0, ("pin", "cond", "enable"),          "watch",  "configure watcher"),
-    InstrDef("WAITE",   0x3E, "R", 0, ("rd", "rs"),                      "none",   "block for watcher event"),
-    InstrDef("WAITP",   0x3F, "I", 0, ("rd", "rs", "pin", "cond"),        "waitp",  "one-shot WATCH+WAITE+disable"),
+    InstrDef("ADDI",    0x10, "I", None, ("rd", "rs", "imm"),            "simm16", "rd = rs + simm16"),
+    InstrDef("ANDI",    0x11, "I", None, ("rd", "rs", "imm"),            "uimm16", "rd = rs & uimm16"),
+    InstrDef("ORI",     0x12, "I", None, ("rd", "rs", "imm"),            "uimm16", "rd = rs | uimm16"),
+    InstrDef("XORI",    0x13, "I", None, ("rd", "rs", "imm"),            "uimm16", "rd = rs ^ uimm16"),
+    InstrDef("SLLI",    0x14, "I", None, ("rd", "rs", "shamt"),          "uimm5",  "rd = rs << shamt"),
+    InstrDef("SRLI",    0x15, "I", None, ("rd", "rs", "shamt"),          "uimm5",  "rd = rs >> shamt (logical)"),
+    InstrDef("SRAI",    0x16, "I", None, ("rd", "rs", "shamt"),          "uimm5",  "rd = rs >> shamt (arithmetic)"),
+    InstrDef("LUI",     0x17, "I", None, ("rd", "imm"),                  "uimm16", "rd = uimm16 << 16"),
+    InstrDef("SLTI",    0x18, "I", None, ("rd", "rs", "imm"),            "simm16", "rd = (signed rs < simm16)"),
+    InstrDef("SLTIU",   0x19, "I", None, ("rd", "rs", "imm"),            "simm16", "rd = (rs < sext(simm16) unsigned)"),
+    InstrDef("RORI",    0x1A, "I", None, ("rd", "rs", "shamt"),          "uimm5",  "rd = rotate_right(rs, shamt)"),
+    InstrDef("BEQ",     0x20, "B", None, ("rs", "rt", "off"),            "simm16", "if rs == rt: PC += 1+off"),
+    InstrDef("BNE",     0x21, "B", None, ("rs", "rt", "off"),            "simm16", "if rs != rt"),
+    InstrDef("BLT",     0x22, "B", None, ("rs", "rt", "off"),            "simm16", "if signed rs < rt"),
+    InstrDef("BGE",     0x23, "B", None, ("rs", "rt", "off"),            "simm16", "if signed rs >= rt"),
+    InstrDef("BLTU",    0x24, "B", None, ("rs", "rt", "off"),            "simm16", "if rs < rt unsigned"),
+    InstrDef("BGEU",    0x25, "B", None, ("rs", "rt", "off"),            "simm16", "if rs >= rt unsigned"),
+    InstrDef("J",       0x26, "J", None, ("target",),                   "target", "PC = target"),
+    InstrDef("JAL",     0x27, "J", None, ("rd", "target"),               "target", "rd = PC+1; PC = target"),
+    InstrDef("JR",      0x28, "R", None, ("rs",),                       "none",   "PC = rs[9:0]"),
+    InstrDef("JALR",    0x29, "R", None, ("rd", "rs"),                   "none",   "rd = PC+1; PC = rs[9:0]"),
+    InstrDef("DJNZ",    0x2A, "B", None, ("rd", "off"),                  "simm16", "rd -= 1; if rd != 0: PC += 1+off"),
+    InstrDef("BTO",     0x2B, "B", 0,    ("off",),                      "simm16", "branch if TO flag set"),
+    InstrDef("BNTO",    0x2B, "B", 1,    ("off",),                      "simm16", "branch if TO flag clear"),
+    InstrDef("BBS",     0x2C, "B", None, ("rs", "bit", "off"),           "bbs",    "branch if rs[bit] == 1"),
+    InstrDef("BBC",     0x2D, "B", None, ("rs", "bit", "off"),           "bbs",    "branch if rs[bit] == 0"),
+    InstrDef("HALT",    0x2E, "I", None, ("imm",),                      "uimm8",  "halt; imm visible as HALTCODE"),
+    InstrDef("LW",      0x30, "I", None, ("rd", "rs", "imm"),            "simm16", "rd = mem32[(rs+simm16) & ~3]"),
+    InstrDef("SW",      0x31, "I", None, ("rt", "rs", "imm"),            "simm16", "mem32[(rs+simm16) & ~3] = rt"),
+    InstrDef("LB",      0x32, "I", None, ("rd", "rs", "imm"),            "simm16", "rd = zero-extended byte"),
+    InstrDef("SB",      0x33, "I", None, ("rt", "rs", "imm"),            "simm16", "byte store of rt[7:0]"),
+    InstrDef("INP",     0x34, "R", None, ("rd",),                       "none",   "rd = PINS[23:0]"),
+    InstrDef("INT",     0x35, "R", None, ("rd", "rs"),                   "none",   "rd = PINS sampled at TIME == rs"),
+    InstrDef("OUTP",    0x36, "P", 0,    ("rs", "mask"),                 "uimm16", "POUT = (POUT & ~mask) | (rs & mask)"),
+    InstrDef("OUTPB",   0x36, "P", 1,    ("rs", "mask"),                 "uimm16", "as OUTP, but broadcast rs[0] to every masked bit"),
+    InstrDef("OUTT",    0x37, "P", 0,    ("rs", "rt", "mask"),            "uimm16", "as OUTP, at TIME == rt"),
+    InstrDef("OUTTB",   0x37, "P", 1,    ("rs", "rt", "mask"),            "uimm16", "as OUTT, but broadcast rs[0] to every masked bit"),
+    InstrDef("SETP",    0x38, "P", 0,    ("mask",),                     "uimm16", "POUT |= mask"),
+    InstrDef("SETPT",   0x38, "P", 1,    ("rt", "mask"),                 "uimm16", "POUT |= mask at TIME == rt"),
+    InstrDef("CLRP",    0x39, "P", 0,    ("mask",),                     "uimm16", "POUT &= ~mask"),
+    InstrDef("CLRPT",   0x39, "P", 1,    ("rt", "mask"),                 "uimm16", "POUT &= ~mask at TIME == rt"),
+    InstrDef("PINCFG",  0x3A, "R", None, ("rs",),                       "none",   "{OD,DIR} = rs[15:0]"),
+    InstrDef("RDTIME",  0x3B, "R", None, ("rd",),                       "none",   "rd = TIME"),
+    InstrDef("WAITT",   0x3C, "I", None, ("rs", "imm"),                  "simm16", "block until TIME reaches rs+simm16"),
+    InstrDef("WATCH",   0x3D, "I", None, ("pin", "cond", "enable"),       "watch",  "configure watcher"),
+    InstrDef("WAITE",   0x3E, "R", None, ("rd", "rs"),                   "none",   "block for watcher event"),
+    InstrDef("WAITP",   0x3F, "I", None, ("rd", "rs", "pin", "cond"),     "waitp",  "one-shot WATCH+WAITE+disable"),
     # SER (0x1D), CRC (0x1E), SYS (0x1F) group members -- see the note
     # above. `sub` (0..6) is carried in the rt field, not chosen by the
     # caller of encode(); none of these declare 'rt' in operand_names.
@@ -267,17 +286,17 @@ _TABLE_ROWS: List[InstrDef] = [
     InstrDef("CRCPOLY", CRC_OP, "R", None, ("rs",),                "none",   "CRC polynomial = rs", sub=2),
     InstrDef("CRCFEED", CRC_OP, "I", None, ("rs", "n"),             "n4",     "feed n bits of rs", sub=3),
     InstrDef("CRCRD",   CRC_OP, "R", None, ("rd",),                "none",   "rd = current CRC value", sub=4),
-    InstrDef("PUSH",    SYS_OP, "R", 0, ("rs",),                   "none",   "push rs to C2H FIFO (blocking)", sub=0),
-    InstrDef("PUSHNB",  SYS_OP, "R", 1, ("rs",),                   "none",   "push rs to C2H FIFO (non-blocking)", sub=0),
-    InstrDef("POP",     SYS_OP, "R", 0, ("rd",),                   "none",   "pop H2C FIFO into rd (blocking)", sub=1),
-    InstrDef("POPNB",   SYS_OP, "R", 1, ("rd",),                   "none",   "pop H2C FIFO into rd (non-blocking)", sub=1),
-    InstrDef("SIGSET",  SYS_OP, "I", 0, ("mask",),                 "uimm8",  "set signal flags", sub=2),
-    InstrDef("SIGCLR",  SYS_OP, "I", 0, ("mask",),                 "uimm8",  "clear signal flags", sub=3),
-    InstrDef("WAITSIG", SYS_OP, "I", 0, ("mask",),                 "uimm8",  "block until any flag set", sub=4),
-    InstrDef("WAITSIGC",SYS_OP, "I", 1, ("mask",),                 "uimm8",  "as WAITSIG, clears them atomically", sub=4),
-    InstrDef("IRQ",     SYS_OP, "I", 0, ("mask",),                 "uimm8",  "set host flags", sub=5),
-    InstrDef("RDSTAT",  SYS_OP, "R", 0, ("rd",),                   "none",   "rd = thread status word", sub=6),
-    InstrDef("RDSTATC", SYS_OP, "R", 1, ("rd",),                   "none",   "as RDSTAT, clears sticky LATE", sub=6),
+    InstrDef("PUSH",    SYS_OP, "R", 0,    ("rs",),                "none",   "push rs to C2H FIFO (blocking)", sub=0),
+    InstrDef("PUSHNB",  SYS_OP, "R", 1,    ("rs",),                "none",   "push rs to C2H FIFO (non-blocking)", sub=0),
+    InstrDef("POP",     SYS_OP, "R", 0,    ("rd",),                "none",   "pop H2C FIFO into rd (blocking)", sub=1),
+    InstrDef("POPNB",   SYS_OP, "R", 1,    ("rd",),                "none",   "pop H2C FIFO into rd (non-blocking)", sub=1),
+    InstrDef("SIGSET",  SYS_OP, "I", None, ("mask",),              "uimm8",  "set signal flags", sub=2),
+    InstrDef("SIGCLR",  SYS_OP, "I", None, ("mask",),              "uimm8",  "clear signal flags", sub=3),
+    InstrDef("WAITSIG", SYS_OP, "I", 0,    ("mask",),              "uimm8",  "block until any flag set", sub=4),
+    InstrDef("WAITSIGC",SYS_OP, "I", 1,    ("mask",),              "uimm8",  "as WAITSIG, clears them atomically", sub=4),
+    InstrDef("IRQ",     SYS_OP, "I", None, ("mask",),              "uimm8",  "set host flags", sub=5),
+    InstrDef("RDSTAT",  SYS_OP, "R", 0,    ("rd",),                "none",   "rd = thread status word", sub=6),
+    InstrDef("RDSTATC", SYS_OP, "R", 1,    ("rd",),                "none",   "as RDSTAT, clears sticky LATE", sub=6),
 ]
 # fmt: on
 

@@ -23,7 +23,13 @@ bus": ``0x34-0x3F`` tio, ``0x1D`` SER, ``0x1E`` CRC, ``0x1F`` SYS) is
 dispatched to a handler that returns whether it completes *this* execute
 cycle; if not, the thread caches the instruction (``ir``/``ir_valid``) and
 retries on its next execute turn without re-fetching, matching
-"blocking instructions ... re-attempt every slot" (ISA.md 1.1).
+"blocking instructions ... re-attempt every slot" (ISA.md 1.1). Every unit
+op writes its unit's read data to rd in the slot it completes, as the RTL
+does (``tempo_core.v:381-383, 397``): the handlers of the ops with a
+destination write it themselves, and ``_execute`` writes it for the others
+(``UNIT_OPS_WITHOUT_RD``: 0, or the thread's CRC value before the op), so a
+non-zero rd field on one of those is written too (VERIFICATION.md section 8,
+finding 26).
 """
 
 from __future__ import annotations
@@ -37,13 +43,31 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import isa
 
-__all__ = ["Machine", "ThreadState", "main"]
+__all__ = ["Machine", "ThreadState", "UNIT_OPS_WITHOUT_RD", "main"]
 
 MEM_WORDS = isa.MEM_WORDS
 MEM_BYTES = MEM_WORDS * 4
 NT = 2
 TOQ_DEPTH = 2
 HOST_FIFO_DEPTH = 4
+
+
+def _is_unit_op(opcode: int) -> bool:
+    """Routed through the unit bus (tempo_core.v:332): TIO 0x34-0x3F and the group opcodes."""
+    return opcode >= 0x34 or opcode in isa.GROUP_OPCODES
+
+
+# The unit ops without a destination of their own. The RTL writes every unit op's read data
+# u_rd to the rd field when the op completes (rd_we_op = 1 for every unit op, the value u_rd;
+# tempo_core.v:381-383, 397; the write at completion, :348, 454-457), and for these the units
+# return 0 (TIO, tempo_tio.v:430; SER, tempo_ser_block.v:124-126; SYS, tempo_sys.v:208) or,
+# for CRCCFG, CRCINIT, CRCPOLY and CRCFEED, the thread's CRC value as it stood before the op
+# (registered state read at the width in force before it, tempo_crc_block.v:121,
+# tempo_crc.v:32, 92). The assembler encodes their rd as 0, which drops the write
+# (VERIFICATION.md section 8, finding 26). The undefined sub-opcodes of the group opcodes
+# behave the same way (item 14).
+UNIT_OPS_WITHOUT_RD = frozenset(d.mnemonic for d in isa.OPCODE_TABLE
+                                if _is_unit_op(d.opcode) and "rd" not in d.operand_names)
 
 
 def _mask32(v: int) -> int:
@@ -139,6 +163,10 @@ class ThreadState:
         r &= 0x7
         if r != 0:
             self.regs[r] = _mask32(value)
+
+    def crc_value(self) -> int:
+        """The CRC value right-aligned at the width in force (CRCRD; the CRC unit's u_rd)."""
+        return (self.crc_l if self.crc_width >= 32 else (self.crc_l >> (32 - self.crc_width))) & 0xFFFFFFFF
 
 
 @dataclass
@@ -857,9 +885,7 @@ class Machine:
 
         def h_crcrd(m, tid, d, first):
             th = m.threads[tid]
-            width = th.crc_width
-            val = th.crc_l if width >= 32 else (th.crc_l >> (32 - width))
-            th.write(d.operands["rd"], val & 0xFFFFFFFF)
+            th.write(d.operands["rd"], th.crc_value())
             return _StepOutcome(True)
         t["CRCRD"] = h_crcrd
 
@@ -1513,24 +1539,24 @@ class Machine:
             return  # idle
 
         dec = isa.decode(instr)
+        # A unit op without a destination of its own (UNIT_OPS_WITHOUT_RD, or an undefined
+        # sub-opcode of a group opcode) writes its unit's read data to the rd field in the slot
+        # it completes, as every unit op does on the RTL (tempo_core.v:381-383, 397): 0, or the
+        # thread's CRC value as it stands before the op (finding 26). The operands are read by
+        # the handler before this write.
+        no_rd = dec.opcode in isa.GROUP_OPCODES if dec.illegal else dec.mnemonic in UNIT_OPS_WITHOUT_RD
+        u_rd = (th.crc_value() if dec.opcode == isa.CRC_OP else 0) if no_rd else 0
         if dec.illegal:
             # An undefined opcode executes as NOP and sets the sticky
             # `illegal` (ARCH.md sec 3 rule 6). An undefined sub-opcode of a
             # group opcode (SER 0x1D.7, CRC 0x1E.5-7, SYS 0x1F.7) is accepted
             # by its unit, completes in one slot and is not flagged (the core
-            # only checks the opcode field); like every unit op it writes the
-            # unit's read data to rd: 0 from SER and SYS, the thread's CRC
-            # value from CRC (ISA.md 3). The CRC members decode with either f
-            # (isa.py, finding 25); f = 1 on the other mnemonics defined with
-            # f = 0 only also lands here, where the RTL ignores f (finding 26,
-            # open).
-            if dec.opcode in isa.GROUP_OPCODES:
-                val = 0
-                if dec.opcode == isa.CRC_OP:
-                    width = th.crc_width
-                    val = th.crc_l if width >= 32 else (th.crc_l >> (32 - width))
-                th.write(dec.rd, val & 0xFFFFFFFF)
-            else:
+            # only checks the opcode field) and has no effect but the rd
+            # write below: 0 from SER and SYS, the thread's CRC value from
+            # CRC (ISA.md 3). f is not part of it: every defined mnemonic
+            # that is not one of an f pair decodes with either f (isa.py,
+            # findings 25 and 26).
+            if dec.opcode not in isa.GROUP_OPCODES:
                 self.illegal = True
             outcome = _StepOutcome(True)
         else:
@@ -1541,6 +1567,8 @@ class Machine:
                 outcome = _StepOutcome(True)
             else:
                 outcome = handler(self, tid, dec, is_first)
+        if no_rd and outcome.done:
+            th.write(dec.rd, u_rd)
 
         if self._trace_enabled and outcome.done:
             self._emit_trace(tid, th.pc, dec)

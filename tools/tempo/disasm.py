@@ -20,6 +20,12 @@ sensible mnemonic to print for those (and hardware executes them as NOP,
 which would NOT reproduce the original word if reassembled), they are
 printed as ``.word 0x........`` with an explanatory comment -- this still
 round-trips exactly via ``asm.py``'s ``.word`` directive.
+
+Fields an instruction does not use are not printed: a non-canonical word
+(f = 1 outside the f pairs and SER, which the hardware ignores; a non-zero
+rd on a unit op without a destination, which the hardware writes with the
+unit's read data; VERIFICATION.md section 8, finding 26) disassembles to its
+mnemonic and reassembles to the canonical encoding, those fields 0.
 """
 
 from __future__ import annotations

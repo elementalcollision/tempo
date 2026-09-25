@@ -18,6 +18,31 @@ destination encode `rd = 0`; the core writes `u_rd` to `rd` for every unit op.
   masked pin. The §5 UART example now pre-shifts the frame to the pin position.
 * `POP` host command clarified: command, dummy byte, level byte, then words.
 
+## v0.1.3 — 2026-09-25 (clarifications; hardware unchanged)
+Behaviour the RTL always had, found by the lane-parallel co-simulation and
+its reviews (VERIFICATION.md section 8, entries 15-26) and now written down;
+`tools/tempo/iss.py` and its ports changed to match, the RTL did not.
+* §1.4: the `PINS` synchronizers and the edge-detect register run from
+  reset; starting threads or restarting `TIME` does not reset them (17).
+* §2: `f` = 1 on a mnemonic defined with `f` = 0 only is ignored and the
+  op runs (the CRC ops ignore `f` too); a unit op without a destination
+  writes the unit's read data to `rd` (0, or the CRC value from before the
+  op). Software still encodes both fields as 0 (25, 26).
+* §3, §4.8: `CRCPOLY` is aligned at the width in force when it runs (set the
+  width first); `CRCFEED` clamps `n` to 1..8 (25).
+* §4.7: a `SIN`'s pop takes effect from the next cycle (15); bit k of a
+  word is at `msb_first ? nbits-1-k : k`, with the `msb_first` in force at
+  that bit, on receive and transmit, and the receive register is cleared
+  only by the arming `SIN` (16); in clocked modes the transmit position is
+  5 bits, so `tx_bits_left` reads 32, 31, ... after the last drive edge of a
+  32-bit word (18); `tx_en` gates the pins and selects a master's clock
+  gate, the transmitter runs either way (19, 21); one word register serves
+  timeline and clocked modes, with the mode-switch corners stated, and
+  `SSTART`/`SSTOP` reset the last transmitted bit (20); the previous clock
+  level is recorded every cycle (22); `out_pin` 16-31 is reserved (23); the
+  configuration resets to 0: LSB first, NRZ timeline, `tx_en` and `rx_en`
+  clear, pins 0 (24).
+
 ## Microarchitecture v0.2 — 2026-09-16 (ISA unchanged)
 Instruction-register stage in `tempo_core`: a thread's slot cycle executes
 from its IR and issues its next fetch or data access; the SRAM output is only

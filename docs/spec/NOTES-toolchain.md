@@ -143,12 +143,16 @@ reproduce the original (illegal) word, `disasm.py` instead emits
 `.word 0x........` with an explanatory comment for these -- byte-exact
 round-trip via `asm.py`'s `.word` directive, and honest about there being
 no canonical mnemonic for a word that was never a valid instruction.
-A CRC word with f = 1 is not undefined: the CRC unit never reads f, so the
-CRC members have `f_value` None and decode with either f (VERIFICATION.md
-section 8, entry 25); `disasm.py` prints the mnemonic, which reassembles
-with f = 0, as for any other non-zero unused field. f = 1 on the other
-mnemonics defined with f = 0 only still decodes as undefined, where the
-RTL ignores it (entry 26, open).
+A word with f = 1 outside the f pairs is not undefined either: the RTL
+reads f only for the pairs (`BTO`/`BNTO`, `OUTP`/`OUTPB`, `OUTT`/`OUTTB`,
+`SETP`/`SETPT`, `CLRP`/`CLRPT`, `PUSH`/`PUSHNB`, `POP`/`POPNB`,
+`WAITSIG`/`WAITSIGC`, `RDSTAT`/`RDSTATC`) and as SER's unit, so every other
+mnemonic (the CRC members since VERIFICATION.md section 8 entry 25, the
+other 55 since entry 26) has `f_value` None and decodes with either f;
+`disasm.py` prints the mnemonic, which reassembles with f = 0, as for any
+other non-zero unused field (a non-zero rd on a unit op without a
+destination included, which the hardware writes with the unit's read data,
+entry 26). `encode` still writes f = 0, so no assembled word changed.
 
 ## 11. ISS scope decisions
 

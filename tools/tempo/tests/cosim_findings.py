@@ -1,4 +1,4 @@
-"""The directed reproducers of co-simulation findings 15-22, 24 and 25 (docs/spec/VERIFICATION.md
+"""The directed reproducers of co-simulation findings 15-22 and 24-26 (docs/spec/VERIFICATION.md
 section 8) and their controls, with the values the RTL gives. Each runs on thread 0
 alone, with no stimulus and IRQ mask 0, started as the co-simulation starts the ISS
 (cosim.common.iss_machine: the harness's pad baseline, the CTRL write, align_start(0),
@@ -660,6 +660,185 @@ F25_F0_SRC = _edit(
     (".word 0x79890000    ; crcrd r3, f = 1: RTL 0x72, ISS before the fix 0x0 (the value, as CRCRD)",
      "crcrd r3            ; 0x72 on both"))
 
+
+# 26 (a): f (bit 16) outside the defined pairs. The RTL reads f only for BTO/BNTO (tempo_core.v:310),
+# the TIO pairs (tempo_tio.v:175-183, 229, 455-459), the SYS pairs (tempo_sys.v:167, 199, 215, 226) and
+# as SER's unit (tempo_ser_block.v:49-50), so the other 55 mnemonics run with f = 1 as with f = 0, and
+# none sets STATUS.illegal (tempo_core.v:400-415 checks the opcode alone). isa.py defined them with
+# f = 0 only, so the ISS took f = 1 for an undefined opcode (a NOP setting STATUS.illegal) or, for
+# SIGSET, SIGCLR and IRQ, an undefined sub-opcode (no effect, 0 to rd). The assembler writes f = 0,
+# so the words are hand-encoded (isa.encode(...) | 1 << 16). Core ops: ALU, branch, store, load, HALT,
+# and SYS's SIGSET
+F26_F1_SRC = """
+        li r2, 5
+        li r3, 9
+        .word 0x04a70000    ; add r1, r2, r3, f = 1: RTL 0xe, ISS before the fix 0x0 (an illegal NOP)
+        .word 0x84270001    ; bne r2, r3, +1, f = 1: taken on the RTL
+        addi r5, r0, 0x11   ; RTL 0x0 (skipped), ISS before the fix 0x11
+        .word 0xc4030c08    ; sw r1, [r0 + 0xc08], f = 1: data word 0x302 RTL 0xe, ISS before the fix 0
+        .word 0xc3010c08    ; lw r6, [r0 + 0xc08], f = 1: RTL 0xe, ISS before the fix 0x0
+        .word 0x7c050005    ; sigset 5, f = 1
+        rdstat r4           ; RTL 0x5000 (signals 5), ISS before the fix 0x0
+        .word 0xb8010003    ; halt 3, f = 1: the RTL halts, HALTCODE 3
+        li r7, 7            ; RTL 0x0 (not reached), ISS before the fix 0x7 (and HALTCODE 0)
+        halt 0
+"""
+
+# ... TIO ops (unit ops the core never flags): PINCFG, WAITT (blocking), WAITP (its first attempt arms
+# the watcher) and RDTIME
+F26_F1_TIO_SRC = """
+        li r1, 0x30f0
+        .word 0xe8110000    ; pincfg r1, f = 1: RTL DIR 0xf0, OD 0x30, ISS before the fix unchanged
+        rdtime r2
+        .word 0xf0210028    ; waitt r2, 40, f = 1: the RTL waits until TIME reaches r2 + 40
+        rdtime r3
+        sub r3, r3, r2      ; RTL 0x2a, ISS before the fix 0x4
+        inp r4
+        andi r4, r4, 0xff   ; RTL 0xf, ISS before the fix 0xff
+        .word 0xfe810008    ; waitp r5, r0, 8, f = 1 (pin 8, POUT bit 8, is low): RTL 0x38, ISS before the fix 0x0
+        .word 0xef010000    ; rdtime r6, f = 1
+        sub r6, r6, r5      ; RTL 0x3, ISS before the fix 0x0
+        halt 0
+"""
+
+# 26 (b): a non-zero rd field on a unit op without a destination. The core writes every unit op's read
+# data u_rd to rd when it completes (tempo_core.v:381-383, 397; the write at done, :348, 454-457):
+# 0 from TIO, SER and SYS (tempo_tio.v:430, tempo_ser_block.v:124-126, tempo_sys.v:208), the thread's
+# CRC value before the op from CRC (tempo_crc_block.v:121, tempo_crc.v:92). The ISS left rd alone.
+# The assembler encodes their rd as 0, so the words are hand-encoded (isa.encode(...) | rd << 23)
+F26_RD_SRC = """
+        li r1, 0x5a
+        crcinit r1          ; width 32: value 0x5a
+        li r3, 0x77
+        li r1, 7
+        .word 0x79900000    ; crccfg r1, rd = r3: RTL 0x5a (the value before, at width 32), ISS before the fix 0x77
+        li r2, 0x77
+        li r1, 0xff
+        .word 0xe9100000    ; pincfg r1, rd = r2: RTL 0x0, ISS before the fix 0x77
+        li r4, 0x77
+        .word 0x7e040005    ; sigset 5, rd = r4: RTL 0x0, ISS before the fix 0x77
+        li r5, 0x77
+        .word 0x76800000    ; scfg 0, r0, rd = r5: RTL 0x0, ISS before the fix 0x77
+        li r6, 0x77
+        .word 0x7f600000    ; push r6, rd = r6: C2H 0x77 on both (rs read first), r6 RTL 0x0, ISS before the fix 0x77
+        rdtime r7
+        .word 0xf3f00014    ; waitt r7, 20, rd = r7: the wait reads r7 every slot, rd is written when it completes:
+                            ; RTL 0x0, ISS before the fix 0x1d
+        halt 0
+"""
+
+# ... the timed outputs, blocking on the full queue (two entries): rd is written in the slot the op
+# enqueues, and the last one's rd is its own rt, which it reads in every slot until then
+F26_RD_TIMED_SRC = """
+        li r2, 0x77
+        li r3, 0x77
+        li r4, 0x77
+        li r6, 1
+        rdtime r1
+        addi r1, r1, 30
+        .word 0xdd620400    ; outt r6, r1, 0x400, rd = r2: RTL 0x0, ISS before the fix 0x77
+        .word 0xe1830800    ; setpt r1, 0x800, rd = r3: RTL 0x0, ISS before the fix 0x77; the queue is full
+        .word 0xe6030400    ; clrpt r1, 0x400, rd = r4: waits for an entry to fire; RTL 0x0, ISS before the fix 0x77
+        rdtime r7           ; 0x2b
+        .word 0xdce31000    ; outtb r6, r1, 0x1000, rd = r1: waits; RTL 0x0, ISS before the fix 0x27
+        rdtime r5           ; 0x2f on both: the retries used the old r1
+        waitt r7, 16
+        halt 0
+"""
+
+# 26, (a) and (b) together: SIGSET, SIGCLR and IRQ with f = 1 and rd != 0, and a CRC op (decoded with
+# either f since 25) with rd != 0. The ISS before the fix wrote 0 to the rd of the first three (the
+# undefined sub-opcode path, the RTL's value by chance) but did not run them; decoding them with
+# either f alone gives 0x77 in r3, r5 and r6
+F26_F1_RD_SRC = """
+        li r3, 0x77
+        .word 0x7d85005a    ; sigset 0x5a, f = 1, rd = r3: 0x0 on both
+        li r5, 0x77
+        .word 0x7e8b005a    ; irq 0x5a, f = 1, rd = r5: 0x0 on both; FLAGS RTL 0x5a, ISS before the fix 0x0
+        li r6, 0x77
+        .word 0x7f07000f    ; sigclr 0x0f, f = 1, rd = r6: 0x0 on both
+        rdstat r4           ; RTL 0x50000 (signals 0x50), ISS before the fix 0x0
+        li r1, 0x33
+        crcinit r1
+        li r1, 0x5a
+        li r7, 0x77
+        .word 0x7b930000    ; crcinit r1, f = 1, rd = r7: RTL 0x33 (the value before the op), ISS before the fix 0x77
+        crcrd r2            ; 0x5a on both
+        halt 0
+"""
+
+# ... and the controls, where the two always agreed: F26_F1 and F26_F1_TIO assembled (f = 0), F26_RD
+# assembled (rd = 0); the defined pairs' f = 1 forms (BNTO, OUTPB, WAITSIGC, SETPT, RDSTATC, POPNB,
+# PUSHNB), which the fix leaves as they were; and undefined encodings with f = 1 and rd != 0 (an
+# undefined opcode: a NOP setting STATUS.illegal, rd untouched; undefined sub-opcodes: the unit's
+# read data, entry 14), the only words of gen.py's illegal category
+F26_F0_SRC = _edit(
+    F26_F1_SRC,
+    (".word 0x04a70000    ; add r1, r2, r3, f = 1: RTL 0xe, ISS before the fix 0x0 (an illegal NOP)",
+     "add r1, r2, r3      ; 0xe on both"),
+    (".word 0x84270001    ; bne r2, r3, +1, f = 1: taken on the RTL", "bne r2, r3, sk      ; taken"),
+    ("        addi r5, r0, 0x11   ; RTL 0x0 (skipped), ISS before the fix 0x11",
+     "        addi r5, r0, 0x11   ; skipped: 0x0 on both\nsk:"),
+    (".word 0xc4030c08    ; sw r1, [r0 + 0xc08], f = 1: data word 0x302 RTL 0xe, ISS before the fix 0",
+     "sw r1, [r0 + 0xc08]"),
+    (".word 0xc3010c08    ; lw r6, [r0 + 0xc08], f = 1: RTL 0xe, ISS before the fix 0x0",
+     "lw r6, [r0 + 0xc08] ; 0xe on both"),
+    (".word 0x7c050005    ; sigset 5, f = 1", "sigset 5"),
+    ("RTL 0x5000 (signals 5), ISS before the fix 0x0", "0x5000 on both"),
+    (".word 0xb8010003    ; halt 3, f = 1: the RTL halts, HALTCODE 3", "halt 3"),
+    ("RTL 0x0 (not reached), ISS before the fix 0x7 (and HALTCODE 0)", "not reached"))
+F26_F1_TIO_F0_SRC = _edit(
+    F26_F1_TIO_SRC,
+    (".word 0xe8110000    ; pincfg r1, f = 1: RTL DIR 0xf0, OD 0x30, ISS before the fix unchanged",
+     "pincfg r1"),
+    (".word 0xf0210028    ; waitt r2, 40, f = 1: the RTL waits until TIME reaches r2 + 40", "waitt r2, 40"),
+    ("RTL 0x2a, ISS before the fix 0x4", "0x2a on both"),
+    ("RTL 0xf, ISS before the fix 0xff", "0xf on both"),
+    (".word 0xfe810008    ; waitp r5, r0, 8, f = 1 (pin 8, POUT bit 8, is low): RTL 0x38, ISS before the fix 0x0",
+     "waitp r5, r0, 8, 0  ; 0x38 on both"),
+    (".word 0xef010000    ; rdtime r6, f = 1", "rdtime r6"),
+    ("RTL 0x3, ISS before the fix 0x0", "0x3 on both"))
+F26_RD0_SRC = _edit(
+    F26_RD_SRC,
+    (".word 0x79900000    ; crccfg r1, rd = r3: RTL 0x5a (the value before, at width 32), ISS before the fix 0x77",
+     "crccfg r1"),
+    (".word 0xe9100000    ; pincfg r1, rd = r2: RTL 0x0, ISS before the fix 0x77", "pincfg r1"),
+    (".word 0x7e040005    ; sigset 5, rd = r4: RTL 0x0, ISS before the fix 0x77", "sigset 5"),
+    (".word 0x76800000    ; scfg 0, r0, rd = r5: RTL 0x0, ISS before the fix 0x77", "scfg 0, r0"),
+    (".word 0x7f600000    ; push r6, rd = r6: C2H 0x77 on both (rs read first), r6 RTL 0x0, ISS before the fix 0x77",
+     "push r6"),
+    (""".word 0xf3f00014    ; waitt r7, 20, rd = r7: the wait reads r7 every slot, rd is written when it completes:
+                            ; RTL 0x0, ISS before the fix 0x1d""", "waitt r7, 20        ; r7 0x1d on both"))
+F26_PAIRS_SRC = """
+        popnb r1            ; H2C empty: TO = 1, r1 0x0
+        bnto a              ; not taken (BTO would be)
+        addi r2, r0, 1      ; 0x1
+a:
+        li r3, 0x5501
+        outpb r3, 0xfc00    ; bit 0 of r3 to POUT[15:10] (OUTP would write 0x5400)
+        inp r4
+        andi r4, r4, 0xfc00 ; 0xfc00
+        sigset 0x3
+        waitsigc 0x1        ; clears signal 0
+        rdtime r6
+        setpt r6, 0x400     ; already due: LATE
+        rdstatc r5          ; 0x2006 (signals 0x2, LATE, TO), then clears LATE
+        rdstat r6           ; 0x2002
+        pushnb r0           ; C2H 0x0
+        halt 0
+"""
+F26_UNDEF_SRC = """
+        li r1, 0x5a
+        crcinit r1
+        li r3, 0x77
+        li r4, 0x77
+        li r5, 0x77
+        .word 0xbdab1234    ; undefined opcode 0x2F, f = 1, rd = r3: STATUS.illegal set, r3 0x77
+        .word 0x7a2b1234    ; CRC.5, f = 1, rd = r4: the CRC value 0x5a
+        .word 0x7eaf1234    ; SYS.7, f = 1, rd = r5: 0x0
+        halt 0
+"""
+
 # (name, source, ((register number, RTL value), ...)): one per finding and case
 REPRODUCERS = (
     ("F15", F15_SRC, ((4, 0x10012),)),
@@ -690,6 +869,11 @@ REPRODUCERS = (
     ("F25_W8", F25_W8_SRC, ((2, 0x1E), (3, 0xF8))),
     ("F25_CLAMP", F25_CLAMP_SRC, ((2, 0x3D), (3, 0x7), (4, 0xB3))),
     ("F25_F1", F25_F1_SRC, ((2, 0x72), (3, 0x72))),
+    ("F26_F1", F26_F1_SRC, ((1, 0xE), (4, 0x5000), (5, 0x0), (6, 0xE), (7, 0x0))),
+    ("F26_F1_TIO", F26_F1_TIO_SRC, ((3, 0x2A), (4, 0xF), (5, 0x38), (6, 0x3))),
+    ("F26_RD", F26_RD_SRC, ((2, 0x0), (3, 0x5A), (4, 0x0), (5, 0x0), (6, 0x0), (7, 0x0))),
+    ("F26_RD_TIMED", F26_RD_TIMED_SRC, ((1, 0x0), (2, 0x0), (3, 0x0), (4, 0x0), (5, 0x2F), (7, 0x2B))),
+    ("F26_F1_RD", F26_F1_RD_SRC, ((2, 0x5A), (3, 0x0), (4, 0x50000), (5, 0x0), (6, 0x0), (7, 0x33))),
 )
 
 
@@ -714,4 +898,9 @@ CONTROLS = (
     ("F25_CLAMP_1_8", F25_CLAMP_1_8_SRC, ((2, 0x3D), (3, 0x7), (4, 0xB3))),
     ("F25_VALUE", F25_VALUE_SRC, ((3, 0x1C), (4, 0x48), (5, 0x489E), (6, 0x4))),
     ("F25_F0", F25_F0_SRC, ((2, 0x72), (3, 0x72))),
+    ("F26_F0", F26_F0_SRC, ((1, 0xE), (4, 0x5000), (5, 0x0), (6, 0xE), (7, 0x0))),
+    ("F26_F1_TIO_F0", F26_F1_TIO_F0_SRC, ((3, 0x2A), (4, 0xF), (5, 0x38), (6, 0x3))),
+    ("F26_RD0", F26_RD0_SRC, ((2, 0x77), (3, 0x77), (4, 0x77), (5, 0x77), (6, 0x77), (7, 0x1D))),
+    ("F26_PAIRS", F26_PAIRS_SRC, ((1, 0x0), (2, 0x1), (4, 0xFC00), (5, 0x2006), (6, 0x2002))),
+    ("F26_UNDEF", F26_UNDEF_SRC, ((3, 0x77), (4, 0x5A), (5, 0x0))),
 )

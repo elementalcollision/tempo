@@ -577,12 +577,12 @@ also meet from power-on, a `CRCPOLY` before a `CRCCFG` that changes the
 width, resolved the same way with two more found next to it, a
 `CRCFEED` n outside 1..8 and a CRC op with f = 1 (entry 25); the review of
 that fix found the same f = 1 corner on the other mnemonics defined with
-f = 0 only and a non-zero rd on unit ops without a destination, recorded
-and left open (entry 26). The directed reproducers
+f = 0 only and a non-zero rd on unit ops without a destination, resolved
+the same way (entry 26, 2026-09-25). The directed reproducers
 and their controls are in `tools/tempo/tests/cosim_findings.py`, run on the
 ISS by `tools/tempo/tests/test_iss_cosim_findings.py`, on the generic
 netlist by `lanes/tests/test_whatif.py` and on the RTL under Icarus by
-`test/cosim/test_findings_probe.py`: all 45 programs give the recorded RTL
+`test/cosim/test_findings_probe.py`: all 55 programs give the recorded RTL
 values and the ISS matches the RTL on every key, pad edges included. Sweeps at scale on the fixed ISS (2026-09-24, the Mac mini, the generic
 netlist): the benchmark million (2,000,001-3,000,000, two threads) gives
 999,209 matches and 791 mismatches, all A1, with every verdict re-run on
@@ -590,16 +590,18 @@ the CPU (`--classify both`: 0 disagreements); 3,000,001-7,000,000 gives
 3,055 A1 and 500,000 single-thread seeds (100,001-600,000) 253 A1, the A1
 counts of the earlier sweeps of the same seeds with nothing else; no new
 cause and no seed that mismatches only in the lanes. The same counts at the
-sources of entries 24 and 25 (2026-09-25, after the recheck's changes, 24's
-and 25's, which leave every generated program as it was), where the ports
+sources of entries 24, 25 and 26 (2026-09-25, after the recheck's changes and
+24-26's, which leave every generated program as it was), where the ports
 also check out on the mini each time (and `fastgen --check` 0 mismatches on
-300,000 seeds after 25's `isa.py` change): `fastiss --lockstep` 0 divergent on 35,000 `gen.py` programs and
-15,000 random images, `--harness` 0 differ on 1,400,000 seeds, VecISS
-lockstep 0 divergent on 2,500 seeds.
+300,000 seeds after each `isa.py` change, 25 and 26): `fastiss --lockstep`
+0 divergent on 35,000 `gen.py` programs and 15,000 random images,
+`--harness` 0 differ on 1,400,000 seeds, VecISS lockstep 0 divergent on
+2,500 seeds.
 `test_cosim` on the RTL under Icarus matches the fixed ISS for the finding
 seeds 4656, 7212, 9294, 10285, 11796 (two threads) and 3759, 4128, 4728,
 10701, 10793 (one thread), and for the default 24 (again at the sources of
-entries 24 and 25, with the directed programs of each: 36, then 45).
+entries 24, 25 and 26, with the directed programs of each: 36, 45, then
+55).
 
 15. (lane-parallel netlist sweep, 23 of the 100,000 seeds; resolved
     2026-09-24) A `SIN` that pops the receive result register in the same
@@ -1293,11 +1295,11 @@ entries 24 and 25, with the directed programs of each: 36, then 45).
     window and the bits below it are carried along; refin is the last
     `CRCCFG`'s bit 8, applied per feed (`tempo_crc_block.v:58-59, 83`);
     `CRCRD` and the undefined sub-opcodes return the value
-    (`tempo_crc_block.v:121`, item 14). One more differs and is left as it
-    is: a CRC op other than `CRCRD` with a non-zero rd field writes the
-    unit's read data (the value before the op) to rd on the RTL, as every
-    unit op does (`tempo_core.v:381-382, 397`; ISA.md 2 allows it), and
-    leaves rd alone on the ISS: the CRC case of entry 26. ISA.md 3 gave
+    (`tempo_crc_block.v:121`, item 14). One more differed and was left for
+    entry 26 (resolved there): a CRC op other than `CRCRD` with a non-zero
+    rd field writes the unit's read data (the value before the op) to rd on
+    the RTL, as every unit op does (`tempo_core.v:381-382, 397`; ISA.md 2
+    allows it), and left rd alone on the ISS. ISA.md 3 gave
     `CRCPOLY rs` as "right-aligned, width bits" without saying which width,
     and `CRCFEED`'s n as 1..8. ISS change (2026-09-25): `h_crcpoly` stores
     the polynomial left-aligned at the width in force
@@ -1375,40 +1377,143 @@ entries 24 and 25, with the directed programs of each: 36, then 45).
     `CRCPOLY`s and 22,814 feeds, no feed uses a polynomial the old model
     aligned differently and none has n outside 1..8.
 
-26. (review of 25, directed programs on the generic netlist; open, not
-    changed) Two encodings the assembler never writes, outside what 25
-    changed: f = 1 on a mnemonic defined with f = 0 only, and a non-zero rd
-    field on a unit op without a destination. On the RTL f selects only
-    between the defined pairs: the core reads it for `BTO`/`BNTO` alone
-    (`src/tempo_core.v:310`), `tempo_tio.v` for `OUTP`, `OUTT`, `SETP`,
-    `CLRP` and their f = 1 forms (`:175-183, 229, 455-459`), `tempo_sys.v`
-    for `PUSH`, `POP`, `WAITSIG`, `RDSTAT` and theirs (`:167, 199, 215,
-    226`), so the other 55 (the 44 core ops `NOP` to `SB`, `INP`, `INT`,
-    `PINCFG`, `RDTIME`, `WAITT`, `WATCH`, `WAITE`, `WAITP`, `SIGSET`,
-    `SIGCLR`, `IRQ`) ignore it, as ISA.md 2 says hardware does with unused
-    fields. isa.py defines them with f = 0 only, so the ISS executes one
-    with f = 1 as an undefined opcode (no effect, `STATUS.illegal` set) or,
-    for `SIGSET`, `SIGCLR` and `IRQ`, as an undefined sub-opcode (no
-    effect, 0 written to rd; `iss.py:1516-1535`); VecISS and `fastiss.c`
-    decode by isa.py's table. Program: `li r2, 5`, `li r3, 9`, `ADD r1, r2,
-    r3` and `SIGSET 5` with f = 1 (`.word 0x04a70000`, `.word 0x7c050005`),
-    `RDSTAT r4`, `HALT 0`: r1 0xe, r4 0x5000 and STATUS 0x5000005 on the
-    netlist (the add ran, signals 5, illegal clear), r1 0x0, r4 0x0 and
-    STATUS 0x1005 on the ISS (illegal set, no signal); `HALT 3` with f = 1
-    (`.word 0xb8010003`) halts the netlist with HALTCODE 3 and runs on as a
-    `NOP` on the ISS. The rd corner: the core writes every unit op's read data
-    to rd (`tempo_core.v:381-382, 397`; ISA.md 2: hardware may write `u_rd`
-    to `rd` for every unit op), and the ISS's handlers of the unit ops
-    without a destination leave rd alone. `CRCINIT` 0x5a at width 32,
-    `li r3, 0x77`, `li r1, 7`, then `CRCCFG r1` with rd = r3
-    (`.word 0x79900000`) gives r3 0x5a on the netlist (the value before the
-    op) and 0x77 on the ISS. No generated program reaches either: `gen.py`
-    assembles every word except its `illegal` category's, which have an
-    undefined opcode or sub-opcode; `fastiss`'s random images reach both,
-    in runs of the ISS against its ports only. A fix would decode those 55
-    with either f in isa.py (as CRC since 25) and write the unit's read
-    data to rd for every unit op (each unit's value per op taken from the
-    RTL), in iss.py, VecISS and `fastiss.c`; left for the owner.
+26. (review of 25, directed programs on the generic netlist and the RTL
+    under Icarus; resolved 2026-09-25) Two encodings the assembler never
+    writes: f = 1 on a mnemonic outside the defined f pairs and SER, and a
+    non-zero rd field on a unit op without a destination. On the RTL f
+    selects only between the pairs: the core reads it for `BTO`/`BNTO` alone
+    (`src/tempo_core.v:310`) and passes it to the units as `u_f` (`:338`),
+    `tempo_tio.v` reads it for `OUTP`, `OUTT`, `SETP`, `CLRP` and their f = 1
+    forms (`:175-183, 229, 455-459`), `tempo_sys.v` for `PUSH`, `POP`,
+    `WAITSIG`, `RDSTAT` and theirs (`:167, 199, 215, 226`), the serializer
+    block as the unit select (`tempo_ser_block.v:49-50`) and the CRC block
+    not at all (25). The other 55 (the 44 core ops `NOP` to `SB`, `INP`,
+    `INT`, `PINCFG`, `RDTIME`, `WAITT`, `WATCH`, `WAITE`, `WAITP`, `SIGSET`,
+    `SIGCLR`, `IRQ`) run with f = 1 as with f = 0, and none sets
+    `STATUS.illegal`, which the core raises from the opcode alone
+    (`tempo_core.v:400-415`). isa.py defined them with f = 0 only, so the ISS
+    executed one with f = 1 as an undefined opcode (no effect,
+    `STATUS.illegal` set) or, for `SIGSET`, `SIGCLR` and `IRQ`, as an
+    undefined sub-opcode (no effect, 0 written to rd); VecISS and `fastiss.c`
+    decode by isa.py's table. The rd corner: the core writes every unit op's
+    read data `u_rd` to rd when the op completes (`rd_we_op` is 1 for every
+    unit op, the value `u_rd`, `tempo_core.v:381-383, 397`; the write at
+    `done`, `:348, 454-457`). For the 27 unit ops without a destination
+    (`OUTP`, `OUTPB`, `OUTT`, `OUTTB`, `SETP`, `SETPT`, `CLRP`, `CLRPT`,
+    `PINCFG`, `WAITT`, `WATCH`; `SCFG`, `SPER`, `SSTART`, `SOUT`, `SSTOP`;
+    `CRCCFG`, `CRCINIT`, `CRCPOLY`, `CRCFEED`; `PUSH`, `PUSHNB`, `SIGSET`,
+    `SIGCLR`, `WAITSIG`, `WAITSIGC`, `IRQ`) the units return 0
+    (`tempo_tio.v:430`, `tempo_ser_block.v:124-126`, `tempo_sys.v:208`) or,
+    from CRC, the thread's value as it stood before the op, read at the width
+    in force before it (`tempo_crc_block.v:121`, `tempo_crc.v:32, 92`); the
+    ISS's handlers left rd alone. A blocking one writes nothing on its stalled
+    attempts and reads its operands again every slot, so rd = rs or rd = rt
+    does not change what it waits for. The two meet in `SIGSET`, `SIGCLR` and
+    `IRQ` with f = 1: the undefined sub-opcode path wrote the RTL's rd value
+    (0) by chance but skipped the op, so decoding them with either f without
+    the rd write would have left rd unwritten. ARCH.md 3 (execute rule 5),
+    ISA.md 2 and the formal model (`formal/isa/tempo_isa_spec.v:152,
+    162-166`) already gave the RTL's rules. ISS change (2026-09-25): isa.py
+    defines the 55 with `f_value` None, either f (`tools/tempo/isa.py`; the
+    pairs keep 0 and 1, and `encode` still writes f = 0, so the words of the
+    assembler, `fastasm` and `fastgen` are unchanged), and `iss.py`'s
+    `_execute` writes the unit's read data to rd for a unit op without a
+    destination in the slot it completes (`UNIT_OPS_WITHOUT_RD`: 0, or the CRC
+    value taken before the handler runs; the undefined sub-opcodes of item 14
+    go the same way). VecISS takes the decode from isa.py's table as before
+    and wraps those handlers (`with_u_rd`, a write on the lanes that
+    complete); `fastiss.c` has f -1 for the 55 in `MN_DEFS` and writes rd
+    after its switch when the op completes (`crc_before`), with
+    `fastiss.REFERENCE`'s `iss.py` and `isa.py` keys and `fastgen.REFERENCE`'s
+    `isa.py` key re-recorded. ISA.md 2 now says what the hardware does with a
+    non-zero f or rd where an instruction does not use it, and keeps the rule
+    that software encodes them as 0. Directed reproducers (one thread, no
+    stimulus, IRQ mask 0; `cosim_findings.F26_F1_SRC`, `F26_F1_TIO_SRC`,
+    `F26_RD_SRC`, `F26_RD_TIMED_SRC`, `F26_F1_RD_SRC`):
+
+        li r2, 5
+        li r3, 9
+        .word 0x04a70000    ; add r1, r2, r3, f = 1: RTL 0xe, ISS before the fix 0x0
+        .word 0x84270001    ; bne r2, r3, +1, f = 1: taken on the RTL
+        addi r5, r0, 0x11   ; RTL 0x0 (skipped), ISS before the fix 0x11
+        .word 0xc4030c08    ; sw r1, [r0 + 0xc08], f = 1
+        .word 0xc3010c08    ; lw r6, [r0 + 0xc08], f = 1: RTL 0xe, ISS before the fix 0x0
+        .word 0x7c050005    ; sigset 5, f = 1
+        rdstat r4           ; RTL 0x5000 (signals 5), ISS before the fix 0x0
+        .word 0xb8010003    ; halt 3, f = 1: the RTL halts, HALTCODE 3
+        li r7, 7            ; RTL 0x0 (not reached), ISS before the fix 0x7
+        halt 0
+
+        li r1, 0x5a
+        crcinit r1          ; width 32: value 0x5a
+        li r3, 0x77
+        li r1, 7
+        .word 0x79900000    ; crccfg r1, rd = r3: RTL 0x5a (the value before), ISS before the fix 0x77
+        li r2, 0x77
+        li r1, 0xff
+        .word 0xe9100000    ; pincfg r1, rd = r2: RTL 0x0, ISS before the fix 0x77
+        li r4, 0x77
+        .word 0x7e040005    ; sigset 5, rd = r4: RTL 0x0, ISS before the fix 0x77
+        li r5, 0x77
+        .word 0x76800000    ; scfg 0, r0, rd = r5: RTL 0x0, ISS before the fix 0x77
+        li r6, 0x77
+        .word 0x7f600000    ; push r6, rd = r6: C2H 0x77 on both, r6 RTL 0x0, ISS before the fix 0x77
+        rdtime r7
+        .word 0xf3f00014    ; waitt r7, 20, rd = r7: RTL 0x0 when the wait (on the old r7) ends,
+                            ; ISS before the fix 0x1d
+        halt 0
+
+    In the first the netlist and the RTL end with r1 0xe, r4 0x5000, r5 0x0,
+    r6 0xe and r7 0x0, data word 0x302 0xe, HALTCODE 3 and STATUS 0x5000005;
+    the ISS before the fix with r1 0x0, r4 0x0, r5 0x11, r6 0x0, r7 0x7, the
+    data word 0, HALTCODE 0 and STATUS 0x1005 (illegal set). In the second
+    the RTL writes r3 0x5a and r2, r4-r7 0x0; the ISS before the fix leaves
+    0x77 and r7 0x1d; C2H holds 0x77 on both. `F26_F1_TIO` runs `PINCFG`,
+    `WAITT` 40, `WAITP` and `RDTIME` with f = 1: `WAITT` took 0x2a cycles on the
+    RTL and 0x4 on the ISS before the fix, `INP` & 0xff read 0xf against
+    0xff (uio[7:4] outputs: four pad edges at TIME 4 against none), the
+    `WAITP` event's TIME 0x38 against 0 and STATUS 0x5 against 0x1005.
+    `F26_RD_TIMED`: `OUTT`, `SETPT` (the queue full) and `CLRPT` (blocked
+    until the first entry fired) with rd r2-r4, 0x0 against 0x77, then
+    `OUTTB r6, r1` with rd = rt = r1, blocked on the full queue, r1 0x0
+    against 0x27, the `RDTIME` after it 0x2f on both (the retries used the
+    old r1). `F26_F1_RD`: `SIGSET` 0x5a, `IRQ` 0x5a and `SIGCLR` 0xf with
+    f = 1 and rd r3, r5, r6 holding 0x77: 0x0 in all three on both (0x77 with
+    the f decode alone), FLAGS 0x5a against 0 and `RDSTAT` 0x50000 against
+    0; then `CRCINIT` with f = 1 and rd = r7, 0x33 (the value before) against
+    0x77. Controls, where the two always agreed: `F26_F1` and `F26_F1_TIO`
+    assembled, f = 0 (`F26_F0`, `F26_F1_TIO_F0`, the same values on both);
+    `F26_RD` assembled, rd = 0 (`F26_RD0`: the markers stay 0x77, r7 0x1d);
+    the pairs' f = 1 forms `BNTO`, `OUTPB`, `WAITSIGC`, `SETPT`, `RDSTATC`,
+    `POPNB` and `PUSHNB` (`F26_PAIRS`: r2 0x1, r4 0xfc00, r5 0x2006, r6
+    0x2002); undefined encodings with f = 1 and rd != 0, opcode 0x2F, CRC.5
+    and SYS.7 (`F26_UNDEF`: r3 0x77 with `STATUS.illegal` set, r4 0x5a, r5
+    0x0). The generic netlist and the RTL under Icarus
+    (`test_findings_probe.py`, calibrated to `align_start(0)`: all 55
+    programs of `cosim_findings.py` give the recorded values) and the fixed
+    ISS, VecISS and `fastiss` agree on every key, pad edges included; the ISS
+    before the fix differs on the five reproducers and on nothing else. The
+    review's map (every one of the 55 with f = 0 and f = 1, the pairs, SER,
+    CRC and the undefined encodings on the generic netlist, 19 of them on the
+    RTL under Icarus) found nothing else. Random programs on the generic
+    netlist against the fixed ISS, every key at halt + 64 (and halt + 2 for
+    the first set): `gen.py` programs of seeds 1-1,024 at two threads and at
+    one with f = 1 set on every non-zero word of the 60 mnemonics that ignore
+    f (the 55 and CRC's five; 193,729 and 137,171 words, 59 mnemonics, `NOP`
+    being the zero word) match on all 2,048, where the ISS before the fix
+    matches none of the first 256 and 64 (the first seeds do not even
+    halt); 1,024 unit-op programs with 34,493 destination-less unit ops given
+    a random rd (all 27 mnemonics; 1,359 completing after blocking) match on
+    all 1,024 (the ISS before the fix on none), and so do the same with rd 0
+    and 1,035 programs with f = 1 on 14,690 words of the 11 unit mnemonics
+    among the 55. No generated program reaches either corner: `gen.py`
+    assembles every word but its `illegal` category's, which has only
+    undefined opcodes and sub-opcodes (`gen.py:83-84, 496-512`; `fastgen.c`
+    the same), and on seeds 1-2,000 at one and two threads the ISS before and
+    after the fix agrees on every key at halt + 2 and halt + 64; counted at
+    run time, those programs execute no f = 1 word of the 55 and no
+    destination-less unit op with rd != 0 (and 10,487 undefined encodings).
+    `fastiss`'s random images reach both.
 
 A1. (generator artefact, 57 of the 100,000 seeds; not a model difference) A
     timed output (`SETPT`, `CLRPT`, `OUTT`) still queued at `HALT`, firing

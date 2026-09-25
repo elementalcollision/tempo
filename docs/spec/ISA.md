@@ -98,15 +98,31 @@ All instructions are 32 bits, little-endian in memory.
   instruction). `J`/`JAL` targets are absolute word addresses (`uimm16`,
   low 10 bits used).
 * Fields not used by an instruction must be encoded as 0 (the assembler
-  guarantees this; hardware ignores them). In particular, unit operations
-  without a destination register carry `rd = 0`; hardware may write `u_rd`
-  to `rd` for *every* unit op (writes to r0 are dropped).
+  guarantees this). What the hardware does when they are not:
+  * `f` is read only by the f pairs (`BTO`/`BNTO`, `OUTP`/`OUTPB`,
+    `OUTT`/`OUTTB`, `SETP`/`SETPT`, `CLRP`/`CLRPT`, `PUSH`/`PUSHNB`,
+    `POP`/`POPNB`, `WAITSIG`/`WAITSIGC`, `RDSTAT`/`RDSTATC`) and as the
+    serializers' unit select. Every other instruction does with f = 1
+    exactly what it does with f = 0, and does not set `STATUS.illegal`.
+  * Every unit op (TIO 0x34–0x3F, `SER`, `CRC`, `SYS`) writes its unit's
+    read data `u_rd` to `rd` in the slot it completes (writes to r0 are
+    dropped), which is why a unit op without a destination register
+    carries `rd = 0`. With a non-zero `rd` it writes that register: 0 for
+    the TIO, SER and SYS ops, and for `CRCCFG`, `CRCINIT`, `CRCPOLY` and
+    `CRCFEED` the thread's CRC value as it stood before the op (as `CRCRD`
+    would have read it, at the width in force before the op). A blocking
+    op writes it only when it completes, and reads its operands again on
+    every attempt until then. Core ops without a destination (`NOP`, the
+    branches other than `DJNZ`, `J`, `JR`, `HALT`, `SW`, `SB`) never write
+    `rd`.
+  * The other unused fields are ignored.
 * **Group opcodes.** The serializer, CRC and system operations share three
   opcodes; the `rt` field (which none of them needs as a register index) is
   the sub-opcode, written `op.sub` below. Opcode 0x1D = `SER` (f selects the
   unit), 0x1E = `CRC` (f unused, so ignored), 0x1F = `SYS` (f selects the
-  non-blocking/clearing variant). The core exports the `rt` field to the
-  units as `u_sub[2:0]`.
+  non-blocking/clearing variant of `PUSH`, `POP`, `WAITSIG` and `RDSTAT`;
+  `SIGSET`, `SIGCLR` and `IRQ` ignore it). The core exports the `rt` field
+  to the units as `u_sub[2:0]`.
 
 Assembly syntax: `MNEMONIC rd, rs, rt` / `MNEMONIC rd, rs, imm`, comments
 `;` or `#`, labels `name:`, directives `.org N`, `.word v,...`, `.byte`,

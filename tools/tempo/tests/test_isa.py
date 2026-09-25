@@ -153,18 +153,38 @@ def test_decode_undefined_sub_opcode_is_illegal():
             assert d.illegal, (op, sub)
 
 
-def test_crc_ignores_f():
-    # The CRC unit never reads f (tempo_crc_block.v:40, 45-48; VERIFICATION.md section 8,
-    # finding 25): each CRC member decodes with either f, and encode() writes f = 0.
-    for d in isa.OPCODE_TABLE:
-        if d.opcode != isa.CRC_OP:
-            continue
-        word = (d.opcode << 26) | (5 << 23) | (3 << 20) | (d.sub << 17) | 0x0004
-        assert (word >> 16) & 1 == 0
+# the defined pairs: the RTL reads f only for these (tempo_core.v:310, tempo_tio.v:175-183, 229,
+# 455-459, tempo_sys.v:167, 199, 215, 226) and as SER's unit select (tempo_ser_block.v:49-50)
+F_PAIRS = {("BTO", "BNTO"), ("OUTP", "OUTPB"), ("OUTT", "OUTTB"), ("SETP", "SETPT"), ("CLRP", "CLRPT"),
+           ("PUSH", "PUSHNB"), ("POP", "POPNB"), ("WAITSIG", "WAITSIGC"), ("RDSTAT", "RDSTATC")}
+
+
+def test_f_ignored_outside_the_pairs():
+    # Every mnemonic outside the pairs and SER (f = the unit) ignores f on the RTL (VERIFICATION.md
+    # section 8, findings 25 and 26): it decodes with either f to itself, with the same operands, and
+    # encode() writes f = 0.
+    paired = {m for p in F_PAIRS for m in p}
+    ignored = [d for d in isa.OPCODE_TABLE if d.mnemonic not in paired and d.opcode != isa.SER_OP]
+    assert len(ignored) == 60           # the 55 of finding 26 and the five CRC members (25)
+    for d in ignored:
+        assert d.f_value is None, d.mnemonic
+        rt = d.sub if d.sub is not None else 3
+        word = (d.opcode << 26) | (5 << 23) | (3 << 20) | (rt << 17) | 0x0024
         a, b = isa.decode(word), isa.decode(word | (1 << 16))
         assert not a.illegal and not b.illegal, d.mnemonic
         assert (a.mnemonic, a.operands) == (b.mnemonic, b.operands) == (d.mnemonic, a.operands)
-    assert (isa.encode("CRCFEED", rs=1, n=8) >> 16) & 1 == 0
+    for mn in ("CRCFEED", "ADD", "HALT", "SIGSET"):
+        d = isa.BY_MNEMONIC[mn]
+        ops = {n: 1 for n in d.operand_names}
+        assert (isa.encode(mn, **ops) >> 16) & 1 == 0, mn
+
+
+def test_f_selects_only_in_the_pairs():
+    got = {}
+    for d in isa.OPCODE_TABLE:
+        if d.f_value is not None:
+            got.setdefault((d.opcode, d.sub), {})[d.f_value] = d.mnemonic
+    assert {(v[0], v[1]) for v in got.values()} == F_PAIRS
 
 
 def test_group_opcodes_share_op_but_differ_by_sub():

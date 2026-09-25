@@ -105,31 +105,32 @@ enum {
 
 typedef struct {
     const char *name;
-    int8_t opcode, sub, f;                    /* sub, f: -1 for None (any; CRC ignores f, finding 25) */
+    int8_t opcode, sub, f;                    /* sub, f: -1 for None (any: f matters only in the pairs
+                                                 and as SER's unit; findings 25, 26) */
 } mndef_t;
 
 static const mndef_t MN_DEFS[NMN] = {
-    {"NOP", 0x00, -1, 0}, {"ADD", 0x01, -1, 0}, {"SUB", 0x02, -1, 0}, {"AND", 0x03, -1, 0},
-    {"OR", 0x04, -1, 0}, {"XOR", 0x05, -1, 0}, {"SLL", 0x06, -1, 0}, {"SRL", 0x07, -1, 0},
-    {"SRA", 0x08, -1, 0}, {"SLT", 0x09, -1, 0}, {"SLTU", 0x0A, -1, 0}, {"ROR", 0x0B, -1, 0},
-    {"BREV", 0x0C, -1, 0}, {"SEXT", 0x0D, -1, 0}, {"BFE", 0x0E, -1, 0}, {"ADDI", 0x10, -1, 0},
-    {"ANDI", 0x11, -1, 0}, {"ORI", 0x12, -1, 0}, {"XORI", 0x13, -1, 0}, {"SLLI", 0x14, -1, 0},
-    {"SRLI", 0x15, -1, 0}, {"SRAI", 0x16, -1, 0}, {"LUI", 0x17, -1, 0}, {"SLTI", 0x18, -1, 0},
-    {"SLTIU", 0x19, -1, 0}, {"RORI", 0x1A, -1, 0}, {"BEQ", 0x20, -1, 0}, {"BNE", 0x21, -1, 0},
-    {"BLT", 0x22, -1, 0}, {"BGE", 0x23, -1, 0}, {"BLTU", 0x24, -1, 0}, {"BGEU", 0x25, -1, 0},
-    {"J", 0x26, -1, 0}, {"JAL", 0x27, -1, 0}, {"JR", 0x28, -1, 0}, {"JALR", 0x29, -1, 0},
-    {"DJNZ", 0x2A, -1, 0}, {"BTO", 0x2B, -1, 0}, {"BNTO", 0x2B, -1, 1}, {"BBS", 0x2C, -1, 0},
-    {"BBC", 0x2D, -1, 0}, {"HALT", 0x2E, -1, 0}, {"LW", 0x30, -1, 0}, {"SW", 0x31, -1, 0},
-    {"LB", 0x32, -1, 0}, {"SB", 0x33, -1, 0}, {"INP", 0x34, -1, 0}, {"INT", 0x35, -1, 0},
+    {"NOP", 0x00, -1, -1}, {"ADD", 0x01, -1, -1}, {"SUB", 0x02, -1, -1}, {"AND", 0x03, -1, -1},
+    {"OR", 0x04, -1, -1}, {"XOR", 0x05, -1, -1}, {"SLL", 0x06, -1, -1}, {"SRL", 0x07, -1, -1},
+    {"SRA", 0x08, -1, -1}, {"SLT", 0x09, -1, -1}, {"SLTU", 0x0A, -1, -1}, {"ROR", 0x0B, -1, -1},
+    {"BREV", 0x0C, -1, -1}, {"SEXT", 0x0D, -1, -1}, {"BFE", 0x0E, -1, -1}, {"ADDI", 0x10, -1, -1},
+    {"ANDI", 0x11, -1, -1}, {"ORI", 0x12, -1, -1}, {"XORI", 0x13, -1, -1}, {"SLLI", 0x14, -1, -1},
+    {"SRLI", 0x15, -1, -1}, {"SRAI", 0x16, -1, -1}, {"LUI", 0x17, -1, -1}, {"SLTI", 0x18, -1, -1},
+    {"SLTIU", 0x19, -1, -1}, {"RORI", 0x1A, -1, -1}, {"BEQ", 0x20, -1, -1}, {"BNE", 0x21, -1, -1},
+    {"BLT", 0x22, -1, -1}, {"BGE", 0x23, -1, -1}, {"BLTU", 0x24, -1, -1}, {"BGEU", 0x25, -1, -1},
+    {"J", 0x26, -1, -1}, {"JAL", 0x27, -1, -1}, {"JR", 0x28, -1, -1}, {"JALR", 0x29, -1, -1},
+    {"DJNZ", 0x2A, -1, -1}, {"BTO", 0x2B, -1, 0}, {"BNTO", 0x2B, -1, 1}, {"BBS", 0x2C, -1, -1},
+    {"BBC", 0x2D, -1, -1}, {"HALT", 0x2E, -1, -1}, {"LW", 0x30, -1, -1}, {"SW", 0x31, -1, -1},
+    {"LB", 0x32, -1, -1}, {"SB", 0x33, -1, -1}, {"INP", 0x34, -1, -1}, {"INT", 0x35, -1, -1},
     {"OUTP", 0x36, -1, 0}, {"OUTPB", 0x36, -1, 1}, {"OUTT", 0x37, -1, 0}, {"OUTTB", 0x37, -1, 1},
     {"SETP", 0x38, -1, 0}, {"SETPT", 0x38, -1, 1}, {"CLRP", 0x39, -1, 0}, {"CLRPT", 0x39, -1, 1},
-    {"PINCFG", 0x3A, -1, 0}, {"RDTIME", 0x3B, -1, 0}, {"WAITT", 0x3C, -1, 0}, {"WATCH", 0x3D, -1, 0},
-    {"WAITE", 0x3E, -1, 0}, {"WAITP", 0x3F, -1, 0}, {"SCFG", SER_OP, 0, -1}, {"SPER", SER_OP, 1, -1},
+    {"PINCFG", 0x3A, -1, -1}, {"RDTIME", 0x3B, -1, -1}, {"WAITT", 0x3C, -1, -1}, {"WATCH", 0x3D, -1, -1},
+    {"WAITE", 0x3E, -1, -1}, {"WAITP", 0x3F, -1, -1}, {"SCFG", SER_OP, 0, -1}, {"SPER", SER_OP, 1, -1},
     {"SSTART", SER_OP, 2, -1}, {"SOUT", SER_OP, 3, -1}, {"SIN", SER_OP, 4, -1}, {"SSTAT", SER_OP, 5, -1},
     {"SSTOP", SER_OP, 6, -1}, {"CRCCFG", CRC_OP, 0, -1}, {"CRCINIT", CRC_OP, 1, -1}, {"CRCPOLY", CRC_OP, 2, -1},
     {"CRCFEED", CRC_OP, 3, -1}, {"CRCRD", CRC_OP, 4, -1}, {"PUSH", SYS_OP, 0, 0}, {"PUSHNB", SYS_OP, 0, 1},
-    {"POP", SYS_OP, 1, 0}, {"POPNB", SYS_OP, 1, 1}, {"SIGSET", SYS_OP, 2, 0}, {"SIGCLR", SYS_OP, 3, 0},
-    {"WAITSIG", SYS_OP, 4, 0}, {"WAITSIGC", SYS_OP, 4, 1}, {"IRQ", SYS_OP, 5, 0}, {"RDSTAT", SYS_OP, 6, 0},
+    {"POP", SYS_OP, 1, 0}, {"POPNB", SYS_OP, 1, 1}, {"SIGSET", SYS_OP, 2, -1}, {"SIGCLR", SYS_OP, 3, -1},
+    {"WAITSIG", SYS_OP, 4, 0}, {"WAITSIGC", SYS_OP, 4, 1}, {"IRQ", SYS_OP, 5, -1}, {"RDSTAT", SYS_OP, 6, 0},
     {"RDSTATC", SYS_OP, 6, 1},
     {"ILL_OP", -1, -1, -1}, {"ILL_SER", -1, -1, -1}, {"ILL_CRC", -1, -1, -1}, {"ILL_SYS", -1, -1, -1},
 };
@@ -928,6 +929,7 @@ static void execute(fi_hdr_t *H, lane_t *L, int tid) {
     int64_t npc = (pc + 1) & 0x3FF;
     const int64_t rel = (pc + 1 + simm) & 0x3FF;          /* a taken relative branch */
     ser_t *s = &L->ser[f];                                /* SER ops: f is the unit */
+    const int64_t crc_before = crc_value(th) & M32;       /* the CRC unit's u_rd: the value before the op */
     int done = 1;
 
     switch (mn) {
@@ -1165,13 +1167,32 @@ static void execute(fi_hdr_t *H, lane_t *L, int tid) {
             th->late = 0;
         break;
 
-    /* ---- undefined encodings: an opcode sets the sticky illegal; a group's sub-opcode writes
-       its unit's read data to the rd field (0 from SER and SYS, the CRC value from CRC) */
+    /* ---- undefined encodings: an opcode sets the sticky illegal; a group's sub-opcode has no
+       effect but its unit's read data in rd (below) */
     case ILL_OP: L->illegal = 1; break;
     case ILL_SER:
-    case ILL_SYS: W(th, rd, 0); break;
-    case ILL_CRC: W(th, rd, crc_value(th) & M32); break;
+    case ILL_CRC:
+    case ILL_SYS: break;
     default: break;                                       /* unreachable: DEC holds ids < NMN */
+    }
+
+    /* ---- u_rd (iss.py _execute, UNIT_OPS_WITHOUT_RD): a unit op without a destination of its own
+       writes its unit's read data to the rd field when it completes, 0 from TIO, SER and SYS, the
+       thread's CRC value before the op from CRC (finding 26); the operands were read above */
+    if (done) {
+        switch (mn) {
+        case OUTP: case OUTPB: case OUTT: case OUTTB: case SETP: case SETPT: case CLRP: case CLRPT:
+        case PINCFG: case WAITT: case WATCH:
+        case SCFG: case SPER: case SSTART: case SOUT: case SSTOP: case ILL_SER:
+        case PUSH: case PUSHNB: case SIGSET: case SIGCLR: case WAITSIG: case WAITSIGC: case IRQ: case ILL_SYS:
+            W(th, rd, 0);
+            break;
+        case CRCCFG: case CRCINIT: case CRCPOLY: case CRCFEED: case ILL_CRC:
+            W(th, rd, crc_before);
+            break;
+        default:
+            break;
+        }
     }
 
     if (done) {

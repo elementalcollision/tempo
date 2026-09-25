@@ -30,8 +30,9 @@ Dispatch: each cycle the executing thread of every stepped lane is
 ((time + slot_phase) & 1) ^ 1. Lanes whose executing thread has an
 instruction (a fresh fetch or a blocked ``ir`` retry) are decoded through a
 1024-entry table indexed by (opcode, rt, f) -> mnemonic id (derived from
-isa.OPCODE_TABLE with isa.decode's exact rules, including the "undefined f
-variant" and undefined group sub-opcode cases), sorted by mnemonic id (a
+isa.OPCODE_TABLE with isa.decode's exact rules: f picks a mnemonic only in
+the defined pairs, and the undefined opcodes and group sub-opcodes have ids of
+their own), sorted by mnemonic id (a
 stable radix sort on uint8 ids), and every mnemonic present gets one handler
 call on its contiguous slice of the sorted operand arrays. Register results,
 done flags and next PCs are collected in per-slice outputs and committed in
@@ -59,7 +60,7 @@ import numpy as np
 import lanes.paths  # noqa: F401
 from lanes import events as E
 from tools.tempo import isa
-from tools.tempo.iss import SerState, ThreadState
+from tools.tempo.iss import UNIT_OPS_WITHOUT_RD, SerState, ThreadState
 
 __all__ = ["IDLE", "RUN", "POST", "DONE", "TIMEOUT", "VecISS", "machine_snapshot",
            "MNEMONICS", "DECODE_TABLE", "decode_np", "decode_operands"]
@@ -1324,13 +1325,28 @@ class VecISS:
         H["RDSTAT"] = rdstat(False)
         H["RDSTATC"] = rdstat(True)
 
-        # ---------------- undefined encodings (Machine._execute dec.illegal)
+        # ---------------- undefined encodings (Machine._execute dec.illegal): an opcode sets the
+        # sticky illegal; a group's sub-opcode has no effect but its unit's read data in rd (below)
         def h_ill_op(sl):
             s.illegal[X.ln[sl]] = True
         H["ILL_OP"] = h_ill_op
-        H["ILL_SER"] = lambda sl: put(sl, 0)
-        H["ILL_SYS"] = lambda sl: put(sl, 0)
-        H["ILL_CRC"] = lambda sl: put(sl, crc_value(X.le[sl]))
+        for name in ("ILL_SER", "ILL_CRC", "ILL_SYS"):
+            H[name] = lambda sl: None
+
+        # ---------------- u_rd (Machine._execute no_rd): a unit op without a destination of its
+        # own writes its unit's read data to the rd field on the lanes that complete, 0 or the
+        # thread's CRC value as it stood before the op (finding 26); the handlers read their
+        # operands (X.a, X.b) before the commit writes it
+        def with_u_rd(h, crc):
+            def w(sl):
+                v = crc_value(X.le[sl]) if crc else 0
+                h(sl)
+                X.res[sl] = v
+                X.wr[sl] = X.done[sl]
+            return w
+        for name in sorted(UNIT_OPS_WITHOUT_RD) + ["ILL_SER", "ILL_CRC", "ILL_SYS"]:
+            crc = name == "ILL_CRC" or (name in isa.BY_MNEMONIC and isa.BY_MNEMONIC[name].opcode == isa.CRC_OP)
+            H[name] = with_u_rd(H[name], crc)
 
         for name, h in H.items():
             self._handlers[MN[name]] = h

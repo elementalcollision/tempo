@@ -119,7 +119,7 @@ _KW_BITS = {"pins": 1 << 0, "time_ops": 1 << 1, "mem": 1 << 2, "fifo": 1 << 3, "
 REFERENCE = {
     "test/cosim/gen.py": "129ad1bd5388fb8b",
     "tools/tempo/asm.py": "8cb5c4afb7b367da",
-    "tools/tempo/isa.py": "a064cd90e7ac411c",
+    "tools/tempo/isa.py": "959ab22e8ef873ca",
     "test/cosim/common.py:make_program,T1_ORG,DATA_WORD0": "a43181b313ea3886",
     "lanes/pipeline.py:make_program": "f88664ca6989eba7",
 }
