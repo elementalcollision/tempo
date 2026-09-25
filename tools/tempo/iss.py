@@ -153,7 +153,8 @@ class _StepOutcome:
 @dataclass
 class SerState:
     idx: int
-    # config (SCFG)
+    # config (SCFG): all 0 at power-on, as the RTL's cfg_q (tempo_ser.v:325), so a unit
+    # used before its first SCFG runs LSB first, NRZ, timeline (finding 24)
     out_pin: int = 0
     in_pin: int = 0
     clk_pin: int = 0
@@ -163,7 +164,7 @@ class SerState:
     clk_gen: bool = False    # drive clk_pin (master)
     cpol: bool = False
     cpha: bool = False
-    msb_first: bool = True
+    msb_first: bool = False
     linecode: int = 0        # 0 NRZ, 1 NRZI, 2 Manchester, 3 Manchester-inv
     diff: bool = False
     idle: int = 0

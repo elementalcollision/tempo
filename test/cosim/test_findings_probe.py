@@ -1,4 +1,4 @@
-"""Directed ISS-vs-RTL check of co-simulation findings 15-22 (VERIFICATION.md
+"""Directed ISS-vs-RTL check of co-simulation findings 15-22 and 24 (VERIFICATION.md
 section 8): each reproducer and control of tools/tempo/tests/cosim_findings.py
 runs on the RTL through the co-simulation harness (run_rtl: the pad model, one
 thread, no stimulus, IRQ mask 0) and on the ISS started at the calibrated TIME

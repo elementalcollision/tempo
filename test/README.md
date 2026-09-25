@@ -126,9 +126,9 @@ before the wait, timeouts around the event time; `PROBE_*` variables);
 the watcher, `INT` and `INP` (`PROBE_SEEDS`, `PROBE_PINS`);
 `cosim.test_ser_trace` prints a serializer unit's registers cycle by cycle in
 both models (`SEED`, `SER_UNIT`, `SER_ARM`); `cosim.test_findings_probe` runs
-the directed reproducers of co-simulation findings 15-22 and their controls
-(`tools/tempo/tests/cosim_findings.py`, VERIFICATION.md section 8) on the RTL
-and the ISS and checks the recorded RTL values.
+the directed reproducers of co-simulation findings 15-22 and 24 and their
+controls (`tools/tempo/tests/cosim_findings.py`, VERIFICATION.md section 8) on
+the RTL and the ISS and checks the recorded RTL values.
 `python3 test/cosim/coverage.py`
 (no simulator) reports which mnemonics a seed range generates and retires on
 the ISS, and the outcomes of the conditional and blocking instructions.

@@ -313,6 +313,14 @@ Configuration word (`SCFG`):
 | `[25]` | `idle` | level driven on `out_pin` when the transmitter is idle |
 | `[31:26]` | – | reserved, write 0 |
 
+Reset: the configuration word is 0 (LSB first, NRZ, internal timeline,
+cpol 0, cpha 0, idle 0; `tx_en`, `rx_en` and `clk_gen` clear, so the unit
+claims no pin), the period 0 and the unit stopped. Only `SCFG` writes the
+configuration, apart from `SSTOP`, which clears `tx_en`, `rx_en` and
+`clk_gen` (below) and leaves the other bits, `msb_first` included; the host
+boot, starting threads and a thread reset leave it as it is, so a unit used
+before its first `SCFG` runs with this one.
+
 Period (`SPER`): 24.8 fixed-point cycles per bit; must be ≥ 2.0 for TX,
 ≥ 2.0 for RX (≥ 4.0 for Manchester). Timeline: after `SSTART u, t0`, bit
 boundary `k` is at `T_k = t0 + floor(k * period)` (fraction accumulated).

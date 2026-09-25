@@ -1,8 +1,8 @@
-"""Co-simulation findings 15-22 (VERIFICATION.md section 8): the directed reproducers
-and their controls (cosim_findings.py) give the RTL's values on the ISS started as the
-co-simulation starts it (the harness's pad baseline, the CTRL write with run0 +
-time_rst, align_start(0)). 17 depends on that start (the settled pad synchronizers);
-15, 16 (receive and transmit side) and 18-22 do not."""
+"""Co-simulation findings 15-22 and 24 (VERIFICATION.md section 8): the directed
+reproducers and their controls (cosim_findings.py) give the RTL's values on the ISS
+started as the co-simulation starts it (the harness's pad baseline, the CTRL write with
+run0 + time_rst, align_start(0)). 17 depends on that start (the settled pad
+synchronizers); 15, 16 (receive and transmit side), 18-22 and 24 do not."""
 
 import pytest
 
@@ -125,6 +125,17 @@ def test_f21_rx_only_master_clock_from_the_registered_arm():
     for src in (F21_SRC, dict((n, c) for n, c, _ in CONTROLS)["F21_1_NOP"]):
         m = cosim_machine(src)
         assert [e for e in m.pin_log if e[1] == 13][:3] == [(22, 13, 1), (24, 13, 0), (26, 13, 1)]
+
+
+def test_f24_power_on_configuration_is_scfg_0():
+    """24: at power-on each unit holds the configuration an SCFG of 0 writes, the RTL's cfg_q
+    reset (tempo_ser.v:325): LSB first, NRZ, internal timeline, no pin claimed."""
+    m = iss.Machine()
+    for s in m.ser:
+        s.pend_cfg = 0
+        m._ser_apply_pending(s)
+    assert m.ser == [iss.SerState(0), iss.SerState(1)]
+    assert not any(s.msb_first for s in iss.Machine().ser)
 
 
 # 15, after a host restart of TIME: SER0 as an external-clock slave (clock ui[3] = pin 19, data

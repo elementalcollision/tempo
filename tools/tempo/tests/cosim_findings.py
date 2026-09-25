@@ -1,4 +1,4 @@
-"""The directed reproducers of co-simulation findings 15-22 (docs/spec/VERIFICATION.md
+"""The directed reproducers of co-simulation findings 15-22 and 24 (docs/spec/VERIFICATION.md
 section 8) and their controls, with the values the RTL gives. Each runs on thread 0
 alone, with no stimulus and IRQ mask 0, started as the co-simulation starts the ISS
 (cosim.common.iss_machine: the harness's pad baseline, the CTRL write, align_start(0),
@@ -436,6 +436,74 @@ F22_SRC = """
 """
 
 
+# 24: the ISS's power-on state differs from the RTL reset: a unit used before its first SCFG runs
+# the reset configuration, cfg_q = 0 (tempo_ser.v:325), so msb_first = cfg_q[21] = 0 (LSB first);
+# the ISS started SerState.msb_first at 1. SER1 receives on pin 0 (in_pin 0, NRZ timeline),
+# driven by POUT, period 8.0
+F24_SRC = """
+        li r1, 255
+        pincfg r1           ; uio[7:0] outputs: pin 0 shows POUT bit 0
+        clrp 1
+        li r1, 0x800        ; SPER 8.0; no SCFG: in_pin 0, NRZ timeline, cfg_q 0
+        sper 1, r1
+        rdtime r1
+        addi r1, r1, 8
+        sstart 1, r1
+        sin r2, 1, 8        ; arm; word 1 = 0x00
+        setp 1              ; the first four bits of word 2 are 1
+        rdtime r4
+        waitt r4, 28
+        clrp 1              ; the last four are 0
+        sin r3, 1, 8        ; RTL 0xf (LSB first), ISS before the fix 0xf0 (MSB first)
+        sstat r5, 1
+        halt 0
+"""
+
+# 24, transmit side: SER0 sends 0x01 (8 bits) with no SCFG, so its first bit goes out in the reset bit
+# order (RTL bit 0 = 1, the ISS before the fix bit 7 = 0); an SCFG inside bit 0's cell connects the
+# unit to uio[2] (tx_en, out_pin 2, LSB first), and the pad shows that bit until the next boundary
+F24_TX_SRC = """
+        li r1, 255
+        pincfg r1           ; uio[7:0] outputs
+        li r1, 0x800        ; SPER 8.0; no SCFG
+        sper 0, r1
+        li r2, 1
+        sout 0, r2, 8
+        li r3, 0x8002       ; tx_en, out_pin 2, NRZ timeline, LSB first
+        rdtime r1
+        addi r1, r1, 8
+        sstart 0, r1
+        waitt r1, 2         ; inside bit 0's cell
+        scfg 0, r3
+        waitt r1, 6
+        inp r4
+        andi r4, r4, 4      ; uio[2]: RTL 0x4 (bit 0 of 0x01), ISS before the fix 0 (bit 7)
+        sstat r5, 0
+        waitt r1, 72        ; the word over (its last boundary is r1 + 56)
+        halt 0
+"""
+
+# ... and its controls, where the two always agreed: an explicit SCFG before SPER, LSB first (0) or
+# MSB first (0x200000)
+F24_SCFG0_SRC = _edit(
+    F24_SRC,
+    ("        li r1, 0x800        ; SPER 8.0; no SCFG: in_pin 0, NRZ timeline, cfg_q 0",
+     "        scfg 1, r0          ; in_pin 0, NRZ timeline, LSB first\n        li r1, 0x800        ; SPER 8.0"),
+    ("RTL 0xf (LSB first), ISS before the fix 0xf0 (MSB first)", "0xf on both"))
+F24_SCFG_MSB_SRC = _edit(
+    F24_SRC,
+    ("        li r1, 0x800        ; SPER 8.0; no SCFG: in_pin 0, NRZ timeline, cfg_q 0",
+     "        li r1, 0x200000     ; in_pin 0, NRZ timeline, MSB first\n        scfg 1, r1\n"
+     "        li r1, 0x800        ; SPER 8.0"),
+    ("RTL 0xf (LSB first), ISS before the fix 0xf0 (MSB first)", "0xf0 on both"))
+F24_TX_SCFG0_SRC = _edit(
+    F24_TX_SRC,
+    ("        li r1, 0x800        ; SPER 8.0; no SCFG",
+     "        scfg 0, r0          ; out_pin 0, NRZ timeline, LSB first, tx_en clear\n"
+     "        li r1, 0x800        ; SPER 8.0"),
+    ("RTL 0x4 (bit 0 of 0x01), ISS before the fix 0 (bit 7)", "0x4 on both (bit 0 of 0x01)"))
+
+
 # (name, source, ((register number, RTL value), ...)): one per finding and case
 REPRODUCERS = (
     ("F15", F15_SRC, ((4, 0x10012),)),
@@ -459,6 +527,8 @@ REPRODUCERS = (
                                                   "        sstop 0             ; mid-word")), ((3, 0x0), (4, 0x10))),
     ("F21", F21_SRC, ((2, 0xF), (3, 0x40010))),
     ("F22", F22_SRC, ((3, 0x40010),)),
+    ("F24", F24_SRC, ((2, 0x0), (3, 0xF), (5, 0x80010))),
+    ("F24_TX", F24_TX_SRC, ((4, 0x4), (5, 0x614))),
 )
 
 
@@ -476,4 +546,7 @@ CONTROLS = (
     ("F20_NO_SWITCH", _edit(F20_SRC, ("li r5, 0x4B462", "li r5, 0x8002 ")), ((3, 0x814), (4, 0x30))),
     ("F21_1_NOP", _edit(F21_SRC, ("        sin r2, 1, 4", "        nop\n        sin r2, 1, 4")), ((2, 0xF), (3, 0x40010))),
     ("F22_PIN_LOW", _edit(F22_SRC, ("        setp 0x1000 ", "        nop         ")), ((3, 0x40010),)),
+    ("F24_SCFG0", F24_SCFG0_SRC, ((2, 0x0), (3, 0xF), (5, 0x80010))),
+    ("F24_SCFG_MSB", F24_SCFG_MSB_SRC, ((2, 0x0), (3, 0xF0), (5, 0x80010))),
+    ("F24_TX_SCFG0", F24_TX_SCFG0_SRC, ((4, 0x4), (5, 0x614))),
 )

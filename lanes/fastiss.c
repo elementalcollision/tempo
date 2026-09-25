@@ -1283,7 +1283,8 @@ static int64_t step_lane(fi_hdr_t *H, lane_t *L, int8_t *state, int64_t *cycles,
     return k;
 }
 
-/* Machine() (iss.py __init__, ThreadState and SerState defaults) */
+/* Machine() (iss.py __init__, ThreadState and SerState defaults; the serializer configuration
+   all 0, msb_first included, as the RTL's cfg_q: finding 24) */
 static void reset_lane(lane_t *L) {
     memset(L, 0, sizeof *L);
     L->ext = 0xFFFFFF;                                    /* weak pull-ups */
@@ -1291,7 +1292,6 @@ static void reset_lane(lane_t *L) {
         L->th[t].crc_width = 32;
     L->th[1].pc = 0x200;
     for (int u = 0; u < 2; u++) {
-        L->ser[u].msb_first = 1;
         L->ser[u].tx_hold_time = -1;
         L->ser[u].rx_arm_time = -1;
         L->ser[u].rx_pop_time = -1;

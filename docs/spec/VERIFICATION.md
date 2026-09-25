@@ -569,25 +569,32 @@ repeats (entry 20), and a host `time_rst` keeps the thread slots
 alternating and clears the timed-output queue's enqueue stamps too (entry
 15); it corrected what 19-22 and ISA.md 4.7 say `tx_en` does in master mode
 and how a word ends after a mode switch, and recorded one difference in a
-reserved configuration, left as it is (entry 23). The directed reproducers
+reserved configuration, left as it is (entry 23). An audit of the ISS's
+power-on state against the RTL's reset values (2026-09-25) found both
+serializers starting MSB first where the RTL's configuration resets to 0,
+resolved the same way (entry 24), and one CRC difference that a program can
+also meet from power-on, a `CRCPOLY` before a `CRCCFG` that changes the
+width, recorded and left open (entry 25). The directed reproducers
 and their controls are in `tools/tempo/tests/cosim_findings.py`, run on the
 ISS by `tools/tempo/tests/test_iss_cosim_findings.py`, on the generic
 netlist by `lanes/tests/test_whatif.py` and on the RTL under Icarus by
-`test/cosim/test_findings_probe.py`: all 31 programs give the recorded RTL
+`test/cosim/test_findings_probe.py`: all 36 programs give the recorded RTL
 values and the ISS matches the RTL on every key, pad edges included. Sweeps at scale on the fixed ISS (2026-09-24, the Mac mini, the generic
 netlist): the benchmark million (2,000,001-3,000,000, two threads) gives
 999,209 matches and 791 mismatches, all A1, with every verdict re-run on
 the CPU (`--classify both`: 0 disagreements); 3,000,001-7,000,000 gives
 3,055 A1 and 500,000 single-thread seeds (100,001-600,000) 253 A1, the A1
 counts of the earlier sweeps of the same seeds with nothing else; no new
-cause and no seed that mismatches only in the lanes. These ran before the
-recheck's changes, which leave every generated program as it was (the ISS
-with and without the `SSTART`/`SSTOP` clear agrees on every key on `gen.py`
-seeds 1-2,000 at one and two threads; the co-simulation's only host write
-comes before `align_start`).
+cause and no seed that mismatches only in the lanes. The same counts at the
+source of entry 24 (2026-09-25, after the recheck's changes and 24's, which
+leave every generated program as it was), where the ports also check out on
+the mini: `fastiss --lockstep` 0 divergent on 35,000 `gen.py` programs and
+15,000 random images, `--harness` 0 differ on 1,400,000 seeds, VecISS
+lockstep 0 divergent on 2,500 seeds.
 `test_cosim` on the RTL under Icarus matches the fixed ISS for the finding
 seeds 4656, 7212, 9294, 10285, 11796 (two threads) and 3759, 4128, 4728,
-10701, 10793 (one thread), and for the default 24.
+10701, 10793 (one thread), and for the default 24 (again at the source of
+entry 24, with the 36 directed programs).
 
 15. (lane-parallel netlist sweep, 23 of the 100,000 seeds; resolved
     2026-09-24) A `SIN` that pops the receive result register in the same
@@ -1152,6 +1159,144 @@ seeds 4656, 7212, 9294, 10285, 11796 (two threads) and 3759, 4128, 4728,
     configurations. `gen.py` and `fastgen.c` write `out_pin` 0..15 only, so
     no co-simulation reaches it (fastiss's random images do, in runs of the
     ISS against its ports only).
+
+24. (power-on audit: every ISS default against the RTL's reset value, by
+    source and by a register dump of the RTL under Icarus at TIME 0;
+    resolved 2026-09-25) The ISS's power-on state differs from the RTL
+    reset in one field, `SerState.msb_first` of both units. The RTL resets
+    `cfg_q <= 26'd0` (`src/tempo_ser.v:325`), so `msb_first = cfg_q[21]`
+    (`tempo_ser.v:116`) is 0, LSB first. Only `SCFG` writes bit 21 (`SSTOP`
+    clears bits 15, 16 and 18, `tempo_ser.v:334-342`), and neither the host
+    boot (IRQ_MASK, CTRL) nor a thread reset touches the unit: its only
+    reset is `rst`, and the serializer block takes no CSR and no `treset`
+    input, only `clk`, `rst`, `time_q`, `pins_q` and the unit bus
+    (`src/tempo_top.v:114-115`; NOTES-ser.md S10). The ISS started
+    `msb_first` at 1 (`tools/tempo/iss.py:166`; every other configuration
+    field at 0), VecISS took that default from `SerState`
+    (`lanes/iss_vec.py:235`) and `fastiss.c` set it in `reset_lane`. So a
+    unit used before its first `SCFG` ran MSB first on the ISS and LSB
+    first on the RTL: the k-th received bit went to index
+    `nbits-1-k` instead of `k` (`rx_widx`, `tempo_ser.v:249-251`), and a
+    word's first bit out was bit nbits-1 instead of bit 0 (`load_idx`,
+    `tempo_ser.v:201-204`). The dump (a scratch cocotb test booting the RTL
+    as the co-simulation does, 143 unit registers at TIME 0 beside
+    `iss_machine(..., 0)`) showed `cfg_q` 0x0 on the RTL and 0x200000 on the
+    ISS for both units. Its other differences are not observable or not
+    new: `clk_prev` (1 on the RTL at TIME 0 from the pulled-up uio[0], 0 on
+    the ISS; equal from TIME 1, and read only by a running slave), the
+    encoding of `tx_hold_nbits` and `rx_nbits` (nbits against the RTL's
+    nbits-1; neither is read before `SOUT` or the arming `SIN` writes it),
+    and PINS [18:16] under SpiHost (entry 17). ISA.md 4.7 gave no reset
+    value for the configuration (4.8 gives CRC's); it now says the
+    configuration resets to 0. ISS change (2026-09-25): `SerState.msb_first`
+    defaults to 0 (`iss.py:167`), VecISS takes it from `SerState` as before,
+    and `fastiss.c`'s `reset_lane` no longer sets it (`fastiss.REFERENCE`
+    re-recorded). No generated program reaches it: `gen.py` writes a unit's
+    `SCFG` before its `SPER`, `SSTART`, `SOUT` and `SIN` (`gen.py:376, 432,
+    438`; `fastgen.c:975, 1036, 1042`). Counted at run time on seeds
+    1-2,000 at one and two threads, the only serializer op before a unit's
+    first `SCFG` is `SSTOP`, which leaves bit 21 alone, and the ISS with
+    either default agrees on every key at halt + 2 and halt + 64 on those
+    4,000 programs. Directed reproducers (one thread, no stimulus, IRQ mask
+    0; `cosim_findings.F24_SRC`, `F24_TX_SRC`):
+
+        li r1, 255
+        pincfg r1           ; uio[7:0] outputs: pin 0 shows POUT bit 0
+        clrp 1
+        li r1, 0x800        ; SPER 8.0; no SCFG: in_pin 0, NRZ timeline, cfg_q 0
+        sper 1, r1
+        rdtime r1
+        addi r1, r1, 8
+        sstart 1, r1
+        sin r2, 1, 8        ; arm; word 1 = 0x00
+        setp 1              ; the first four bits of word 2 are 1
+        rdtime r4
+        waitt r4, 28
+        clrp 1              ; the last four are 0
+        sin r3, 1, 8        ; RTL 0xf (LSB first), ISS before the fix 0xf0 (MSB first)
+        sstat r5, 1
+        halt 0
+
+        li r1, 255
+        pincfg r1           ; uio[7:0] outputs
+        li r1, 0x800        ; SPER 8.0; no SCFG
+        sper 0, r1
+        li r2, 1
+        sout 0, r2, 8
+        li r3, 0x8002       ; tx_en, out_pin 2, NRZ timeline, LSB first
+        rdtime r1
+        addi r1, r1, 8
+        sstart 0, r1
+        waitt r1, 2         ; inside bit 0's cell
+        scfg 0, r3
+        waitt r1, 6
+        inp r4
+        andi r4, r4, 4      ; uio[2]: RTL 0x4 (bit 0 of 0x01), ISS before the fix 0 (bit 7)
+        sstat r5, 0
+        waitt r1, 72        ; the word over (its last boundary is r1 + 56)
+        halt 0
+
+    In the first, SER1 has never been configured and receives on pin 0,
+    driven by `POUT`: r3 0xf on the RTL, 0xf0 on the ISS before the fix; r2
+    0x0, r5 0x80010 and the pad edges (80, 0, 1) (112, 0, 0) the same on
+    both. In the second, SER0 sends 0x01 with no `SCFG`, and the `SCFG`
+    inside bit 0's cell connects it to uio[2]: r4 0x4 on the RTL (bit 0;
+    uio[2] edges (28, 2, 1) (32, 2, 0)), 0 on the ISS before the fix (bit 7;
+    no edge); r5 0x614 on both. Controls: an explicit `scfg u, r0` before
+    `SPER` gives 0xf and 0x4 on both (`F24_SCFG0`, `F24_TX_SCFG0`), and
+    `msb_first` set by `SCFG` 0xf0 on both (`F24_SCFG_MSB`). The RTL under
+    Icarus (`test_findings_probe.py`, calibrated to `align_start(0)`) and the
+    generic netlist give the recorded values, and the fixed ISS, VecISS and
+    `fastiss` match them on every key, pad edges included.
+
+25. (the power-on audit of 24, directed programs on the generic netlist and
+    the RTL under Icarus, 2026-09-25; open, not changed) A `CRCPOLY` before
+    a `CRCCFG` that changes the width. The RTL latches the polynomial
+    left-aligned at the width in force when `CRCPOLY` executes,
+    `poly_l <= wdata << shift_amt` (`src/tempo_crc.v:87-88`;
+    `shift_amt = 31 - width_m1`, `:32`), and `CRCCFG` writes only
+    `width_m1` (`:79-80`), so a later width change leaves `poly_l` where it
+    was. The ISS keeps the polynomial as written (`h_crcpoly`,
+    `tools/tempo/iss.py:837-838`) and aligns it to the current width at
+    every feed (`_crc_poly_aligned`, `iss.py:812-816`, used at `:846`);
+    VecISS (`lanes/iss_vec.py:1197, 1211`) and `fastiss.c` (`crc_align` in
+    `crc_feed`, `lanes/fastiss.c:834, 874`) do the same. The two agree
+    whenever the width has not changed since the `CRCPOLY`. `CRCINIT` is
+    aligned when it executes on both (`tempo_crc.v:82-83`, `iss.py:833`),
+    and the reset values are the same (width 32, poly 0, value 0, refin 0;
+    `tempo_crc.v:75-77`, `tempo_crc_block.v:55-56`, `iss.py:126-129`), so
+    24's one differing field stands: a CRC whose polynomial is written
+    before its first `CRCCFG` is this difference seen from power-on. ISA.md
+    3 gives `CRCPOLY rs` as "right-aligned, width bits" without saying
+    which width. Program (one thread, no stimulus, IRQ mask 0):
+
+        li r1, 7
+        crcpoly r1          ; at the power-on width 32: RTL poly_l = 0x7
+        li r1, 7
+        crccfg r1           ; width 8, refin 0
+        crcinit r0          ; value 0
+        li r2, 1
+        crcfeed r2, 8       ; the byte 0x01, MSB first
+        crcrd r3            ; RTL 0x0, ISS 0x7
+        halt 0
+
+    r3 0x0 on the RTL and the netlist (the polynomial sits below the width-8
+    window, so the value stays 0) and 0x7 on the ISS (CRC-8 of 0x01 with
+    polynomial 0x07); nothing else differs, pad edges included. The same
+    after a width change later in a program: `CRCCFG` width 8, `CRCPOLY`
+    0x21, `CRCCFG` width 16, `CRCINIT` 0, `CRCFEED` 0x01, 8 gives r3 0x2100
+    on the RTL and the netlist (`poly_l` 0x21000000) and 0x21 on the ISS.
+    Control: the first program with `CRCCFG` before `CRCPOLY` gives 0x7 on
+    both. An ISS whose `CRCPOLY` latches the aligned polynomial as the RTL
+    does gives the RTL's values on all three. No generated program reaches
+    it: `gen.py` writes `CRCCFG` immediately before `CRCPOLY` (`gen.py:340,
+    342`; `fastgen.c:922, 924`), and on seeds 1-2,000 at one and two threads
+    that ISS agrees with `iss.py` on every key at halt + 2 and halt + 64,
+    with no feed at which the two polynomials differ. Left open for the
+    owner: the fix would latch the aligned polynomial at `CRCPOLY` in
+    `iss.py`, VecISS and `fastiss.c` (`fastiss.REFERENCE` re-recorded) and
+    state the rule in ISA.md 3 and 4.8; the programs are not in
+    `cosim_findings.py`, whose reproducers the fixed ISS must match.
 
 A1. (generator artefact, 57 of the 100,000 seeds; not a model difference) A
     timed output (`SETPT`, `CLRPT`, `OUTT`) still queued at `HALT`, firing
