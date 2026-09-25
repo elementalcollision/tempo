@@ -576,6 +576,7 @@ typedef struct {
     int64_t cum[2][NCAT];
     /* generation state */
     int nlabel, depth, in_sub, used_timed;
+    int called_mask;                   /* A1: bit i set if subs[i] was reached by call_() */
     int64_t h2c_left, c2h_used, pop_left, push_left, loop_mult;
     uint64_t sig_known;
     int regs[6], nregs;                /* gen.REGS (loop() removes its counter) */
@@ -1358,7 +1359,9 @@ static void call_(gen_t *g, const int *subs, int nsubs)
 {
     if (nsubs == 0)
         return;
-    int sub = subs[ch(g, nsubs)];
+    int idx = (int)ch(g, nsubs);
+    int sub = subs[idx];
+    g->called_mask |= 1 << idx;
     if (rnd(g) < 0.3) {
         int rx = REG();
         E2(OP_LILAB, rx, sub);
@@ -1393,20 +1396,49 @@ static void generate(gen_t *g)
             body -= 1;
         }
     }
-    if (g->used_timed) {
+    int drain_emitted = g->used_timed;
+    if (drain_emitted) {
         int rt = REG();
         E1(OP_RDTIME, rt);
         E2(OP_WAITT, rt, 64);
     }
+    int halt_index = g->nlines;
     E1(OP_HALT, ri(g, 0, 255));
+    /* A1: simple() doesn't gate timed/watch on in_sub, so a subroutine can
+     * queue a timed output too, but subroutine bodies are only generated
+     * here, after the check above and after HALT is already emitted. Track
+     * each sub's own used_timed and, once we know whether a *called* one
+     * queued anything, splice a drain before the already-emitted HALT.
+     * Fixed register (r1, not REG()) so this draws nothing extra and can't
+     * perturb any later random content -- mirrors gen.py's Gen.generate(). */
+    int sub_timed[2] = {0, 0};
     for (int i = 0; i < nsubs; i++) {
         E1(OP_LABEL, subs[i]);
         g->in_sub = 1;
         g->depth += 1;
+        int outer_timed = g->used_timed;
+        g->used_timed = 0;
         block(g, ri(g, 1, 4));
+        sub_timed[i] = g->used_timed;
+        g->used_timed = outer_timed || g->used_timed;
         g->depth -= 1;
         g->in_sub = 0;
         E0(OP_RET);
+    }
+    if (!drain_emitted) {
+        int need = 0;
+        for (int i = 0; i < nsubs; i++)
+            if ((g->called_mask & (1 << i)) && sub_timed[i])
+                need = 1;
+        if (need) {
+            if (g->nlines + 2 > MAXLINES)
+                fg_fail(g->r.jb, FG_UNSUPPORTED);
+            memmove(&g->lines[halt_index + 2], &g->lines[halt_index],
+                    (size_t)(g->nlines - halt_index) * sizeof(line_t));
+            g->lines[halt_index] = (line_t){OP_RDTIME, 1, 0, 0, 0};
+            g->lines[halt_index + 1] = (line_t){OP_WAITT, 1, 64, 0, 0};
+            g->nlines += 2;
+        }
     }
 }
 
@@ -1447,6 +1479,7 @@ static void gen_init(gen_t *g, const fg_opts_t *o, fg_jmp_t *jb)
     g->depth = 0;
     g->in_sub = 0;
     g->used_timed = 0;
+    g->called_mask = 0;
     g->h2c_left = o->h2c_words;
     g->c2h_used = 0;
     if (o->quota) {

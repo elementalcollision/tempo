@@ -117,7 +117,7 @@ _KW_BITS = {"pins": 1 << 0, "time_ops": 1 << 1, "mem": 1 << 2, "fifo": 1 << 3, "
 # brought up to date, python -m lanes.fastgen --check passes, and the values printed by
 # python -m lanes.fastgen --fingerprint are recorded here (README).
 REFERENCE = {
-    "test/cosim/gen.py": "129ad1bd5388fb8b",
+    "test/cosim/gen.py": "f4ba95596a0fe4bc",
     "tools/tempo/asm.py": "8cb5c4afb7b367da",
     "tools/tempo/isa.py": "959ab22e8ef873ca",
     "test/cosim/common.py:make_program,T1_ORG,DATA_WORD0": "a43181b313ea3886",

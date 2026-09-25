@@ -230,8 +230,10 @@ def test_load_many_mlx_errors(prog, packets):
 
 
 def test_run_main_same_both_ways(tmp_path, monkeypatch):
-    """run.main (CPU backend, one 64-lane word, seed 1941 mismatching): every result field is the
-    same loading lane by lane (LANES_LOAD_MANY=0) and in batches."""
+    """run.main (CPU backend, one 64-lane word, seed 1941 once mismatching --
+    the A1 artefact, fixed 2026-09-25, so every seed here now matches): every
+    result field is the same loading lane by lane (LANES_LOAD_MANY=0) and in
+    batches."""
     from lanes import run
     out = {}
     for flag in ("0", "1"):
@@ -241,7 +243,7 @@ def test_run_main_same_both_ways(tmp_path, monkeypatch):
                   "--out", str(tmp_path / flag), "--json", str(js)])
         out[flag] = json.loads(js.read_text())
     a, b = out["0"], out["1"]
-    assert 1941 in a["mismatched"] and a["matched"] > 70
+    assert a["mismatched"] == [] and a["matched"] == 80
     for k in ("seeds", "matched", "long", "errors", "diffs", "categories", "coverage", "iss_lane_cycles",
               "netlist_useful_lane_cycles"):
         assert a[k] == b[k], k

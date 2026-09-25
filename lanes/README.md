@@ -33,7 +33,7 @@ section 8); the existing sweeps keep running as they are.
 | `readout.py` | The compared state of a lane as a fixed 284-word vector, extracted for thousands of lanes at once. |
 | `events.py` | The per-lane pad-edge fingerprint: a splitmix64 rolling hash of (TIME, pin, level) plus a count. |
 | `run.py` | The harness (below). |
-| `whatif.py` | Classifies a mismatching seed against the known causes (below): the ISS at the co-simulation's post-halt window and at a longer one, for the generator artefact A1 (findings 15 to 18 were ISS subclasses here until iss.py took their fixes; a finding under investigation gets one the same way); `verdict` runs each Machine class once for both its windows (halt + 2 read from a copy, then on to halt + post), exactly the separate runs. `classify_many` re-runs up to 256 seeds in the lanes of one CPU netlist, each read out in the cycle it finishes (exactly what a one-lane run reads); `vector_verdict` classifies from a lane's readout vector instead. |
+| `whatif.py` | Classifies a mismatching seed against the known causes (below): the ISS at the co-simulation's post-halt window of 2, currently the only variant (`base`) since the 2026-09-25 generator fix retired A1 (findings 15 to 18 and A1 were ISS/generator subclasses here until their fixes landed; a finding under investigation gets one the same way, one variant at halt + 2 and one at halt + post); `verdict` runs each Machine class once for both its windows (halt + 2 read from a copy, then on to halt + post), exactly the separate runs. `classify_many` re-runs up to 256 seeds in the lanes of one CPU netlist, each read out in the cycle it finishes (exactly what a one-lane run reads); `vector_verdict` classifies from a lane's readout vector instead. |
 | `sweep.py` | A long unattended run: every block of seeds streams through one program supply and one netlist loop (`run.Stream`), mismatches are classified in the background as they come, one JSON report per block and a running report listing the seeds with a new cause. `--classify vector\|cpu\|both` says whether a verdict comes from the readout vector the lane was harvested with or from a CPU re-run (below). |
 | `fleet.py` | One sweep over several machines (this one and the mini over ssh), streamed: each machine runs one long `lanes.sweep` that takes whole blocks as the fleet hands them out (`--assign-dir`), kept a few blocks ahead, so every pipeline fills and drains once per run and a slower machine takes fewer blocks; the reports are fetched and merged. `LANES_FASTASM`, `LANES_FASTGEN` and `LANES_FASTISS` reach every host's sweep, and the merged report lists each host's supply workers by ISS engine (`iss_engines`). |
 | `mutation.py` | M6: every mutant of `test/mutation/campaign.py` synthesized to its own netlist and run against thousands of programs. |
@@ -116,14 +116,20 @@ at the end with the whole schedule. A mismatching seed is saved as
 `fail_seed<N>.s` and re-run scalar (scalar ISS against one CPU netlist lane
 keeping its edge list), which names the first differing edge.
 
-`whatif.py` then sorts mismatches by cause: re-run scalar, a seed that
-matches with a longer ISS post-halt window is **A1** (a generator artefact:
-a timed output still queued at HALT, see VERIFICATION.md section 8), and
-anything else is **new** and needs a human (`trace.py`, then `test/cosim` on
-the RTL to confirm, then a new entry in VERIFICATION.md and a new variant in
+`whatif.py` then sorts mismatches by cause: re-run scalar, anything that
+does not match **base** (the ISS at the co-simulation's own post-halt window
+of 2) is **new** and needs a human (`trace.py`, then `test/cosim` on the RTL
+to confirm, then a new entry in VERIFICATION.md and a new variant in
 `whatif.py`: a Machine subclass modelling the finding until the ISS takes
 the fix, as findings 15-18 were, F15 to F17, until iss.py took their fixes
-on 2026-09-24). The re-run's netlist side is ~95% of the cost, and
+on 2026-09-24). **A1** (a generator artefact: a timed output still queued at
+HALT, matching only with a longer ISS post-halt window, VERIFICATION.md
+section 8) was classified the same way, a variant here, until the 2026-09-25
+fix went into the generator itself instead of widening the ISS's window
+(`test/cosim/gen.py`, `lanes/fastgen.c`: a called subroutine's queued timed
+output now gets the drain too); A1 is retired from `VARIANTS`, so a mismatch
+of that shape is now reported `new`, a finding, like any other. The re-run's
+netlist side is ~95% of the cost, and
 a CPU netlist cycle costs about as much for 64 lanes as for one, so seeds are
 classified in chunks sharing one netlist (`classify_many`): the 1,095
 mismatches of a million seeds take 18 s instead of 390 s on 16 cores, with the
@@ -242,9 +248,11 @@ vector.
 | M6 | the RTL mutation catalogue (`test/mutation/campaign.py`) and gate-level stuck-at faults at scale | 33 of the 45 mutants that change the netlist killed with ~4,094 programs each (the campaign's 6-seed co-simulation: 7); the survivors are host-side paths, r0 writes, reset timing, one equivalent mutant and two generator gaps. 4,096 stuck-at faults, one per 32-lane group of one netlist: 74.7% (generic) / 75.8% (signoff, v0.2; 76.4% on v0.3, 2026-09-24) detected with 256 programs each (VERIFICATION.md 4b) |
 
 The counts by cause above were made before `iss.py` took the fixes of
-findings 15-18 (2026-09-24, VERIFICATION.md section 8). The seeds that
-section names for them match on the fixed ISS, and A1 is the only known
-cause left. On the fixed ISS (the mini, repeated on 2026-09-25 with findings 24, 25 and 26, the same counts each time): the benchmark million gives 999,209 matches and 791 A1 (`--classify both`, 0 disagreements), 3,000,001-7,000,000 gives 3,055 A1 and 500,000 single-thread seeds 253 A1, the A1 counts of the earlier sweeps of the same seeds with nothing else. The ports at that source, on the mini: `fastiss --lockstep` 0 divergent on 20,000 two-thread and 10,000 one-thread gen.py programs, 5,000 at time0 1 and 15,000 random images; `--harness` 0 differ on 1,400,000 seeds; VecISS lockstep 0 divergent on 2,500 seeds (2.7 M lane-cycles).
+findings 15-18 (2026-09-24, VERIFICATION.md section 8) and before the
+generator took the fix of A1 (2026-09-25, section 8). The seeds section 8
+names for 15-18 and for A1 all match on the fixed ISS / generator, and
+`lanes/whatif.py`'s `VARIANTS` now has no cause left besides `base`. On the
+fixed ISS (the mini, repeated on 2026-09-25 with findings 24, 25 and 26, the same counts each time): the benchmark million gives 999,209 matches and 791 A1 (`--classify both`, 0 disagreements), 3,000,001-7,000,000 gives 3,055 A1 and 500,000 single-thread seeds 253 A1, the A1 counts of the earlier sweeps of the same seeds with nothing else. The ports at that source, on the mini: `fastiss --lockstep` 0 divergent on 20,000 two-thread and 10,000 one-thread gen.py programs, 5,000 at time0 1 and 15,000 random images; `--harness` 0 differ on 1,400,000 seeds; VecISS lockstep 0 divergent on 2,500 seeds (2.7 M lane-cycles). With A1 fixed in the generator (the mini, 2026-09-25) the same three sweeps match on every seed: 1,000,000 (`--classify both`), 4,000,000 and 500,000 matches, no mismatch; `fastgen --check` 0 mismatches on 300,000 seeds, `fastiss --lockstep` 0 divergent on 30,000 programs, `--harness` 0 differ on 1,300,000 seeds, VecISS lockstep 0 divergent on 2,000 seeds. With A1 retired, `VARIANTS` names no cause besides `base`, so `--classify vector`'s "trust a known cause, sample-check it later" shortcut is currently unreachable: every mismatch, in every mode, now gets a full CPU cross-check (a change in cost, not in correctness -- with the generator fixed, a real mismatch should not occur, so there is nothing left it would have been trusted to skip).
 
 Throughput (M5 Max, 18 cores; the mini is an M4 Pro):
 
@@ -706,9 +714,10 @@ wrong TIMEOUT is re-run on the scalar ISS with the whole schedule anyway.
 What the netlist cannot see is (1) a fastiss error that reproduces an RTL
 divergence on the same seed and field, hiding a finding: a port checked
 against iss.py cycle by cycle would have to go wrong in exactly the RTL's
-way, and the per-block counts of the known causes would move (~1,120 per
-million before iss.py took the fixes of findings 15-18, ~790 of them A1, now
-the only known cause); and (2) the coverage counters, which nothing
+way, and any other fastiss error shows up as a mismatch, which the sweeps
+no longer expect at all (~1,120 per million before iss.py took the fixes
+of findings 15-18, ~790 of them A1, none since the 2026-09-25 generator
+fix of A1); and (2) the coverage counters, which nothing
 downstream compares. A sample cannot check those cheaply either: they are
 sums over all lanes, one program's share is not separable, and
 recomputing it means

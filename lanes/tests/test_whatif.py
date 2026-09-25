@@ -1,7 +1,10 @@
-"""The mismatch classifier names the known causes (VERIFICATION.md section 8):
-seed 1941 is the A1 artefact (a timed output still queued at HALT); 5 matches
-outright, and so do 4656 and 10285 (findings 15 and 16) now that iss.py has
-the fixes of findings 15-18."""
+"""The mismatch classifier names the known causes (VERIFICATION.md section 8).
+5 matches outright, and so do 4656 and 10285 (findings 15 and 16) now that
+iss.py has the fixes of findings 15-18; 1941 and 3846 used to be the A1
+artefact (a timed output still queued at HALT) and now match too, since the
+2026-09-25 fix (gen.py/fastgen.c drain a called subroutine's queued timed
+output before HALT) -- A1 is retired from lanes/whatif.py's VARIANTS, so a
+mismatch of that shape would now come out "new"."""
 
 import pytest
 
@@ -16,7 +19,7 @@ from tools.tempo.tests import cosim_findings as CF
 pytestmark = pytest.mark.skipif(not can_load("generic"), reason=REASON)
 
 
-@pytest.mark.parametrize("seed,cause", [(1941, "A1"), (4656, "base"), (5, "base")])
+@pytest.mark.parametrize("seed,cause", [(1941, "base"), (3846, "base"), (4656, "base"), (5, "base")])
 def test_classify(seed, cause):
     prog = load_program("generic")
     got, diffs = whatif.classify(prog, make_job((seed, 60, 3, 2, None)))
@@ -157,7 +160,7 @@ def _cases():
     return out
 
 
-CAUSES = {"1941": "A1", "3846": "A1", "4656": "base", "10285": "base", "5": "base",
+CAUSES = {"1941": "base", "3846": "base", "4656": "base", "10285": "base", "5": "base",
           "F15_SRC": "base", "F16_SRC": "base", "F17_WATCH": "base", "F17_INP": "base", "F18_SRC": "base"}
 DELAYS = (0, 63, 255)                  # cycles after DONE: the CPU backend's worst harvest delay, the GPU's
 
@@ -214,36 +217,49 @@ def _flip_r1(got):
     return bad
 
 
-X = (("X", _R1Flipped, 2), ("X+A1", _R1Flipped, None))
+X = (("X", _R1Flipped, 2), ("X2", _R1Flipped, None))    # a second what-if needing the full window, as A1 once did
+
+
+# to-halt ISS runs verdict() makes when it tries every variant: Machine once (at
+# halt + 2); with X, _R1Flipped once more, going on from halt + 2 to a longer
+# window and run afresh for one shorter than a window already read (post 1)
+RUNS = {((), 1): 1, ((), 2): 1, ((), 64): 1, (X, 1): 3, (X, 2): 2, (X, 64): 2}
 
 
 @pytest.mark.parametrize("extra", [(), X], ids=["variants", "with_whatif"])
 @pytest.mark.parametrize("post", [1, 2, 64])
 def test_verdict_shares_runs_exactly(stepped, post, extra, monkeypatch):
     """verdict() gives _verdict's cause and diffs (one ISS run per variant) on
-    every case, and on a perturbed result that makes it try every variant; it
-    runs each Machine class once (a post-halt window below 2 gets a run of its
-    own), also with a what-if class added to VARIANTS."""
+    every case, and on a perturbed result that makes it try every variant:
+    the ISS runs of RUNS and no more, also with a what-if class added to
+    VARIANTS."""
     monkeypatch.setattr(whatif, "VARIANTS", whatif.VARIANTS + extra)
-    classes = len({cls for _, cls, _ in whatif.VARIANTS})
     for name, job, sch, got, _ in stepped:
         for g in (got, _flip_r1(got), _perturbed(got)):
             runs = whatif.IssRuns(job, sch, 0, post)
             v = whatif.verdict(job, sch, g, 0, post, runs)
             assert v == whatif._verdict(job, sch, g, 0, post), (name, post)
         assert v[0] == "new"
-        assert runs.runs == classes * (2 if post < 2 else 1)
+        assert runs.runs == RUNS[extra, post]
     if post == 64:
         assert {name: whatif.verdict(job, sch, got, 0, 64)[0] for name, job, sch, got, _ in stepped} == CAUSES
         if extra:
+            # every real case here already matches "base" at halt + 2 (A1 is retired: gen.py/
+            # fastgen.c now drain a called subroutine's queued timed output before HALT, so
+            # nothing real needs the longer window any more), so an r1 flip on top always
+            # resolves at the near synthetic variant ("X"); the far one (X2, post=None -> the
+            # full window) is exercised directly by test_iss_runs_snapshot_then_continue.
             assert ({name: whatif.verdict(job, sch, _flip_r1(got), 0, 64)[0] for name, job, sch, got, _ in stepped}
-                    == {n: "X+A1" if c == "A1" else "X" for n, c in CAUSES.items()})
+                    == {n: "X" for n in CAUSES})
 
 
 def test_iss_runs_snapshot_then_continue(stepped, monkeypatch):
     """IssRuns' halt + 2 state (read from a copy) and the state after going on
     to halt + 64 equal separate iss_run_with runs, for every Machine class,
-    edge lists included."""
+    edge lists included; asking for a window a class is not registered at
+    (VARIANTS + X) costs a fresh run instead of continuing one (Machine is
+    only ever registered at 2 now that A1, which also registered it at the
+    wide window, is retired; _R1Flipped still is, via X/X2)."""
     monkeypatch.setattr(whatif, "VARIANTS", whatif.VARIANTS + X)
     for name, job, sch, _, _ in stepped:
         for cls in (whatif.Machine, _R1Flipped):
@@ -251,7 +267,8 @@ def test_iss_runs_snapshot_then_continue(stepped, monkeypatch):
             for w in (2, 64):
                 assert runs.state(cls, w) == whatif.iss_run_with(cls, job.words, job.h2c, 0, job.threads, sch,
                                                                  job.irq_mask, w), (name, cls.__name__, w)
-            assert runs.runs == 1
+            registered = {p if p is not None else 64 for _, c, p in whatif.VARIANTS if c is cls}
+            assert runs.runs == (1 if {2, 64} <= registered else 2), (name, cls.__name__)
 
 
 def test_vector_verdict_after_done(stepped):
@@ -311,10 +328,10 @@ def test_cpu_verdict_reuses_the_vector_verdicts_runs(stepped):
 def test_verdict_tuple():
     """classify's Verdict equals, unpacks and pickles as the plain (cause, diffs), with .got beside it."""
     import pickle
-    v = whatif.Verdict("A1", ["x"], {"pout": 1})
-    assert v == ("A1", ["x"]) and tuple(v) == ("A1", ["x"]) and v.got == {"pout": 1}
+    v = whatif.Verdict("X", ["x"], {"pout": 1})
+    assert v == ("X", ["x"]) and tuple(v) == ("X", ["x"]) and v.got == {"pout": 1}
     cause, diffs = v
-    assert (cause, diffs) == ("A1", ["x"])
+    assert (cause, diffs) == ("X", ["x"])
     w = pickle.loads(pickle.dumps(v))
     assert w == v and w.got == v.got and whatif.Verdict("new", []).got is None
 

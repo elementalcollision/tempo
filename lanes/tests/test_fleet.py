@@ -8,12 +8,14 @@ from lanes import fleet, sweep
 
 
 def test_fleet_streams_blocks_to_two_hosts(tmp_path):
+    """Seed 1941 in this range used to be the A1 artefact; the 2026-09-25
+    generator fix means every seed here now matches."""
     rc = fleet.main(["--start", "1921", "--blocks", "4", "--block", "32", "--ahead", "1", "--poll", "0.5",
                      "--host", "local:2", "--host", "local2:2", "--out", str(tmp_path), "--",
                      "--backend", "cpu", "--lanes", "64", "--iss-lanes", "64", "--classify-workers", "1"])
     assert rc == 0
     rep = json.loads((tmp_path / "fleet_report.json").read_text())
-    assert rep["seeds"] == 128 and rep["total"] == {"seeds": 128, "matched": 127, "cause:A1": 1}
+    assert rep["seeds"] == 128 and rep["total"] == {"seeds": 128, "matched": 128}
     assert sorted(r["host"] for r in rep["segments"]) == ["local", "local2"]
     assert sum(r["blocks"] for r in rep["segments"]) == 4 and all(r["rc"] == 0 for r in rep["segments"])
     assert rep["new"] == [] and rep["errors"] == [] and rep["incomplete_blocks"] == {}
@@ -48,7 +50,7 @@ def test_sweep_from_assignment_files(tmp_path):
                      "--out", str(tmp_path)])
     assert rc == 0
     rep = json.loads((tmp_path / "sweep_report.json").read_text())
-    assert rep["blocks_done"] == 2 and rep["total"] == {"seeds": 64, "matched": 63, "cause:A1": 1}
+    assert rep["blocks_done"] == 2 and rep["total"] == {"seeds": 64, "matched": 64}
     assert sorted(p.name for p in tmp_path.glob("generic_*.json")) == ["generic_t2_l60_1921-1952.json",
                                                                       "generic_t2_l60_1953-1984.json"]
 
@@ -98,7 +100,7 @@ def test_sweep_idle_with_classification_pending(tmp_path):
     import time
     d = tmp_path / "assign"
     d.mkdir()
-    (d / "assign-000001.json").write_text(json.dumps({"blocks": [0]}))       # 1921-1952: 1941 is A1
+    (d / "assign-000001.json").write_text(json.dumps({"blocks": [0]}))       # 1921-1952: 1941 was A1
     p = subprocess.Popen([sys.executable, "-m", "lanes.sweep", "--start", "1921", "--blocks", "2", "--block", "32",
                           "--assign-dir", str(d), "--backend", "cpu", "--lanes", "64", "--workers", "1",
                           "--iss-lanes", "64", "--classify-workers", "1", "--out", str(tmp_path)],
@@ -121,7 +123,7 @@ def test_sweep_idle_with_classification_pending(tmp_path):
         if p.poll() is None:
             p.kill()
     rep = json.loads((tmp_path / "sweep_report.json").read_text())
-    assert rep["blocks_done"] == 2 and rep["total"] == {"seeds": 64, "matched": 63, "cause:A1": 1}
+    assert rep["blocks_done"] == 2 and rep["total"] == {"seeds": 64, "matched": 64}
 
 
 def test_merge_classify_summaries(tmp_path):

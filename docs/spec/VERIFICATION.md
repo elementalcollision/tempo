@@ -145,14 +145,19 @@ netlist lane keeping its edge list) and classified against the known causes
 (`lanes/whatif.py`). All 20 mismatching seeds checked with `test_cosim` on
 the RTL under Icarus fail there with the same diff. The counts by cause below
 were made before the ISS took the fixes of findings 15-18 (2026-09-24,
-section 8); since then the generator artefact A1 is the only known cause,
-and the seeds section 8 names for 15-18 match. Sweeps at scale on the fixed ISS (2026-09-24, the Mac mini, the generic
+section 8) and before the generator took the fix of A1 (2026-09-25, section
+8); since then the seeds section 8 names for 15-18 and for A1 all match, and
+A1 (a generator artefact, not a model difference) no longer has a live cause
+in `lanes/whatif.py`'s `VARIANTS` -- a mismatch of its old shape is reported
+`new`. Sweeps at scale on the fixed ISS (2026-09-24, the Mac mini, the generic
 netlist): the benchmark million (2,000,001-3,000,000, two threads) gives
 999,209 matches and 791 mismatches, all A1, with every verdict re-run on
 the CPU (`--classify both`: 0 disagreements); 3,000,001-7,000,000 gives
 3,055 A1 and 500,000 single-thread seeds (100,001-600,000) 253 A1, the A1
 counts of the earlier sweeps of the same seeds with nothing else; no new
-cause and no seed that mismatches only in the lanes.
+cause and no seed that mismatches only in the lanes. With the generator's
+fix of A1 (2026-09-25) the same three sweeps match on every seed:
+1,000,000, 4,000,000 and 500,000 matches, no mismatch.
 
 * 10,000 seeds (two threads, all categories, stimulus, random `IRQ_MASK`),
   4,096 CPU lanes, on the mini: 9,992 match; the 8 mismatches are 5 × A1 and
@@ -546,7 +551,7 @@ threads still matched. Eight of the 28 were re-run on the RTL with
 `test_cosim` (`COSIM_THREADS=1`) and failed there with the same diffs (on
 the ISS before the fixes).
 
-Entries 15-18 are resolved (2026-09-24); A1 stays open. `tools/tempo/iss.py`
+Entries 15-18 are resolved (2026-09-24); A1 is resolved 2026-09-25 (below). `tools/tempo/iss.py`
 takes the changes of 15, 16 (receive and, found since, transmit) and 18, and
 `Machine.align_start` gives the co-simulation's start state of 17; its ports
 take the same changes, `lanes/iss_vec.py` (VecISS, lockstep-identical) and
@@ -583,7 +588,14 @@ and their controls are in `tools/tempo/tests/cosim_findings.py`, run on the
 ISS by `tools/tempo/tests/test_iss_cosim_findings.py`, on the generic
 netlist by `lanes/tests/test_whatif.py` and on the RTL under Icarus by
 `test/cosim/test_findings_probe.py`: all 55 programs give the recorded RTL
-values and the ISS matches the RTL on every key, pad edges included. Sweeps at scale on the fixed ISS (2026-09-24, the Mac mini, the generic
+values and the ISS matches the RTL on every key, pad edges included.
+
+A1 (a timed output still queued at HALT) is resolved 2026-09-25 in the
+generator rather than the ISS: a subroutine's queued timed output now gets
+the drain before `HALT` too (entry A1 below), and `lanes/whatif.py` no
+longer forgives the shape, so a mismatch like it is reported `new`.
+
+Sweeps at scale on the fixed ISS (2026-09-24, the Mac mini, the generic
 netlist): the benchmark million (2,000,001-3,000,000, two threads) gives
 999,209 matches and 791 mismatches, all A1, with every verdict re-run on
 the CPU (`--classify both`: 0 disagreements); 3,000,001-7,000,000 gives
@@ -596,12 +608,18 @@ also check out on the mini each time (and `fastgen --check` 0 mismatches on
 300,000 seeds after each `isa.py` change, 25 and 26): `fastiss --lockstep`
 0 divergent on 35,000 `gen.py` programs and 15,000 random images,
 `--harness` 0 differ on 1,400,000 seeds, VecISS lockstep 0 divergent on
-2,500 seeds.
+2,500 seeds. With A1 fixed in the generator (2026-09-25, on the mini) the
+same three sweeps match on every seed (1,000,000 with `--classify both`,
+4,000,000 and 500,000: no mismatch), `fastgen --check` gives 0 mismatches
+on 300,000 seeds, `fastiss --lockstep` 0 divergent on 30,000 programs,
+`--harness` 0 differ on 1,300,000 seeds and VecISS lockstep 0 divergent on
+2,000 seeds.
 `test_cosim` on the RTL under Icarus matches the fixed ISS for the finding
 seeds 4656, 7212, 9294, 10285, 11796 (two threads) and 3759, 4128, 4728,
 10701, 10793 (one thread), and for the default 24 (again at the sources of
 entries 24, 25 and 26, with the directed programs of each: 36, 45, then
-55).
+55), and with A1 fixed in the generator (2026-09-25) for the default 24, the
+55 directed programs and the 15 former A1 seeds of entry A1.
 
 15. (lane-parallel netlist sweep, 23 of the 100,000 seeds; resolved
     2026-09-24) A `SIN` that pops the receive result register in the same
@@ -1515,20 +1533,40 @@ entries 24, 25 and 26, with the directed programs of each: 36, 45, then
     destination-less unit op with rd != 0 (and 10,487 undefined encodings).
     `fastiss`'s random images reach both.
 
-A1. (generator artefact, 57 of the 100,000 seeds; not a model difference) A
-    timed output (`SETPT`, `CLRPT`, `OUTT`) still queued at `HALT`, firing
-    after the ISS's window. `test/cosim/gen.py:23` says "timed outputs are
-    drained with a final `WAITT` before `HALT`", but `gen.py:719` decides
-    whether to emit the drain (`rdtime rt; waitt rt, 64`) from
-    `self.used_timed` when the main body ends, and the subroutines are
-    generated after the `halt` line (`gen.py:724-730`). A thread whose timed
-    outputs are all in subroutines gets no drain and halts with an output
-    queued 20-50 cycles ahead. `iss_run` stops two cycles after the last
-    `HALT` (`test/cosim/common.py:166`, `m.run(2)`), while the RTL harness
-    (and the netlist lane) keep recording until the STATUS poll sees the
-    halt, fire the output at its target TIME and show a different final
-    POUT, plus the pad edges one cycle later when a pin changes (seeds 1941,
-    3846, 6432, 7359, 8721 were the first). The unchanged ISS run 64 cycles
-    past the halt matches on every key in all 57. Fix: set `used_timed` while
-    generating the subroutines (or emit the drain unconditionally), or give
-    `iss_run` a post-halt window as long as the RTL's.
+A1. (generator artefact, 57 of the 100,000 seeds; not a model difference;
+    resolved 2026-09-25) A timed output (`SETPT`, `CLRPT`, `OUTT`) still
+    queued at `HALT`, firing after the ISS's window. `test/cosim/gen.py:23`
+    said "timed outputs are drained with a final `WAITT` before `HALT`", but
+    `gen.py:719` decided whether to emit the drain (`rdtime rt; waitt rt,
+    64`) from `self.used_timed` when the main body ended, and the
+    subroutines were generated after the `halt` line (`gen.py:724-730`,
+    line numbers before the fix). A
+    thread whose timed outputs are all in subroutines gets no drain and
+    halts with an output queued 20-50 cycles ahead. `iss_run` stops two
+    cycles after the last `HALT` (`test/cosim/common.py:166`, `m.run(2)`),
+    while the RTL harness (and the netlist lane) keep recording until the
+    STATUS poll sees the halt, fire the output at its target TIME and show a
+    different final POUT, plus the pad edges one cycle later when a pin
+    changes (seeds 1941, 3846, 6432, 7359, 8721 were the first). The
+    unchanged ISS run 64 cycles past the halt matches on every key in all
+    57. Generator fix (2026-09-25, in the generator rather than a wider ISS
+    window, so a mismatch of this shape stays a finding): `Gen.generate()`
+    tracks each subroutine's own `used_timed` (saved and restored around its
+    `block()` call) and, once every subroutine is generated, whether a
+    *called* one queued a timed write that the top-level check could not see
+    coming; if so and the top level did not already emit a drain, a
+    fixed-register `rdtime r1` / `waitt r1, 64` (not `self.reg()`, so the fix
+    draws no extra randomness) is spliced in front of the already-emitted
+    `HALT`. Every program that never needed the drain is byte-for-byte
+    unchanged (seeds 1-20,000, both thread modes: 1.2% of one-thread and
+    3.6% of two-thread programs change, all and only the ones a called
+    subroutine queued a timed write in); the 5 seeds above, 5 more
+    two-thread A1 seeds (10064, 11353, 15292, 17120, 17194) and 5 one-thread
+    ones found by the same scan (1583, 3564, 3773, 7285, 9244) now match at
+    the co-simulation's normal post-halt window of 2, on the generic netlist
+    (pad-edge hash included) and on the RTL under Icarus (`test_cosim`, the
+    mini). The sweeps that gave 791, 3,055 and 253 A1 (section 3) now match
+    on every seed. `lanes/fastgen.c` mirrors
+    the fix (`fastgen.REFERENCE` re-recorded); `lanes/whatif.py` retires the
+    A1 variant from `VARIANTS`, so a mismatch of this shape is now reported
+    `new` rather than the known, forgiven cause it used to be.

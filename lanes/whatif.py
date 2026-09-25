@@ -5,17 +5,29 @@ A mismatch is re-run scalar with the whole schedule: one CPU netlist lane
 (the reference, keeping its edge list) against
 
     base   cosim.common.iss_run as test_cosim runs it (post-halt window 2)
-    A1     the same ISS with a post-halt window as long as the netlist's:
-           a timed output still queued at HALT (a generator artefact, not a
-           model disagreement) matches then
 
 The first variant that matches the netlist on every key names the cause;
 "new" means none does and the seed needs a human. Findings 15-18 were
 variants here (F15Machine, F16Machine, F17Machine) until tools/tempo/iss.py
 took their fixes (17 in Machine.align_start, the co-simulation's start
-state); their seeds now match (base). A finding under investigation is
-handled the same way: a Machine subclass here, one variant at halt + 2 and
-one at halt + post, until the ISS takes the fix.
+state); their seeds now match (base). A1 (a timed output still queued at
+HALT: matched only with a post-halt window as long as the netlist's) was a
+variant here the same way, until the 2026-09-25 fix went into the generator
+itself (test/cosim/gen.py, lanes/fastgen.c: a called subroutine's queued
+timed output now gets the drain too, not only one the main body queued
+directly) instead of widening the ISS's window -- VERIFICATION.md section 8.
+A1 is retired from VARIANTS, not kept as a dead entry: keeping it would have
+a genuine A1-like mismatch (a real regression of the fixed generator, or of
+the drain window itself) still classify as the known, forgiven "A1" instead
+of "new", which defeats the point of fixing it in the generator. A seed
+classified "A1" in a report from before the fix is unaffected by this: no
+code here parses or validates the cause string of a report already on disk
+(sweep.py only special-cases "base"/"new"/"error"), so old reports remain
+exactly as readable as they always were; only a *new* classification of an
+A1-like mismatch now comes out "new" rather than "A1". A finding under
+investigation is handled the same way: a Machine subclass here, one variant
+at halt + 2 and one at halt + post, until the ISS (or, for a generator
+artefact like A1, the generator) takes the fix.
 
 The netlist lane is ~95% of the cost of classifying a seed (a scalar netlist
 cycle costs about as much for 64 lanes as for one), so classify_many runs up
@@ -82,7 +94,7 @@ def iss_run_with(cls, words, h2c, time0, threads, schedule, irq_mask, post=2):
     return cmp.from_iss_state(iss_state(m))
 
 
-VARIANTS = (("base", Machine, 2), ("A1", Machine, None))
+VARIANTS = (("base", Machine, 2),)
 
 
 BATCH = 256          # seeds per CPU netlist in classify_many (4 x 64 lanes)
