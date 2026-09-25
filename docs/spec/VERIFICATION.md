@@ -574,11 +574,15 @@ power-on state against the RTL's reset values (2026-09-25) found both
 serializers starting MSB first where the RTL's configuration resets to 0,
 resolved the same way (entry 24), and one CRC difference that a program can
 also meet from power-on, a `CRCPOLY` before a `CRCCFG` that changes the
-width, recorded and left open (entry 25). The directed reproducers
+width, resolved the same way with two more found next to it, a
+`CRCFEED` n outside 1..8 and a CRC op with f = 1 (entry 25); the review of
+that fix found the same f = 1 corner on the other mnemonics defined with
+f = 0 only and a non-zero rd on unit ops without a destination, recorded
+and left open (entry 26). The directed reproducers
 and their controls are in `tools/tempo/tests/cosim_findings.py`, run on the
 ISS by `tools/tempo/tests/test_iss_cosim_findings.py`, on the generic
 netlist by `lanes/tests/test_whatif.py` and on the RTL under Icarus by
-`test/cosim/test_findings_probe.py`: all 36 programs give the recorded RTL
+`test/cosim/test_findings_probe.py`: all 45 programs give the recorded RTL
 values and the ISS matches the RTL on every key, pad edges included. Sweeps at scale on the fixed ISS (2026-09-24, the Mac mini, the generic
 netlist): the benchmark million (2,000,001-3,000,000, two threads) gives
 999,209 matches and 791 mismatches, all A1, with every verdict re-run on
@@ -586,15 +590,16 @@ the CPU (`--classify both`: 0 disagreements); 3,000,001-7,000,000 gives
 3,055 A1 and 500,000 single-thread seeds (100,001-600,000) 253 A1, the A1
 counts of the earlier sweeps of the same seeds with nothing else; no new
 cause and no seed that mismatches only in the lanes. The same counts at the
-source of entry 24 (2026-09-25, after the recheck's changes and 24's, which
-leave every generated program as it was), where the ports also check out on
-the mini: `fastiss --lockstep` 0 divergent on 35,000 `gen.py` programs and
+sources of entries 24 and 25 (2026-09-25, after the recheck's changes, 24's
+and 25's, which leave every generated program as it was), where the ports
+also check out on the mini each time (and `fastgen --check` 0 mismatches on
+300,000 seeds after 25's `isa.py` change): `fastiss --lockstep` 0 divergent on 35,000 `gen.py` programs and
 15,000 random images, `--harness` 0 differ on 1,400,000 seeds, VecISS
 lockstep 0 divergent on 2,500 seeds.
 `test_cosim` on the RTL under Icarus matches the fixed ISS for the finding
 seeds 4656, 7212, 9294, 10285, 11796 (two threads) and 3759, 4128, 4728,
-10701, 10793 (one thread), and for the default 24 (again at the source of
-entry 24, with the 36 directed programs).
+10701, 10793 (one thread), and for the default 24 (again at the sources of
+entries 24 and 25, with the directed programs of each: 36, then 45).
 
 15. (lane-parallel netlist sweep, 23 of the 100,000 seeds; resolved
     2026-09-24) A `SIN` that pops the receive result register in the same
@@ -1250,53 +1255,160 @@ entry 24, with the 36 directed programs).
     `fastiss` match them on every key, pad edges included.
 
 25. (the power-on audit of 24, directed programs on the generic netlist and
-    the RTL under Icarus, 2026-09-25; open, not changed) A `CRCPOLY` before
-    a `CRCCFG` that changes the width. The RTL latches the polynomial
+    the RTL under Icarus; resolved 2026-09-25) A `CRCPOLY` before a
+    `CRCCFG` that changes the width, a `CRCFEED` whose n field is outside
+    1..8, and a CRC op with f = 1. The RTL latches the polynomial
     left-aligned at the width in force when `CRCPOLY` executes,
     `poly_l <= wdata << shift_amt` (`src/tempo_crc.v:87-88`;
     `shift_amt = 31 - width_m1`, `:32`), and `CRCCFG` writes only
     `width_m1` (`:79-80`), so a later width change leaves `poly_l` where it
-    was. The ISS keeps the polynomial as written (`h_crcpoly`,
-    `tools/tempo/iss.py:837-838`) and aligns it to the current width at
-    every feed (`_crc_poly_aligned`, `iss.py:812-816`, used at `:846`);
-    VecISS (`lanes/iss_vec.py:1197, 1211`) and `fastiss.c` (`crc_align` in
-    `crc_feed`, `lanes/fastiss.c:834, 874`) do the same. The two agree
-    whenever the width has not changed since the `CRCPOLY`. `CRCINIT` is
-    aligned when it executes on both (`tempo_crc.v:82-83`, `iss.py:833`),
-    and the reset values are the same (width 32, poly 0, value 0, refin 0;
-    `tempo_crc.v:75-77`, `tempo_crc_block.v:55-56`, `iss.py:126-129`), so
-    24's one differing field stands: a CRC whose polynomial is written
-    before its first `CRCCFG` is this difference seen from power-on. ISA.md
-    3 gives `CRCPOLY rs` as "right-aligned, width bits" without saying
-    which width. Program (one thread, no stimulus, IRQ mask 0):
+    was: a wider CRC finds it in its top bits, a narrower one keeps its low
+    bits below the window, where the 32-bit register carries them up into
+    it. The ISS kept the polynomial as written (`h_crcpoly`) and aligned it
+    to the width of each feed (`_crc_poly_aligned`); VecISS and `fastiss.c`
+    (`crc_align` in `crc_feed`) did the same. The two agree whenever the
+    width has not changed since the `CRCPOLY`; a CRC whose polynomial is
+    written before its first `CRCCFG` is the same difference seen from
+    power-on (the reset values are the same on both: width 32, poly 0,
+    value 0, refin 0, `tempo_crc.v:75-77`, `tempo_crc_block.v:55-56`).
+    Checking the unit's other corners against the RTL during the fix found
+    a second difference: `CRCFEED`'s n is `imm[3:0]` clamped, 0 to 1 and
+    9..15 to 8 (`src/tempo_crc_block.v:64-66`; the design's choice,
+    NOTES-sys.md 4, pinned by the unit test
+    `test/unit/crc/test_crc.py::test_feed_n_clamp`), where the ISS fed
+    `imm[3:0]` bits, none for 0. The review of the fix found a third: the
+    unit never reads f (`u_f` is listed unused, `tempo_crc_block.v:40`;
+    `CRCCFG`, `CRCINIT`, `CRCPOLY` and `CRCFEED` are decoded from `u_sub`
+    alone, `:45-48`), so with f = 1 every CRC op does what it does with
+    f = 0, as ISA.md 2 says of unused fields. isa.py defined the CRC
+    members with f = 0 only, so `isa.decode` gave `NOP` with `illegal` for
+    f = 1 and the ISS took the word for an undefined sub-opcode (the unit
+    untouched, its value written to rd; `iss.py:1516-1535`); VecISS
+    (`ILL_CRC`) and `fastiss.c` (`build_decode`) decode by isa.py's table.
+    The assembler encodes n 1..8 and f = 0 only, so a hand-encoded word (or
+    a random image) reaches the last two. The other corners agree:
+    `CRCINIT` is aligned when it executes (`tempo_crc.v:82-83`); the value
+    is one 32-bit left-aligned register read at the width in force (`:92`),
+    so a `CRCCFG` after `CRCINIT` or after data was fed moves only the read
+    window and the bits below it are carried along; refin is the last
+    `CRCCFG`'s bit 8, applied per feed (`tempo_crc_block.v:58-59, 83`);
+    `CRCRD` and the undefined sub-opcodes return the value
+    (`tempo_crc_block.v:121`, item 14). One more differs and is left as it
+    is: a CRC op other than `CRCRD` with a non-zero rd field writes the
+    unit's read data (the value before the op) to rd on the RTL, as every
+    unit op does (`tempo_core.v:381-382, 397`; ISA.md 2 allows it), and
+    leaves rd alone on the ISS: the CRC case of entry 26. ISA.md 3 gave
+    `CRCPOLY rs` as "right-aligned, width bits" without saying which width,
+    and `CRCFEED`'s n as 1..8. ISS change (2026-09-25): `h_crcpoly` stores
+    the polynomial left-aligned at the width in force
+    (`ThreadState.crc_poly`, now the RTL's `poly_l`;
+    `tools/tempo/iss.py:832-838`), `h_crcfeed` XORs it as stored and clamps
+    n to 1..8 (`iss.py:844-846`), and isa.py defines the CRC members with
+    `f_value` None, either f (`tools/tempo/isa.py:265-269`). VecISS
+    (`lanes/iss_vec.py:1196-1212`; its decode table is built from isa.py's,
+    `_build_decode_table`, `:90`) and `fastiss.c` (`crc_feed` and
+    `CRCPOLY`, `lanes/fastiss.c:873-875, 1110`; `MN_DEFS` f -1 for CRC,
+    `:129-130`) do the same, the field keeping its name and its place
+    (`fastiss.REFERENCE` re-recorded, the `iss.py` and `isa.py` keys, and
+    `fastgen.REFERENCE`'s `isa.py` key: the encodings are unchanged,
+    `fastgen --check` 0 mismatches on seeds 1-300 at one and two threads).
+    ISA.md 3 and 4.8 now state the rules: `CRCPOLY` is aligned at the width
+    in force when it executes (change the width, then write the
+    polynomial), and a `CRCFEED` n of 0 feeds one bit, 9..15 feed eight;
+    ISA.md 2 says CRC does not use f. Directed reproducers (one thread, no
+    stimulus, IRQ mask 0; `cosim_findings.F25_SRC`, `F25_W16_SRC`,
+    `F25_W8_SRC`, `F25_CLAMP_SRC`, `F25_F1_SRC`):
 
         li r1, 7
-        crcpoly r1          ; at the power-on width 32: RTL poly_l = 0x7
+        crcpoly r1          ; at the power-on width 32: poly_l = 0x7
         li r1, 7
-        crccfg r1           ; width 8, refin 0
+        crccfg r1           ; width 8, refin 0: poly_l stays 0x7, below the window
         crcinit r0          ; value 0
-        li r2, 1
-        crcfeed r2, 8       ; the byte 0x01, MSB first
-        crcrd r3            ; RTL 0x0, ISS 0x7
+        li r1, 0xff
+        crcfeed r1, 8       ; the byte 0xff, MSB first
+        crcrd r2            ; RTL 0x0, ISS before the fix 0xf3 (CRC-8 of 0xff, poly 0x07)
         halt 0
 
-    r3 0x0 on the RTL and the netlist (the polynomial sits below the width-8
-    window, so the value stays 0) and 0x7 on the ISS (CRC-8 of 0x01 with
-    polynomial 0x07); nothing else differs, pad edges included. The same
-    after a width change later in a program: `CRCCFG` width 8, `CRCPOLY`
-    0x21, `CRCCFG` width 16, `CRCINIT` 0, `CRCFEED` 0x01, 8 gives r3 0x2100
-    on the RTL and the netlist (`poly_l` 0x21000000) and 0x21 on the ISS.
-    Control: the first program with `CRCCFG` before `CRCPOLY` gives 0x7 on
-    both. An ISS whose `CRCPOLY` latches the aligned polynomial as the RTL
-    does gives the RTL's values on all three. No generated program reaches
-    it: `gen.py` writes `CRCCFG` immediately before `CRCPOLY` (`gen.py:340,
-    342`; `fastgen.c:922, 924`), and on seeds 1-2,000 at one and two threads
-    that ISS agrees with `iss.py` on every key at halt + 2 and halt + 64,
-    with no feed at which the two polynomials differ. Left open for the
-    owner: the fix would latch the aligned polynomial at `CRCPOLY` in
-    `iss.py`, VecISS and `fastiss.c` (`fastiss.REFERENCE` re-recorded) and
-    state the rule in ISA.md 3 and 4.8; the programs are not in
-    `cosim_findings.py`, whose reproducers the fixed ISS must match.
+    r2 0x0 on the RTL and the netlist (the polynomial never reaches the
+    width-8 window) and 0xf3 on the ISS before the fix; nothing else
+    differs, pad edges included. After a width change later in a program:
+    `CRCCFG` width 8, `CRCPOLY` 0x21, `CRCCFG` width 16, `CRCINIT` 0,
+    `CRCFEED` 0x01, 8 gives r2 0x2100 on the RTL (`poly_l` 0x21000000) and
+    0x21 before the fix (`F25_W16`); width 16, `CRCPOLY` 0x1021, width 8,
+    then the bytes 0xff and 0x5a give 0x1e and 0xf8 on the RTL (`poly_l`
+    0x10210000, its 0x21 reaching the window through the register) and 0x83
+    and 0xe1 before the fix (CRC-8 with polynomial 0x21; `F25_W8`).
+    `F25_CLAMP`, CRC-8 with polynomial 0x07: r1 0xabc fed with n 12
+    (`.word 0x7816000c`) gives 0x3d on the RTL (8 bits, 0xbc) and 0xbf
+    before the fix (12 bits); r1 0xff with n 0, 0x7 against 0x0 (none):
+    one bit, since 0xff's low k bits give a different value for every k in
+    1..8 (0x7, 0x9, 0x15, 0x2d, 0x5d, 0xbd, 0x7a, 0xf3); 0xabc with refin 1
+    and n 15, 0xb3 (bits 0-7) against 0xd0 (bits 0-14). `F25_F1`, CRC-8
+    with polynomial 0x07, init 0x5a and the byte 0xff, every CRC op
+    hand-encoded with f = 1 (`crccfg r1` is `.word 0x78110000`): r2 and r3
+    (a `CRCRD` with f = 1) 0x72 on the RTL and 0x0 before the fix (none of
+    the four ran); each of the four alone with f = 1 gives 0x72 on the
+    netlist and, before the fix, 0x58fd (the `CRCCFG` skipped: width 32),
+    0x0 (`CRCPOLY`), 0xf3 (`CRCINIT`) and 0x5a (`CRCFEED`). Controls, where
+    the two always agreed: `CRCCFG` before `CRCPOLY`, the order `gen.py`
+    writes them in, 0xf3 on both (`F25_CFG_FIRST`); n 8, 1 and 8
+    assembled, the clamped feeds' values 0x3d, 0x7 and 0xb3 on both
+    (`F25_CLAMP_1_8`); a value carried across width changes, `CRCINIT`
+    0x12345678 at width 32, `CRCCFG` width 8 with refin 1, `CRCPOLY` 0x31,
+    a feed, `CRCCFG` refin 0 at the same width, a feed, then reads at
+    widths 16 and 4: 0x1c, 0x48, 0x489e and 0x4 on both (`F25_VALUE`);
+    `F25_F1` assembled, f = 0, 0x72 on both (`F25_F0`). The generic netlist
+    and the RTL under Icarus (`test_findings_probe.py`) give the recorded
+    values, and the fixed ISS, VecISS and `fastiss` match them on every
+    key, pad edges included. A random CRC-only program set on the generic
+    netlist (1,024 programs: random width, refin, `CRCPOLY` and `CRCINIT`
+    order and values, hand-encoded n 0..15, f random on every CRC op, 8,859
+    of them with f = 1) matches the fixed ISS on every key; the ISS before
+    the f change differs on 122 of the first 128. No generated program
+    reaches any of the three: `gen.py` writes `CRCCFG` immediately before
+    `CRCPOLY` and n 1..8, in `cat_crc` and `cat_crc_light`, all assembled
+    with f = 0 (`gen.py:334-354`; `fastgen.c:915-944`), and its `illegal`
+    category writes CRC words only with the undefined sub-opcodes 5-7
+    (`gen.py:84`). On seeds 1-2,000 at one and two threads the ISS before
+    and after the polynomial and clamp change agrees on every key at halt +
+    2 and halt + 64; counted at run time, of those programs' 7,886
+    `CRCPOLY`s and 22,814 feeds, no feed uses a polynomial the old model
+    aligned differently and none has n outside 1..8.
+
+26. (review of 25, directed programs on the generic netlist; open, not
+    changed) Two encodings the assembler never writes, outside what 25
+    changed: f = 1 on a mnemonic defined with f = 0 only, and a non-zero rd
+    field on a unit op without a destination. On the RTL f selects only
+    between the defined pairs: the core reads it for `BTO`/`BNTO` alone
+    (`src/tempo_core.v:310`), `tempo_tio.v` for `OUTP`, `OUTT`, `SETP`,
+    `CLRP` and their f = 1 forms (`:175-183, 229, 455-459`), `tempo_sys.v`
+    for `PUSH`, `POP`, `WAITSIG`, `RDSTAT` and theirs (`:167, 199, 215,
+    226`), so the other 55 (the 44 core ops `NOP` to `SB`, `INP`, `INT`,
+    `PINCFG`, `RDTIME`, `WAITT`, `WATCH`, `WAITE`, `WAITP`, `SIGSET`,
+    `SIGCLR`, `IRQ`) ignore it, as ISA.md 2 says hardware does with unused
+    fields. isa.py defines them with f = 0 only, so the ISS executes one
+    with f = 1 as an undefined opcode (no effect, `STATUS.illegal` set) or,
+    for `SIGSET`, `SIGCLR` and `IRQ`, as an undefined sub-opcode (no
+    effect, 0 written to rd; `iss.py:1516-1535`); VecISS and `fastiss.c`
+    decode by isa.py's table. Program: `li r2, 5`, `li r3, 9`, `ADD r1, r2,
+    r3` and `SIGSET 5` with f = 1 (`.word 0x04a70000`, `.word 0x7c050005`),
+    `RDSTAT r4`, `HALT 0`: r1 0xe, r4 0x5000 and STATUS 0x5000005 on the
+    netlist (the add ran, signals 5, illegal clear), r1 0x0, r4 0x0 and
+    STATUS 0x1005 on the ISS (illegal set, no signal); `HALT 3` with f = 1
+    (`.word 0xb8010003`) halts the netlist with HALTCODE 3 and runs on as a
+    `NOP` on the ISS. The rd corner: the core writes every unit op's read data
+    to rd (`tempo_core.v:381-382, 397`; ISA.md 2: hardware may write `u_rd`
+    to `rd` for every unit op), and the ISS's handlers of the unit ops
+    without a destination leave rd alone. `CRCINIT` 0x5a at width 32,
+    `li r3, 0x77`, `li r1, 7`, then `CRCCFG r1` with rd = r3
+    (`.word 0x79900000`) gives r3 0x5a on the netlist (the value before the
+    op) and 0x77 on the ISS. No generated program reaches either: `gen.py`
+    assembles every word except its `illegal` category's, which have an
+    undefined opcode or sub-opcode; `fastiss`'s random images reach both,
+    in runs of the ISS against its ports only. A fix would decode those 55
+    with either f in isa.py (as CRC since 25) and write the unit's read
+    data to rd for every unit op (each unit's value per op taken from the
+    RTL), in iss.py, VecISS and `fastiss.c`; left for the owner.
 
 A1. (generator artefact, 57 of the 100,000 seeds; not a model difference) A
     timed output (`SETPT`, `CLRPT`, `OUTT`) still queued at `HALT`, firing

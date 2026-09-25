@@ -106,8 +106,8 @@ _ERRORS = {-1: "bad argument", -2: "bad state buffer", -3: "lane out of range", 
 # brought up to date, python -m lanes.fastiss --lockstep and --harness pass, and the values
 # python -m lanes.fastiss --fingerprint prints are recorded here (README).
 REFERENCE = {
-    "tools/tempo/iss.py": "241a8040fad37e79",
-    "tools/tempo/isa.py": "be2b77abe8a880c4",
+    "tools/tempo/iss.py": "93f81873b32fd40c",
+    "tools/tempo/isa.py": "a064cd90e7ac411c",
     "lanes/iss_vec.py:harness": "e4a1651be4a6c932",
     "lanes/readout.py": "2a22edffe95561d8",
     "lanes/events.py": "41720790a5a4fe0b",
@@ -331,11 +331,12 @@ _SELF_VEC = ((21, 30, 2, SWEEP_TIME0), (22, 30, 2, 1), (23, 30, 1, SWEEP_TIME0),
 
 
 def _directed_cases(progs=None):
-    """The directed reproducers of VERIFICATION.md section 8, findings 15-22 and 24
+    """The directed reproducers of VERIFICATION.md section 8, findings 15-22, 24 and 25
     (tools/tempo/tests/cosim_findings.py; progs: others of that form) at both slot phases,
     as lockstep cases: the gen.py programs above do not reach 15, 18, 16's transmit side
-    (a mid-word bit-order change), 19-22 or 24 (a unit used before its first SCFG), a port
-    missing any of them diverges on these."""
+    (a mid-word bit-order change), 19-22, 24 (a unit used before its first SCFG) or 25 (a
+    CRCPOLY before a width change, a CRCFEED n outside 1..8), a port missing any of them
+    diverges on these."""
     from tools.tempo import asm as tasm
     from tools.tempo.tests.cosim_findings import REPRODUCERS
     return [(tasm.assemble(src), [], t0, 1, 0, None) for _, src, _ in (progs or REPRODUCERS) for t0 in (0, 1)]
@@ -344,7 +345,7 @@ def _directed_cases(progs=None):
 def _self_test(lib):
     """Per-cycle lockstep against iss.py's Machine (every state field, every cycle; the
     snapshot dicts as lanes.iss_vec compares them every 64 cycles and at the end) on gen.py
-    programs, the directed programs of findings 15-22 and 24 and random images, a post window of
+    programs, the directed programs of findings 15-22, 24 and 25 and random images, a post window of
     2 and 0, a TIMEOUT; then readout vectors, status, cycles and coverage against VecISS."""
     _check_tables(lib)
     cases = [gen_case(s, n, th, t0) for s, n, th, t0 in _SELF_LOCKSTEP_GEN]
@@ -353,7 +354,7 @@ def _self_test(lib):
         raise _Unavailable(f"self-test: lockstep against iss.py: {r['diffs'][0]}")
     r = lockstep(_directed_cases(), post_cycles=2, max_cycles=4096, lib=lib, dict_every=64)
     if r["bad"]:
-        raise _Unavailable(f"self-test: lockstep against iss.py (findings 15-22, 24): {r['diffs'][0]}")
+        raise _Unavailable(f"self-test: lockstep against iss.py (findings 15-22, 24, 25): {r['diffs'][0]}")
     cases = [random_case(s, th) for s, th in _SELF_LOCKSTEP_RANDOM]
     r = lockstep(cases, post_cycles=0, max_cycles=400, lib=lib, dict_every=64)
     if r["bad"]:

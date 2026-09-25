@@ -23,13 +23,13 @@ def test_classify(seed, cause):
     assert got == cause, diffs
 
 
-# the directed reproducers of findings 15-22 and 24 (tools/tempo/tests/cosim_findings.py)
+# the directed reproducers of findings 15-22, 24 and 25 (tools/tempo/tests/cosim_findings.py)
 F15_SRC, F16_SRC, F17_WATCH, F17_INP, F18_SRC = CF.F15_SRC, CF.F16_SRC, CF.F17_WATCH_SRC, CF.F17_INP_SRC, CF.F18_SRC
 
 
 @pytest.mark.parametrize("name,src,checks", [pytest.param(*c, id=c[0]) for c in CF.REPRODUCERS + CF.CONTROLS])
 def test_directed_reproducers(name, src, checks):
-    """VERIFICATION.md 15-22 and 24: the netlist gives the value recorded for the RTL, and
+    """VERIFICATION.md 15-22, 24 and 25: the netlist gives the value recorded for the RTL, and
     iss.py, which has the fixes, matches it on every key at the co-simulation's
     window and at the netlist's (the controls: the same programs where the two
     always agreed)."""

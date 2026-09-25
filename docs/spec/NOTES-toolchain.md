@@ -143,6 +143,12 @@ reproduce the original (illegal) word, `disasm.py` instead emits
 `.word 0x........` with an explanatory comment for these -- byte-exact
 round-trip via `asm.py`'s `.word` directive, and honest about there being
 no canonical mnemonic for a word that was never a valid instruction.
+A CRC word with f = 1 is not undefined: the CRC unit never reads f, so the
+CRC members have `f_value` None and decode with either f (VERIFICATION.md
+section 8, entry 25); `disasm.py` prints the mnemonic, which reassembles
+with f = 0, as for any other non-zero unused field. f = 1 on the other
+mnemonics defined with f = 0 only still decodes as undefined, where the
+RTL ignores it (entry 26, open).
 
 ## 11. ISS scope decisions
 

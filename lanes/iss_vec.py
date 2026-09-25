@@ -1194,21 +1194,22 @@ class VecISS:
         H["CRCINIT"] = h_crcinit
 
         def h_crcpoly(sl):
-            s.t_crc_poly[X.le[sl]] = X.a[sl] & M32
+            # left-aligned at the width in force now, as the RTL's poly_l (finding 25)
+            le = X.le[sl]
+            s.t_crc_poly[le] = ((X.a[sl] & M32) << (32 - s.t_crc_width[le])) & M32
         H["CRCPOLY"] = h_crcpoly
 
         def h_crcfeed(sl):
             # n bits of rs, LSB first (refin) or from bit n-1 down, shifted into the
             # left-aligned CRC register: crc = crc << 1 ^ (poly if msb ^ bit)
-            n = X.imm[sl] & 0xF
-            if n.size == 0 or not n.any():
+            n = np.clip(X.imm[sl] & 0xF, 1, 8)         # imm[3:0] clamped 0 -> 1, 9..15 -> 8 (finding 25)
+            if n.size == 0:
                 return
             o = np.argsort(-n, kind="stable")          # n descending: the lanes still feeding are a prefix
             n = n[o]
             le = X.le[sl][o]
             rsv = X.a[sl][o]
-            w = s.t_crc_width[le]
-            poly_l = (s.t_crc_poly[le] & (np.left_shift(_ONE, w) - 1)) << (32 - w)
+            poly_l = s.t_crc_poly[le]
             refin = s.t_crc_refin[le]
             crc = s.t_crc_l[le]
             # The fed bits d_0 .. d_n-1 XORed into the register's top bits up front

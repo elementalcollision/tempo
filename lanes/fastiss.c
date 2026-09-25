@@ -105,7 +105,7 @@ enum {
 
 typedef struct {
     const char *name;
-    int8_t opcode, sub, f;                    /* sub, f: -1 for None (any) */
+    int8_t opcode, sub, f;                    /* sub, f: -1 for None (any; CRC ignores f, finding 25) */
 } mndef_t;
 
 static const mndef_t MN_DEFS[NMN] = {
@@ -126,8 +126,8 @@ static const mndef_t MN_DEFS[NMN] = {
     {"PINCFG", 0x3A, -1, 0}, {"RDTIME", 0x3B, -1, 0}, {"WAITT", 0x3C, -1, 0}, {"WATCH", 0x3D, -1, 0},
     {"WAITE", 0x3E, -1, 0}, {"WAITP", 0x3F, -1, 0}, {"SCFG", SER_OP, 0, -1}, {"SPER", SER_OP, 1, -1},
     {"SSTART", SER_OP, 2, -1}, {"SOUT", SER_OP, 3, -1}, {"SIN", SER_OP, 4, -1}, {"SSTAT", SER_OP, 5, -1},
-    {"SSTOP", SER_OP, 6, -1}, {"CRCCFG", CRC_OP, 0, 0}, {"CRCINIT", CRC_OP, 1, 0}, {"CRCPOLY", CRC_OP, 2, 0},
-    {"CRCFEED", CRC_OP, 3, 0}, {"CRCRD", CRC_OP, 4, 0}, {"PUSH", SYS_OP, 0, 0}, {"PUSHNB", SYS_OP, 0, 1},
+    {"SSTOP", SER_OP, 6, -1}, {"CRCCFG", CRC_OP, 0, -1}, {"CRCINIT", CRC_OP, 1, -1}, {"CRCPOLY", CRC_OP, 2, -1},
+    {"CRCFEED", CRC_OP, 3, -1}, {"CRCRD", CRC_OP, 4, -1}, {"PUSH", SYS_OP, 0, 0}, {"PUSHNB", SYS_OP, 0, 1},
     {"POP", SYS_OP, 1, 0}, {"POPNB", SYS_OP, 1, 1}, {"SIGSET", SYS_OP, 2, 0}, {"SIGCLR", SYS_OP, 3, 0},
     {"WAITSIG", SYS_OP, 4, 0}, {"WAITSIGC", SYS_OP, 4, 1}, {"IRQ", SYS_OP, 5, 0}, {"RDSTAT", SYS_OP, 6, 0},
     {"RDSTATC", SYS_OP, 6, 1},
@@ -871,7 +871,8 @@ static int64_t rd_status(const lane_t *L, const th_t *th, int tid) {   /* RDSTAT
 }
 
 static void crc_feed(th_t *th, int64_t rs_val, int64_t n) {    /* CRCFEED */
-    int64_t poly_l = crc_align(th, th->crc_poly);
+    int64_t poly_l = th->crc_poly;                  /* left-aligned when written (finding 25) */
+    n = n < 1 ? 1 : n > 8 ? 8 : n;                  /* imm[3:0] clamped 0 -> 1, 9..15 -> 8 (finding 25) */
     for (int64_t k = 0; k < n; k++) {
         int64_t i = th->crc_refin ? k : n - 1 - k;
         int64_t bit = bit_of(rs_val, i);
@@ -1103,10 +1104,10 @@ static void execute(fi_hdr_t *H, lane_t *L, int tid) {
     case SSTAT: W(th, rd, ser_status(s)); break;
     case SSTOP: s->pend_stop = 1; break;
 
-    /* ---- CRC, one engine per thread, the value kept left-aligned */
+    /* ---- CRC, one engine per thread, the value and the polynomial kept left-aligned */
     case CRCCFG: th->crc_width = (a & 0x1F) + 1; th->crc_refin = (a >> 8) & 1; break;
     case CRCINIT: th->crc_l = crc_align(th, a); break;
-    case CRCPOLY: th->crc_poly = a & M32; break;
+    case CRCPOLY: th->crc_poly = crc_align(th, a); break;   /* aligned now, as poly_l (finding 25) */
     case CRCFEED: crc_feed(th, a, imm & 0xF); break;
     case CRCRD: W(th, rd, crc_value(th) & M32); break;
 

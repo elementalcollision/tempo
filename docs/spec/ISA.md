@@ -104,8 +104,9 @@ All instructions are 32 bits, little-endian in memory.
 * **Group opcodes.** The serializer, CRC and system operations share three
   opcodes; the `rt` field (which none of them needs as a register index) is
   the sub-opcode, written `op.sub` below. Opcode 0x1D = `SER` (f selects the
-  unit), 0x1E = `CRC`, 0x1F = `SYS` (f selects the non-blocking/clearing
-  variant). The core exports the `rt` field to the units as `u_sub[2:0]`.
+  unit), 0x1E = `CRC` (f unused, so ignored), 0x1F = `SYS` (f selects the
+  non-blocking/clearing variant). The core exports the `rt` field to the
+  units as `u_sub[2:0]`.
 
 Assembly syntax: `MNEMONIC rd, rs, rt` / `MNEMONIC rd, rs, imm`, comments
 `;` or `#`, labels `name:`, directives `.org N`, `.word v,...`, `.byte`,
@@ -186,8 +187,8 @@ when it fits).
 | 0x1D.6 | `SSTOP u` | R | stop serializer u, flush buffers, release its pins to POUT |
 | 0x1E.0 | `CRCCFG rs` | R | CRC config: width−1 = rs[4:0], refin = rs[8] |
 | 0x1E.1 | `CRCINIT rs` | R | CRC value = rs (right-aligned, width bits) |
-| 0x1E.2 | `CRCPOLY rs` | R | CRC polynomial = rs (right-aligned, width bits, implicit top bit omitted) |
-| 0x1E.3 | `CRCFEED rs, n` | I | feed n = imm[3:0] (1..8) bits of rs; MSB-first from bit n−1 (refin=0) or LSB-first from bit 0 (refin=1) |
+| 0x1E.2 | `CRCPOLY rs` | R | CRC polynomial = rs (right-aligned, width bits, implicit top bit omitted), aligned at the width in force when it executes: change the width, then write the polynomial (4.8) |
+| 0x1E.3 | `CRCFEED rs, n` | I | feed n = imm[3:0] (1..8; 0 feeds 1 bit, 9–15 feed 8) bits of rs; MSB-first from bit n−1 (refin=0) or LSB-first from bit 0 (refin=1) |
 | 0x1E.4 | `CRCRD rd` | R | rd = current CRC value (right-aligned) |
 | 0x1F.0 | `PUSH rs` / `PUSHNB rs` (f=1) | R | push rs to C2H FIFO; blocking / non-blocking (TO = 1 if full, nothing pushed) |
 | 0x1F.1 | `POP rd` / `POPNB rd` (f=1) | R | pop from H2C FIFO into rd; blocking / non-blocking (TO = 1 if empty, rd = 0) |
@@ -449,9 +450,19 @@ Status word (`SSTAT`):
 ### 4.8 CRC (per thread)
 State: `crc` (32, left-aligned internally), `poly`, `width`, `refin`. One
 bit step: `fb = crc_msb ^ bit; crc = (crc << 1) ^ (fb ? poly : 0)`.
-`CRCFEED rs, n` performs `n` steps in one slot. `CRCRD` returns the
-right-aligned `width`-bit value; apply `BREV`/`SRLI` and XOR-out in
-software for reflected-output CRCs. Reset: width 32, poly 0, value 0, refin 0.
+`CRCFEED rs, n` performs `n` steps in one slot (n = imm[3:0], 0 taken as
+1 and 9–15 as 8). `CRCRD` returns the right-aligned `width`-bit value;
+apply `BREV`/`SRLI` and XOR-out in software for reflected-output CRCs.
+`CRCINIT` and `CRCPOLY` left-align their operand at the width in force
+when they execute (`crc`, `poly` = `rs << (32 - width)`, 32 bits).
+`CRCCFG` changes only `width` and `refin`: it moves the window `CRCRD`
+reads over the 32-bit register (bits below a narrower window stay and
+feeds shift them into it) and does not re-align a polynomial written
+before it: after a wider `CRCCFG` it sits in the top bits of the new
+window (shifted up by the width difference), after a narrower one its low
+bits, or all of it, sit below the window, where feeds carry their effect
+up into it. Change the width, then write the polynomial. Reset: width 32,
+poly 0, value 0, refin 0.
 
 ### 4.9 Host FIFOs, signals, flags
 * `C2H` (core→host) and `H2C` (host→core) FIFOs: 4 entries x 32 bits each,

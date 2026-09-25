@@ -1,4 +1,4 @@
-"""The directed reproducers of co-simulation findings 15-22 and 24 (docs/spec/VERIFICATION.md
+"""The directed reproducers of co-simulation findings 15-22, 24 and 25 (docs/spec/VERIFICATION.md
 section 8) and their controls, with the values the RTL gives. Each runs on thread 0
 alone, with no stimulus and IRQ mask 0, started as the co-simulation starts the ISS
 (cosim.common.iss_machine: the harness's pad baseline, the CTRL write, align_start(0),
@@ -504,6 +504,162 @@ F24_TX_SCFG0_SRC = _edit(
     ("RTL 0x4 (bit 0 of 0x01), ISS before the fix 0 (bit 7)", "0x4 on both (bit 0 of 0x01)"))
 
 
+
+# 25: CRCPOLY latches the polynomial left-aligned at the width in force when it executes,
+# poly_l <= rs << (32 - width) (tempo_crc.v:87-88); CRCCFG writes only the width (tempo_crc.v:79-80),
+# so a width change after CRCPOLY leaves poly_l where it was. The ISS kept the polynomial as written
+# and aligned it to the width of each feed. Here it is written at the power-on width 32 (a CRC
+# programmed before its first CRCCFG)
+F25_SRC = """
+        li r1, 7
+        crcpoly r1          ; at the power-on width 32: poly_l = 0x7
+        li r1, 7
+        crccfg r1           ; width 8, refin 0: poly_l stays 0x7, below the window
+        crcinit r0          ; value 0
+        li r1, 0xff
+        crcfeed r1, 8       ; the byte 0xff, MSB first
+        crcrd r2            ; RTL 0x0, ISS before the fix 0xf3 (CRC-8 of 0xff, poly 0x07)
+        halt 0
+"""
+
+# ... a width change later in a program, to a wider CRC
+F25_W16_SRC = """
+        li r1, 7
+        crccfg r1           ; width 8
+        li r1, 0x21
+        crcpoly r1          ; poly_l = 0x21000000
+        li r1, 15
+        crccfg r1           ; width 16: poly_l stays 0x21000000
+        crcinit r0
+        li r1, 1
+        crcfeed r1, 8
+        crcrd r2            ; RTL 0x2100, ISS before the fix 0x21
+        halt 0
+"""
+
+# ... and to a narrower one: the polynomial's low bits stay below the window, and the register
+# carries them up into it
+F25_W8_SRC = """
+        li r1, 15
+        crccfg r1           ; width 16
+        li r1, 0x1021
+        crcpoly r1          ; poly_l = 0x10210000
+        li r1, 7
+        crccfg r1           ; width 8: poly_l stays 0x10210000
+        crcinit r0
+        li r1, 0xff
+        crcfeed r1, 8
+        crcrd r2            ; RTL 0x1e, ISS before the fix 0x83 (CRC-8, poly 0x21)
+        li r1, 0x5a
+        crcfeed r1, 8
+        crcrd r3            ; RTL 0xf8, ISS before the fix 0xe1
+        halt 0
+"""
+
+# 25, CRCFEED's n: imm[3:0] clamped 0 -> 1 and 9..15 -> 8 (tempo_crc_block.v:64-66); the ISS fed imm[3:0]
+# bits. The assembler takes n 1..8 only, so the other values are hand-encoded (CRCFEED r1 = 0x78160000 | n).
+# n 0 feeds 0xff, whose k low bits give a different CRC for every k in 1..8, so r3 pins "one bit"
+F25_CLAMP_SRC = """
+        li r1, 7
+        crccfg r1           ; width 8, refin 0
+        li r1, 7
+        crcpoly r1          ; CRC-8, poly 0x07
+        crcinit r0
+        li r1, 0xabc
+        .word 0x7816000c    ; crcfeed r1, 12
+        crcrd r2            ; RTL 0x3d (8 bits: 0xbc), ISS before the fix 0xbf (12 bits: 0xabc)
+        crcinit r0
+        li r1, 0xff
+        .word 0x78160000    ; crcfeed r1, 0
+        crcrd r3            ; RTL 0x7 (1 bit; 2..8 bits give 0x9 .. 0xf3, all different), ISS before the fix 0x0 (none)
+        li r1, 0x107
+        crccfg r1           ; refin 1
+        crcinit r0
+        li r1, 0xabc
+        .word 0x7816000f    ; crcfeed r1, 15
+        crcrd r4            ; RTL 0xb3 (bits 0-7, LSB first), ISS before the fix 0xd0 (bits 0-14)
+        halt 0
+"""
+
+# ... and its controls, where the two always agreed: CRCCFG before CRCPOLY, the order gen.py writes
+# them in (gen.py:340-342); n 8, 1 and 8 assembled, which give the clamped feeds' values; a value
+# carried across width changes (CRCINIT at width 32, CRCCFG after data was fed) and a CRCCFG that
+# changes refin but not the width after CRCPOLY
+F25_CFG_FIRST_SRC = _edit(
+    F25_SRC,
+    ("""        li r1, 7
+        crcpoly r1          ; at the power-on width 32: poly_l = 0x7
+        li r1, 7
+        crccfg r1           ; width 8, refin 0: poly_l stays 0x7, below the window
+""", """        li r1, 7
+        crccfg r1           ; width 8, refin 0
+        li r1, 7
+        crcpoly r1          ; at width 8: poly_l = 0x07000000
+"""),
+    ("RTL 0x0, ISS before the fix 0xf3 (CRC-8 of 0xff, poly 0x07)", "0xf3 on both"))
+F25_CLAMP_1_8_SRC = _edit(
+    F25_CLAMP_SRC,
+    (".word 0x7816000c    ; crcfeed r1, 12", "crcfeed r1, 8"),
+    ("RTL 0x3d (8 bits: 0xbc), ISS before the fix 0xbf (12 bits: 0xabc)", "0x3d on both"),
+    (".word 0x78160000    ; crcfeed r1, 0", "crcfeed r1, 1"),
+    ("RTL 0x7 (1 bit; 2..8 bits give 0x9 .. 0xf3, all different), ISS before the fix 0x0 (none)", "0x7 on both"),
+    (".word 0x7816000f    ; crcfeed r1, 15", "crcfeed r1, 8"),
+    ("RTL 0xb3 (bits 0-7, LSB first), ISS before the fix 0xd0 (bits 0-14)", "0xb3 on both"))
+F25_VALUE_SRC = """
+        li r1, 0x12345678
+        crcinit r1          ; at the power-on width 32
+        li r1, 0x107
+        crccfg r1           ; width 8, refin 1: bits 23..0 of the value stay below the window
+        li r1, 0x31
+        crcpoly r1          ; at width 8: poly_l = 0x31000000
+        li r2, 0xa5
+        crcfeed r2, 8       ; LSB first; the bits below the window shift into it
+        crcrd r3            ; 0x1c
+        li r1, 7
+        crccfg r1           ; refin 0, the same width
+        li r2, 0x2d
+        crcfeed r2, 6       ; MSB first from bit 5
+        crcrd r4            ; 0x48
+        li r1, 15
+        crccfg r1           ; width 16, after data was fed: the window widens
+        crcrd r5            ; 0x489e
+        li r1, 3
+        crccfg r1           ; width 4
+        crcrd r6            ; 0x4
+        halt 0
+"""
+
+# 25, the f field (bit 16): the CRC unit never reads it (u_f unused, tempo_crc_block.v:40; CRCCFG to
+# CRCFEED decoded from u_sub alone, :45-48), so a CRC op with f = 1 does what it does with f = 0.
+# isa.py defined the CRC members with f = 0 only, so the ISS took f = 1 for an undefined sub-opcode:
+# the unit untouched, its value written to rd. The assembler writes f = 0, so the words are
+# hand-encoded (isa.encode(...) | 1 << 16). Each of the four f = 1 ops alone changes r2: CRCCFG
+# ignored 0x58fd (width 32), CRCPOLY 0x0, CRCINIT 0xf3, CRCFEED 0x5a
+F25_F1_SRC = """
+        li r1, 7
+        .word 0x78110000    ; crccfg r1, f = 1: width 8, refin 0
+        li r1, 7
+        .word 0x78150000    ; crcpoly r1, f = 1: CRC-8, poly 0x07
+        li r1, 0x5a
+        .word 0x78130000    ; crcinit r1, f = 1
+        li r1, 0xff
+        .word 0x78170008    ; crcfeed r1, 8, f = 1
+        crcrd r2            ; RTL 0x72, ISS before the fix 0x0 (none of the four ran)
+        .word 0x79890000    ; crcrd r3, f = 1: RTL 0x72, ISS before the fix 0x0 (the value, as CRCRD)
+        halt 0
+"""
+
+# ... and its control: the same program assembled, f = 0
+F25_F0_SRC = _edit(
+    F25_F1_SRC,
+    (".word 0x78110000    ; crccfg r1, f = 1:", "crccfg r1           ;"),
+    (".word 0x78150000    ; crcpoly r1, f = 1:", "crcpoly r1          ;"),
+    (".word 0x78130000    ; crcinit r1, f = 1", "crcinit r1"),
+    (".word 0x78170008    ; crcfeed r1, 8, f = 1", "crcfeed r1, 8"),
+    ("RTL 0x72, ISS before the fix 0x0 (none of the four ran)", "0x72 on both"),
+    (".word 0x79890000    ; crcrd r3, f = 1: RTL 0x72, ISS before the fix 0x0 (the value, as CRCRD)",
+     "crcrd r3            ; 0x72 on both"))
+
 # (name, source, ((register number, RTL value), ...)): one per finding and case
 REPRODUCERS = (
     ("F15", F15_SRC, ((4, 0x10012),)),
@@ -529,6 +685,11 @@ REPRODUCERS = (
     ("F22", F22_SRC, ((3, 0x40010),)),
     ("F24", F24_SRC, ((2, 0x0), (3, 0xF), (5, 0x80010))),
     ("F24_TX", F24_TX_SRC, ((4, 0x4), (5, 0x614))),
+    ("F25", F25_SRC, ((2, 0x0),)),
+    ("F25_W16", F25_W16_SRC, ((2, 0x2100),)),
+    ("F25_W8", F25_W8_SRC, ((2, 0x1E), (3, 0xF8))),
+    ("F25_CLAMP", F25_CLAMP_SRC, ((2, 0x3D), (3, 0x7), (4, 0xB3))),
+    ("F25_F1", F25_F1_SRC, ((2, 0x72), (3, 0x72))),
 )
 
 
@@ -549,4 +710,8 @@ CONTROLS = (
     ("F24_SCFG0", F24_SCFG0_SRC, ((2, 0x0), (3, 0xF), (5, 0x80010))),
     ("F24_SCFG_MSB", F24_SCFG_MSB_SRC, ((2, 0x0), (3, 0xF0), (5, 0x80010))),
     ("F24_TX_SCFG0", F24_TX_SCFG0_SRC, ((4, 0x4), (5, 0x614))),
+    ("F25_CFG_FIRST", F25_CFG_FIRST_SRC, ((2, 0xF3),)),
+    ("F25_CLAMP_1_8", F25_CLAMP_1_8_SRC, ((2, 0x3D), (3, 0x7), (4, 0xB3))),
+    ("F25_VALUE", F25_VALUE_SRC, ((3, 0x1C), (4, 0x48), (5, 0x489E), (6, 0x4))),
+    ("F25_F0", F25_F0_SRC, ((2, 0x72), (3, 0x72))),
 )

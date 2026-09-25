@@ -22,8 +22,9 @@ Word layout (see ISA.md section 2)::
 * ``rd``    3 bits, bits [25:23]  (register 0..7)
 * ``rs``    3 bits, bits [22:20]
 * ``rt``    3 bits, bits [19:17]
-* ``f``     1 bit,  bit  [16]     (selects an instruction variant, or is a
-                                   free "unit select" operand -- see below)
+* ``f``     1 bit,  bit  [16]     (selects an instruction variant, is a
+                                   free "unit select" operand, or is ignored
+                                   (CRC) -- see below)
 * ``imm16`` 16 bits, bits [15:0]  (meaning depends on the instruction; see
                                    the ``imm_kind`` codecs below)
 
@@ -155,7 +156,9 @@ class EncodeError(ValueError):
 # as a register index) repurposed as a 3-bit sub-opcode ("op.sub" in
 # ISA.md's table; the core exports it to the units as `u_sub[2:0]`). `f`
 # keeps its normal per-instruction role (SER's unit select, or the usual
-# blocking/clearing variant selector for the SYS pairs that have one).
+# blocking/clearing variant selector for the SYS pairs that have one); the
+# CRC unit never reads it (u_f is unused, src/tempo_crc_block.v:40), so the
+# CRC members decode with either f (VERIFICATION.md section 8, finding 25).
 # Per ISA.md 2: unit ops without a real destination carry rd = 0.
 # --------------------------------------------------------------------------
 
@@ -173,6 +176,8 @@ class InstrDef:
     fmt: str                    # documentation only: R / I / B / J / P / '-'
     f_value: Optional[int]      # 0 or 1 if this mnemonic fixes f (a variant
                                  # selector); None if f is the free 'u' operand
+                                 # (SER) or is ignored (CRC); encode() writes
+                                 # f = 0 for None unless 'u' sets it
     operand_names: Tuple[str, ...]  # asm-syntax operand order
     imm_kind: str                # key into _PACK / _UNPACK
     doc: str = ""
@@ -257,11 +262,11 @@ _TABLE_ROWS: List[InstrDef] = [
     InstrDef("SIN",     SER_OP, "I", None, ("rd", "u", "nbits"),     "nbits5", "arm/receive nbits into rd", sub=4),
     InstrDef("SSTAT",   SER_OP, "R", None, ("rd", "u"),             "none",   "rd = serializer status", sub=5),
     InstrDef("SSTOP",   SER_OP, "R", None, ("u",),                 "none",   "stop serializer u", sub=6),
-    InstrDef("CRCCFG",  CRC_OP, "R", 0, ("rs",),                   "none",   "CRC config = rs", sub=0),
-    InstrDef("CRCINIT", CRC_OP, "R", 0, ("rs",),                   "none",   "CRC value = rs", sub=1),
-    InstrDef("CRCPOLY", CRC_OP, "R", 0, ("rs",),                   "none",   "CRC polynomial = rs", sub=2),
-    InstrDef("CRCFEED", CRC_OP, "I", 0, ("rs", "n"),                "n4",     "feed n bits of rs", sub=3),
-    InstrDef("CRCRD",   CRC_OP, "R", 0, ("rd",),                   "none",   "rd = current CRC value", sub=4),
+    InstrDef("CRCCFG",  CRC_OP, "R", None, ("rs",),                "none",   "CRC config = rs", sub=0),
+    InstrDef("CRCINIT", CRC_OP, "R", None, ("rs",),                "none",   "CRC value = rs", sub=1),
+    InstrDef("CRCPOLY", CRC_OP, "R", None, ("rs",),                "none",   "CRC polynomial = rs", sub=2),
+    InstrDef("CRCFEED", CRC_OP, "I", None, ("rs", "n"),             "n4",     "feed n bits of rs", sub=3),
+    InstrDef("CRCRD",   CRC_OP, "R", None, ("rd",),                "none",   "rd = current CRC value", sub=4),
     InstrDef("PUSH",    SYS_OP, "R", 0, ("rs",),                   "none",   "push rs to C2H FIFO (blocking)", sub=0),
     InstrDef("PUSHNB",  SYS_OP, "R", 1, ("rs",),                   "none",   "push rs to C2H FIFO (non-blocking)", sub=0),
     InstrDef("POP",     SYS_OP, "R", 0, ("rd",),                   "none",   "pop H2C FIFO into rd (blocking)", sub=1),

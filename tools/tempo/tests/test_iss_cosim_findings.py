@@ -1,8 +1,8 @@
-"""Co-simulation findings 15-22 and 24 (VERIFICATION.md section 8): the directed
+"""Co-simulation findings 15-22, 24 and 25 (VERIFICATION.md section 8): the directed
 reproducers and their controls (cosim_findings.py) give the RTL's values on the ISS
 started as the co-simulation starts it (the harness's pad baseline, the CTRL write with
 run0 + time_rst, align_start(0)). 17 depends on that start (the settled pad
-synchronizers); 15, 16 (receive and transmit side), 18-22 and 24 do not."""
+synchronizers); 15, 16 (receive and transmit side), 18-22, 24 and 25 do not."""
 
 import pytest
 

@@ -153,6 +153,20 @@ def test_decode_undefined_sub_opcode_is_illegal():
             assert d.illegal, (op, sub)
 
 
+def test_crc_ignores_f():
+    # The CRC unit never reads f (tempo_crc_block.v:40, 45-48; VERIFICATION.md section 8,
+    # finding 25): each CRC member decodes with either f, and encode() writes f = 0.
+    for d in isa.OPCODE_TABLE:
+        if d.opcode != isa.CRC_OP:
+            continue
+        word = (d.opcode << 26) | (5 << 23) | (3 << 20) | (d.sub << 17) | 0x0004
+        assert (word >> 16) & 1 == 0
+        a, b = isa.decode(word), isa.decode(word | (1 << 16))
+        assert not a.illegal and not b.illegal, d.mnemonic
+        assert (a.mnemonic, a.operands) == (b.mnemonic, b.operands) == (d.mnemonic, a.operands)
+    assert (isa.encode("CRCFEED", rs=1, n=8) >> 16) & 1 == 0
+
+
 def test_group_opcodes_share_op_but_differ_by_sub():
     scfg = isa.encode("SCFG", u=0, rs=1)
     crccfg = isa.encode("CRCCFG", rs=1)

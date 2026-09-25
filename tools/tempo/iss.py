@@ -125,7 +125,8 @@ class ThreadState:
     # internally (crc_l = value << (32-width)), matching tempo_crc.
     crc_l: int = 0
     crc_width: int = 32
-    crc_poly: int = 0            # right-aligned, top bit implicit
+    crc_poly: int = 0            # left-aligned at the width in force when CRCPOLY ran, top bit
+                                 # implicit: the RTL's poly_l; a later CRCCFG leaves it (finding 25)
     crc_refin: bool = False
 
     # inter-thread signal flags are process-wide (ISA.md 4.9), not per
@@ -809,12 +810,6 @@ class Machine:
     # CRC (ISA.md 4.8): one engine per thread, state left-aligned internally.
     # ---------------------------------------------------------------
 
-    def _crc_poly_aligned(self, th: "ThreadState") -> int:
-        width = th.crc_width
-        if width >= 32:
-            return th.crc_poly & 0xFFFFFFFF
-        return (th.crc_poly & ((1 << width) - 1)) << (32 - width)
-
     def _register_crc_handlers(self) -> None:
         t = self._exec_table
 
@@ -835,15 +830,20 @@ class Machine:
         t["CRCINIT"] = h_crcinit
 
         def h_crcpoly(m, tid, d, first):
-            m.threads[tid].crc_poly = m.threads[tid].read(d.operands["rs"]) & 0xFFFFFFFF
+            # latched left-aligned at the width in force now, poly_l <= wdata << (32 - width)
+            # (tempo_crc.v:87-88); CRCCFG does not touch it (tempo_crc.v:79-80 writes only
+            # width_m1) (finding 25)
+            th = m.threads[tid]
+            th.crc_poly = (th.read(d.operands["rs"]) << (32 - th.crc_width)) & 0xFFFFFFFF
             return _StepOutcome(True)
         t["CRCPOLY"] = h_crcpoly
 
         def h_crcfeed(m, tid, d, first):
             th = m.threads[tid]
             rs_val = th.read(d.operands["rs"])
-            n = d.operands["n"]
-            poly_l = m._crc_poly_aligned(th)
+            # n = imm[3:0], clamped 0 -> 1 and 9..15 -> 8 (tempo_crc_block.v:64-66; finding 25)
+            n = min(max(d.operands["n"], 1), 8)
+            poly_l = th.crc_poly
             order = range(0, n) if th.crc_refin else range(n - 1, -1, -1)
             for i in order:
                 bit = (rs_val >> i) & 1
@@ -1520,7 +1520,10 @@ class Machine:
             # by its unit, completes in one slot and is not flagged (the core
             # only checks the opcode field); like every unit op it writes the
             # unit's read data to rd: 0 from SER and SYS, the thread's CRC
-            # value from CRC (ISA.md 3).
+            # value from CRC (ISA.md 3). The CRC members decode with either f
+            # (isa.py, finding 25); f = 1 on the other mnemonics defined with
+            # f = 0 only also lands here, where the RTL ignores f (finding 26,
+            # open).
             if dec.opcode in isa.GROUP_OPCODES:
                 val = 0
                 if dec.opcode == isa.CRC_OP:

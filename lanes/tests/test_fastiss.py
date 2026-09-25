@@ -127,10 +127,10 @@ def test_lockstep_time0_post_and_timeout():
 
 @need
 def test_lockstep_findings_15_to_22():
-    """VERIFICATION.md 15-22 and 24: the directed reproducers and their controls
+    """VERIFICATION.md 15-22, 24 and 25: the directed reproducers and their controls
     (tools/tempo/tests/cosim_findings.py) stay equal to iss.py on every cycle at both
     slot phases and end with the RTL's values at TIME 0 (gen.py programs reach 15 and
-    18 only on a few seeds and 16's transmit side, 19-22 and 24 on none; the load-time
+    18 only on a few seeds and 16's transmit side, 19-22, 24 and 25 on none; the load-time
     self-test runs the reproducers too)."""
     from tools.tempo.tests.cosim_findings import CONTROLS, REPRODUCERS
     progs = REPRODUCERS + CONTROLS
