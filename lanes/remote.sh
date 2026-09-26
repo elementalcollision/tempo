@@ -3,9 +3,15 @@
 # directory (~/lanes/tempo) and venv (~/lanes/venv: numpy, mlx, pytest). The
 # compiled netlists (lanes/build/*.json, *.sources.json, *.prog.pkl) are synced
 # with the tree, so the mini needs no Yosys (sync brings the generic program,
-# and the signoff one when test/gate_level_netlist.v is here, up to date first,
-# or those in LANES_PROGRAMS; the mini refuses a program whose recorded sources
-# are not its tree's); lanes.fastgen's and lanes.fastiss's libraries are
+# the signoff one when test/gate_level_netlist.v is here, and the retrace one
+# when lanes/build/retrace.v is here (lanes.retrace_netlist, run beforehand
+# under RETRACE's own Python -- the mini's tree has no RETRACE and cannot
+# generate it), up to date first, or those in LANES_PROGRAMS; the mini
+# refuses a program whose recorded sources are not its tree's); the
+# retrace.v file itself goes with the tree like any other file (not
+# excluded below), so once it exists here `load_program('retrace')` needs
+# only Yosys and the liberty file, same as signoff; lanes.fastgen's and
+# lanes.fastiss's libraries are
 # built there by its own cc on first use (lanes/build/fastgen-* and fastiss-*
 # are not synced, nor deleted there: their names hash the host's compiler).
 #
@@ -23,10 +29,12 @@ cmd=${1:-}; shift || true
 case "$cmd" in
   sync)
     # the compiled programs go with the tree and the mini has no Yosys: bring them up to date here first
-    # (LANES_PROGRAMS: which ones, default "generic signoff"; signoff only with test/gate_level_netlist.v here)
+    # (LANES_PROGRAMS: which ones, default "generic signoff retrace"; signoff only with test/gate_level_netlist.v
+    # here, retrace only with lanes/build/retrace.v here -- not generated here, only compiled: see the header comment)
     PY=${PYTHON:-$HERE/.venv/bin/python}; [ -x "$PY" ] || PY=python3
-    for prog in ${LANES_PROGRAMS-generic signoff}; do
+    for prog in ${LANES_PROGRAMS-generic signoff retrace}; do
       if [ "$prog" = signoff ] && [ ! -f "$HERE/test/gate_level_netlist.v" ]; then continue; fi
+      if [ "$prog" = retrace ] && [ ! -f "$HERE/lanes/build/retrace.v" ]; then continue; fi
       (cd "$HERE" && "$PY" -c "from lanes.netlist import load_program; load_program('$prog')") \
         || echo "warning: the $prog program could not be brought up to date here; the mini will refuse it" >&2
     done

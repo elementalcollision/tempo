@@ -5,10 +5,7 @@ refuses it if it does not match the sources here)."""
 import os
 import shutil
 
-from lanes.netlist import BUILD, LIB
-from lanes.paths import ROOT
-
-ROUTED = ROOT / "test" / "gate_level_netlist.v"
+from lanes.netlist import BUILD, LIB, netlist_sources
 
 
 def can_load(which="generic"):
@@ -16,10 +13,13 @@ def can_load(which="generic"):
     recorded = (BUILD / f"{which}.sources.json").exists()
     if which == "generic":
         return yosys or recorded
-    # the signoff program: built here (Yosys, the routed netlist, the liberty file), or copied with its record,
-    # its routed netlist, and either its compiled program or what compiling it needs (the liberty file, generic)
-    return ((yosys and ROUTED.exists() and os.path.exists(LIB))
-            or (recorded and ROUTED.exists()
+    # a routed-netlist program (signoff, retrace): built here (Yosys, its sources -- test/gate_level_netlist.v for
+    # signoff, lanes.retrace_netlist's netlist and provenance record for retrace -- and the liberty file), or copied
+    # with its record, its sources, and either its compiled program or what compiling it needs (the liberty file,
+    # generic)
+    srcs = all(p.is_file() for p in netlist_sources(which).values())
+    return ((yosys and srcs and os.path.exists(LIB))
+            or (recorded and srcs
                 and ((BUILD / f"{which}.prog.pkl").exists() or (os.path.exists(LIB) and can_load("generic")))))
 
 

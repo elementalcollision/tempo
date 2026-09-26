@@ -419,7 +419,7 @@ ISS_LANES_MAX = 8192
 def add_harness_args(ap):
     """The options run.main and lanes.sweep share."""
     ap.add_argument("--lanes", type=int, default=4096, help="netlist lanes (multiple of 64)")
-    ap.add_argument("--netlist", default="generic", choices=["generic", "signoff"])
+    ap.add_argument("--netlist", default="generic", choices=["generic", "signoff", "retrace"])
     ap.add_argument("--backend", default="cpu", choices=["cpu", "mlx"])
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--len", type=int, default=60)

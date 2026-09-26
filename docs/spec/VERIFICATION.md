@@ -182,6 +182,26 @@ fix of A1 (2026-09-25) the same three sweeps match on every seed:
   routed netlist (or the RTL) next to the compiled JSON, rebuilds or refuses
   a JSON made from other files, and the reports name the netlist they
   simulated.
+* The same on the RETRACE netlist (2026-09-26, the Mac mini): a netlist of
+  the v0.3 GDS itself (the `tt_submission` GDS, SHA-256 7b7680ca...) whose
+  connectivity comes only from RETRACE's extraction (L5b's extractor), built
+  by `lanes/retrace_netlist.py` after RETRACE's electrical sanity check (one
+  driver per net, no undriven load, the supplies separate), with instance
+  names from the DEF placement match and net labels from the DEF net on each
+  driver pin (labels only; nothing joins or splits a net). Yosys proves it
+  equivalent to the `v0.3-signoff` routed netlist at all 3,046 compare points
+  (`scripts/layout_check/netlist_equiv.sh`), and it compiles to the same
+  lanes program, gate for gate (every net, flop, SRAM connection and
+  levelled gate group). At the current source every program's compared
+  state is the same on the generic, signoff and retrace netlists and matches
+  the ISS, for 1,200,000 programs (the three ranges above, no mismatch on
+  any); the classified sweep of the million on retrace matches every seed;
+  the 4,096 stuck-at faults give the same result on retrace and signoff,
+  field for field (3,131 detected, 76.4%). Planted faults are caught: a
+  Metal2 bridge in a copy of the GDS stops the generator (a net with two
+  drivers), and a swapped cell input or a moved flop input in a copy of the
+  netlist fails the equivalence check and is caught by lanes too (a
+  mismatch, or the name recovery refusing the program).
 * One million further two-thread seeds (300,001-1,300,000) in 19 minutes
   with every mismatch classified (`lanes/sweep.py`): 998,866 match; the 1,134
   mismatches are 756 A1, 282 finding 15 and 96 finding 16, none new.

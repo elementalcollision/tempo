@@ -20,6 +20,7 @@ section 8); the existing sweeps keep running as they are.
 | `netlist.py` | Yosys JSON -> flat levelised program. Two sources: the generic-gate netlist of the RTL (`synth_generic`: `synth; flatten; opt`, SRAM macro as the blackbox stub, `-DTEMPO_MEM_IHP`) and the signoff netlist `test/gate_level_netlist.v` (`read_signoff`, cell functions from the liberty file). Smart constructors fold constants (tie cells), remove buffers and delay gates, hash-cons, lower every flop flavour to a plain D flop with explicit enable/reset logic, drop dead logic, absorb inverters, levelise and renumber so each (level, op) group writes a contiguous range. RTL net names are kept (vectors that the signoff netlist split bit by bit are reassembled). Caching (`load_program`): the Yosys JSON and the compiled program in `lanes/build` are used only while `<which>.sources.json` records the SHA-256 of the design files they were made from (the RTL and its includes, or the routed netlist and the macro stub) and of the JSON itself, and those are the files here; otherwise the JSON is rebuilt, or refused where there is no Yosys, so a new routed netlist is never simulated as the old one. The programs carry the hashes, and the reports name the netlist they simulated: every run, fault and sweep block report its `netlist_digest` (a SHA-256 over its sources' hashes), the run, fault and sweep summaries also `netlist_sources`, and the fleet report every host's digest (it fails if they differ); a sweep's classification workers, and `lanes.whatif --json`, load the run's own program by that digest and never rebuild (2026-09-24). |
 | `liberty.py` | Liberty reader: pin directions, `function` strings, `ff` groups. Mux cells are recognised by truth table and stay muxes. |
 | `names.py` | Recovers names the signoff netlist lost (placement renamed the POUT[15:10] flops) by matching per-flop simulation traces against the generic netlist, then re-checks them on fresh programs. |
+| `retrace_netlist.py` | Generates the third `netlist.py` source, `which="retrace"`: a structural Verilog netlist of the v0.3 GDS whose connectivity comes only from RETRACE's independent extraction (below), not from the routed netlist that made the layout. Run once, under RETRACE's own Python, to (re)generate `lanes/build/retrace.v`; `load_program("retrace")` afterwards needs only Yosys and the liberty file, exactly like signoff. |
 | `sim_cpu.py` | Bit-sliced numpy evaluator (`BitSim`) and the lane machinery (`NetlistLanes`): power-on state, SRAM image, the SPI boot, the stimulus schedule, the PinBus pad model, the edge hash, halt detection, the post-halt window, readout by net name. |
 | `sim_mlx.py` | The same, as one generated Metal kernel (`mx.fast.metal_kernel`) that runs K cycles of every lane per launch with the lane machinery on the device; state buffers are MLX arrays updated in place and shared with numpy (unified memory). A threadgroup is 16 SIMD groups over the same 32 words: each evaluates its share of the logic (the flops' next-state cones partitioned between them) and the lane machinery runs one lane per thread (see "Metal kernel" below). Bit-identical to `sim_cpu`. |
 | `host.py` | The host side of a lane's boot as a per-cycle waveform: reset, `WRITE_CSR IRQ_MASK`, `PUSH` of the pre-loaded H2C words, `WRITE_CSR CTRL` (run + time_rst), SPI mode 0 exactly as `test/tempo_tb/spi_host.py` drives it. |
@@ -39,7 +40,7 @@ section 8); the existing sweeps keep running as they are.
 | `mutation.py` | M6: every mutant of `test/mutation/campaign.py` synthesized to its own netlist and run against thousands of programs. |
 | `faults.py` | M6: parallel fault simulation: stuck-at faults at sampled gate outputs, one per 32-lane group of one netlist, all running the same programs. |
 | `trace.py` | One seed side by side: the scalar ISS's retired instructions and pad edges against the netlist's pad edges and any named RTL signal, cycle by cycle. |
-| `remote.sh` | Sync and run on the Mac mini (native macOS, `~/lanes`). `run` passes `LANES_FASTASM`, `LANES_FASTGEN` and `LANES_FASTISS` on; `sync` first brings the compiled programs up to date here (the mini has no Yosys and refuses a program whose recorded sources are not its tree's; `LANES_PROGRAMS` picks which, default generic and, with a routed netlist here, signoff), and neither ships this machine's `fastgen` / `fastiss` builds nor deletes the mini's (their names hash the host's compiler). |
+| `remote.sh` | Sync and run on the Mac mini (native macOS, `~/lanes`). `run` passes `LANES_FASTASM`, `LANES_FASTGEN` and `LANES_FASTISS` on; `sync` first brings the compiled programs up to date here (the mini has no Yosys and refuses a program whose recorded sources are not its tree's; `LANES_PROGRAMS` picks which, default generic and, with their routed netlists here, signoff and retrace), and neither ships this machine's `fastgen` / `fastiss` builds nor deletes the mini's (their names hash the host's compiler). |
 
 ## How a lane runs
 
@@ -222,6 +223,130 @@ vector.
   in the sweep's tail (19 + 5 and 23 + 1 in the 300,000-seed runs).
   End to end on the mini (1,000,000 seeds, interleaved): `--classify cpu`
   89.7 / 91.5 s, `vector` 80.5 / 80.3 s, 15% less CPU in all, identical.
+
+## The retrace netlist
+
+`--netlist retrace` runs the harness on a third source, next to generic and
+signoff: a structural Verilog netlist of the v0.3 layout whose connectivity
+comes **only** from RETRACE's own GDS extraction
+(`github.com/elementalcollision/retrace`, `tools/retrace/extract.py` under
+`tech.IHP_SG13CMOS5L`) -- not from `test/gate_level_netlist.v` or `nl.v` that
+LibreLane produced when it made the layout in the first place, and not from
+the DEF's own connectivity either (its `NETS` section is read only to
+*label* instances and nets that the GDS extraction already found -- see
+"Names" below). Where signoff answers "does the routed netlist that was
+signed off behave
+like the RTL", retrace answers a different, independent question: "does the
+*GDS that goes to the Tiny Tapeout portal*, read back with nothing but a
+polygon-and-label extractor and the IHP LEF, behave like the RTL". It is the
+same GDS `tools/tempo/lvs.py`'s LVS already checks structurally (placement
+against DEF, net partitions against DEF/nl.v, pin geometry against the LEF);
+`lanes --netlist retrace` runs that same extraction through thousands of
+random programs on the vectorised ISS instead, a functional check with no
+placed-and-routed netlist in the loop at all.
+
+**Regenerating it.** `lanes/build/retrace.v` is generated, untracked (like
+the rest of `lanes/build`), and does not ship with the tree -- everyone who
+wants to run `--netlist retrace` (re)generates it once:
+
+```bash
+# needs RETRACE's own Python (gdstk, shapely), not lanes' .venv
+/path/to/Jane_Street_Reverse_ASIC/.venv/bin/python -m lanes.retrace_netlist \
+    /path/to/v0.3/tt_um_elementalcollision_tempo.gds /path/to/v0.3/tt_um_elementalcollision_tempo.def
+# afterwards, under lanes' own Python: only Yosys and the liberty file are needed, exactly as for signoff
+python -m lanes.run --seeds 1-10000 --netlist retrace
+```
+
+`lanes/retrace_netlist.py` has the full recipe and why each rule holds
+(instances named from DEF placement only; net *labels* from DEF's `NETS`,
+an (instance, pin) -> name lookup on each net's driver, never connectivity
+-- see "Names" below; an unmatched GDS instance a hard error; physical cells
+dropped; the SRAM macro's per-bit LEF pins regrouped into the bus
+connections tempo's own macro stub declares; supply pins dropped by the
+LEF's `USE` field, since the macro's are `VDD!`/`VSS!`/`VDDARRAY!`, not
+`tech.supply_pins`' `VDD`/`VSS`; the pad-ring's own `VGND`/`VPWR` ports
+dropped, matching `nl.v`'s purely digital port list). Before any of that,
+RETRACE's own electrical sanity check (`tools.tempo.lvs.check_sanity`, which
+also runs `check_supplies`) runs on the raw extraction and refuses -- before
+a single line of Verilog is written -- any undriven signal net with a load,
+any net with more than one driver, or any supply problem: the check that
+stops a planted short (a Metal2 bridge between two driven nets, say) from
+quietly becoming a two-driver net in `retrace.v`, which Yosys can still
+"prove" equivalent to the routed netlist (it is still simulatable, just
+wrong) and only `lanes.netlist.compile_json` would otherwise catch, further
+downstream, with a less specific error. `netlist.py`'s caching
+(`which="retrace"`) works exactly as for signoff: `lanes/build/retrace.sources.json`
+records the SHA-256 of `retrace.v`, the macro stub and the provenance file
+below, which must be there and must record `retrace.v`'s own SHA-256 (the
+generator writes both files whole, netlist first, so an interrupted run
+leaves a pair `load_program` refuses); a stale or missing `retrace.v` is an
+error, not silently rebuilt (there is
+nothing to rebuild it *from* here -- only `lanes.retrace_netlist`, under
+RETRACE's Python, can).
+
+**Provenance.** `lanes/build/retrace.v.provenance.json`, written beside the
+netlist: the SHA-256 of the GDS, DEF and LEFs read, RETRACE's git commit and
+whether its tree was dirty, the SHA-256 of the `extract.py` that ran, the
+resulting instance/net/port counts and extraction diagnostics, the
+sanity-check summary, the net-naming counts (how many nets got a DEF label
+vs. kept a generated name, and why -- e.g. an undriven single-pin net), and
+the tool versions (gdstk, shapely, Python). It answers "which GDS, which
+RETRACE commit, what did extraction find" without re-running anything.
+
+**Names.** Net *labels* come from the DEF, connectivity still only from the
+GDS: for each extracted signal net, `retrace_netlist.py` finds its driver --
+the (instance, output pin) the LEF says drives it, a top-level input port
+driving its own net, a tie cell driving its own -- and looks that
+(instance, pin) up in the DEF's `NETS` section (an (instance, pin) -> name
+lookup only, exactly as instance naming already uses DEF placement only --
+never to join, split or re-route anything), then uses the DEF net name it
+finds there, escaped for Verilog where needed, as the net's own name; port
+nets keep their port names. This is the same label OpenROAD itself wrote
+for that net into `nl.v` (`test/gate_level_netlist.v`, which
+`lanes.netlist.read_signoff` reads exactly the same way for both
+`which="signoff"` and `which="retrace"`), so `load_program("retrace")`'s
+recovery (`lanes/names.py`, unchanged, run unconditionally for any
+`which != "generic"`) sees exactly what signoff's sees: the same handful of
+bits placement renamed during layout (`POUT[15:10]`), and none ambiguous --
+because retrace.v's labels are the *same* labels, from the same GDS's own
+layout, as signoff's, not a separate naming scheme that happens to cover
+more ground. A net the DEF cannot name this way (no driver -- ordinarily a
+single, otherwise-unused pin; `check_sanity` above already refuses any
+undriven net that has a load) keeps its generated name (`n1234`); a driven
+net absent from the DEF, or two nets that would collide on one DEF name, is
+refused rather than guessed at, since either means the GDS and its DEF
+disagree -- which the sanity check and RETRACE's own LVS should already
+catch.
+
+**Testing.** `lanes/tests/test_retrace.py` (skipped, like `test_signoff.py`,
+when the program cannot be loaded here: `lanes.tests.buildenv.can_load`)
+checks that retrace has signoff's gate and flop counts, recovers exactly the
+names signoff recovers with nothing ambiguous, and that a handful of seeds
+match the ISS and read out exactly as on signoff.
+
+**Results (2026-09-26, the Mac mini, v0.3 GDS 7b7680ca...).** The sanity
+check passes (0 undriven, 0 multiply driven, one POWER and one GROUND net);
+62,262 of 62,262 instances match a DEF placement, none ambiguous; 35,436
+nets take a DEF label and 170 single-pin nets keep a generated one (the
+unrouted outputs of the 168 `clkload` cells and two others). Yosys proves
+retrace.v equivalent to `test/gate_level_netlist.v` at all 3,046 compare
+points, and `load_program("retrace")` compiles to the same program as
+signoff, gate for gate: the same nets, inputs, outputs, flops, SRAM
+connections and 526 levelled gate groups (the only differences are the
+source path and the 168 extra labels). The v0.3-signoff checks, repeated with
+retrace beside generic and signoff at the current source: every seed's
+readout digest is the same on all three netlists and every program matches
+the ISS for seeds 1-100,000 with two threads and with one and for
+2,000,001-3,000,000 (1,200,000 programs); the classified sweep of that
+million on retrace matches all 1,000,000; the 4,096 stuck-at faults give the
+same report on retrace and signoff, field for field (3,131 detected, 915
+hung, 965 undetected: 76.4%); the whole suite passes there. Negative
+controls: the generator refuses copies of the GDS with a planted Metal2
+bridge (two drivers) or RETRACE's six planted faults, and a copy of
+retrace.v with two cell inputs swapped or one flop's D moved fails the
+equivalence check (exactly at the affected flops or outputs) and is caught
+by lanes too (a mismatch within 16,000 seeds, or the name recovery refusing
+the program).
 
 ## Results (2026-09-18)
 

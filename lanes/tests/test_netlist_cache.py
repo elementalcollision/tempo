@@ -132,6 +132,25 @@ def test_sources_and_hashes(tmp_path, routed):
     assert netlist.hash_sources(netlist.netlist_sources("signoff", tmp_path / "absent.v")) is None
 
 
+def test_retrace_provenance_must_describe_the_netlist(tmp_path, routed):
+    """retrace's sources end with the provenance record lanes.retrace_netlist writes beside the
+    netlist: without it the netlist is a missing source, and a record written for another netlist
+    (a run stopped between the generator's two renames) is refused."""
+    import hashlib
+    srcs = netlist.netlist_sources("retrace", routed)
+    prov = routed.with_name(routed.name + ".provenance.json")
+    assert list(srcs.values()) == [routed.resolve(), (ROOT / "src" / f"{netlist.MACRO}.v").resolve(), prov.resolve()]
+    assert netlist.hash_sources(srcs) is None
+    prov.write_text(json.dumps({"netlist": {"sha256": hashlib.sha256(routed.read_bytes()).hexdigest()}}))
+    netlist._check_provenance(srcs, netlist.hash_sources(srcs))
+    routed.write_text("module routed_layout; wire w; endmodule\n")
+    with pytest.raises(RuntimeError, match="does not describe"):
+        netlist._check_provenance(srcs, netlist.hash_sources(srcs))
+    prov.write_text("{}")
+    with pytest.raises(RuntimeError, match="does not describe"):
+        netlist._check_provenance(srcs, netlist.hash_sources(srcs))
+
+
 def test_relative_netlist_is_taken_from_the_current_directory(tmp_path, routed, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert next(iter(netlist.netlist_sources("signoff", "routed.v").values())) == routed.resolve()
