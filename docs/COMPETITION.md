@@ -4,7 +4,7 @@ Source: https://blog.janestreet.com/protocol-emulator-asic-competition/ (read 20
 
 | Item | Status |
 |---|---|
-| Sign-up form (updates, final submission link): https://docs.google.com/forms/d/e/1FAIpQLSeF7fq756MegxZRQxotBwUJYZx-cL9MrGjxV0z4uD_J0sADxQ/viewform | **TODO (Dave)** — not a commitment, just for updates |
+| Sign-up form (updates, final submission link): https://docs.google.com/forms/d/e/1FAIpQLSeF7fq756MegxZRQxotBwUJYZx-cL9MrGjxV0z4uD_J0sADxQ/viewform | done (Dave, by 2026-09-18) — not a commitment, just for updates |
 | Template: `ttihp-verilog-template` branch `cmos5l`, `tiles: "6x4"` | done (`info.yaml`) |
 | Open source, build in public | repo is Apache-2.0; public GitHub push **TODO (Dave)** |
 | Deadline: 2027-01-18 | – |
