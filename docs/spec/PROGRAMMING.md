@@ -133,3 +133,67 @@ protocol-aware trigger or a logic analyser without any new hardware.
   the capture runs; its memory port costs the threads at most one slot per
   16 cycles and never touches a timestamp, since events are latched by the
   watcher regardless of what the thread is doing.
+
+## 10. Stretch-protocol patterns
+
+Four more protocols (`usb_ls_device.s`, `eth10_tx.s`/`eth10_rx.s`,
+`jtag_probe.s`, `swd_probe.s`) reuse everything above; these are the new
+patterns worth carrying into the next one.
+
+**USB.** A device's responses are fixed at build time (the descriptors do
+not depend on anything the host sends), so `tools/tempo/usb_pktgen.py`
+NRZI-encodes and bit-stuffs every packet off-chip into a "packet record"
+(length, timestamps, stuffed words); the firmware's own TX shrinks to an
+O(1) `SOUT` of a precomputed word inside the turnaround budget (USB 2.0
+7.1.18.1's 2..6.5 bit times from the host's own EOP). RX has no line-code
+decode block, so it is a raw level capture (`SIN` nbits=1) with NRZI decode
+and bit-destuffing done in software, one bit at a time, in the same loop
+that already has to feed the CRC unit. `SSTOP` clears `tx_en`, `rx_en` and
+`clk_gen` (ISA.md 4.7) on *every* call, not just the first, so any routine
+that starts a serializer more than once must re-issue `SCFG` before every
+`SSTART` — miss this and the second and later calls silently hand the pins
+to whatever `POUT` last left them at. A level watch (`W_LOW`/`W_HIGH`)
+fires at once if the level already holds and re-triggers every cycle it
+continues to hold (ISA.md 4.6); to detect a real transition (a bus reset)
+rather than an already-settled level, wait for the *opposite* level first,
+then arm, then time how long the new level lasts before deciding what it
+was — this is what distinguishes a bus reset (SE0 > 2.5 us) from a
+low-speed keep-alive (a 2-bit-time SE0 then J, USB 2.0 7.1.7.5/7.1.7.6).
+
+**10BASE-T.** Manchester at 5.0 cycles/bit (`SPER_10M`, exact, no 24.8
+fractional remainder) still has no exact half-bit on a 50 MHz grid: the
+hardware's mid-bit sample is `floor(period/2)` = 2 cycles from the bit
+boundary, so every bit's two halves split 2 then 3 cycles (ISA.md 4.7), a
+fixed, deterministic quantisation to budget against the standard's own
+transmit-jitter allowance, not noise to filter out. Normal Link Pulses are
+two timed `POUT` writes (`OUTT`) queued just before they are due, so they
+fire exactly on schedule regardless of what else the thread is doing.
+Frame receive (`eth10_rx.s` thread 1) is anchored by `WATCH`+`WAITE` on the
+preamble's own first edge — the only reference clock available, since there
+is no clock recovery — and only works for frames short enough that the
+transmitter's and receiver's clocks do not drift apart in that time (a
+demo, not a PHY: an independent transmitter with real clock skew would
+need clock recovery this design does not have).
+
+**JTAG.** SER0 runs in master mode as the TCK/TDI/TDO engine; SER1 runs a
+second, phase-locked timeline as the TMS stream, started a fixed number of
+bit periods ahead of SER0 so that by the time both are running, SER1's
+current bit is always far enough ahead of SER0's that one un-pipelined
+per-word loop can feed both without either catching up to the other. The
+shared bit period's floor comes from the slower path's own margin: TDO is
+an external pad, so per ISA.md 1.4/4.7 it crosses a fixed 2-cycle input
+synchronizer before SER0 samples it, and that latency has to fit inside
+the half-bit window or every captured bit is one shift-register position
+stale.
+
+**SWD.** Bit-banging with timed `OUTT`/`SETPT`/`CLRPT` for the clock and
+data, `INT` for sampling, and `PINCFG` turnarounds means every bit still
+costs real instructions to queue (`andi`/`srli`/`add`/`add`/`djnz`, ISA.md
+1.1), on top of the bit period itself — a timed bit-bang loop has its own
+software instruction budget, separate from the wire's. Below some period
+the loop can no longer keep its queued entries ahead of `TIME`, and the
+hardware's `LATE` condition (`RDSTAT`) fires even while the data itself is
+still landing correctly; `LATE` and "returns wrong data" are two different
+thresholds, and the gap between them shrinks as the loop's own per-bit cost
+grows relative to the period — measure both directly rather than trusting
+whichever one happens to still "work".

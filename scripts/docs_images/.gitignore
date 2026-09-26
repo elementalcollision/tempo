@@ -1,0 +1,4 @@
+__pycache__/
+# Intermediate data written by capture_timing.py / read by gen_timing_diagram.py.
+# Regenerated on every run; not needed to reproduce the committed PNG.
+timing_capture.json

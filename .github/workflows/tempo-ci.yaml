@@ -24,6 +24,13 @@ jobs:
         run: make test
       - name: Firmware tests (fw/examples vs. protocol peer models)
         run: make -C test COCOTB_TEST_MODULES=test_firmware COCOTB_RESULTS_FILE=results_fw.xml
+      - name: Stretch firmware tests (USB, 10BASE-T, JTAG/SWD)
+        run: |
+          make -C test COCOTB_TEST_MODULES=test_fw_usb COCOTB_RESULTS_FILE=results_usb.xml
+          make -C test COCOTB_TEST_MODULES=test_fw_eth COCOTB_RESULTS_FILE=results_eth.xml
+          make -C test COCOTB_TEST_MODULES=test_fw_jtag_swd COCOTB_RESULTS_FILE=results_jtag_swd.xml
+      - name: Peer-model self-tests (no simulator)
+        run: python -m pytest test/tempo_tb/tests -q
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7

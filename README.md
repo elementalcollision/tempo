@@ -53,8 +53,8 @@ direction.
 | `docs/STATUS.md`, `docs/RESEARCH.md` | current status and open items; prior art and the ranked list of additions |
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 driver |
-| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser |
-| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models, ISS-vs-RTL co-simulation |
+| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive, JTAG and SWD debug-probe masters |
+| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 23 more (4 USB, 6 10BASE-T, 13 JTAG/SWD) against their own peer models, 108 simulator-free peer-model self-tests (`test/tempo_tb/tests`), ISS-vs-RTL co-simulation |
 | `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
 
 ## Verification, in one paragraph
@@ -114,7 +114,7 @@ widths from the records. Both are checked on the RTL in `test/system/test_firmwa
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
-python -m pytest tools/tempo/tests -q                    # toolchain (1218 tests)
+python -m pytest tools/tempo/tests -q                    # toolchain (1254 tests)
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # firmware vs. protocol peer models

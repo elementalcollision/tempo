@@ -108,11 +108,20 @@ G6. Complete toolchain: assembler, disassembler, cycle-accurate instruction-
 S1. Low-speed USB device (1.5 Mb/s NRZI + bit stuffing, CRC5/16) using the
     differential serializer mode and the CRC unit; demonstrate enumeration in
     simulation against a Python USB host model.
+    **Status: done in simulation** (`fw/examples/usb_ls_device.s`,
+    `test/system/test_fw_usb.py`; against the Python host model only, not a
+    real USB host — see `docs/STATUS.md` item 6).
 S2. 10BASE-T Ethernet transmit (Manchester, 10 Mb/s) of a fixed UDP frame
     with hardware CRC-32; receive of link pulses / a frame with the Manchester
     decode mode.
+    **Status: done in simulation** (`fw/examples/eth10_tx.s`/`eth10_rx.s`,
+    `test/system/test_fw_eth.py`).
 S3. JTAG/SWD probe, PS/2, WS2812, 1-Wire, CAN bit timing — each as a firmware
     example with a peer model.
+    **Status: partly done** — JTAG and SWD (`fw/examples/jtag_probe.s`/
+    `swd_probe.s`, `test/system/test_fw_jtag_swd.py`) and WS2812
+    (`fw/examples/ws2812.s`) are done; PS/2, 1-Wire and CAN bit timing are
+    still open.
 S4. Logic-analyzer mode: stream timestamped edges to the host FIFO.
 S5. 4 hardware threads and/or 8 KB SRAM if area permits after first P&R.
 

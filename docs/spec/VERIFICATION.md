@@ -12,7 +12,7 @@ reference models.
 | L0 Lint | every RTL file | `verilator --lint-only -Wall`, yosys `read_verilog` | `make lint` |
 | L1 Unit | each module in isolation | cocotb directed + constrained-random | `test/unit/<module>/` |
 | L2 Core co-sim | `tempo_core` + generic memory vs. Python ISS | random instruction streams (ALU/branch/memory subset), lock-step compare of PC, regs, memory after each retired instruction; thread-isolation check by running the same program on thread 0 with thread 1 idle vs. busy | `test/cosim/` |
-| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, I2C slave (with clock stretching), later USB-LS host, 10BASE-T MAC receiver | `test/system/` |
+| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, I2C slave (with clock stretching), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`) | `test/system/` |
 | L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
 | L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile); the flops are X-initialised during reset and the cell models get a 50 ps clock-to-Q (test/README.md) |
 | L5b Independent LVS | the sign-off GDS against its own DEF, netlist and LEF, with an extractor independent of LibreLane's Magic/Netgen | RETRACE (`github.com/elementalcollision/retrace`, pinned commit): placements, net partition vs DEF and vs `nl.v`, pin names and pin geometry vs LEF, electrical sanity (one driver per net; every POWER pin on one net and every GROUND pin on another), cell geometry vs the PDK, and a second (KLayout) extractor; six faults planted in a copy of the GDS (via open, mirrored cell, Metal2 bridge, swapped SRAM labels, VDD-VSS short, rail cut off from the grid) must each be reported where they were planted | `.github/workflows/lvs.yaml`, called by `gds.yaml` after the gds job; runnable by hand against an earlier run; on failure it draws the findings on the die (`lvs_where.png`); a manual run with `drill` plants the six faults and draws them |
@@ -323,14 +323,59 @@ fix of A1 (2026-09-25) the same three sweeps match on every seed:
 ## 4. Protocol peer models (L3)
 
 Independent implementations in Python, written from the protocol
-standards, not from the firmware: `test/models/uart.py` (arbitrary baud,
-±3% tolerance checks, framing errors), `spi.py` (all four modes, master
-and slave), `i2c.py` (slave device with registers, clock stretching,
-NACK injection), later `usb_ls.py`, `eth10.py` (Manchester decode,
-preamble/SFD, CRC-32 check). Each model records a timeline that the
-tests turn into ASCII waveforms (`test/tempo_tb/ascii_wave.py`) and diff
-against golden files (`test/system/expect/*.txt`) — "expect tests" in the
-Hardcaml spirit.
+standards, not from the firmware, under `test/tempo_tb/models/`:
+`uart.py` (arbitrary baud, ±3% tolerance checks, framing errors), `spi.py`
+(all four modes, master and slave), `i2c.py` (slave device with registers,
+clock stretching, NACK injection), `usb.py` (a low-speed USB host:
+enumeration, NAK/retry, bus-reset/keep-alive discrimination), `eth10.py`
+(a 10BASE-T monitor, NLP driver, Manchester frame transmitter and
+link-integrity reference), `jtag.py` (an IEEE 1149.1 TAP chain), `swd.py`
+(an ADIv5 SW-DP with WAIT/FAULT/parity handling). Each model records a
+timeline that the tests turn into ASCII waveforms
+(`test/tempo_tb/ascii_wave.py`) and diff against golden files
+(`test/system/expect/*.txt`) — "expect tests" in the Hardcaml spirit.
+Negative tests exercise each protocol's own error paths against the RTL
+(a bad CRC5/CRC16 or a stuffing violation silently dropped in
+`test_fw_usb_negative`; DAPABORT/RESEND and bad-parity recovery in
+`test_fw_jtag_swd`'s SWD tests; a corrupted-FCS frame in
+`test_fw_eth10_rx_frame`), and at gate level (`GATES=yes`, the
+`v0.3-signoff` netlist) against `test/gate_level_netlist.v`:
+`test_fw_usb` 4/4, `test_fw_eth` 6/6, `test_fw_jtag_swd` 13/13.
+
+Every model also has a simulator-free self-test in `test/tempo_tb/tests`
+(108 tests total), independent of cocotb or Icarus: USB CRC5/CRC16
+catalogue and worked-example checks, NRZI and bit-stuffing round trips, and
+a regenerate-and-decode check of every precomputed USB packet record
+(`tools/tempo/usb_pktgen.py`) against `usb_ls_device.s`'s own literals;
+IEEE 1149.1 TAP walks with setup/hold checks; SW-DP WAIT/FAULT/parity/
+RESEND behaviour with DPIDR-first after line reset; and the existing
+UART/SPI/I2C and 10BASE-T (Manchester/NLP/FCS) model checks.
+
+Documented protocol-firmware limits, each pinned by its own test rather
+than left as an assumption: USB needs a host inter-packet gap of at least
+150 cycles (`test_fw_usb_min_gap`, which asserts that 67 and 140 cycles
+both fail); JTAG's TCK period floor is 5 cycles
+(`test_fw_jtag_p5_floor`/`test_fw_jtag_p4_below_floor`); SWD's `SETUP`
+itself rejects an SWCLK period below 24 cycles with `BAD_ARG` — the
+smallest even P measured fully `LATE`-free on every transaction type —
+after an earlier round found P=22 already tripping `LATE` on writes and
+P=18 silently returning wrong data with `ACK` still `OK`
+(`test_fw_swd_p24_floor`, `test_fw_swd_p22_below_floor`).
+
+**Verification finding.** An early diagnosis of the USB firmware's
+"GET_DESCRIPTOR does not complete end to end" symptom attributed it to a
+CRC5/serializer interaction between the RTL and the ISS. That diagnosis
+was wrong and has been withdrawn: isolated directed repros (a minimal
+two-word `tx_send` program driving the wire directly, examined cycle by
+cycle) showed the actual cause was a firmware bug with no RTL or ISS
+involvement — `SSTOP` clears `tx_en`, `rx_en` and `clk_gen` on every call
+(ISA.md 4.7), and `usb_ls_device.s`'s `tx_send` never re-armed `tx_en`
+with `SCFG` before the second and later transmits, so those calls handed
+the pins to whatever `POUT` last held (see `fw/README.md` and section 10
+of `docs/spec/PROGRAMMING.md`). No defect was found in the frozen RTL or
+in the ISA it implements; the RTL and ISS are unchanged. This is recorded
+here as the finding it is: a firmware/test-harness misdiagnosis, caught
+before publication, not a hardware finding.
 
 ## 4b. Mutation testing
 
