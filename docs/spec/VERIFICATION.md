@@ -327,8 +327,10 @@ standards, not from the firmware, under `test/tempo_tb/models/`:
 `uart.py` (arbitrary baud, ±3% tolerance checks, framing errors), `spi.py`
 (all four modes, master and slave), `i2c.py` (slave device with registers,
 clock stretching, NACK injection), `usb.py` (a low-speed USB host:
-enumeration, NAK/retry, bus-reset/keep-alive discrimination), `eth10.py`
-(a 10BASE-T monitor, NLP driver, Manchester frame transmitter and
+enumeration, NAK/retry, bus-reset/keep-alive discrimination; every packet
+scheduled from the SE0-to-J transition that ended the previous one's own
+EOP, USB 2.0 7.1.18.1, at a configurable +/-0.25% bit rate and EOP width),
+`eth10.py` (a 10BASE-T monitor, NLP driver, Manchester frame transmitter and
 link-integrity reference), `jtag.py` (an IEEE 1149.1 TAP chain), `swd.py`
 (an ADIv5 SW-DP with WAIT/FAULT/parity handling). Each model records a
 timeline that the tests turn into ASCII waveforms
@@ -343,18 +345,29 @@ Negative tests exercise each protocol's own error paths against the RTL
 `test_fw_usb` 4/4, `test_fw_eth` 6/6, `test_fw_jtag_swd` 13/13.
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(108 tests total), independent of cocotb or Icarus: USB CRC5/CRC16
-catalogue and worked-example checks, NRZI and bit-stuffing round trips, and
-a regenerate-and-decode check of every precomputed USB packet record
-(`tools/tempo/usb_pktgen.py`) against `usb_ls_device.s`'s own literals;
+(124 tests total), independent of cocotb or Icarus: USB CRC5/CRC16
+catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
+regenerate-and-decode check of every precomputed USB packet record
+(`tools/tempo/usb_pktgen.py`) against `usb_ls_device.s`'s own literals, and
+`usb.py`'s own host-side timing model (inter-packet gap scheduled from the
+last SE0-to-J at every +/-0.25% rate corner, EOP width, keep-alive gap
+chaining, device-turnaround acceptance/rejection at the USB 2.0 7.1.18.1
+boundary, receiving a real device response over a shared `FakePinBus`);
 IEEE 1149.1 TAP walks with setup/hold checks; SW-DP WAIT/FAULT/parity/
 RESEND behaviour with DPIDR-first after line reset; and the existing
 UART/SPI/I2C and 10BASE-T (Manchester/NLP/FCS) model checks.
 
 Documented protocol-firmware limits, each pinned by its own test rather
-than left as an assumption: USB needs a host inter-packet gap of at least
-150 cycles (`test_fw_usb_min_gap`, which asserts that 67 and 140 cycles
-both fail); JTAG's TCK period floor is 5 cycles
+than left as an assumption: USB's host inter-packet gap meets USB 2.0
+7.1.18.1's own floor of 2 bit times (~67 cycles) across the host bit-rate
+tolerance (+/-0.25%, 7.1.11) and legal EOP widths (7.1.13.2) --
+`test_fw_usb_gap_matrix`, which replaced an earlier `test_fw_usb_min_gap`
+documenting a 150-cycle firmware-imposed minimum (that minimum was an
+artifact of the pre-fix firmware's validate-then-re-arm packet-capture
+ordering and of the host model's own gap measured as idle time after its
+release rather than from the spec's SE0-to-J reference; see
+`fw/examples/usb_ls_device.s`'s header and `test_fw_usb.py`'s
+`test_fw_usb_gap_matrix` docstring); JTAG's TCK period floor is 5 cycles
 (`test_fw_jtag_p5_floor`/`test_fw_jtag_p4_below_floor`); SWD's `SETUP`
 itself rejects an SWCLK period below 24 cycles with `BAD_ARG` — the
 smallest even P measured fully `LATE`-free on every transaction type —

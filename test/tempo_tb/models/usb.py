@@ -5,6 +5,31 @@ principles (not reused from any firmware-generation helper), SE0/J
 end-of-packet framing, and turnaround-time checking against USB 2.0
 7.1.18/7.1.19 (2..6.5 bit times from the host's own EOP to the device's).
 
+Every timing knob this model drives is a USB 2.0 quantity, referenced to
+bus events observable at the connector, never to anything the device
+firmware does:
+
+  * Inter-packet gap (7.1.18.1): every packet -- host or device -- is
+    scheduled `gap_bits` bit times after the SE0-to-J transition that ended
+    the *previous* packet's EOP, whoever sent it (`_start_after`), not
+    after this model's own idle/release point. A real host or hub may
+    start its next packet as little as 2 bit times after an EOP; a
+    device's own turnaround (its response after a host packet) is checked
+    separately (`expect`/`_check_turnaround`) against the same [2, 6.5]
+    bit-time window.
+  * Host transmit bit rate (7.1.11): `rate_ppm` (+/-2500 = +/-0.25%, the
+    full-speed-derived tolerance) scales every host bit boundary,
+    including the EOP width.
+  * Host EOP (7.1.13.2, Table 7-10 T_DEOP LS source: 1.25..1.5 us):
+    `eop_se0_ns` sets the SE0 width, followed by J for one host bit.
+  * Keep-alive (7.1.7.6): an LS EOP (SE0 + J) at most once per frame,
+    between transactions (`keepalive`).
+  * Bus reset (7.1.7.5): SE0 for `cycles`, then J (`bus_reset`).
+  * Receive: an edge-resynchronising sampler (mid-bit of the host's own
+    clock, resyncing on every data transition -- a DPLL stand-in) decodes
+    the device's NRZI, checks its SYNC pattern, destuffs, finds its EOP
+    (SE0 for >= 1 bit then J), and checks its PID and CRC16.
+
 Talks through a `pinbus`-shaped object: `resolved(pin)`, `set_input(pin,
 value)` (value 0/1 drives, None releases -- true differential handoff, no
 weak-pullup reliance during a turnaround), `cycle`, `async wait_cycle()`
@@ -22,8 +47,6 @@ D+, wrong) weak-pullup default.
 
 from __future__ import annotations
 
-import cocotb
-
 __all__ = [
     "UsbLsHostModel",
     "UsbProtocolError",
@@ -33,15 +56,23 @@ __all__ = [
 ]
 
 BITPER = 8533  # 24.8 fixed point, 33.332 cycles/bit -- the same SPER value
-                # the firmware uses, so both sides sit on the same grid.
-TURNAROUND_MIN = int(2 * BITPER / 256)      # USB 2.0 7.1.18.1: >= 2 bit times
-TURNAROUND_MAX = int(6.5 * BITPER / 256)    # ... and <= 6.5 bit times
+                # fw/examples/usb_ls_device.s uses for its own TX/RX bit
+                # grid (tools/tempo/usb_pktgen.py's packet-record timing
+                # is built from this, not from the host model below).
 
-# expect()'s default timeout: generous for any single real response (a
-# device turnaround tops out at 6.5 bit times, ~217 cycles) but far short
-# of a test's own sim-time budget, so a broken or permanently silent
-# device fails one expect() call quickly instead of every caller hanging.
-DEFAULT_EXPECT_TIMEOUT_BITS = 2000
+CLK_HZ = 50_000_000
+NOM_BIT = CLK_HZ / 1_500_000           # 33.333.. cycles per nominal LS bit:
+                                        # the host model's own, independent
+                                        # bit-time reference (see this
+                                        # file's module docstring) -- not
+                                        # BITPER, which is a firmware value.
+TA_MIN, TA_MAX = 2.0, 6.5              # device response turnaround, bit times
+                                        # (USB 2.0 7.1.18.1), measured in
+                                        # *nominal* bit times (a fixed real-
+                                        # time window), not the host's own
+                                        # rate_ppm-adjusted clock.
+BUS_TIMEOUT_BITS = 18                  # 7.1.19.1 (16..18 bit times): expect()'s
+                                        # default "device is silent" timeout.
 
 # control_read's/control_write_no_data's IN-token NAK-retry loops: this
 # firmware's own design NAKs an IN token exactly once per SEQINDEX before
@@ -163,21 +194,31 @@ class UsbLsHostModel:
     """Drives/observes D-/D+ as an independent USB 1.1 low-speed host.
 
     Every device transaction this model can perform (`token`, `data`,
-    `handshake`) is a single primitive; `control_read`/`control_write`
-    compose them into full 3-stage control transfers, checking every CRC,
-    the stuffing rule, NRZI, SE0/EOP timing, DATA0/DATA1 toggling and
-    turnaround on the way, and raising `UsbProtocolError` (collected in
-    `self.errors`, not raised, so a test can keep going and assert on the
-    list) for anything a compliant device must never do.
+    `handshake`, `keepalive`) is a single primitive, scheduled `gap_bits`
+    bit times after the last SE0-to-J transition seen on the bus (this
+    file's module docstring); `control_read`/`control_write_no_data`
+    compose them into full 3-stage control transfers from a gap-profile
+    dict `g` (see their own docstrings), checking every CRC, the stuffing
+    rule, NRZI, SE0/EOP timing, DATA0/DATA1 toggling and device turnaround
+    on the way, and raising `UsbProtocolError` (collected in `self.errors`,
+    not raised, so a test can keep going and assert on the list) for
+    anything a compliant device must never do.
     """
 
-    def __init__(self, pinbus, dminus: int = 0, dplus: int = 1):
+    def __init__(self, pinbus, dminus: int = 0, dplus: int = 1, *,
+                 rate_ppm: float = 0.0, eop_se0_ns: float = 1333.3, log=None):
         self.pinbus = pinbus
-        self.dm = dminus
-        self.dp = dplus
-        self.log: list[dict] = []
+        self.dm, self.dp = dminus, dplus
+        self.period = NOM_BIT / (1.0 + rate_ppm * 1e-6)  # this host's own bit time, cycles
+        self.eop_se0 = round(eop_se0_ns * CLK_HZ / 1e9)
         self.errors: list[Exception] = []
-        self._our_eop_release: int | None = None  # cycle our last EOP finished
+        self.log: list[tuple] = log if log is not None else []
+        self.t_se0j: int | None = None   # cycle of the last SE0->J on the bus (any sender)
+        self.last: str | None = None     # who sent it: "host" / "dev" / "ka" / "reset"
+        self.silent = False              # the last expect() timed out
+        self.gaps: list[tuple[str, int]] = []          # (situation, measured gap cycles)
+        self.turnarounds: list[float] = []              # device response turnarounds, bit times
+        self.once: float | None = None   # one-shot gap override for the next token
         self.pinbus.watch(dminus, dplus)
         self._drive_j()
 
@@ -188,6 +229,10 @@ class UsbLsHostModel:
         self.pinbus.set_input(self.dm, 1)
         self.pinbus.set_input(self.dp, 0)
 
+    def _drive(self, dm, dp):
+        self.pinbus.set_input(self.dm, dm)
+        self.pinbus.set_input(self.dp, dp)
+
     def _release(self):
         self.pinbus.set_input(self.dm, None)
         self.pinbus.set_input(self.dp, None)
@@ -196,107 +241,100 @@ class UsbLsHostModel:
         while self.pinbus.cycle < target:
             await self.pinbus.wait_cycle()
 
-    async def idle(self, cycles: int) -> None:
-        """Hold J for `cycles` (keep-alive / inter-transaction gap)."""
-        self._drive_j()
-        await self._advance_to(self.pinbus.cycle + cycles)
+    def _bits_to_cycles(self, bits: float) -> int:
+        return round(bits * self.period)
 
-    async def bus_reset(self, cycles: int = 5000, *, gap: int = 200) -> None:
-        """Drive SE0 for `cycles` then release to J (USB 2.0 7.1.7.5).
-        The simulation default (a few thousand cycles = ~100 us) stands
-        in for the spec's 10 ms; the device only needs to see a
-        sustained SE0 to recognise it as a reset rather than an EOP.
-
-        Idles for `gap` cycles first (same default as control_read's own
-        `gap`): the device's own bus-reset detection is driven by its
-        packet-capture watcher (fw/examples/usb_ls_device.s, rx_capture),
-        which is only re-armed once the device has finished handling
-        whatever it was doing before -- calling this immediately after a
-        response, with no settling time, risks the device still actively
-        driving the bus (its own response in flight), so the idle gives
-        rx_capture time to finish and re-arm before this drives SE0."""
-        await self.idle(gap)
-        self.pinbus.set_input(self.dm, 0)
-        self.pinbus.set_input(self.dp, 0)
-        await self._advance_to(self.pinbus.cycle + cycles)
-        self._drive_j()
-        await self._advance_to(self.pinbus.cycle + 60)
+    # ------------------------------------------------------------------
+    # inter-packet gap scheduling (this file's module docstring)
+    # ------------------------------------------------------------------
+    def _start_after(self, gap_bits: float, situation: str | None) -> int:
+        """Cycle at which the next packet's J-to-K must be driven:
+        `gap_bits` of this host's own clock after the last SE0-to-J
+        transition seen on the bus (by either side). Records the gap
+        actually realised (`self.gaps`) for measurement/reporting."""
+        now = self.pinbus.cycle + 1
+        if self.t_se0j is None:
+            return now
+        t = self.t_se0j + self._bits_to_cycles(gap_bits)
+        if t < now:
+            # the caller already spent longer than the requested gap (a
+            # device timeout, a host-side register read between packets):
+            # start now and record the actual (larger) gap.
+            t = now
+        if situation is not None:
+            self.gaps.append((situation, t - self.t_se0j))
+        return t
 
     # ------------------------------------------------------------------
     # transmit
     # ------------------------------------------------------------------
-    async def _drive_bits(self, logical_bits) -> None:
+    async def _send(self, logical_bits, t_start: int, *, release_after: bool = True) -> None:
+        """Drive SYNC+packet bits (NRZI, level K on a 0) from `t_start` at
+        this host's own bit rate, then EOP: SE0 for `self.eop_se0` cycles,
+        J for one host bit, then release (or keep driving J as idle)."""
+        self._drive_j()
+        level = 1
         n = len(logical_bits)
-        bounds = [(k * BITPER) // 256 for k in range(n + 1)]
-        start = self.pinbus.cycle + 8
-        level = 1  # idle J immediately before bit 0
         for k in range(n):
             if logical_bits[k] == 0:
-                level = 1 - level
-            await self._advance_to(start + bounds[k])
-            self.pinbus.set_input(self.dm, level)
-            self.pinbus.set_input(self.dp, 1 - level)
-        await self._advance_to(start + bounds[n])
-        # EOP: SE0 for ~2 bit times, then J for ~1 bit time, then release
-        # for the device to speak (or for us to speak again).
-        self.pinbus.set_input(self.dm, 0)
-        self.pinbus.set_input(self.dp, 0)
-        eop_j = start + bounds[n] + 2 * BITPER // 256 + 1
-        await self._advance_to(eop_j)
-        # USB 2.0 7.1.18.1: turnaround is measured from *this* SE0-to-J
-        # transition, not from when we actually release the bus below (a
-        # bit time later) -- see _check_turnaround's own note, and
-        # usb_ls_device.s's TURNAROUND comment, which budgets the device's
-        # own margin against this same reference point.
-        self._our_eop_release = eop_j
+                level ^= 1
+            await self._advance_to(t_start + self._bits_to_cycles(k))
+            self._drive(level, 1 - level)
+        t_se0 = t_start + self._bits_to_cycles(n)
+        await self._advance_to(t_se0)
+        self._drive(0, 0)
+        t_j = t_se0 + self.eop_se0
+        await self._advance_to(t_j)
         self._drive_j()
-        release_at = eop_j + BITPER // 256 + 1
-        await self._advance_to(release_at)
-
-    async def token(self, pid_name: str, addr: int, ep: int, *, release: bool = True) -> None:
-        await self._drive_bits(build_token_bits(pid_name, addr, ep))
-        self.log.append({"event": "tx_token", "pid": pid_name, "addr": addr, "ep": ep})
-        if release:
+        self.t_se0j = t_j
+        self.last = "host"
+        await self._advance_to(t_j + self._bits_to_cycles(1))
+        if release_after:
             self._release()
 
-    async def data(self, pid_name: str, payload: bytes, *, release: bool = True) -> None:
-        await self._drive_bits(build_data_bits(pid_name, bytes(payload)))
-        self.log.append({"event": "tx_data", "pid": pid_name, "payload": bytes(payload)})
-        if release:
-            self._release()
+    async def token(self, pid_name: str, addr: int, ep: int, gap_bits: float,
+                     situation: str | None = None, *, release: bool = True, bits=None) -> None:
+        t = self._start_after(gap_bits, situation or f"{self.last}->token")
+        await self._send(bits or build_token_bits(pid_name, addr, ep), t, release_after=release)
+        self.log.append(("tx", pid_name, addr, ep))
 
-    async def handshake(self, pid_name: str, *, release: bool = True) -> None:
-        await self._drive_bits(build_handshake_bits(pid_name))
-        self.log.append({"event": "tx_handshake", "pid": pid_name})
-        if release:
-            self._release()
+    async def data(self, pid_name: str, payload: bytes, gap_bits: float,
+                    situation: str = "token->data", *, release: bool = True, bits=None) -> None:
+        t = self._start_after(gap_bits, situation)
+        await self._send(bits or build_data_bits(pid_name, bytes(payload)), t, release_after=release)
+        self.log.append(("tx", pid_name, bytes(payload)))
 
-    async def tx_corrupted_crc16(self, pid_name: str, payload: bytes) -> None:
+    async def handshake(self, pid_name: str, gap_bits: float,
+                         situation: str = "dev data->host hs", *, release: bool = False) -> None:
+        t = self._start_after(gap_bits, situation)
+        await self._send(build_handshake_bits(pid_name), t, release_after=release)
+        self.log.append(("tx", pid_name))
+
+    async def tx_corrupted_crc16(self, pid_name: str, payload: bytes, gap_bits: float,
+                                  situation: str = "token->data") -> None:
         """Negative-test helper: a DATA packet whose CRC16 field is
-        deliberately wrong (bit 0 of the residual flipped)."""
+        deliberately wrong (bit 0 of the residual flipped), scheduled like
+        any other `data()` call."""
         crc = crc16_usb(bytes(payload)) ^ 0x0001
         body = _bits_of_byte(PID_BYTE[pid_name])
         for b in payload:
             body += _bits_of_byte(b)
         body += [(crc >> i) & 1 for i in range(16)]
-        await self._drive_bits(_sync_bits() + bit_stuff(body))
-        self.log.append({"event": "tx_data_bad_crc16", "pid": pid_name})
-        self._release()
+        t = self._start_after(gap_bits, situation)
+        await self._send(_sync_bits() + bit_stuff(body), t)
+        self.log.append(("tx_bad_crc16", pid_name))
 
-    async def tx_stuffing_violation(self, pid_name: str, addr: int, ep: int) -> None:
+    async def tx_stuffing_violation(self, pid_name: str, addr: int, ep: int,
+                                     gap_bits: float, situation: str | None = None) -> None:
         """Negative-test helper: a token whose mandatory stuff bit (after
         six consecutive 1s) is replaced by an illegal 1, ended with EOP
         immediately -- exercises the device's destuffing error path
-        without depending on how many bits follow (see docs' note on the
-        test harness's own cascading-retrigger pitfall: stop right after
-        the violation instead of continuing a longer, valid-looking
-        packet)."""
+        without depending on how many bits follow."""
         bits11 = [(addr >> i) & 1 for i in range(7)] + [(ep >> i) & 1 for i in range(4)]
         c5 = crc5_usb(bits11)
         body = _bits_of_byte(PID_BYTE[pid_name]) + bits11 + [(c5 >> i) & 1 for i in range(5)]
         stuffed = bit_stuff(body)
-        run = 0
-        stuff_pos = None
+        run, stuff_pos = 0, None
         for i, b in enumerate(body):
             if run == 6:
                 stuff_pos = i
@@ -304,142 +342,160 @@ class UsbLsHostModel:
             run = run + 1 if b == 1 else 0
         assert stuff_pos is not None, "addr/ep chosen for this test must force a stuff bit"
         stuffed[stuff_pos] = 1
-        await self._drive_bits(_sync_bits() + stuffed)
-        self.log.append({"event": "tx_stuffing_violation", "pid": pid_name})
-        self._release()
+        t = self._start_after(gap_bits, situation or f"{self.last}->token")
+        await self._send(_sync_bits() + stuffed, t)
+        self.log.append(("tx_stuffing_violation", pid_name))
+
+    async def keepalive(self, gap_bits: float) -> None:
+        """LS keep-alive (7.1.7.6): an EOP -- SE0 then J -- `gap_bits`
+        after the last SE0-to-J on the bus."""
+        t = self._start_after(gap_bits, "->keepalive")
+        await self._advance_to(t)
+        self._drive(0, 0)
+        await self._advance_to(t + self.eop_se0)
+        self._drive_j()
+        self.t_se0j = t + self.eop_se0
+        self.last = "ka"
+        self.log.append(("tx", "KEEPALIVE"))
+
+    async def bus_reset(self, cycles: int = 5000, gap_bits: float = 4.0) -> None:
+        """Drive SE0 for `cycles` then release to J (USB 2.0 7.1.7.5),
+        `gap_bits` after the last SE0-to-J on the bus (default: a real
+        reset always starts from a bus that has been idle a while, so a
+        generous 4-bit-time gap rather than the 2-bit-time transaction
+        floor). The simulation default (a few thousand cycles = ~100 us)
+        stands in for the spec's 10 ms; the device only needs to see a
+        sustained SE0 to recognise it as a reset rather than an EOP."""
+        t = self._start_after(gap_bits, "->reset")
+        await self._advance_to(t)
+        self._drive(0, 0)
+        await self._advance_to(t + cycles)
+        self._drive_j()
+        self.t_se0j = t + cycles
+        self.last = "reset"
+        self.log.append(("tx", "RESET"))
+
+    async def idle_bits(self, bits: float) -> None:
+        """Hold J for `bits` bit times (a plain inter-transaction gap with
+        nothing scheduled off it)."""
+        self._drive_j()
+        await self._advance_to(self.pinbus.cycle + self._bits_to_cycles(bits))
 
     # ------------------------------------------------------------------
     # receive
     # ------------------------------------------------------------------
-    async def _receive_bits(self, max_logical_bits: int = 800, max_wait_cycles: int | None = None):
-        """Wait for the next falling edge on D- (SYNC start), then sample
-        every bit at its mid-cell point, decoding NRZI and removing stuff
-        bits live, until two consecutive SE0 samples confirm EOP. Returns
-        (pid_byte_or_None, payload_bytes, meta) with meta carrying the
-        SYNC edge and EOP timestamps for the turnaround check, or raises
-        UsbProtocolError via self.errors on a stuffing violation. With
-        `max_wait_cycles` set, gives up (pid None) if no edge appears in
-        time -- used by negative tests to confirm the device stays silent
-        without hanging the test."""
-        prev_dm = self.pinbus.resolved(self.dm)
-        prev_dp = self.pinbus.resolved(self.dp)
-        edge = None
-        deadline = self.pinbus.cycle + max_wait_cycles if max_wait_cycles else None
+    async def _receive(self, timeout_cycles: int):
+        """Wait for a device packet (J-to-K on D-), decode it with a
+        resynchronising mid-bit sampler (this file's module docstring),
+        and return (pid_byte_or_None, payload_bytes, meta). meta carries
+        `sync_edge` (the J-to-K that started SYNC) and `se0j` (the SE0-to-J
+        that ended the device's own EOP) for the turnaround check and for
+        chaining the next packet's own gap."""
+        pb = self.pinbus
+        deadline = pb.cycle + timeout_cycles
+        prev = pb.resolved(self.dm)
         while True:
-            await self.pinbus.wait_cycle()
-            if deadline is not None and self.pinbus.cycle >= deadline:
-                return None, b"", {"sync_edge": None, "eop_start": None, "stuff_err": False}
-            dm = self.pinbus.resolved(self.dm)
-            if prev_dm == 1 and dm == 0:
-                edge = self.pinbus.cycle
+            await pb.wait_cycle()
+            dm = pb.resolved(self.dm)
+            if prev == 1 and dm == 0:
+                edge = pb.cycle
                 break
-            prev_dm = dm
-        prev_level = 1  # idle J immediately before bit 0
-        run = 0
-        bitbuf: list[int] = []
-        se0_run = 0
-        eop_start = None
-        stuff_err = False
-        for k in range(max_logical_bits):
-            target = edge + (k * BITPER) // 256 + 16
-            await self._advance_to(target)
-            dm = self.pinbus.resolved(self.dm)
-            dp = self.pinbus.resolved(self.dp)
+            prev = dm
+            if pb.cycle >= deadline:
+                return None, b"", dict(sync_edge=None)
+        half = self.period / 2
+        t_ref, nb = edge, 0
+        next_s = t_ref + half
+        last = 0
+        raw = []
+        se0_start = None
+        se0j = None
+        while True:
+            await pb.wait_cycle()
+            c = pb.cycle
+            dm, dp = pb.resolved(self.dm), pb.resolved(self.dp)
             if dm == 0 and dp == 0:
-                se0_run += 1
-                if se0_run == 1:
-                    eop_start = target
-                if se0_run >= 2:
+                if se0_start is None:
+                    se0_start = c
+            elif se0_start is not None:
+                if dm == 1 and dp == 0 and (c - se0_start) >= 0.5 * self.period:
+                    se0j = c
                     break
-                continue
-            se0_run = 0
-            bit = 1 if dm == prev_level else 0
-            prev_level = dm
-            if k < 8:
-                continue  # SYNC: fixed, unstuffed, not part of the payload
+                se0_start = None
+            if se0_start is None and dm != last and (dm, dp) in ((0, 1), (1, 0)):
+                t_ref = c                  # resync on every data transition
+                next_s = t_ref + half
+                last = dm
+            if c >= next_s and se0_start is None:
+                raw.append(dm)
+                next_s += self.period
+            if len(raw) > 1200:
+                self.errors.append(UsbProtocolError("device packet never ended"))
+                return None, b"", dict(sync_edge=edge)
+        # NRZI decode (idle J = 1 before bit 0), SYNC check, destuff
+        bits, prevl = [], 1
+        for lv in raw:
+            bits.append(1 if lv == prevl else 0)
+            prevl = lv
+        meta = dict(sync_edge=edge, se0_start=se0_start, se0j=se0j)
+        if bits[:8] != [0, 0, 0, 0, 0, 0, 0, 1]:
+            self.errors.append(UsbProtocolError(f"bad SYNC {bits[:8]} at {edge}"))
+            self.t_se0j, self.last = se0j, "dev"
+            return None, b"", meta
+        out, run = [], 0
+        for b in bits[8:]:
             if run == 6:
-                if bit != 0:
-                    stuff_err = True
+                if b != 0:
+                    self.errors.append(UsbProtocolError(f"stuffing violation in device packet at {edge}"))
                 run = 0
                 continue
-            run = run + 1 if bit == 1 else 0
-            bitbuf.append(bit)
-        if eop_start is not None:
-            # `eop_start` only confirms the chip's own EOP has *begun* (2
-            # consecutive SE0 samples, per USB 2.0 7.1.13.2 -- SE0 for 2 bit
-            # times then J for 1 bit time before the chip actually releases
-            # the bus). If this model's caller drove its very next bus
-            # action (idle()'s _drive_j()) immediately, with no settling
-            # delay, it would start driving J while the chip was still
-            # actively driving (SE0, then J, then only finally releasing at
-            # its own T(n+3)) -- a PinContention race in this model, not a
-            # protocol violation by the device. Waiting out the rest of the
-            # fixed, spec-mandated EOP (the remaining SE0 bit time, the J
-            # bit time, and a release-settling margin) here -- well inside
-            # the existing inter-packet `gap` (200 cycles / ~6 bit times)
-            # every caller already budgets -- makes this model wait exactly
-            # as long as a compliant host must before it may drive the bus
-            # again.
-            await self._advance_to(eop_start + 4 * BITPER // 256 + 16)
-        nbytes = len(bitbuf) // 8
-        data = bytearray()
-        for i in range(nbytes):
-            byte = 0
-            for j in range(8):
-                byte |= bitbuf[i * 8 + j] << j
-            data.append(byte)
-        pid = data[0] if data else None
-        payload = bytes(data[1:])
-        meta = dict(sync_edge=edge, eop_start=eop_start, stuff_err=stuff_err)
-        if stuff_err:
-            self.errors.append(UsbProtocolError(
-                f"bit-stuffing violation in device packet starting at cycle {edge}"))
-        return pid, payload, meta
+            out.append(b)
+            run = run + 1 if b else 0
+        if len(out) % 8:
+            self.errors.append(UsbProtocolError(f"device packet not byte aligned ({len(out)} bits)"))
+        data = bytes(sum(out[i * 8 + j] << j for j in range(8)) for i in range(len(out) // 8))
+        self.t_se0j = se0j
+        self.last = "dev"
+        if not data:
+            return None, b"", meta
+        return data[0], data[1:], meta
 
-    def _check_turnaround(self, sync_edge) -> None:
-        """USB 2.0 7.1.18.1: turnaround is measured from the end of our own
-        EOP to the START of the device's response SYNC, not to the end of
-        the device's own packet -- using `eop_start` (the response's own
-        EOP) here instead of `sync_edge` (the response's SYNC edge) folded
-        the whole response packet's transmit time into the "turnaround"
-        figure, so a perfectly on-time response could measure hundreds of
-        cycles over the 6.5-bit-time ceiling and a genuinely late one could
-        pass. Found while re-verifying the fix for the two confirmed review
-        problems below: fixing rx_capture's SIN-arm-margin bug (every
-        packet, not just a back-to-back one, misread its own SYNC field)
-        got the device far enough to reach a real ACK, which is what
-        exposed this separate, pre-existing bug in the check itself.
-
-        `_our_eop_release` (despite its name, kept for now) is set in
-        `_drive_bits` at the SE0-to-J transition of *our own* EOP, not at
-        the point we actually let go of the bus a bit time later -- the
-        same reference point usb_ls_device.s's own TURNAROUND margin is
-        now documented against (its own comment there), so a device
-        response measured against a real 200-cycle default `gap` in
-        control_read/control_write_no_data lands inside [2, 6.5] bit
-        times exactly when the firmware's own margin says it should."""
-        if self._our_eop_release is None or sync_edge is None:
+    def _check_turnaround(self, t_ref, sync_edge) -> None:
+        """USB 2.0 7.1.18.1: the device's turnaround is measured from the
+        end of our own EOP (`t_ref` -- `self.t_se0j` at the time `expect()`
+        was called, which is always our own last SE0-to-J: every real call
+        site invokes `expect()` right after a `token`/`data`/`handshake`
+        of its own, which sets `self.t_se0j` before returning) to the
+        START of the device's response SYNC (`sync_edge`), in *nominal*
+        bit times (NOM_BIT) -- the spec's window is a fixed real-time
+        interval, not scaled by this host's own rate_ppm."""
+        if t_ref is None or sync_edge is None:
             return
-        ipd = sync_edge - self._our_eop_release
-        if not (TURNAROUND_MIN <= ipd <= TURNAROUND_MAX):
+        ta = (sync_edge - t_ref) / NOM_BIT
+        self.turnarounds.append(ta)
+        if not (TA_MIN <= ta <= TA_MAX):
             self.errors.append(UsbProtocolError(
-                f"turnaround {ipd} cycles ({ipd * 256 / BITPER:.2f} bit times) "
-                f"outside [2, 6.5] bit times (USB 2.0 7.1.18.1)"))
+                f"device turnaround {ta:.2f} bit times outside [2, 6.5] (USB 2.0 7.1.18.1)"))
 
-    async def expect(self, *, timeout_bits: int | None = DEFAULT_EXPECT_TIMEOUT_BITS):
+    async def expect(self, *, timeout_bits: int = BUS_TIMEOUT_BITS + 2):
         """Release the bus and wait for the device's next packet
-        (handshake or DATA), checking turnaround and CRC on the way.
-        Returns a dict: {"pid": name, "payload": bytes, "crc_ok": bool}
-        or {"pid": None} if `timeout_bits` elapses with no device
-        response (used by negative tests, and by default so a broken or
-        silent device fails an `expect()` call quickly and cleanly
-        instead of hanging every caller until the test's own outer
-        sim-time budget expires). Pass `timeout_bits=None` to wait
-        indefinitely."""
+        (handshake or DATA), checking turnaround, PID and CRC16 on the
+        way. Returns a dict: {"pid": name, "payload": bytes, "crc_ok":
+        bool} or {"pid": None} if `timeout_bits` (nominal bit times from
+        our own last EOP) elapses with no device response -- used by
+        negative tests, and by default so a broken or silent device fails
+        one `expect()` call quickly instead of hanging every caller."""
         self._release()
-        max_wait = int(timeout_bits * BITPER / 256) if timeout_bits else None
-        pid, payload, meta = await self._receive_bits(max_wait_cycles=max_wait)
-        self._check_turnaround(meta["sync_edge"])
+        t_ref = self.t_se0j
+        timeout = (t_ref + round(timeout_bits * NOM_BIT) - self.pinbus.cycle) if t_ref else 2000
+        pid, payload, meta = await self._receive(max(timeout, 1))
+        self.silent = meta.get("sync_edge") is None
+        self._check_turnaround(t_ref, meta.get("sync_edge"))
+        if meta.get("se0j") is not None:
+            # the device still drives J for one bit after its own EOP;
+            # match that (no contention -- same level) so idle behaves
+            # like the bus's own pull-up would once it lets go.
+            self._drive_j()
         if pid is None:
             return {"pid": None}
         if not pid_valid(pid):
@@ -461,44 +517,45 @@ class UsbLsHostModel:
                 if not result["crc_ok"]:
                     self.errors.append(UsbProtocolError(
                         f"CRC16 mismatch: got 0x{received:04x}, computed 0x{computed:04x}"))
-        self.log.append({"event": "rx", **result})
+        self.log.append(("rx", name))
         return result
 
     # ------------------------------------------------------------------
     # full control transfers
     # ------------------------------------------------------------------
-    async def control_read(self, addr, ep, bmRequestType, bRequest, wValue, wIndex, wLength,
-                            *, gap: int = 200):
+    def _tok_gap(self, g: dict) -> float:
+        if self.once is not None:
+            v, self.once = self.once, None
+            return v
+        if self.last == "ka":
+            return g["ka"]
+        return g["next_dev"] if self.last == "dev" else g["next_host"]
+
+    async def _pre_token(self, g: dict) -> None:
+        """Insert a keep-alive before the next token when the gap profile
+        asks for one (`g["ka"]` not None) and this isn't the very first
+        packet of a one-shot-gap sequence (`self.once`, e.g. right after a
+        reset)."""
+        if self.once is None and g.get("ka") is not None:
+            await self.keepalive(g["ka_pre"] if self.last == "dev" else g.get("ka_pre_host", g["ka_pre"]))
+
+    async def control_read(self, addr, ep, bmRequestType, bRequest, wValue, wIndex, wLength, g: dict):
         """SETUP + IN* + status OUT, returning the collected data bytes
         (possibly shorter than wLength if the device sent less) and the
-        list of handshakes/DATA PIDs seen, for the caller to assert on
-        toggling. Raises nothing; protocol violations land in self.errors.
+        list of handshake/DATA PIDs seen (for the caller to assert on
+        toggling and on the device's NAK-then-retry behaviour).
 
-        `gap` (default 200 cycles, ~6 bit times) is the idle time this
-        model -- the source for both packets of a token+data pair -- holds
-        the bus before starting the second one; unlike TURNAROUND_MIN/MAX
-        this is not a USB spec figure (that governs only a *device's* own
-        response turnaround, checked separately by `expect`/
-        `_check_turnaround`), it is how long the device firmware measurably
-        needs (ISS-verified) to finish validating one packet (CRC5/CRC16,
-        address/endpoint, state dispatch) and re-arm its receiver before
-        the next one's SYNC field starts; below ~150 cycles the device is
-        still mid-dispatch when the next SYNC arrives, so its watcher
-        catches a later edge inside that SYNC field instead of its start
-        and misframes the whole packet -- see rx_capture's own margin
-        note in fw/examples/usb_ls_device.s.
-
-        Idles for `gap` cycles before the SETUP token too, so the device
-        is guaranteed to already be back and watching (not still mid a
-        previous transfer's own handling) when this transfer's first real
-        edge arrives -- the same reasoning as `bus_reset`'s own leading
-        idle."""
-        await self.idle(gap)
+        `g` is a gap profile (bit times): `tok_data` (token->data),
+        `hs` (device DATA EOP -> our handshake, spec range 2..7.5),
+        `next_host`/`next_dev` (gap before the next token, keyed on who
+        sent the previous packet), and optionally `ka`/`ka_pre` (a
+        keep-alive inserted before each token, and its own lead-in gap) --
+        see this file's module docstring and `_start_after`."""
         setup = bytes([bmRequestType, bRequest, wValue & 0xFF, (wValue >> 8) & 0xFF,
                        wIndex & 0xFF, (wIndex >> 8) & 0xFF, wLength & 0xFF, (wLength >> 8) & 0xFF])
-        await self.token("SETUP", addr, ep)
-        await self.idle(gap)
-        await self.data("DATA0", setup)
+        await self._pre_token(g)
+        await self.token("SETUP", addr, ep, self._tok_gap(g), release=False)
+        await self.data("DATA0", setup, g["tok_data"])
         hs = await self.expect()
         if hs["pid"] != "ACK":
             self.errors.append(UsbProtocolError(f"SETUP not ACKed (got {hs['pid']})"))
@@ -508,8 +565,8 @@ class UsbLsHostModel:
         pids_seen = []
         nak_retries = 0
         while len(collected) < wLength:
-            await self.idle(gap)
-            await self.token("IN", addr, ep)
+            await self._pre_token(g)
+            await self.token("IN", addr, ep, self._tok_gap(g))
             resp = await self.expect()
             pids_seen.append(resp["pid"])
             if resp["pid"] == "NAK":
@@ -534,44 +591,39 @@ class UsbLsHostModel:
                 return bytes(collected), pids_seen
             collected += resp["payload"]
             toggle = "DATA0" if toggle == "DATA1" else "DATA1"
-            await self.idle(gap)
-            await self.handshake("ACK")
+            await self.handshake("ACK", g["hs"])
             if len(resp["payload"]) < 8:
                 break  # short packet ends the data stage
-        await self.idle(gap)
-        await self.token("OUT", addr, ep)
-        await self.idle(gap)
-        await self.data("DATA1", b"")
+        await self._pre_token(g)
+        await self.token("OUT", addr, ep, self._tok_gap(g), release=False)
+        await self.data("DATA1", b"", g["tok_data"])
         hs2 = await self.expect()
         if hs2["pid"] != "ACK":
             self.errors.append(UsbProtocolError(f"status stage not ACKed (got {hs2['pid']})"))
         return bytes(collected), pids_seen
 
-    async def control_write_no_data(self, addr, ep, bmRequestType, bRequest, wValue, wIndex,
-                                     *, gap: int = 200):
-        """SETUP (wLength=0) + status IN ZLP -- SET_ADDRESS/SET_CONFIGURATION.
-        See control_read's `gap` note. The status IN retries on NAK exactly
-        like control_read's data stage: the device answers every first
-        IN-token attempt for a transfer with a NAK while it resolves the
-        real response off its own critical path (fw/examples/usb_ls_
-        device.s, td_in's NAK-then-retry note), so a NAK here is an
-        expected, spec-compliant step, not a protocol error. Idles for
-        `gap` cycles before the SETUP token too -- see control_read's own
-        leading-idle note."""
-        await self.idle(gap)
+    async def control_write_no_data(self, addr, ep, bmRequestType, bRequest, wValue, wIndex, g: dict):
+        """SETUP (wLength=0) + status IN ZLP -- SET_ADDRESS/
+        SET_CONFIGURATION. See `control_read`'s `g` note. The status IN
+        retries on NAK exactly like `control_read`'s data stage: the
+        device answers every first IN-token attempt for a transfer with a
+        NAK while it resolves the real response off its own critical path
+        (fw/examples/usb_ls_device.s, td_in's NAK-then-retry note), so a
+        NAK here is an expected, spec-compliant step, not a protocol
+        error."""
         setup = bytes([bmRequestType, bRequest, wValue & 0xFF, (wValue >> 8) & 0xFF,
                        wIndex & 0xFF, (wIndex >> 8) & 0xFF, 0, 0])
-        await self.token("SETUP", addr, ep)
-        await self.idle(gap)
-        await self.data("DATA0", setup)
+        await self._pre_token(g)
+        await self.token("SETUP", addr, ep, self._tok_gap(g), release=False)
+        await self.data("DATA0", setup, g["tok_data"])
         hs = await self.expect()
         if hs["pid"] != "ACK":
             self.errors.append(UsbProtocolError(f"SETUP not ACKed (got {hs['pid']})"))
             return False
         nak_retries = 0
         while True:
-            await self.idle(gap)
-            await self.token("IN", addr, ep)
+            await self._pre_token(g)
+            await self.token("IN", addr, ep, self._tok_gap(g))
             resp = await self.expect()
             if resp["pid"] == "NAK":
                 nak_retries += 1
@@ -585,6 +637,5 @@ class UsbLsHostModel:
         if resp["pid"] != "DATA1" or resp.get("payload") != b"":
             self.errors.append(UsbProtocolError(f"status IN not a DATA1 ZLP (got {resp})"))
             return False
-        await self.idle(gap)
-        await self.handshake("ACK")
+        await self.handshake("ACK", g["hs"])
         return True

@@ -13,27 +13,67 @@
 ; test_usb_model.py regenerates every PKT_* record below from the
 ; descriptor bytes in test/system/test_fw_usb.py and checks both the
 ; generated words (byte-for-byte against the literals below) and the
-; round-trip decode back to those same bytes.
+; round-trip decode back to those same bytes. tx_begin queues every word
+; and returns with the packet still on the wire, so the caller's own
+; bookkeeping (a SETUP parse, a NAK's SEQPTR resolve) overlaps the
+; transmission; tx_end waits out the EOP, drives J at T(n+2) and releases
+; at T(n+3) (ISA.md 4.7), and re-arms the packet-capture watcher (see
+; below) the instant our own SE0 lands on D-, well before the host's own
+; earliest possible next SYNC (USB 2.0 7.1.18.1).
 ;
 ; RX (serializer 1, SER_RX): raw NRZ level capture on D- only (no clock
 ; recovery, no line coding -- ISA.md 4.7 note: "the receiver commits the
-; sampled line level for NRZ and NRZI alike"). NRZI decode and bit-destuffing
-; are done in software, one raw bit (SIN nbits=1) at a time, so a byte is
-; complete and its CRC feed can start the instant its last bit is sampled
-; -- see the CRC16-in-rx_capture note below and docs/spec/PROGRAMMING.md
-; section 1. SER_RX is fully reconfigured and re-armed (SCFG + SSTART) at
-; the top of every rx_capture call and stopped (SSTOP) on every exit path
-; (see rx_capture) -- a fresh capture per packet, not one continuous arm.
+; sampled line level for NRZ and NRZI alike"). NRZI decode and bit-
+; destuffing are done in software, one raw bit (SIN nbits=1) at a time, so a
+; byte is complete and its CRC feed can start the instant its last bit is
+; sampled -- see the CRC16 note below.
+;
+; HOST INTER-PACKET GAP (USB 2.0 7.1.18.1, the fix this file implements): a
+; real host or hub may start its next packet as little as 2 bit times (~67
+; cycles) after the SE0-to-J transition that ends the previous packet's
+; EOP -- whoever sent it -- and a host's handshake after a device DATA
+; packet may follow the device's own EOP by as little as 2 bit times too.
+; Meeting that floor means the *next* packet's SYNC must be timestamped
+; before this firmware does any validation of the packet just received, not
+; after: the packet-capture watcher (WATCH D-, W_FALL -- a latched edge that
+; is never lost while enabled, ISA.md 4.6) is armed as the very first thing
+; on every exit path -- rx_end, right after the EOP sample, ~45 cycles
+; before the host's own SE0-to-J; tx_end, ~9 cycles after our own SE0 lands
+; on D-; and every keep-alive/reset/error path -- well before any CRC5/
+; CRC16 check, address/endpoint compare, state-machine update or SETUP
+; parse runs. `main` is inline (capture, then dispatch, each ending in `b
+; main`, no call/return overhead); the only receive-side deadline left is
+; reaching the next WAITE by e+76 (e = the latched J->K time), so the first
+; SIN of the next capture is armed before t2 = e+83 (raw SYNC bit 2's
+; sample, mid-bit phase 17 -- ISA.md 4.7: an SSTART/arm "takes effect from
+; the cycle after"). Measured margins for every path in this file (RTL, not
+; just the ISS) are in docs/spec/VERIFICATION.md; CNT_LATE (below) counts
+; any capture armed too late to make that deadline and is 0 across the full
+; acceptance matrix (test/system/test_fw_usb.py, test_fw_usb_gap_matrix).
+;
+; Because the watcher is armed before the next SYNC can legally start,
+; there is no search for where SYNC ends: the first J-to-K the watcher
+; latches after re-arming *is* the next SYNC, so its timestamp is exact
+; even while this thread is still busy dispatching the previous packet.
+; Right after popping raw SYNC bit 2, INP tells apart a real SYNC (K) from
+; an LS keep-alive whose SE0 already ended (J, 7.1.7.6) or a longer SE0
+; that needs a WAITP-timed check for a bus reset (7.1.7.5) versus noise.
 ;
 ; CRC unit (ISA.md 4.8): CRC5 on every received token's ADDR+ENDP field,
 ; CRC16 on every received DATA payload (SETUP data, the status-stage ZLP).
 ; A bad CRC5, a bad CRC16, or a bit-stuffing violation makes the packet
 ; silently ignored (no response), exactly as USB requires and as the
-; negative tests in test/system/test_fw_usb.py check. The SETUP-data CRC16
-; (the only one over a non-trivial byte count, and thus the one that
-; matters for the turnaround budget) is fed live, one byte at a time, as
-; rx_capture completes each byte -- see RX_CRCLIVE and rx_capture's CRC16
-; note.
+; negative tests in test/system/test_fw_usb.py check. CRC16 is fed live,
+; one byte at a time as the NRZI/destuff loop completes each byte, and
+; re-initialised right after the PID byte, so both the SETUP-data check
+; (setup_data_dispatch's `sdd`) and the status-ZLP check share the same,
+; standard CRC-16/USB residual (0x800D) -- one CRCRD, no separate feed pass
+; and no second routine for the ZLP case. A received token is validated
+; with a single 16-bit compare of its address+CRC5 bytes against EXP_TOK
+; (this device's address folded together with the fixed CRC5 for EP0, kept
+; up to date across SET_ADDRESS); CRC5 is only actually computed, from
+; scratch, on a mismatch, purely to keep CNT_CRCERR counting genuine bad-
+; CRC5 tokens rather than tokens addressed elsewhere.
 ;
 ; SINGLE-THREAD IMPLEMENTATION: every device-to-host packet, including the
 ; two- and four-packet GET_DESCRIPTOR sequences, is a constant precomputed
@@ -42,18 +82,19 @@
 ; left for a second thread to own -- the CRC unit is still exercised for
 ; every incoming CRC5/CRC16 check, which is what makes the negative tests
 ; meaningful. RX uses one serializer (D- only) with a software NRZI
-; decoder and a one-off INT-based SE0 (EOP) confirmation, rather than a
-; two-serializer D-/D+ arm-offset scheme, because that scheme fundamentally
-; needs two threads racing each other's blocking SIN (one thread cannot
-; arm a second unit while its own SIN on the first is still blocked).
-; Turnaround is a fixed margin from the observed EOP time rather than a
-; per-transaction-phase-adaptive budget, because with everything
-; precomputed there is no phase-dependent build latency to adapt to.
+; decoder, rather than a two-serializer D-/D+ arm-offset scheme, because
+; that scheme fundamentally needs two threads racing each other's blocking
+; SIN (one thread cannot arm a second unit while its own SIN on the first
+; is still blocked). TURNAROUND (below) is a fixed margin from the received
+; packet's own EOP anchor (RX_SM = calc_sm's `r2` before the margin is
+; added) rather than a per-transaction-phase-adaptive budget, because with
+; every response precomputed there is no phase-dependent build latency to
+; adapt to.
 ;
 ; Enumeration script this firmware serves (test/system/test_fw_usb.py),
 ; PASSING end to end against the independent host model on real RTL
-; (test_fw_usb_enumeration, test_fw_usb_negative, test_fw_usb_min_gap;
-; PRD S1):
+; (test_fw_usb_enumeration, test_fw_usb_negative, test_fw_usb_keepalive,
+; test_fw_usb_gap_matrix; PRD S1):
 ;   bus reset; GET_DESCRIPTOR(device, 64); bus reset; SET_ADDRESS(0x3F);
 ;   GET_DESCRIPTOR(device, 18); GET_DESCRIPTOR(config, 9);
 ;   GET_DESCRIPTOR(config, 25); SET_CONFIGURATION(1).
@@ -65,16 +106,25 @@
 .equ DP,        1                      ; D+ = uio[1]
 .equ DM_MASK,   1
 .equ DIFF_MASK, 3                      ; D-,D+ together
-
 .equ SER_TX,    0
 .equ SER_RX,    1
 .equ BITPER,    8533                   ; 24.8 fixed point, ~33.332 cycles/bit (-39 ppm)
 
-; turnaround: fixed margin (cycles), added to RX_SM (the received packet's
-; own EOP: the scheduled time of its first SE0 sample -- rx_capture's
-; comment) to get the SSTART anchor of our response. Every response here is
-; an O(1) lookup (precomputed packet, pointer already resolved before the
-; token arrives), so a single fixed margin covers all of them.
+; RX_PH: the mid-bit sample phase (cycles past an edge) the capture anchors
+; to; RX_T2: the resulting timestamp of raw SYNC bit 2, where SSTART/the
+; first SIN arm the receiver -- see this file's header note on the host
+; inter-packet-gap fix for why the anchor is this early (t2, not a fully
+; validated SYNC) and docs/spec/VERIFICATION.md for the measured margins
+; this leaves against both the +/-0.25% host bit-rate tolerance (7.1.11)
+; and the WAITE-by-e+76 re-arm deadline.
+.equ RX_PH,     17
+.equ RX_T2,     RX_PH + (2*BITPER)/256      ; 83 cycles past e
+.equ RX_RSTCHK, 160 - RX_T2                 ; reset confirmation at e+160 (3.2 us of SE0)
+.equ IDLE_CYC,  267                         ; 8 bit times of J = bus idle
+
+; turnaround: fixed margin (cycles) added to RX_SM (calc_sm's result before
+; this margin -- the received packet's own EOP anchor: the scheduled time
+; of its first SE0 sample) to get the SSTART anchor of our response.
 ;
 ; USB 2.0 7.1.18.1's turnaround window (2..6.5 bit times) is measured from
 ; the *host's* own EOP, i.e. from the SE0-to-J transition at the end of the
@@ -82,20 +132,10 @@
 ; SE0. The gap between the two is fixed (SE0 holds for 2 bit times before
 ; the J bit: USB 2.0 7.1.13.2), so translated into this firmware's own
 ; RX_SM-relative terms the legal window is [2, 6.5] + 2 bit times = [4,
-; 8.5] bit times from RX_SM, i.e. ~133..283 cycles at this bit rate (see
-; UsbLsHostModel._drive_bits/_check_turnaround in test/tempo_tb/models/
-; usb.py, which now measures its own turnaround the same way -- from its
-; EOP's SE0-to-J transition, not from when it finally releases the bus).
-;
-; 230 (previously 170, then briefly 120): every dispatch path here now
-; costs the same, low, fixed overhead to reach its own SSTART call --
-; setup_data_dispatch's/status_data_dispatch's/handshake_dispatch's ACK,
-; and td_in's NAK-then-retry responses (below) all resolve in O(1), no
-; SEQBASE lookup or multi-word SOUT loop on the critical path -- so a
-; single margin comfortably inside [133, 283] covers every response.
-; Verified against the full enumeration script (RTL, not just the ISS):
-; docs/spec/VERIFICATION.md L3.
-.equ TURNAROUND, 230
+; 8.5] bit times from RX_SM. Measured turnaround across the full
+; acceptance matrix (test/system/test_fw_usb.py, RTL): 3.60..4.50 bit
+; times -- see docs/spec/VERIFICATION.md.
+.equ TURNAROUND, 185
 
 ; ---- wire PIDs (byte, with the standard 4-bit check nibble) ----
 .equ PID_OUT,    0xE1
@@ -111,6 +151,10 @@
 .equ ST_STATUS_DATA,2
 .equ ST_HANDSHAKE,  3
 
+.equ W_DM_HIGH, W_EN | (W_HIGH << 5) | DM
+.equ W_DM_LOW,  W_EN | (W_LOW << 5) | DM
+.equ TXCFG,     S_TXEN | S_NRZI | S_DIFF | S_IDLE1 | (DM << S_OUTPIN)
+
 ; ---- SRAM state (byte addresses) ----
 .equ MYADDR,      0x0F00
 .equ CTLSTATE,    0x0F04
@@ -122,31 +166,17 @@
 .equ OUTPH_PEND,  0x0F1C        ; phase to enter once the IN sequence finishes: 0 or 2
 .equ PENDACT,     0x0F20        ; 0 none, 1 apply new address
 .equ PENDVAL,     0x0F24
-.equ EDGE_TIME,   0x0F28
-.equ PKT_T0,      0x0F2C
-.equ EXPECT_TGT,  0x0F30        ; RXBUF + expected byte count*4
-.equ RX_RESET,    0x0F34
-.equ RX_FRAMEERR, 0x0F38
-.equ RX_STUFFERR, 0x0F3C
-.equ RX_SM,       0x0F40
-.equ SAVEDLR,     0x0F44
-.equ SAVEDLR2,    0x0F48
+.equ EXP_TOK,     0x0F28        ; byte1 | byte2<<8 of a token to MYADDR, EP0
+.equ PKT_T0,      0x0F2C        ; t2 of the last capture
+.equ DATA_TGT,    0x0F30        ; RXBUF end pointer for the next DATA packet
+.equ PENDEXP,     0x0F34        ; EXP_TOK for PENDVAL (computed at SET_ADDRESS)
+.equ RX_END,      0x0F38        ; RXBUF end pointer of the last packet
+.equ RX_STUFF,    0x0F3C        ; its stuff bits * BITPER
 .equ TXT0,        0x0F4C
-.equ RX_STATUS,   0x0F54        ; RX_RESET | RX_FRAMEERR<<1 | RX_STUFFERR<<2,
-                                ; written alongside the three separate words
-                                ; below so a caller on a tight turnaround
-                                ; budget (main's default token-capture path)
-                                ; can test all three with one LW instead of
-                                ; three -- see main's comment.
-.equ RX_CRCLIVE,  0x0F50        ; 1 = rx_capture feeds every completed byte
-                                ; (PID included), as it completes, into the
-                                ; CRC16 engine main_setup_data pre-armed
-                                ; (crccfg/crcinit/crcpoly); set right before
-                                ; rx_capture, cleared right after. Not used
-                                ; for CRC5 (token_dispatch feeds it after
-                                ; the capture instead) -- see rx_capture's
-                                ; and token_dispatch's/setup_data_dispatch's
-                                ; CRC notes.
+.equ TXREC,       0x0F50
+.equ CNT_LATE,    0x0F54        ; diagnostic: a capture armed after t2 (budget
+                                ; overrun -- see this file's header note);
+                                ; test_fw_usb_gap_matrix asserts this is 0.
 .equ CNT_CRCERR,  0x0F80
 .equ CNT_STUFFERR,0x0F84
 .equ CNT_RESETS,  0x0F88
@@ -156,11 +186,7 @@
                                 ; and resolve off the critical path -- see
                                 ; td_in's NAK-then-retry note); 1 = SEQPTR
                                 ; below is valid and td_in can respond with
-                                ; real data straight away. Cleared whenever
-                                ; SEQINDEX changes (sdd_seq_go2, handshake_
-                                ; dispatch's hd_more) or a new sequence
-                                ; starts; set (with SEQPTR) once td_in has
-                                ; resolved a given SEQINDEX's pointer.
+                                ; real data straight away.
 .equ SEQPTR,      0x0F94        ; record address resolved for the current
                                 ; SEQINDEX, valid iff SEQREADY is set.
 .equ RXBUF,       0x0FA0        ; 11 bytes, one per word: 0x0FA0..0x0FC8
@@ -168,712 +194,480 @@
 ; ==========================================================================
 ; init
 ; ==========================================================================
-        li      r1, S_TXEN | S_NRZI | S_DIFF | S_IDLE1 | (DM << S_OUTPIN)
+        li      r1, TXCFG
         scfg    SER_TX, r1
         li      r1, BITPER
         sper    SER_TX, r1
-        li      r1, S_RXEN | (DM << S_INPIN)
+        lui     r1, 1                   ; S_RXEN | (DM << S_INPIN), DM = 0
         scfg    SER_RX, r1
         li      r1, BITPER
         sper    SER_RX, r1
         pincfg  r0
         clrp    DIFF_MASK
-        sw      r0, [r0 + MYADDR]
-        sw      r0, [r0 + CTLSTATE]
-        sw      r0, [r0 + CTLPHASE]
+        jal     dev_reset_state
         sw      r0, [r0 + CNT_CRCERR]
         sw      r0, [r0 + CNT_STUFFERR]
         sw      r0, [r0 + CNT_RESETS]
         sw      r0, [r0 + CNT_PKTOK]
-        sw      r0, [r0 + RX_CRCLIVE]
-        sw      r0, [r0 + SEQREADY]
+        sw      r0, [r0 + CNT_LATE]
+        b       rxp_idle                ; arm once the bus has been idle (J) for 8 bits
 
 ; ==========================================================================
-; main loop: always waiting for the next packet, whatever CTLSTATE expects.
+; main: capture one packet (watcher armed W_FALL on D-, SER_RX stopped on
+; entry), re-arm for the next one the moment its EOP is confirmed, then
+; dispatch on the PID type. Keep-alives, resets and malformed packets are
+; consumed here and never reach a dispatcher. See this file's header note
+; on the host inter-packet-gap fix for why re-arming (rx_end, tx_end and
+; every error/keep-alive/reset exit) always happens before validation.
 ; ==========================================================================
 main:
-        lw      r1, [r0 + CTLSTATE]
-        li      r2, 3
-        beq     r1, r2, main_handshake
-        li      r2, 1
-        beq     r1, r2, main_setup_data
-        li      r2, 2
-        beq     r1, r2, main_status_data
-        ; ST_TOKEN (default)
-        li      r1, RXBUF + 12          ; 3 bytes expected
-        sw      r1, [r0 + EXPECT_TGT]
-        ; CRC5 is armed and fed together in token_dispatch, after this
-        ; capture returns, not here ahead of it -- purely an ordering
-        ; choice (keeps token_dispatch's own PID-then-CRC5 sequence
-        ; together in one place), not a hardware requirement: arming CRC5
-        ; (or any other width) ahead of an rx_capture call does not
-        ; corrupt anything, verified directly on RTL -- see
-        ; token_dispatch's own note for the isolated repros.
-        jal     rx_capture
-        ; one LW (RX_STATUS) instead of three, on this path only: td_in's
-        ; response to an IN token is this firmware's tightest turnaround
-        ; (an IN token to the next GET_DESCRIPTOR data packet), and every
-        ; cycle saved before the dispatch that may call tx_send adds
-        ; margin against the 6.5-bit-time ceiling (verified against the
-        ; full enumeration script on RTL, not just the ISS:
-        ; docs/spec/VERIFICATION.md L3). The other three rx_capture callers
-        ; (main_setup_data, main_status_data, main_handshake) keep the
-        ; three-LW form: none of them sit on as tight a budget, so there is
-        ; no call to touch code that already works.
-        lw      r2, [r0 + RX_STATUS]
-        bz      r2, main_token_ok
-        bbs     r2, 0, do_reset
-        bbs     r2, 1, main
-        b       count_stufferr
-main_token_ok:
-        jal     token_dispatch
-        b       main
+        waite   r1, r0                  ; e: latched first D- fall (SYNC J->K or SE0 start)
+        addi    r2, r1, RX_T2           ; t2 = raw bit 2's sample point
+        sstart  SER_RX, r2
+        sin     r1, SER_RX, 1           ; raw bit 2 (first SIN arms)
+        inp     r4                      ; D-/D+ now (~t2 + 3)
+        andi    r4, r4, DIFF_MASK
+        addi    r3, r4, -1
+        bz      r3, rxp_keepalive       ; J: the fall was an SE0 already over (keep-alive)
+        addi    r3, r4, -2
+        bnz     r3, rxp_se0_long        ; SE0 (or SE1): reset candidate
+        rdtime  r3                      ; K, as SYNC bit 2 must be; armed in time?
+        sub     r3, r3, r2
+        sltiu   r3, r3, 28              ; on time: popped at t2+1..2 (checked <= t2+16); late: >= t2+34
+        bz      r3, rxp_late            ; armed after t2: the sample was bit 3 or later
+        sin     r1, SER_RX, 1           ; raw bit 3: J = 1 for SYNC
+        bz      r1, rxp_noise
+        sw      r2, [r0 + PKT_T0]
+        li      r7, 0x10F               ; CRC16 (refin), fed live; re-inited after the PID
+        crccfg  r7
+        li      r7, 0x8005
+        crcpoly r7
+        sin     r1, SER_RX, 1           ; raw bit 4 (K)
+        li      r2, RXBUF + 4           ; first target: the PID byte
+        li      r3, 5                   ; run countdown; SYNC's closing 1 counts (7.1.9)
+        li      r4, 0x100               ; byte accumulator, sentinel at bit 8
+        li      r5, 0                   ; stuff bits * BITPER
+        li      r6, RXBUF
+        sin     r1, SER_RX, 1           ; raw bit 5 (J)
+        sin     r1, SER_RX, 1           ; raw bit 6 (K)
+        sin     r1, SER_RX, 1           ; raw bit 7 (K): the closing '1' of SYNC
+        bnz     r1, rxp_noise
+; ---- NRZI decode + destuff, two states: rxL0 = previous raw level 0 (K),
+; rxL1 = previous raw level 1 (J). NRZI 1 (hold) enters bit 15 of r4, NRZI 0
+; (toggle) enters as 0; the sentinel reaching bit 0 marks a complete byte
+; (bits 15..8, LSB first). r3 counts down consecutive 1s.
+rxL0:   sin     r1, SER_RX, 1
+        bnz     r1, rxL0_t
+        srli    r4, r4, 1
+        ori     r4, r4, 0x8000
+        addi    r3, r3, -1
+        bz      r3, rxL0_six
+        bbc     r4, 0, rxL0
+        b       rxB0
+rxL0_t: srli    r4, r4, 1
+        li      r3, 6
+        bbc     r4, 0, rxL1
+        b       rxB1
+rxL1:   sin     r1, SER_RX, 1
+        bz      r1, rxL1_t
+        srli    r4, r4, 1
+        ori     r4, r4, 0x8000
+        addi    r3, r3, -1
+        bz      r3, rxL1_six
+        bbc     r4, 0, rxL1
+        b       rxB1
+rxL1_t: srli    r4, r4, 1
+        li      r3, 6
+        bbc     r4, 0, rxL0
+rxB0:   srli    r7, r4, 8
+        sw      r7, [r6 + 0]
+        crcfeed r7, 8
+        addi    r6, r6, 4
+        li      r4, 0x100
+        bne     r6, r2, rxL0
+        li      r1, RXBUF + 4
+        beq     r6, r1, rxP0
+        b       rx_end
+rxB1:   srli    r7, r4, 8
+        sw      r7, [r6 + 0]
+        crcfeed r7, 8
+        addi    r6, r6, 4
+        li      r4, 0x100
+        bne     r6, r2, rxL1
+        li      r1, RXBUF + 4
+        beq     r6, r1, rxP1
+        b       rx_end
+; six 1s: the next raw bit is a stuff bit (must toggle) and is dropped; the
+; sixth 1 may itself complete a byte (store it first)
+rxL0_six:
+        bbc     r4, 0, rxS0
+        srli    r7, r4, 8
+        sw      r7, [r6 + 0]
+        crcfeed r7, 8
+        addi    r6, r6, 4
+        li      r4, 0x100
+        beq     r6, r2, rxS0_end
+rxS0:   sin     r1, SER_RX, 1
+        bz      r1, rxp_stufferr
+        li      r3, 6
+        addi    r5, r5, BITPER
+        b       rxL1
+rxS0_end:
+        sin     r1, SER_RX, 1
+        bz      r1, rxp_stufferr
+        addi    r5, r5, BITPER
+        b       rx_end
+rxL1_six:
+        bbc     r4, 0, rxS1
+        srli    r7, r4, 8
+        sw      r7, [r6 + 0]
+        crcfeed r7, 8
+        addi    r6, r6, 4
+        li      r4, 0x100
+        beq     r6, r2, rxS1_end
+rxS1:   sin     r1, SER_RX, 1
+        bnz     r1, rxp_stufferr
+        li      r3, 6
+        addi    r5, r5, BITPER
+        b       rxL0
+rxS1_end:
+        sin     r1, SER_RX, 1
+        bnz     r1, rxp_stufferr
+        addi    r5, r5, BITPER
+        b       rx_end
+; PID complete (r7 = PID): the rest of the packet's length from its type
+rxP0:   andi    r1, r7, 3
+        ori     r7, r0, 0xFFFF
+        crcinit r7
+        addi    r1, r1, -1
+        bz      r1, rxP0_tok
+        addi    r1, r1, -2
+        bnz     r1, rx_end              ; handshake/special: the PID is the packet
+        lw      r2, [r0 + DATA_TGT]
+        b       rxL0
+rxP0_tok:
+        li      r2, RXBUF + 12
+        b       rxL0
+rxP1:   andi    r1, r7, 3
+        ori     r7, r0, 0xFFFF
+        crcinit r7
+        addi    r1, r1, -1
+        bz      r1, rxP1_tok
+        addi    r1, r1, -2
+        bnz     r1, rx_end
+        lw      r2, [r0 + DATA_TGT]
+        b       rxL1
+rxP1_tok:
+        li      r2, RXBUF + 12
+        b       rxL1
+; ---- EOP: the next raw sample (S_m) must be the SE0's first
+rx_end: sin     r1, SER_RX, 1           ; the sample at S_m
+        inp     r7                      ; D-/D+ ~S_m + lag + 2 (the SE0 lasts >= S_m + 45)
+        watch   DM, W_FALL              ; next packet: its SYNC J->K is latched from here on
+        sstop   SER_RX
+        andi    r7, r7, DIFF_MASK
+        bnz     r7, rxp_frameerr
+        sw      r6, [r0 + RX_END]
+        sw      r5, [r0 + RX_STUFF]
+        lui     r1, 1
+        scfg    SER_RX, r1              ; rx_en back (SSTOP cleared it)
+        lw      r1, [r0 + RXBUF]        ; PID
+        andi    r2, r1, 3
+        slli    r2, r2, 2
+        lw      r2, [r2 + DISPTAB]
+        jr      r2
+DISPTAB: .word main/4, td/4, hd/4, dd/4  ; PID[1:0]: 00 special, 01 token, 10 handshake, 11 data
 
-main_setup_data:
-        li      r1, RXBUF + 44          ; PID + 8 payload + 2 crc = 11 bytes
-        sw      r1, [r0 + EXPECT_TGT]
-        ; arm the CRC16 engine and tell rx_capture to feed it live (one byte
-        ; per completed byte, in the ~25-cycle idle window before the next
-        ; bit) instead of leaving a separate 8-byte feed loop in the
-        ; post-capture critical path -- see rx_capture's CRC16 note and
-        ; setup_data_dispatch, which only reads the already-fed result.
-        li      r1, 0x10F
-        crccfg  r1
-        li      r1, 0xFFFF
-        crcinit r1
-        li      r1, 0x8005
-        crcpoly r1
-        li      r1, 1
-        sw      r1, [r0 + RX_CRCLIVE]
-        jal     rx_capture
-        sw      r0, [r0 + RX_CRCLIVE]
-        lw      r2, [r0 + RX_RESET]
-        bnz     r2, do_reset
-        lw      r2, [r0 + RX_FRAMEERR]
-        bnz     r2, setup_abort
-        lw      r2, [r0 + RX_STUFFERR]
-        bnz     r2, setup_abort_cnt
-        jal     setup_data_dispatch
+rxp_keepalive:                          ; SE0 over by e + 83 (<= 1.66 us): LS keep-alive (7.1.7.6)
+        watch   DM, W_FALL              ; re-arm first: the next SYNC may follow 2 bit times on
+        sstop   SER_RX
+        rdtime  r3
+        sub     r3, r3, r2
+        sltiu   r3, r3, 28              ; on time: popped at t2+1..2 (checked <= t2+16); late: >= t2+34
+        bz      r3, rxp_late
+        lui     r1, 1
+        scfg    SER_RX, r1
         b       main
-setup_abort_cnt:
-        lw      r1, [r0 + CNT_STUFFERR]
-        addi    r1, r1, 1
-        sw      r1, [r0 + CNT_STUFFERR]
-setup_abort:
-        sw      r0, [r0 + CTLSTATE]
+rxp_se0_long:                           ; still SE0 at e + 83: a reset if still SE0 at e + 160
+        sstop   SER_RX
+        addi    r1, r2, RX_RSTCHK
+        waitp   r3, r1, W_DM_HIGH       ; D- back high (SE0 over) before e + 160?
+        bnto    rxp_se0_end             ; yes: 1.7..3.2 us of SE0, neither: re-arm at once
+        inp     r1
+        andi    r1, r1, DIFF_MASK
+        bz      r1, rxp_bus_reset       ; SE0 for 3.2 us (> 2.5 us, 7.1.7.5): bus reset
+        b       rxp_noise
+rxp_se0_end:
+        watch   DM, W_FALL
+        lui     r1, 1
+        scfg    SER_RX, r1
         b       main
-
-main_status_data:
-        li      r1, RXBUF + 12          ; PID + 0 payload + 2 crc = 3 bytes
-        sw      r1, [r0 + EXPECT_TGT]
-        jal     rx_capture
-        lw      r2, [r0 + RX_RESET]
-        bnz     r2, do_reset
-        lw      r2, [r0 + RX_FRAMEERR]
-        bnz     r2, status_abort
-        lw      r2, [r0 + RX_STUFFERR]
-        bnz     r2, status_abort_cnt
-        jal     status_data_dispatch
-        b       main
-status_abort_cnt:
-        lw      r1, [r0 + CNT_STUFFERR]
-        addi    r1, r1, 1
-        sw      r1, [r0 + CNT_STUFFERR]
-status_abort:
-        sw      r0, [r0 + CTLSTATE]
-        b       main
-
-main_handshake:
-        li      r1, RXBUF + 4           ; PID only = 1 byte
-        sw      r1, [r0 + EXPECT_TGT]
-        jal     rx_capture
-        lw      r2, [r0 + RX_RESET]
-        bnz     r2, do_reset
-        lw      r2, [r0 + RX_FRAMEERR]
-        bnz     r2, hs_abort
-        lw      r2, [r0 + RX_STUFFERR]
-        bnz     r2, hs_abort_cnt
-        jal     handshake_dispatch
-        b       main
-hs_abort_cnt:
-        lw      r1, [r0 + CNT_STUFFERR]
-        addi    r1, r1, 1
-        sw      r1, [r0 + CNT_STUFFERR]
-hs_abort:
-        sw      r0, [r0 + CTLSTATE]
-        b       main
-
-count_stufferr:
-        lw      r1, [r0 + CNT_STUFFERR]
-        addi    r1, r1, 1
-        sw      r1, [r0 + CNT_STUFFERR]
-        b       main
-
-; a bus reset (sustained SE0 right after the falling edge that started this
-; capture) zeroes the device address and any in-flight control-transfer
-; state (USB 2.0 7.1.7.5); the host will re-enumerate from scratch.
-do_reset:
+rxp_bus_reset:                          ; SE0 >= 3.2 us: bus reset, counted once
         lw      r1, [r0 + CNT_RESETS]
         addi    r1, r1, 1
         sw      r1, [r0 + CNT_RESETS]
+        jal     dev_reset_state
+        watch   DM, W_HIGH              ; wait out the SE0 (level: fires at once if over)
+        waite   r1, r0
+        watch   DM, W_FALL
+        lui     r1, 1
+        scfg    SER_RX, r1
+        b       main
+rxp_late:
+        lw      r1, [r0 + CNT_LATE]
+        addi    r1, r1, 1
+        sw      r1, [r0 + CNT_LATE]
+        b       rxp_noise
+rxp_stufferr:
+        lw      r1, [r0 + CNT_STUFFERR]
+        addi    r1, r1, 1
+        sw      r1, [r0 + CNT_STUFFERR]
+rxp_frameerr:
+        sw      r0, [r0 + CTLSTATE]
+rxp_noise:
+        sstop   SER_RX
+; wait for >= 8 bit times of J (bus idle) before re-arming; a D- low that
+; lasts 160 cycles is checked for SE0 (reset)
+rxp_idle:
+        lui     r1, 1
+        scfg    SER_RX, r1
+        rdtime  r1
+        addi    r1, r1, 160
+        waitp   r2, r1, W_DM_HIGH
+        bto     rxp_idle_low
+        rdtime  r1
+        addi    r1, r1, IDLE_CYC
+        waitp   r2, r1, W_DM_LOW
+        bnto    rxp_idle
+        watch   DM, W_FALL
+        b       main
+rxp_idle_low:                           ; D- low for 160 cycles: SE0 now and 100 cycles on = reset
+        inp     r1
+        andi    r1, r1, DIFF_MASK
+        bnz     r1, rxp_idle
+        rdtime  r1
+        addi    r1, r1, 100
+        int     r1, r1
+        andi    r1, r1, DIFF_MASK
+        bnz     r1, rxp_idle
+        b       rxp_bus_reset
+
+; bus reset / power-on device state (USB 2.0 7.1.7.5). Leaf.
+dev_reset_state:
         sw      r0, [r0 + MYADDR]
         sw      r0, [r0 + CTLSTATE]
         sw      r0, [r0 + CTLPHASE]
         sw      r0, [r0 + SEQSTALL]
         sw      r0, [r0 + SEQREADY]
         sw      r0, [r0 + PENDACT]
-        b       main
+        li      r1, 0x1000              ; token bytes for address 0, EP0 (CRC5 = 02h)
+        sw      r1, [r0 + EXP_TOK]
+        li      r1, RXBUF + 12
+        sw      r1, [r0 + DATA_TGT]
+        jr      r7
 
-; ==========================================================================
-; rx_capture: wait for the next packet's SYNC and capture EXPECT_TGT bytes
-; (as byte-addresses, RXBUF..EXPECT_TGT) via software NRZI decode + bit
-; destuffing, one raw bit at a time from the RX serializer (SER_RX, D- only,
-; nbits=1). Outputs (memory): RX_RESET, RX_FRAMEERR, RX_STUFFERR (0/1 each),
-; RX_SM (the EOP anchor: the scheduled time of the first SE0 sample). See
-; docs/spec/PROGRAMMING.md section 1 and ISA.md 4.7.
-;
-; nbits=1 (rather than a wider word) matters here, not just for simplicity:
-; SIN cannot hand over a bit before the *whole* word containing it has been
-; sampled, so with any wider word the last few bits of a packet whose length
-; isn't a multiple of the word size would sit trapped in a word that also
-; spans past the real EOP, arriving only after that word's un-needed tail
-; bits had already gone by on the wire -- silently pushing the turnaround
-; anchor computed below into the past. One bit at a time, the bit that
-; completes the capture is available the instant it is sampled.
-;
-; SYNC (the first 8 raw bits) is fixed and never bit-stuffed. Its bit0 is
-; always 0 (K, the same transition the watcher's falling edge already
-; reports); bit1 distinguishes a real packet (J, toggles back to 1) from a
-; bus reset or keep-alive (SE0 sustained, stays 0). Bits 2..7 (K,J,K,J,K,K)
-; are consumed for their timing only.
-;
-; SER_RX is stopped at the end of every capture (below, on every exit path)
-; and re-armed here (SCFG, since SSTOP drops rx_en), before the
-; falling-edge wait rather than after it, so the SCFG/SSTART sequence
-; itself never lengthens the edge-to-t0 critical path.
-;
-; Every capture reads its own SYNC field correctly, including a
-; back-to-back one, because rx_capture's `t0` gives the first `SIN`
-; enough margin to be armed before the timeline's first boundary. `SIN`
-; only *arms* a stopped receiver on its first attempt, and that arming --
-; like every SER config write -- "take[s] effect from the cycle after the
-; instruction executes" (ISA.md 4.7's cycle-level rules), while the
-; timeline's very first boundary event at `t0` can land in the *same*
-; cycle the first `SIN` is issued (fixed, deterministic instruction timing
-; from the SW/ADDI/SW/SSTART/SIN sequence below `waite`, independent of
-; `t0`'s own value). Were that boundary to land there with too little
-; margin, it would be wasted (the receiver not yet armed) and the timeline
-; would self-correct to the *next* one a full bit period later -- sampling
-; bit 0 where bit 1 should be, bit 1 where bit 2 should be, and so on for
-; the entire capture, so SYNC's bit 1 (the packet/reset discriminator)
-; would read SYNC's bit 2 instead -- 0 (K) for every real packet's SYNC
-; pattern (K,J,K,J,K,J,K,K) -- misreading essentially every packet as a
-; bus reset, with each resulting `do_reset` sending this same, still-armed
-; SIN loop straight back around to watch for the next transition already
-; in flight on the wire (SYNC keeps toggling), cascading resets through a
-; real token's own bit pattern. `+24` below (rather than `+16`) avoids
-; this: `SIN`'s own issue point is a fixed ~16 cycles after `e` regardless
-; of `t0`, so `t0` needs enough margin past that for the arm to take
-; effect (one more cycle) before the timeline's first boundary -- `+24`
-; leaves a comfortable margin on both sides while still sampling bit 0
-; well inside its ~33-cycle window (verified against the ISS, incl. the
-; full enumeration script above, not just isolated captures:
-; docs/spec/VERIFICATION.md L3).
-; ==========================================================================
-rx_capture:
-        sw      r7, [r0 + SAVEDLR]
-rxc_rearm:
-        sw      r0, [r0 + RX_RESET]
-        sw      r0, [r0 + RX_FRAMEERR]
-        sw      r0, [r0 + RX_STUFFERR]
-        sw      r0, [r0 + RX_STATUS]     ; RX_RESET|RX_FRAMEERR<<1|RX_STUFFERR<<2,
-                                          ; so a caller in a hurry (main's
-                                          ; default token path) can test all
-                                          ; three with one LW instead of
-                                          ; three -- see main's comment.
-        li      r7, S_RXEN | (DM << S_INPIN)
-        scfg    SER_RX, r7
-        ; LEVEL, not EDGE: a falling-edge watcher only catches a bus reset
-        ; whose SE0 *begins* while this thread is already here watching.
-        ; If the reset instead started earlier -- while this thread was
-        ; still busy elsewhere (dispatch, tx_send, ...) and hadn't armed a
-        ; watcher yet -- D- is already low by the time WATCH installs, and
-        ; a falling-edge condition (ISA.md 4.6: "edges compare PINS in
-        ; consecutive cycles") never fires on a level that was already
-        ; low, so the reset is silently missed; main's own loop then just
-        ; waits for whatever real edge comes next (the host's own next
-        ; token), with the intervening reset never counted. `W_LOW`
-        ; (level) instead fires the very next cycle if D- is *already*
-        ; low when armed (ISA.md 4.6: "the condition is first evaluated in
-        ; the next cycle"), exactly like an edge for a genuine fresh
-        ; transition, but additionally covers the already-low case a pure
-        ; edge cannot. The two SIN reads below (bit0, bit1) then confirm
-        ; SE0 is actually sustained -- via bit1 specifically -- before
-        ; do_reset is ever taken, exactly as before; a real reset (host
-        ; SE0 sustained for far longer, USB 2.0 7.1.7.5) reads that way
-        ; regardless of whether "e" below is this reset's true start or
-        ; just "now" mid-reset, so nothing about that check changes.
-        watch   DM, W_LOW
-        waite   r1, r0                  ; r1 = e (D- observed low)
-        sw      r1, [r0 + EDGE_TIME]
-        addi    r2, r1, 24              ; t0 = e+24 (see the margin note above)
-        sw      r2, [r0 + PKT_T0]
-        sstart  SER_RX, r2
-        sin     r1, SER_RX, 1           ; SYNC bit0 (always 0; not inspected)
-        sin     r1, SER_RX, 1           ; SYNC bit1: 1 (J) = packet, 0 (SE0) = reset
-        andi    r1, r1, 1
-        bnz     r1, rxc_sync_ok
-        sin     r1, SER_RX, 1           ; a reset needs SE0 > 2.5 us (USB 2.0
-        sin     r1, SER_RX, 1           ; 7.1.7.5); sample three bits further
-        sin     r1, SER_RX, 1           ; (~e+157) so a 2-bit-time SE0 then J
-        andi    r1, r1, 1               ; -- an LS keep-alive (7.1.7.6) -- is
-        bnz     r1, rxc_keepalive       ; recognised and ignored, not reset
-        li      r2, 1
-        sw      r2, [r0 + RX_RESET]
-        sw      r2, [r0 + RX_STATUS]
-        sstop   SER_RX
-        ; Wait out the rest of this reset's SE0 before returning: USB 2.0
-        ; 7.1.7.5 lets a reset's SE0 run far longer than one bit period
-        ; (thousands of cycles), and a level-low watch condition (the fix
-        ; above, W_LOW) "re-triggers every cycle it still holds" (ISA.md
-        ; 4.6) -- so looping straight back to main -> rx_capture and
-        ; re-arming immediately would treat the *same* still-ongoing
-        ; reset as a fresh one, over and over, for as long as SE0 lasts
-        ; (confirmed: 28 separate CNT_RESETS increments from one 5000-
-        ; cycle bus_reset() before this fix), corrupting the reset count
-        ; and misaligning the very next real capture's own timing right
-        ; at the eventual SE0-to-J transition. Confirming D- is back high
-        ; first makes one sustained reset count as exactly one, and
-        ; guarantees rx_capture's next arm starts from an already-idle
-        ; bus. (If D- is already high by the time we get here, W_HIGH
-        ; fires on the very next cycle, same as W_LOW does for an
-        ; already-low arm -- see that fix's own note.)
-        watch   DM, W_HIGH
-        waite   r1, r0
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
-rxc_keepalive:
-        ; Keep-alive, not a reset: wait for D- back high (the J that follows
-        ; the keep-alive's SE0), then re-arm from rxc_rearm without touching
-        ; RX_RESET or the reset counter.
-        sstop   SER_RX
-        watch   DM, W_HIGH
-        waite   r1, r0
-        b       rxc_rearm
-rxc_sync_ok:
-        sin     r1, SER_RX, 1           ; consume SYNC bits 2..7 (K,J,K,J,K,K):
-        sin     r1, SER_RX, 1           ; fixed, unstuffed, only their timing
-        sin     r1, SER_RX, 1           ; matters (racc, below).
-        sin     r1, SER_RX, 1
-        sin     r1, SER_RX, 1
-        sin     r1, SER_RX, 1
-        ; r2=prev(0, SYNC's last raw level = K), r3=run(0), r4=acc(sentinel=1),
-        ; r5=racc(8*BITPER, 8 raw bits already consumed), r6=RXPTR
-        li      r2, 0
-        li      r3, 0
-        li      r4, 1
-        li      r5, 8*8533
-        li      r6, RXBUF
-rxc_bit:
-        sin     r1, SER_RX, 1
-        andi    r1, r1, 1               ; r1 = raw D- level just sampled
-        addi    r5, r5, BITPER
-        xor     r7, r1, r2
-        mov     r2, r1                  ; prev = raw level
-        xori    r7, r7, 1               ; r7 = NRZI bit (1 hold / 0 toggle)
-        bbs     r3, 5, rxc_must_stuff    ; run==6 (0b111111 unary) -> mandatory stuff bit
-        bz      r7, rxc_run_reset
-        slli    r3, r3, 1
-        ori     r3, r3, 1
-        b       rxc_insert
-rxc_run_reset:
-        li      r3, 0
-        b       rxc_insert
-rxc_must_stuff:
-        bnz     r7, rxc_stuff_violation
-        li      r3, 0
-        b       rxc_bit                  ; discard the stuff bit, don't insert
-rxc_insert:
-        slli    r4, r4, 1
-        or      r4, r4, r7
-        andi    r7, r4, 0x100
-        bz      r7, rxc_bit
-        ; byte complete: acc's low 9 bits are (sentinel, b0..b7 MSB-first);
-        ; BREV + >>24 recovers the byte with b0 as its LSB.
-        brev    r7, r4
-        srli    r7, r7, 24
-        sw      r7, [r6 + 0]
-        ; CRC16 note: when RX_CRCLIVE is set (main_setup_data only -- see
-        ; token_dispatch's CRC note for why a token's CRC5 is deliberately
-        ; NOT fed live here) feed every completed byte -- PID included --
-        ; into the CRC16 engine the caller already armed, the instant it
-        ; completes: this includes the packet's own trailing CRC16 field,
-        ; which (fed right after the payload, into the same running CRC)
-        ; makes the engine settle on a fixed residual once the field is
-        ; uncorrupted (the standard "check by continuing the CRC" trick), so
-        ; setup_data_dispatch needs only CRCRD, not a second feed pass over
-        ; RXBUF. Feeding the PID byte too (rather than excluding byte 0,
-        ; which needs an extra compare against RXBUF this loop cannot
-        ; afford -- below) just shifts the residual to a different fixed
-        ; constant (0x2128, not the CRC-16/USB catalogue's usual 0x800D;
-        ; setup_data_dispatch checks the PID itself before ever looking at
-        ; this result, so a non-DATA0 PID feeding a meaningless residual is
-        ; harmless); verified against 20 random 8-byte payload/CRC pairs.
-        ; r1 is free here (this iteration's raw-bit sample, already folded
-        ; into r4/r7). This must stay a single branch plus CRCFEED (~8
-        ; cycles worst case, skipped entirely when RX_CRCLIVE is clear): the
-        ; byte-complete path already spends most of the ~33-cycle idle
-        ; window before the next bit on framing (brev/store/pointer-and-
-        ; length bookkeeping below), and an extra compare here was measured
-        ; (ISS) to occasionally push a payload byte's total past one bit
-        ; period, overrunning that byte's result register and corrupting
-        ; every bit after it.
-        lw      r1, [r0 + RX_CRCLIVE]
-        bz      r1, rxc_no_feed
-        crcfeed r7, 8
-rxc_no_feed:
-        addi    r6, r6, 4
-        li      r4, 1
-        lw      r7, [r0 + EXPECT_TGT]
-        bne     r6, r7, rxc_bit
-        b       rxc_capture_done
-rxc_stuff_violation:
-        li      r7, 1
-        sw      r7, [r0 + RX_STUFFERR]
-        slli    r7, r7, 2
-        sw      r7, [r0 + RX_STATUS]
-        sstop   SER_RX
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
-rxc_capture_done:
-        sstop   SER_RX
-        lw      r1, [r0 + PKT_T0]
-        srli    r7, r5, 8
-        add     r7, r7, r1               ; r7 = S_m: the next raw-bit boundary,
-        sw      r7, [r0 + RX_SM]         ; where the EOP's SE0 must begin
-        int     r1, r7
-        andi    r1, r1, 3                ; D- and D+ both 0 == SE0
-        bz      r1, rxc_eop_ok
-        li      r1, 1
-        sw      r1, [r0 + RX_FRAMEERR]
-        slli    r1, r1, 1
-        sw      r1, [r0 + RX_STATUS]
-rxc_eop_ok:
-        lw      r7, [r0 + SAVEDLR]
+; r2 = RX_SM + TURNAROUND: the response's SSTART anchor. RX_SM = t2 +
+; floor(((6 + 8n) + stuff) * BITPER / 256), the S_m sample time. Leaf.
+calc_sm:
+        lw      r3, [r0 + RX_END]
+        lw      r3, [r3 + (SMTAB - RXBUF - 4)]
+        lw      r4, [r0 + RX_STUFF]
+        add     r3, r3, r4
+        srli    r3, r3, 8
+        lw      r2, [r0 + PKT_T0]
+        add     r2, r2, r3
+        addi    r2, r2, TURNAROUND
         jr      r7
 
 ; ==========================================================================
-; check_crc16: in r1 = payload byte count (0 or 8), payload at RXBUF+4.., its
-; CRC16 field (lo, hi bytes) immediately after. Used by status_data_dispatch
-; (the status-stage ZLP, r1=0): feeds the payload then the CRC16 field
-; itself into the same running CRC and checks for the fixed "good CRC"
-; residual 0x800D (CRC-16/USB, refin=1, poly 0x8005, init 0xFFFF: a linear
-; CRC always settles there once the field it protects is fed uncorrupted,
-; regardless of what precedes it -- verified against 20 random
-; payload/length pairs and the CRC catalogue's CRC-16/USB vector), rather
-; than computing the expected CRC and comparing it against the received
-; field separately. setup_data_dispatch's 8-byte SETUP data instead feeds
-; live during rx_capture (RX_CRCLIVE) and reads the same residual directly
-; -- see rx_capture's CRC16 note; this routine's r1=8 path is unused now
-; but kept working (and covered by tools/tempo/tests) as the fallback a
-; caller with an untimed capture can still reach for. out: r3 = 1 if valid.
+; tx_begin: r1 = record, r2 = SSTART anchor. Configures, starts and queues
+; every word, then returns while the packet is still on the wire; the
+; caller does its bookkeeping, then calls tx_end, which waits for the EOP,
+; re-arms the packet-capture watcher once our own SE0 is on D-, drives J
+; and releases at T(n+3). Leaf.
 ; ==========================================================================
-check_crc16:
-        sw      r7, [r0 + SAVEDLR2]
-        li      r7, 0x10F
-        crccfg  r7
-        li      r7, 0xFFFF
-        crcinit r7
-        li      r7, 0x8005
-        crcpoly r7
-        li      r2, RXBUF + 4
-        mov     r4, r1
-        beq     r4, r0, c16_feed_done
-c16_loop:
-        lw      r5, [r2 + 0]
-        crcfeed r5, 8
-        addi    r2, r2, 4
-        addi    r4, r4, -1
-        bnz     r4, c16_loop
-c16_feed_done:
-        lw      r5, [r2 + 0]              ; feed the CRC16 field itself
-        crcfeed r5, 8                     ; (lo byte) into the same running
-        lw      r5, [r2 + 4]              ; CRC, then the hi byte, so CRCRD
-        crcfeed r5, 8                     ; below settles on the magic value
-        crcrd   r3                        ; iff the field is uncorrupted.
-        xori    r3, r3, 0x800D
-        sltiu   r3, r3, 1
-        lw      r7, [r0 + SAVEDLR2]
-        jr      r7
-
-; ==========================================================================
-; tx_send: in r1 = packet-record address, r2 = SSTART anchor t0 (already
-; RX_SM + TURNAROUND). Drives D-/D+ only while transmitting (ISA.md 4.7):
-; PINCFG enables DIR just before t0; the EOP (SE0 for ~2 bits, then J for
-; ~1 bit, then release) follows the record's precomputed
-; T(n)/T(n+2)/T(n+3) offsets.
-;
-; `tx_en` is re-armed (a fresh `SCFG`, the same configuration init uses)
-; before every `PINCFG` call, because `SSTOP` (below) "clears tx_en, rx_en
-; and clk_gen" (ISA.md 4.7) every time this routine's transmission
-; finishes, and init's own `SCFG` only ever runs once, at boot. Without
-; the re-arm, `PINCFG` would re-enable DIR (output) on D-/D+ while `tx_en`
-; was still clear, and ISA.md 4.7 is explicit that with `tx_en` clear "the
-; pin shows [POUT] again" -- so the wire would show whatever POUT was left
-; at by the previous call's handover (`clrp DIFF_MASK`, below: 0,0, SE0)
-; from the moment DIR flips to output, before `SSTART` or a single real
-; SYNC/PID bit, on the *second* and every later call regardless of which
-; dispatch path called tx_send and regardless of TURNAROUND. Pre-setting
-; POUT itself to idle J (`SETP`, not `CLRP`) below, ahead of `PINCFG`,
-; keeps the handover glitch-free even in the cycle before the re-arm
-; takes effect.
-; ==========================================================================
-tx_send:
-        sw      r7, [r0 + SAVEDLR2]
+tx_begin:
+        sw      r1, [r0 + TXREC]
         sw      r2, [r0 + TXT0]
-        li      r3, S_TXEN | S_NRZI | S_DIFF | S_IDLE1 | (DM << S_OUTPIN)
+        li      r3, TXCFG
         scfg    SER_TX, r3
-        setp    DM_MASK                  ; POUT = J (D-=1, D+=0) ahead of
-                                          ; PINCFG, glitch-free handover
+        setp    DM_MASK
         li      r3, DIFF_MASK
         pincfg  r3
         sstart  SER_TX, r2
-        ; Put POUT back to SE0 now that the serializer (not POUT) drives
-        ; the pins from here on (tx_en is set, DIR is output): invisible
-        ; right now, but this is what SSTOP hands the pins back to, below
-        ; -- the EOP's own required SE0 stretch (USB 2.0 7.1.13.2), not
-        ; the J this routine's own entry above pre-sets for the *start*
-        ; of transmission. Without this, POUT would stay at the entry's J
-        ; the whole way through, so SSTOP (below) would hand the pins back
-        ; showing J instead of SE0 -- an EOP with no SE0 at all, which
-        ; every ACK/NAK/STALL response's own check (PID byte only) would
-        ; miss, but which would leave every multi-word DATA response's own
-        ; transmission never terminating on the wire (the host would keep
-        ; sampling the held J as an unbroken run of NRZI "1" bits, past
-        ; its own bit-stuffing and CRC16 fields, until its 800-bit cap).
         clrp    DIFF_MASK
-        lw      r3, [r1 + 16]            ; nwords
-        addi    r4, r1, 20               ; &word0
-        li      r5, 0
-tx_wordloop:
-        beq     r5, r3, tx_words_done
+        lw      r3, [r1 + 16]
+        addi    r4, r1, 20
+txb_loop:
         lw      r6, [r4 + 0]
         sout    SER_TX, r6, 32
         addi    r4, r4, 4
-        addi    r5, r5, 1
-        b       tx_wordloop
-tx_words_done:
+        addi    r3, r3, -1
+        bnz     r3, txb_loop
+        jr      r7
+tx_end:
+        lw      r1, [r0 + TXREC]
         lw      r2, [r0 + TXT0]
-        lw      r3, [r1 + 4]             ; Tn
+        lw      r3, [r1 + 4]
         add     r3, r3, r2
         addi    r3, r3, -2
         waitt   r3, 0
         sstop   SER_TX
-        lw      r3, [r1 + 8]             ; Tn2
+        lw      r3, [r1 + 8]
         add     r3, r3, r2
         li      r4, 1
-        outt    r4, r3, DIFF_MASK        ; D- = 1, D+ = 0 (J) at T(n+2)
-        lw      r3, [r1 + 12]            ; Tn3
+        outt    r4, r3, DIFF_MASK
+        watch   DM, W_FALL              ; our SE0 is on D-: the host's next SYNC is latched
+        lw      r3, [r1 + 12]
         add     r3, r3, r2
         addi    r3, r3, -2
         waitt   r3, 0
         pincfg  r0
         clrp    DIFF_MASK
-        lw      r7, [r0 + SAVEDLR2]
         jr      r7
 
 ; ==========================================================================
-; token_dispatch: RXBUF = {PID, byte1, byte2} (3 bytes), the token just
-; captured while CTLSTATE was ST_TOKEN.
-;
-; Arming the CRC unit to width 5 ahead of an rx_capture call does not
-; corrupt a later token capture or a later transmission: three
-; independent, isolated repros on this RTL (arming CRC5 width 5
-; immediately before rx_capture with nothing else changed; the same but
-; with the exact instruction count preserved via dead `ADDI r6,r0,0`
-; padding instead of real CRC instructions; and arming width 16 -- CRC16's
-; own width, already used elsewhere in this file without issue -- in the
-; same spot) all reproduce the identical byte-for-byte symptom whenever
-; tx_send's own tx_en re-arm (see its own note) is missing, which shows
-; the CRC unit and its width are not the cause -- the cause is tx_send:
-; SSTOP (ISA.md 4.7) clears tx_en, and tx_send re-arms it before every
-; PINCFG so the pins never show stale POUT instead of the serializer.
-; CRC5 is checked here, after rx_capture returns (inlined, no jal/return,
-; PID checked before the CRC5 check so the *only* cycles that matter --
-; on td_in's own path -- are spent there and nowhere else): that ordering
-; is correct and kept, but not because arming it earlier is unsafe.
-;
-; TURNAROUND (see its own comment) covers every response below, including
-; td_in's NAK-then-retry pair: USB 2.0 explicitly allows a device to NAK
-; an IN token it isn't ready to answer (the host must simply retry, which
-; the peer model's control_read loop already does), so td_in answers a
-; SEQINDEX's first IN-token attempt with a plain, immediate NAK -- the
-; same low, fixed overhead as PKT_ACK/PKT_STALL, no SRAM lookup beyond
-; what every td_in call already does -- and resolves the real record
-; pointer only afterward, off the critical path (there are thousands of
-; cycles of slack before the host's retry even starts driving its own IN
-; token), caching it (SEQREADY/SEQPTR) so the second attempt answers with
-; a single cached-pointer load. Verified by direct SRAM inspection
-; (SEQREADY/SEQPTR/CTLPHASE) that the state machine itself resolves and
-; transitions correctly, and against the full enumeration script on RTL
-; (not just the ISS) that both the NAK and the real, multi-word
-; GET_DESCRIPTOR response that follows it complete and are read back
-; correctly by the independent host model -- docs/spec/VERIFICATION.md L3.
+; td: a token, RXBUF = {PID, byte1, byte2}
 ; ==========================================================================
-token_dispatch:
-        sw      r7, [r0 + SAVEDLR]
-        lw      r1, [r0 + RXBUF]
-        lw      r4, [r0 + RXBUF + 4]     ; byte1 (addr[6:0]|ep0)
-        lw      r5, [r0 + RXBUF + 8]     ; byte2 (ep[3:1]|crc5<<3)
-        ; PID_IN checked first (not alphabetically/protocol order): td_in's
-        ; response is this firmware's tightest turnaround (an IN token to
-        ; the next GET_DESCRIPTOR data packet -- see this routine's CRC
-        ; note), so every cycle matters on that path and none on the
-        ; other two's.
+td:     lw      r4, [r0 + RXBUF + 4]
+        lw      r5, [r0 + RXBUF + 8]
+        slli    r5, r5, 8
+        or      r4, r4, r5
+        lw      r5, [r0 + EXP_TOK]
+        bne     r4, r5, td_notours
         li      r2, PID_IN
-        beq     r1, r2, td_is_token
+        beq     r1, r2, td_in
         li      r2, PID_SETUP
-        beq     r1, r2, td_is_token
+        beq     r1, r2, td_setup
         li      r2, PID_OUT
-        beq     r1, r2, td_is_token
-        b       td_ignore
-td_is_token:
-        mov     r6, r1                   ; r6 = PID, survives the crc5 check
+        bne     r1, r2, td_tokstate
+        lw      r1, [r0 + CTLPHASE]     ; OUT: status stage of a control read
+        li      r2, 2
+        bne     r1, r2, td_tokstate
+        li      r1, RXBUF + 12
+        sw      r1, [r0 + DATA_TGT]
+        li      r1, ST_STATUS_DATA
+        sw      r1, [r0 + CTLSTATE]
+        b       main
+td_setup:
+        li      r1, RXBUF + 44
+        sw      r1, [r0 + DATA_TGT]
+        li      r1, ST_SETUP_DATA
+        sw      r1, [r0 + CTLSTATE]
+        b       main
+td_in:
+        lw      r1, [r0 + CTLPHASE]
+        li      r2, 1
+        bne     r1, r2, td_tokstate
+        lw      r1, [r0 + SEQSTALL]
+        bnz     r1, td_in_stall
+        lw      r1, [r0 + SEQINDEX]
+        lw      r2, [r0 + SEQCOUNT]
+        bge     r1, r2, td_tokstate
+        lw      r2, [r0 + SEQREADY]
+        bnz     r2, td_in_ready
+        jal     calc_sm                 ; first attempt at this SEQINDEX: NAK, resolve after
+        li      r1, PKT_NAK
+        jal     tx_begin
+        lw      r1, [r0 + SEQINDEX]
+        lw      r3, [r0 + SEQBASE]
+        slli    r4, r1, 5
+        slli    r5, r1, 2
+        add     r4, r4, r5
+        add     r4, r3, r4
+        sw      r4, [r0 + SEQPTR]
+        li      r1, 1
+        sw      r1, [r0 + SEQREADY]
+        jal     tx_end
+        b       td_tokstate
+td_in_ready:
+        jal     calc_sm
+        lw      r1, [r0 + SEQPTR]
+        jal     tx_begin
+        li      r1, ST_HANDSHAKE
+        sw      r1, [r0 + CTLSTATE]
+        jal     tx_end
+        b       main
+td_in_stall:
+        jal     calc_sm
+        li      r1, PKT_STALL
+        jal     tx_begin
+        sw      r0, [r0 + CTLPHASE]
+        jal     tx_end
+        b       td_tokstate
+td_notours:                             ; not a token to us: count it only if its CRC5 is bad
         li      r7, 0x104
         crccfg  r7
         li      r7, 0x1F
         crcinit r7
         li      r7, 0x05
         crcpoly r7
-        crcfeed r4, 8                    ; byte1 (no need to copy it to r1
-        andi    r7, r5, 7                ; first: nothing below reads r1's
-        crcfeed r7, 3                    ; old value until it is overwritten)
+        lw      r4, [r0 + RXBUF + 4]
+        lw      r5, [r0 + RXBUF + 8]
+        crcfeed r4, 8
+        andi    r7, r5, 7
+        crcfeed r7, 3
         crcrd   r3
         xori    r3, r3, 0x1F
         brev    r3, r3
-        srli    r3, r3, 27               ; r3 = computed CRC5 field
-        srli    r7, r5, 3                ; r7 = received CRC5 field
-        xor     r3, r3, r7
-        sltiu   r3, r3, 1
-        bz      r3, td_crcerr
-        andi    r1, r4, 0x7F             ; addr
-        srli    r2, r4, 7
-        andi    r2, r2, 1
-        andi    r3, r5, 7
-        slli    r3, r3, 1
-        or      r2, r2, r3               ; r2 = ep
-        lw      r3, [r0 + MYADDR]
-        bne     r1, r3, td_ignore
-        bnz     r2, td_ignore            ; only EP0 is implemented
-        li      r1, PID_IN               ; checked first -- see the PID-check
-        beq     r6, r1, td_in            ; note above.
-        li      r1, PID_SETUP
-        beq     r6, r1, td_setup
-        li      r1, PID_OUT
-        beq     r6, r1, td_out
-        b       td_ignore
-td_setup:
-        li      r1, ST_SETUP_DATA
-        sw      r1, [r0 + CTLSTATE]
-        b       td_done
-td_out:
-        lw      r1, [r0 + CTLPHASE]
-        li      r2, 2
-        bne     r1, r2, td_ignore
-        li      r1, ST_STATUS_DATA
-        sw      r1, [r0 + CTLSTATE]
-        b       td_done
-td_in:
-        lw      r1, [r0 + CTLPHASE]
-        li      r2, 1
-        bne     r1, r2, td_ignore
-        lw      r1, [r0 + SEQSTALL]
-        bnz     r1, td_in_stall
-        lw      r1, [r0 + SEQINDEX]
-        lw      r2, [r0 + SEQCOUNT]
-        bge     r1, r2, td_ignore
-        lw      r2, [r0 + SEQREADY]
-        bnz     r2, td_in_ready
-        ; first attempt for this SEQINDEX: NAK now (same low, fixed
-        ; overhead as PKT_ACK/PKT_STALL -- no SEQBASE lookup on this path)
-        ; and resolve the record pointer afterward, off the critical path,
-        ; for the retry the host is required to send -- see this routine's
-        ; NAK-then-retry note above.
-        li      r1, PKT_NAK
-        lw      r2, [r0 + RX_SM]
-        addi    r2, r2, TURNAROUND
-        jal     tx_send
-        lw      r1, [r0 + SEQINDEX]
-        lw      r3, [r0 + SEQBASE]
-        slli    r4, r1, 5                ; *36 = *32 + *4, no MUL on this ISA
-        slli    r5, r1, 2
-        add     r4, r4, r5
-        add     r4, r3, r4               ; r4 = resolved record addr
-        sw      r4, [r0 + SEQPTR]
-        li      r1, 1
-        sw      r1, [r0 + SEQREADY]
-        b       td_done
-td_in_ready:
-        ; retry for a SEQINDEX already resolved: single cached-pointer
-        ; load, no SEQBASE arithmetic -- same shape/cost as the NAK path
-        ; above, just a different record.
-        lw      r1, [r0 + SEQPTR]
-        lw      r2, [r0 + RX_SM]
-        addi    r2, r2, TURNAROUND
-        jal     tx_send
-        li      r1, ST_HANDSHAKE
-        sw      r1, [r0 + CTLSTATE]
-        b       td_done
-td_in_stall:
-        li      r1, PKT_STALL
-        lw      r2, [r0 + RX_SM]
-        addi    r2, r2, TURNAROUND
-        jal     tx_send
-        sw      r0, [r0 + CTLPHASE]      ; a STALL is terminal; the next SETUP clears it
-        b       td_done
-td_crcerr:
+        srli    r3, r3, 27
+        srli    r7, r5, 3
+        beq     r3, r7, td_tokstate
         lw      r1, [r0 + CNT_CRCERR]
         addi    r1, r1, 1
         sw      r1, [r0 + CNT_CRCERR]
-td_ignore:
-td_done:
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
+td_tokstate:
+        sw      r0, [r0 + CTLSTATE]     ; no data/handshake is expected after this token
+        b       main
 
 ; ==========================================================================
-; setup_data_dispatch: RXBUF = {PID, 8 setup bytes, crc16 lo, crc16 hi}.
-; The CRC16 was already fed live, byte by byte, during rx_capture
-; (RX_CRCLIVE, main_setup_data) -- PID included, then the trailing CRC16
-; field itself, all into the same running CRC -- so the check here is just
-; CRCRD against the fixed residual, not a second pass over RXBUF (that pass
-; alone was ~100 cycles of the ~140-cycle overrun that blew the
-; 6.5-bit-time turnaround budget for this response). 0x2128 (not the
-; CRC-16/USB catalogue's usual 0x800D) because PID_DATA0 was fed first; see
-; rx_capture's CRC16 note.
+; dd: a DATA packet; RXBUF = {PID, payload, crc16}; the CRC unit holds the
+; residual of everything after the PID (re-inited right after the PID byte
+; -- see this file's header CRC note)
 ; ==========================================================================
-setup_data_dispatch:
-        sw      r7, [r0 + SAVEDLR]
-        lw      r1, [r0 + RXBUF]
-        li      r2, PID_DATA0
-        bne     r1, r2, sdd_ignore
+dd:     lw      r2, [r0 + CTLSTATE]
+        li      r3, ST_SETUP_DATA
+        beq     r2, r3, sdd
+        li      r3, ST_STATUS_DATA
+        bne     r2, r3, main            ; unexpected DATA: ignored
+        li      r2, PID_DATA1           ; status stage (OUT, DATA1 ZLP)
+        bne     r1, r2, dd_ignore
         crcrd   r3
-        xori    r3, r3, 0x2128
-        sltiu   r3, r3, 1
-        bz      r3, sdd_crcerr
+        xori    r3, r3, 0x800D
+        bnz     r3, dd_crcerr
+        jal     calc_sm
         li      r1, PKT_ACK
-        lw      r2, [r0 + RX_SM]
-        addi    r2, r2, TURNAROUND
-        jal     tx_send
-        lw      r1, [r0 + RXBUF + 4]     ; bmRequestType
-        lw      r2, [r0 + RXBUF + 8]     ; bRequest
-        lw      r4, [r0 + RXBUF + 12]    ; wValue lo
-        lw      r5, [r0 + RXBUF + 16]    ; wValue hi
+        jal     tx_begin
+        sw      r0, [r0 + CTLPHASE]
+        sw      r0, [r0 + CTLSTATE]
+        jal     tx_end
+        b       main
+dd_crcerr:
+        lw      r1, [r0 + CNT_CRCERR]
+        addi    r1, r1, 1
+        sw      r1, [r0 + CNT_CRCERR]
+dd_ignore:
+        sw      r0, [r0 + CTLSTATE]
+        b       main
+
+sdd:    li      r2, PID_DATA0
+        bne     r1, r2, dd_ignore
+        crcrd   r3
+        xori    r3, r3, 0x800D          ; CRC-16/USB residual (CRC re-inited after the PID)
+        bnz     r3, dd_crcerr
+        jal     calc_sm
+        li      r1, PKT_ACK
+        jal     tx_begin                ; the ACK goes out while the request is parsed
+        lw      r1, [r0 + RXBUF + 4]
+        lw      r2, [r0 + RXBUF + 8]
+        lw      r4, [r0 + RXBUF + 12]
+        lw      r5, [r0 + RXBUF + 16]
         slli    r5, r5, 8
-        or      r4, r4, r5               ; r4 = wValue
-        lw      r5, [r0 + RXBUF + 28]    ; wLength lo
-        lw      r6, [r0 + RXBUF + 32]    ; wLength hi
+        or      r4, r4, r5
+        lw      r5, [r0 + RXBUF + 28]
+        lw      r6, [r0 + RXBUF + 32]
         slli    r6, r6, 8
-        or      r5, r5, r6               ; r5 = wLength
+        or      r5, r5, r6
         li      r6, 6
         beq     r2, r6, sdd_get_descriptor
         li      r6, 5
@@ -922,6 +716,21 @@ sdd_set_address:
         li      r1, 1
         sw      r1, [r0 + PENDACT]
         sw      r4, [r0 + PENDVAL]
+        li      r7, 0x104               ; EXP_TOK for the new address, applied on the
+        crccfg  r7                      ; status stage's ACK: byte1 = addr, byte2 = CRC5<<3
+        li      r7, 0x1F
+        crcinit r7
+        li      r7, 0x05
+        crcpoly r7
+        crcfeed r4, 8
+        crcfeed r0, 3
+        crcrd   r3
+        xori    r3, r3, 0x1F
+        brev    r3, r3
+        srli    r3, r3, 27
+        slli    r3, r3, 11
+        or      r3, r3, r4
+        sw      r3, [r0 + PENDEXP]
         li      r1, PKT_ZLP1
         sw      r1, [r0 + SEQBASE]
         li      r1, 1
@@ -953,60 +762,18 @@ sdd_seq_go2:
         li      r1, 1
         sw      r1, [r0 + CTLPHASE]
         sw      r0, [r0 + CTLSTATE]      ; ST_TOKEN: wait for the IN token next
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
-sdd_crcerr:
-        lw      r1, [r0 + CNT_CRCERR]
-        addi    r1, r1, 1
-        sw      r1, [r0 + CNT_CRCERR]
-        sw      r0, [r0 + CTLSTATE]
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
-sdd_ignore:
-        sw      r0, [r0 + CTLSTATE]
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
+        jal     tx_end
+        b       main
 
 ; ==========================================================================
-; status_data_dispatch: RXBUF = {PID, crc16 lo, crc16 hi} (the OUT status ZLP).
+; hd: a handshake while CTLSTATE = ST_HANDSHAKE (the host's reply to our DATA)
 ; ==========================================================================
-status_data_dispatch:
-        sw      r7, [r0 + SAVEDLR]
-        lw      r1, [r0 + RXBUF]
-        li      r2, PID_DATA1
-        bne     r1, r2, ssd_ignore
-        li      r1, 0
-        jal     check_crc16
-        bz      r3, ssd_crcerr
-        li      r1, PKT_ACK
-        lw      r2, [r0 + RX_SM]
-        addi    r2, r2, TURNAROUND
-        jal     tx_send
-        sw      r0, [r0 + CTLPHASE]
+hd:     lw      r2, [r0 + CTLSTATE]
+        li      r3, ST_HANDSHAKE
+        bne     r2, r3, main            ; unexpected handshake: ignored
         sw      r0, [r0 + CTLSTATE]
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
-ssd_crcerr:
-        lw      r1, [r0 + CNT_CRCERR]
-        addi    r1, r1, 1
-        sw      r1, [r0 + CNT_CRCERR]
-        sw      r0, [r0 + CTLSTATE]
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
-ssd_ignore:
-        sw      r0, [r0 + CTLSTATE]
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
-
-; ==========================================================================
-; handshake_dispatch: RXBUF = {PID} (1 byte) -- the host's reply to a DATA
-; packet we just sent (expected: ACK).
-; ==========================================================================
-handshake_dispatch:
-        sw      r7, [r0 + SAVEDLR]
-        lw      r1, [r0 + RXBUF]
         li      r2, PID_ACK
-        bne     r1, r2, hd_notack
+        bne     r1, r2, main
         lw      r1, [r0 + CNT_PKTOK]
         addi    r1, r1, 1
         sw      r1, [r0 + CNT_PKTOK]
@@ -1016,35 +783,26 @@ handshake_dispatch:
         lw      r2, [r0 + SEQCOUNT]
         blt     r1, r2, hd_more
         lw      r1, [r0 + OUTPH_PEND]
-        li      r2, 2
-        beq     r1, r2, hd_go_status
+        sw      r1, [r0 + CTLPHASE]     ; 2: wait for the OUT status stage; 0: done
         lw      r1, [r0 + PENDACT]
-        bz      r1, hd_no_action
+        bz      r1, main
         lw      r1, [r0 + PENDVAL]
         sw      r1, [r0 + MYADDR]
+        lw      r1, [r0 + PENDEXP]
+        sw      r1, [r0 + EXP_TOK]
         sw      r0, [r0 + PENDACT]
-hd_no_action:
-        sw      r0, [r0 + CTLPHASE]
-        sw      r0, [r0 + CTLSTATE]
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
-hd_go_status:
-        li      r1, 2
-        sw      r1, [r0 + CTLPHASE]
-        sw      r0, [r0 + CTLSTATE]
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
+        b       main
 hd_more:
         sw      r0, [r0 + SEQREADY]     ; SEQINDEX just advanced: the new
                                         ; index's pointer is unresolved
                                         ; again -- see td_in's note.
-        sw      r0, [r0 + CTLSTATE]
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
-hd_notack:
-        sw      r0, [r0 + CTLSTATE]
-        lw      r7, [r0 + SAVEDLR]
-        jr      r7
+        b       main
+
+; (6 + 8n) * BITPER, n = 1..11: raw bits from raw bit 2 to the EOP's first SE0
+; sample for an n-byte packet, 24.8 fixed point (plus BITPER per stuff bit)
+SMTAB:  .word (6+8*1)*BITPER, (6+8*2)*BITPER, (6+8*3)*BITPER, (6+8*4)*BITPER
+        .word (6+8*5)*BITPER, (6+8*6)*BITPER, (6+8*7)*BITPER, (6+8*8)*BITPER
+        .word (6+8*9)*BITPER, (6+8*10)*BITPER, (6+8*11)*BITPER
 
 ; ---- precomputed packet records: {n, Tn, Tn2, Tn3, nwords, w0, w1, w2, w3} ----
 ; generated offline (stuffed logical bits; hardware NRZI-encodes and mirrors D+).
