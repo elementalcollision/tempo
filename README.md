@@ -75,7 +75,7 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | | |
 |---|---|
 | `docs/prd/PRD.md` | requirements, constraints, risks |
-| `docs/spec/ISA.md` | instruction set (normative, v0.1.2) |
+| `docs/spec/ISA.md` | instruction set (normative, v0.1.3; `docs/spec/CHANGELOG.md`) |
 | `docs/spec/ARCH.md` | microarchitecture and module contracts |
 | `docs/spec/HOST.md` | SPI host protocol and CSR map |
 | `docs/spec/PROGRAMMING.md` | how to write a protocol in an afternoon, including the stretch protocols |
@@ -162,11 +162,10 @@ dozen of its twenty-six ISS modelling errors (`docs/STATUS.md`,
 `docs/spec/VERIFICATION.md` §8): every one was a bug in the golden model,
 none in the frozen RTL, each confirmed on the RTL itself with a directed
 reproducer, plus one generator artefact (a timed output still queued at
-`HALT` from inside a subroutine). With those fixed, multi-million-seed
-sweeps — run against the generic, `v0.3-signoff` and RETRACE-extracted
-netlists alike — match the ISS on every seed, and the same harness runs
-stuck-at fault simulation (76.4% of 4,096 faults detected on the signoff
-netlist) and the mutation catalogue at scale.
+`HALT` from inside a subroutine). With those fixed, 1,200,000 programs give the same result on the generic,
+`v0.3-signoff` and RETRACE-extracted netlists and match the ISS on every one,
+and the same harness runs stuck-at fault simulation (76.4% of 4,096 faults
+detected on the `v0.3-signoff` netlist) and the mutation catalogue at scale.
 
 A ten-variant, then eight-variant, design-space exploration of the
 LibreLane knobs on RunPod CPU pods (`docs/RUNPOD.md`) is what found the
@@ -217,6 +216,7 @@ yosys -q formal/isa/equiv.ys && python3 formal/isa/mutants.py   # equivalence pr
 python3 test/mutation/campaign.py                        # mutation campaign (all suites, ~90 min)
 python -m tools.tempo.asm fw/examples/blink.s -o build/blink.bin
 python -m tools.tempo.iss build/blink.bin --pin-log      # exact pad edge log
+git clone -b ihp-sg13cmos5l https://github.com/TinyTapeout/tt-support-tools tt   # once: TT's tools (tt/ is gitignored)
 ./tt/tt_tool.py --create-user-config --ihp && ./tt/tt_tool.py --harden --ihp   # GDS (Docker, ~2 h)
 ```
 
