@@ -60,7 +60,7 @@ engine and the FIFO/IRQ unit (tempo_sys); a shared arbiter and 4 KB SRAM sit
 below the core; the host SPI port reaches memory, CSRs and the FIFOs; all pins
 are muxed through PINCFG.](docs/tempo_block_diagram.png)
 
-*TEMPO's top-level blocks, straight from `docs/spec/ARCH.md`'s module map.*
+*TEMPO's top-level blocks, straight from `docs/spec/ARCH.md`'s block diagram and file map.*
 
 ![Two timing traces of pin 10 captured live from an Icarus simulation of the
 frozen RTL: blink.s toggling the pin with SETPT/CLRPT at an exact 2000-cycle
@@ -96,7 +96,7 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
 | `scripts/layout_check/` | netlist-equivalence and GDS-hash-normalisation checks used to verify LibreLane flow-variant candidates against the current signoff |
 | `scripts/docs_images/` | generates the datasheet images (block diagram, timing, GDS render, pinout) from the frozen RTL and the signoff GDS |
-| `.github/workflows/` | `tempo-ci` (lint, unit, system and firmware tests incl. the three stretch protocols, on every push), `test` (the TT template's original system-only workflow), `docs` (the TT datasheet build), `gds` (hardening on the self-hosted runner, then independent LVS, gate-level tests, precheck and the layout viewer, on tags or manual dispatch), `lvs` (the independent RETRACE LVS, also runnable standalone) |
+| `.github/workflows/` | `tempo-ci` (lint, unit, system and firmware tests incl. the three stretch protocols, on every push), `test` (the TT template's original system-only workflow), `docs` (the TT datasheet build), `gds` (hardening on the self-hosted runner, then independent LVS, gate-level tests, precheck and the layout viewer, on tags or manual dispatch), `lvs` (the independent RETRACE LVS, also runnable standalone), `fpga` (an on-demand ICE40UP5K FPGA bitstream build via TT's action, workflow_dispatch only) |
 
 ## Verification, in one paragraph
 
