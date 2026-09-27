@@ -5,7 +5,22 @@
 TEMPO is an entry for the [Jane Street Protocol Emulator ASIC Competition](https://blog.janestreet.com/protocol-emulator-asic-competition/):
 an open-source, general-purpose protocol emulator on IHP's 130 nm SG13CMOS5L
 process through Tiny Tapeout (6x4 tiles, ~0.9 mm²). UART, SPI and I2C are
-firmware; the hardware only knows about pins, time and bits.
+firmware; so, demonstrated in simulation as stretch goals, are a USB 1.1
+low-speed device, a 10BASE-T transmitter/receiver and a JTAG/SWD debug probe.
+The hardware only knows about pins, time and bits.
+
+## Status
+
+`v0.3-signoff` (commit 42399f0) is the submission layout: 50 MHz, implemented
+against a 17 ns target, with +3.59 ns of slow-corner setup slack re-timed at
+20 ns (TNS 0) and a power grid that passes Tiny Tapeout's Pin check without a
+waiver. Its GDS workflow — CI run
+[35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696) —
+is green end to end: hardening, independent LVS (RETRACE), gate-level tests,
+the Tiny Tapeout precheck (9/9) and the layout viewer all pass. The rendered
+layout is live at <https://elementalcollision.github.io/tempo/>. What
+remains: submitting through the Tiny Tapeout portal, and making the
+repository public at the 2027-01-18 deadline.
 
 ## The idea: time is an operand
 
@@ -39,6 +54,22 @@ direction.
 | serialization | OSR/ISR + autopush/pull | software | 2 anchored serializers: NRZ/NRZI/Manchester, SPI master/slave, differential |
 | CRC | host CPU | software | per-thread programmable CRC, 8 bits/step |
 
+![Block diagram of TEMPO: two hardware threads and the core's unit bus fan out
+to the TIME/pin unit (tempo_tio), two serializer units, a per-thread CRC
+engine and the FIFO/IRQ unit (tempo_sys); a shared arbiter and 4 KB SRAM sit
+below the core; the host SPI port reaches memory, CSRs and the FIFOs; all pins
+are muxed through PINCFG.](docs/tempo_block_diagram.png)
+
+*TEMPO's top-level blocks, straight from `docs/spec/ARCH.md`'s module map.*
+
+![Two timing traces of pin 10 captured live from an Icarus simulation of the
+frozen RTL: blink.s toggling the pin with SETPT/CLRPT at an exact 2000-cycle
+period, and uart_tx_ser.s shifting real UART bits out through serializer 0 at
+a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
+
+*"Time is an operand", measured from a real simulation, not drawn by hand
+(`scripts/docs_images/gen_timing_diagram.py`).*
+
 ## What is here
 
 | | |
@@ -47,15 +78,25 @@ direction.
 | `docs/spec/ISA.md` | instruction set (normative, v0.1.2) |
 | `docs/spec/ARCH.md` | microarchitecture and module contracts |
 | `docs/spec/HOST.md` | SPI host protocol and CSR map |
-| `docs/spec/PROGRAMMING.md` | how to write a protocol in an afternoon |
+| `docs/spec/PROGRAMMING.md` | how to write a protocol in an afternoon, including the stretch protocols |
 | `docs/spec/VERIFICATION.md`, `formal/` | verification plan; SymbiYosys properties, riscv-formal-style ISA checks with an equivalence proof, planted-bug checks |
-| `docs/spec/AREA.md`, `syn/` | area tracking, standalone synthesis and FPGA scripts |
+| `docs/spec/AREA.md`, `syn/` | area tracking, standalone synthesis and FPGA scripts, every hardening run to date |
 | `docs/STATUS.md`, `docs/RESEARCH.md` | current status and open items; prior art and the ranked list of additions |
+| `docs/PRECHECK.md` | the Tiny Tapeout precheck log and how the Pin check is passed without a waiver |
+| `docs/RUNNER.md` | the self-hosted Mac-mini runner the GDS hardening job needs (GitHub-hosted runners can't finish it inside their 6-hour cap) |
+| `docs/RUNPOD.md` | the RunPod CPU-pod recipe for running LibreLane flow variants in parallel |
+| `docs/COMPETITION.md` | the competition checklist: deadline, judging criteria, what to submit |
+| `docs/info.md` | the Tiny Tapeout datasheet source (how it works, how to test), with the images above |
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 driver |
 | `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive, JTAG and SWD debug-probe masters |
 | `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 23 more (4 USB, 6 10BASE-T, 13 JTAG/SWD) against their own peer models, 108 simulator-free peer-model self-tests (`test/tempo_tb/tests`), ISS-vs-RTL co-simulation |
+| `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD — each with its own self-test file in `test/tempo_tb/tests/` |
 | `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
+| `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
+| `scripts/layout_check/` | netlist-equivalence and GDS-hash-normalisation checks used to verify LibreLane flow-variant candidates against the current signoff |
+| `scripts/docs_images/` | generates the datasheet images (block diagram, timing, GDS render, pinout) from the frozen RTL and the signoff GDS |
+| `.github/workflows/` | `tempo-ci` (lint, unit, system and firmware tests incl. the three stretch protocols, on every push), `test` (the TT template's original system-only workflow), `docs` (the TT datasheet build), `gds` (hardening on the self-hosted runner, then independent LVS, gate-level tests, precheck and the layout viewer, on tags or manual dispatch), `lvs` (the independent RETRACE LVS, also runnable standalone) |
 
 ## Verification, in one paragraph
 
@@ -79,24 +120,65 @@ representative faults across every module and ran all suites against each:
 formal properties 100% of the modules they cover, firmware 29%, system 16%,
 co-simulation 16%); it found and closed three test gaps and two gaps in the
 arbiter proof, and its one survivor is the reset synchronizer's release
-timing, which only static timing can see. The hardening flow is the official
-Tiny Tapeout LibreLane flow, run locally in Docker; the current signoff
-(`v0.3-signoff`, which replaced `v0.2-signoff` on 2026-09-21) closes hold and
-setup at every corner at 50 MHz (implemented against a 17 ns target: +3.59 ns
-slow-corner setup slack at 20 ns) with routing DRC and LVS clean, its routed
-netlist passes all 17 system and firmware tests at gate level, and the Tiny
-Tapeout precheck passes all 9 checks locally, the Pin check thanks to a power
-grid with no stripes over the SRAM (`docs/PRECHECK.md`, `docs/spec/AREA.md`).
-The same flow runs in CI on a self-hosted runner on a Mac mini
-(`docs/RUNNER.md`), because GitHub-hosted runners cannot finish it inside
-their 6-hour job cap; the CI build reproduces the local signoff exactly (same
-timestamp-normalised GDS hash, byte-identical netlist and LEF, every shared
-final metric equal), the CI LVS and gate-level test jobs pass, and the CI
-precheck passes all 9 checks: the GDS workflow is green end to end. Two
-notes for anyone reusing the configuration: LibreLane 3.1.0.dev3 runs
-OpenROAD single-threaded unless `OPENROAD_THREADS` is set (upstream issue
-librelane#1039), and Magic's cmos5l DRC deck is switched off in favour of
-the KLayout foundry DRC that the precheck runs.
+timing, which only static timing can see.
+
+The hardening flow is the official Tiny Tapeout LibreLane flow, run locally
+in Docker; the current signoff (`v0.3-signoff`, which replaced `v0.2-signoff`
+on 2026-09-21) closes hold and setup at every corner at 50 MHz (implemented
+against a 17 ns target: +3.59 ns slow-corner setup slack at 20 ns) with
+routing DRC and LVS clean, its routed netlist passes all 17 system and
+firmware tests at gate level, and the Tiny Tapeout precheck passes all 9
+checks locally, the Pin check thanks to a power grid with no stripes over the
+SRAM (`docs/PRECHECK.md`, `docs/spec/AREA.md`). The same flow runs in CI on a
+self-hosted runner on a Mac mini (`docs/RUNNER.md`), because GitHub-hosted
+runners cannot finish it inside their 6-hour job cap; the CI build reproduces
+the local signoff exactly (same timestamp-normalised GDS hash, byte-identical
+netlist and LEF, every shared final metric equal), the CI LVS and gate-level
+test jobs pass, and the CI precheck passes all 9 checks: the GDS workflow is
+green end to end. Two notes for anyone reusing the configuration: LibreLane
+3.1.0.dev3 runs OpenROAD single-threaded unless `OPENROAD_THREADS` is set
+(upstream issue librelane#1039), and Magic's cmos5l DRC deck is switched off
+in favour of the KLayout foundry DRC that the precheck runs.
+
+The three stretch protocols (PRD S1-S3) get the same treatment as UART/SPI/
+I2C. `usb.py` (written from USB 2.0), `eth10.py` (IEEE 802.3-2008 clause 14),
+`jtag.py` (IEEE 1149.1) and `swd.py` (ADIv5) are independent Python peer
+models, not derived from the firmware, each with its own negative tests — a
+bad CRC5/CRC16 or a stuffing violation for USB, a corrupted FCS for Ethernet,
+DAPABORT/RESEND and bad-parity recovery for SWD — run against the RTL and,
+like every other protocol test, against the `v0.3-signoff` gate-level
+netlist (`test_fw_usb` 4/4, `test_fw_eth` 6/6, `test_fw_jtag_swd` 13/13).
+RETRACE (`github.com/elementalcollision/retrace`), an independently written
+extractor, gives the sign-off GDS a second, LibreLane-independent LVS in CI:
+it checks placements, net partitioning, pin geometry and electrical sanity
+against the design's own DEF, netlist and LEF, and six deliberately planted
+faults are each caught where they were planted.
+
+A separate lane-parallel co-simulator (`lanes/`) re-runs the ISS-vs-netlist
+comparison at scale — one random two-thread program per lane, tens of
+thousands to millions per sweep, on the CPU (numpy) or the Apple GPU (one
+generated Metal kernel via MLX) — and is how the project found the last
+dozen of its twenty-six ISS modelling errors (`docs/STATUS.md`,
+`docs/spec/VERIFICATION.md` §8): every one was a bug in the golden model,
+none in the frozen RTL, each confirmed on the RTL itself with a directed
+reproducer, plus one generator artefact (a timed output still queued at
+`HALT` from inside a subroutine). With those fixed, multi-million-seed
+sweeps — run against the generic, `v0.3-signoff` and RETRACE-extracted
+netlists alike — match the ISS on every seed, and the same harness runs
+stuck-at fault simulation (76.4% of 4,096 faults detected on the signoff
+netlist) and the mutation catalogue at scale.
+
+A ten-variant, then eight-variant, design-space exploration of the
+LibreLane knobs on RunPod CPU pods (`docs/RUNPOD.md`) is what found the
+settings `v0.3-signoff` adopted (65% placement density, a 17 ns clock
+target): each candidate was validated on the pod itself with the gate-level
+tests, a re-timing at the real 20 ns clock and the Tiny Tapeout precheck
+before being adopted. Not every diagnosis survives scrutiny, either: an
+early read of a USB firmware symptom as a CRC5/serializer/RTL interaction
+was investigated with directed, cycle-by-cycle repros and withdrawn — the
+actual cause was a firmware bug (`SSTOP` clearing `tx_en`) with no RTL or
+ISS involvement, recorded in `docs/spec/VERIFICATION.md` as the finding it
+is rather than a hardware defect.
 
 ## Debug-tool demos
 
@@ -107,7 +189,13 @@ scheduled from the watcher's timestamp rather than from when the CPU
 noticed. `fw/examples/la.s` is a two-channel logic analyser that records
 every edge with a 20 ns timestamp and a 24-pin snapshot into SRAM rings the
 host streams out over SPI; `tools/tempo/la.py` decodes UART, SPI and pulse
-widths from the records. Both are checked on the RTL in `test/system/test_firmware.py`.
+widths from the records. Both are checked on the RTL in
+`test/system/test_firmware.py`. `fw/examples/jtag_probe.s` and
+`fw/examples/swd_probe.s` are a third kind of debug tool: a JTAG master
+(DISCOVER, SCAN_IR/SCAN_DR) and an ADIv5 SWD master (DP/AP read/write,
+posted reads, WAIT/FAULT/parity recovery), built the same way as the
+protocol firmware and each checked against its own peer model in
+`test_fw_jtag_swd` (`test/system/`).
 
 ## Quick start
 
@@ -115,14 +203,19 @@ widths from the records. Both are checked on the RTL in `test/system/test_firmwa
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
 python -m pytest tools/tempo/tests -q                    # toolchain (1254 tests)
+python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (108 tests)
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
-make -C test COCOTB_TEST_MODULES=test_firmware           # firmware vs. protocol peer models
+make -C test COCOTB_TEST_MODULES=test_firmware           # UART/SPI/I2C firmware vs. protocol peer models (11 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_usb             # USB 1.1 low-speed device, stretch (4 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_eth             # 10BASE-T transmit/receive, stretch (6 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_jtag_swd        # JTAG + SWD debug probes, stretch (13 tests)
 make -C test COCOTB_TEST_MODULES=cosim.test_cosim        # ISS-vs-RTL co-simulation (COSIM_SEEDS, COSIM_OPS)
+python -m lanes.run --seeds 1-10000 --lanes 4096         # lane-parallel ISS-vs-netlist co-simulation, at scale
 (cd formal/isa && sby -f isa.sby bmc cover cost)         # formal ISA checks (OSS CAD Suite)
 yosys -q formal/isa/equiv.ys && python3 formal/isa/mutants.py   # equivalence proof, planted bugs
 python3 test/mutation/campaign.py                        # mutation campaign (all suites, ~90 min)
-python -m tools.tempo.asm fw/examples/uart_echo.s -o build/uart_echo.bin
+python -m tools.tempo.asm fw/examples/blink.s -o build/blink.bin
 python -m tools.tempo.iss build/blink.bin --pin-log      # exact pad edge log
 ./tt/tt_tool.py --create-user-config --ihp && ./tt/tt_tool.py --harden --ihp   # GDS (Docker, ~2 h)
 ```
