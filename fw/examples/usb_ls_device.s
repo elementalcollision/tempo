@@ -47,7 +47,8 @@
 ; SIN of the next capture is armed before t2 = e+83 (raw SYNC bit 2's
 ; sample, mid-bit phase 17 -- ISA.md 4.7: an SSTART/arm "takes effect from
 ; the cycle after"). Measured margins for every path in this file (RTL, not
-; just the ISS) are in docs/spec/VERIFICATION.md; CNT_LATE (below) counts
+; just the ISS) are in docs/spec/VERIFICATION.md section 4 and
+; test_fw_usb_gap_matrix's own docstring; CNT_LATE (below) counts
 ; any capture armed too late to make that deadline and is 0 across the full
 ; acceptance matrix (test/system/test_fw_usb.py, test_fw_usb_gap_matrix).
 ;
@@ -114,8 +115,9 @@
 ; to; RX_T2: the resulting timestamp of raw SYNC bit 2, where SSTART/the
 ; first SIN arm the receiver -- see this file's header note on the host
 ; inter-packet-gap fix for why the anchor is this early (t2, not a fully
-; validated SYNC) and docs/spec/VERIFICATION.md for the measured margins
-; this leaves against both the +/-0.25% host bit-rate tolerance (7.1.11)
+; validated SYNC) and docs/spec/VERIFICATION.md section 4 (also
+; test_fw_usb_gap_matrix's docstring) for the measured margins this
+; leaves against both the +/-0.25% host bit-rate tolerance (7.1.11)
 ; and the WAITE-by-e+76 re-arm deadline.
 .equ RX_PH,     17
 .equ RX_T2,     RX_PH + (2*BITPER)/256      ; 83 cycles past e
@@ -134,7 +136,8 @@
 ; RX_SM-relative terms the legal window is [2, 6.5] + 2 bit times = [4,
 ; 8.5] bit times from RX_SM. Measured turnaround across the full
 ; acceptance matrix (test/system/test_fw_usb.py, RTL): 3.60..4.50 bit
-; times -- see docs/spec/VERIFICATION.md.
+; times -- see docs/spec/VERIFICATION.md section 4 and
+; test_fw_usb_gap_matrix's own docstring.
 .equ TURNAROUND, 185
 
 ; ---- wire PIDs (byte, with the standard 4-bit check nibble) ----

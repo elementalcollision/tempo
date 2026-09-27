@@ -329,7 +329,8 @@ standards, not from the firmware, under `test/tempo_tb/models/`:
 clock stretching, NACK injection), `usb.py` (a low-speed USB host:
 enumeration, NAK/retry, bus-reset/keep-alive discrimination; every packet
 scheduled from the SE0-to-J transition that ended the previous one's own
-EOP, USB 2.0 7.1.18.1, at a configurable +/-0.25% bit rate and EOP width),
+EOP, USB 2.0 7.1.18.1, at a configurable +/-0.25% bit rate and EOP width;
+ideal edges: no jitter, SOP distortion, EOP dribble or glitches),
 `eth10.py` (a 10BASE-T monitor, NLP driver, Manchester frame transmitter and
 link-integrity reference), `jtag.py` (an IEEE 1149.1 TAP chain), `swd.py`
 (an ADIv5 SW-DP with WAIT/FAULT/parity handling). Each model records a
@@ -358,16 +359,45 @@ RESEND behaviour with DPIDR-first after line reset; and the existing
 UART/SPI/I2C and 10BASE-T (Manchester/NLP/FCS) model checks.
 
 Documented protocol-firmware limits, each pinned by its own test rather
-than left as an assumption: USB's host inter-packet gap meets USB 2.0
-7.1.18.1's own floor of 2 bit times (~67 cycles) across the host bit-rate
-tolerance (+/-0.25%, 7.1.11) and legal EOP widths (7.1.13.2) --
-`test_fw_usb_gap_matrix`, which replaced an earlier `test_fw_usb_min_gap`
-documenting a 150-cycle firmware-imposed minimum (that minimum was an
-artifact of the pre-fix firmware's validate-then-re-arm packet-capture
-ordering and of the host model's own gap measured as idle time after its
-release rather than from the spec's SE0-to-J reference; see
-`fw/examples/usb_ls_device.s`'s header and `test_fw_usb.py`'s
-`test_fw_usb_gap_matrix` docstring); JTAG's TCK period floor is 5 cycles
+than left as an assumption: USB meets USB 2.0 7.1.18.1's inter-packet
+timing against an ideal-edge host model: host packets from 2 bit times
+(~67 cycles) after the previous SE0-to-J, host handshakes 2 to 7.5 bit
+times after the device's EOP, and keep-alives at the same floor. This
+holds at host bit rates within +/-0.25 % (the full-speed tolerance of
+7.1.11; USB 2.0 hosts and hubs send low speed at 1.49925-1.50075 Mb/s)
+and host EOP SE0 widths of 1.25 to 1.5 us (7.1.13.2), with device
+turnaround 3.6 to 4.5 bit times (`test_fw_usb_gap_matrix` on RTL and
+`GATES=yes`; ISS sweep of every gap from 2.0 to 7.5 bit times). It
+replaced `test_fw_usb_min_gap`, whose 150-cycle minimum came from the old
+firmware re-arming its capture only after validating a packet, and from
+the old host model measuring gaps from its own release. What the
+ideal-edge model does not cover, measured on the ISS and confirmed on
+RTL:
+(a) The EOP is recognised from one D-/D+ sample taken about 19 to 35
+cycles after the expected start of the SE0. The device therefore needs at
+least 36 cycles (720 ns) of SE0 at the nominal rate (34 to 38 over
++/-0.25 %), where USB 2.0 says a receiver must accept 670 ns. It accepts
+an SE0 that starts at most 18 cycles late (10 at -0.25 %), against a hub
+EOP delay of up to 200 ns (10 cycles).
+(b) Receive sampling is anchored once per packet, on the SYNC's first
+J-to-K, without resynchronising on later transitions. It tolerates an
+anchor error of -15 to +12 cycles at the nominal rate and 7 to 8 cycles on
+the adverse side at +/-0.25 %. A hub's worst SOP distortion, EOP delay and
+width skew plus +/-80 ns jitter, stacked on a -0.25 % host, loses SETUP
+data packets; the same stack passes at +/-0.05 %.
+(c) The capture watcher is a latched D- falling edge armed before the
+host's SE0-to-J. A single spurious D- low of one cycle after the input
+synchroniser, anywhere between an EOP and the next SYNC, loses the next
+packet at a 2-bit gap. Right after the SE0-to-J it is also counted in
+`CNT_LATE`, and the firmware then waits for 8 idle bit times. The host
+has to retry.
+(d) USB 2.0 8.5.3.3 is not implemented. If the host's ACK to the last
+DATA packet of a control read is lost, or the host starts the status
+stage early, the device never ACKs the status stage, and that transfer
+fails until the next SETUP.
+No real host, hub, cable or pad electrics (low-speed edge rates, the
+external 1.5 kOhm D- pull-up, single-ended D- reception) have been
+tested. JTAG's TCK period floor is 5 cycles
 (`test_fw_jtag_p5_floor`/`test_fw_jtag_p4_below_floor`); SWD's `SETUP`
 itself rejects an SWCLK period below 24 cycles with `BAD_ARG` — the
 smallest even P measured fully `LATE`-free on every transaction type —

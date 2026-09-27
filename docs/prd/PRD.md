@@ -109,10 +109,11 @@ S1. Low-speed USB device (1.5 Mb/s NRZI + bit stuffing, CRC5/16) using the
     differential serializer mode and the CRC unit; demonstrate enumeration in
     simulation against a Python USB host model.
     **Status: done in simulation** (`fw/examples/usb_ls_device.s`,
-    `test/system/test_fw_usb.py`; meets USB 2.0 7.1.18.1's own host
-    inter-packet gap floor (2 bit times) across the host bit-rate tolerance
-    and legal EOP widths; against the Python host model only, not a real
-    USB host — see `docs/STATUS.md` item 6).
+    `test/system/test_fw_usb.py`). It meets USB 2.0 7.1.18.1's
+    inter-packet timing (host gaps from 2 bit times) at +/-0.25 % host
+    rate and 1.25-1.5 us host EOPs, against an ideal-edge Python host
+    model only, not a real USB host or hub. See `docs/STATUS.md` item 6
+    and `docs/spec/VERIFICATION.md` section 4 for the remaining limits.
 S2. 10BASE-T Ethernet transmit (Manchester, 10 Mb/s) of a fixed UDP frame
     with hardware CRC-32; receive of link pulses / a frame with the Manchester
     decode mode.

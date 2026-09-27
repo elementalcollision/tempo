@@ -290,7 +290,7 @@ async def test_fw_usb_gap_matrix(dut):
     enumerations at the 2-bit-time floor (every situation at once, `G2`),
     with keep-alives inserted between every transaction at the same floor
     (`G2K`), and at the host bit-rate tolerance's corners (+/-0.25%,
-    7.1.11) with the EOP width at its own legal extremes (1.25/1.5 us,
+    7.1.11) with host-source EOP width extremes (1.25/1.5 us,
     7.1.13.2) -- all PASS. `CNT_LATE` (fw/examples/usb_ls_device.s) is
     asserted 0 after every case: no packet-capture watcher was ever armed
     too late to make the firmware's own re-arm deadline.
@@ -311,8 +311,8 @@ async def test_fw_usb_gap_matrix(dut):
     """
     cases = [
         ("G2 nominal", G2, 0.0, 1333.3),
-        ("G2 host -0.25%, 1.25us EOP", G2, -2500.0, 1250.0),
-        ("G2 host +0.25%, 1.5us EOP", G2, 2500.0, 1500.0),
+        ("G2 host +0.25%, 1.25us EOP", G2, 2500.0, 1250.0),
+        ("G2 host -0.25%, 1.5us EOP", G2, -2500.0, 1500.0),
         ("G2K nominal (keep-alives at the floor)", G2K, 0.0, 1333.3),
     ]
     for i, (name, g, rate_ppm, eop_se0_ns) in enumerate(cases):
