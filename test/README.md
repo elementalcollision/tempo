@@ -34,8 +34,10 @@ from the repo root's own `Makefile` does the same thing.
 
 Output: `test/results.xml` (JUnit; CI fails the build if it contains a
 `failure`), `test/tb.fst` (waveform -- open with `gtkwave test/tb.fst
-test/tb.gtkw` or `surfer test/tb.fst`), and `test/sim_build/{rtl,gl}/` for
-compiled simulation artifacts.
+test/tb.gtkw` or `surfer test/tb.fst`), and
+`test/sim_build/{rtl,gl}{,_nodump}/` for compiled simulation artifacts
+(a separate directory per `NO_DUMP` setting -- see the `NO_DUMP` row
+below).
 
 ### Variables
 
@@ -48,6 +50,7 @@ compiled simulation artifacts.
 | `PDK_ROOT` | unset | required only for `GATES=yes`; the IHP PDK install root |
 | `UPDATE_EXPECT` | unset | `1` creates/overwrites `test/system/expect/*.txt` golden waveform files instead of comparing against them (`tempo_tb.ascii_wave.expect`) |
 | `COCOTB_TESTCASE` | unset | comma-separated test function name(s) to run instead of the whole module, e.g. `COCOTB_TESTCASE=test_run_halt make -C test` |
+| `NO_DUMP` | unset | `yes` skips `tb.v`'s `$dumpvars` (`-DNO_DUMP`) -- needed for `test_fw_usb` at gate level, whose longer multi-control-transfer tests grow an unbounded FST (`docs/USB_BRINGUP.md`). cocotb's Icarus makefile only rebuilds `sim.vvp` when a Verilog source changes, never on `COMPILE_ARGS`, so `test/Makefile` gives each `NO_DUMP` setting its own `sim_build/{rtl,gl}{,_nodump}` directory instead of silently reusing a binary built with the other setting |
 
 `test/Makefile` sets `COCOTB_TOPLEVEL=tb`, `COCOTB_TEST_MODULES=test_system`,
 and exports `PYTHONPATH` so `test/tempo_tb` and `test/system` (hence

@@ -90,7 +90,7 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 driver |
 | `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive, JTAG and SWD debug-probe masters |
-| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 23 more (4 USB, 6 10BASE-T, 13 JTAG/SWD) against their own peer models, 124 simulator-free peer-model self-tests (`test/tempo_tb/tests`), ISS-vs-RTL co-simulation |
+| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 29 more (10 USB, 6 10BASE-T, 13 JTAG/SWD) against their own peer models, 516 simulator-free peer-model self-tests (`test/tempo_tb/tests`, including a 369-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`), ISS-vs-RTL co-simulation |
 | `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD — each with its own self-test file in `test/tempo_tb/tests/` |
 | `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
 | `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
@@ -147,7 +147,15 @@ models, not derived from the firmware, each with its own negative tests — a
 bad CRC5/CRC16 or a stuffing violation for USB, a corrupted FCS for Ethernet,
 DAPABORT/RESEND and bad-parity recovery for SWD — run against the RTL and,
 like every other protocol test, against the `v0.3-signoff` gate-level
-netlist (`test_fw_usb` 4/4, `test_fw_eth` 6/6, `test_fw_jtag_swd` 13/13).
+netlist (`test_fw_usb` 10/10, `test_fw_eth` 6/6, `test_fw_jtag_swd` 13/13). USB's
+own `ImpairedHost` (`test/tempo_tb/models/usb.py`) adds real-bus impairments
+— SOP distortion, edge jitter, EOP dribble, D-/D+ skew, glitches (between
+packets, or, via `sync_glitch`, inside a packet's own SYNC field),
+lost/corrupted handshakes — each tied to a USB 2.0 tolerance; the EOP,
+glitch, handshake-loss and foreign-traffic cases are checked in a
+369-case ISS sweep as well as on RTL and at gate level (`GATES=yes
+NO_DUMP=yes`), and the jitter, skew and bit-rate margins are measured and
+spot-checked by regression tests in `docs/USB_BRINGUP.md`.
 RETRACE (`github.com/elementalcollision/retrace`), an independently written
 extractor, gives the sign-off GDS a second, LibreLane-independent LVS in CI:
 it checks placements, net partitioning, pin geometry and electrical sanity
@@ -202,11 +210,11 @@ protocol firmware and each checked against its own peer model in
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
 python -m pytest tools/tempo/tests -q                    # toolchain (1254 tests)
-python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (124 tests)
+python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (516 tests)
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # UART/SPI/I2C firmware vs. protocol peer models (11 tests)
-make -C test COCOTB_TEST_MODULES=test_fw_usb             # USB 1.1 low-speed device, stretch (4 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_usb             # USB 1.1 low-speed device, stretch (10 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_eth             # 10BASE-T transmit/receive, stretch (6 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_jtag_swd        # JTAG + SWD debug probes, stretch (13 tests)
 make -C test COCOTB_TEST_MODULES=cosim.test_cosim        # ISS-vs-RTL co-simulation (COSIM_SEEDS, COSIM_OPS)

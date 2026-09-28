@@ -160,17 +160,33 @@ packet (CRC, address, state update) before the next one's SYNC arrives, so
 the packet-capture watcher must be re-armed *before* validation, not after.
 `usb_ls_device.s` arms a latched falling edge (`WATCH D-, W_FALL` — "never
 lost while enabled", ISA.md 4.6) as the very first thing on every capture
-exit path (right after the EOP sample, right after a transmitted response's
-own EOP, and on every keep-alive/reset/error path), so the next SYNC's
-J-to-K timestamp is exact even while the rest of the packet is still being
-dispatched; the only remaining deadline is reaching the next `WAITE` before
-the anchored `SSTART` needs arming. A level watch (`WAITP ..., W_LOW`/
+exit path (right after the EOP judgement below, right after a transmitted
+response's own EOP, and on every keep-alive/reset/error path), so the
+next SYNC's J-to-K timestamp is exact even while the rest of the packet
+is still being dispatched. A level watch (`WAITP ..., W_LOW`/
 `W_HIGH`) fires at once if the level already holds and re-triggers every
-cycle it continues to hold (ISA.md 4.6); this firmware uses it only for
-what a latched edge cannot resolve alone — telling a real bus reset (SE0 >
-2.5 us) apart from a low-speed keep-alive (a 2-bit-time SE0 then J, USB 2.0
-7.1.7.5/7.1.7.6) or a token's own SYNC, by sampling raw SYNC bit 2 right
-after the edge and, if it reads SE0, timing how much longer it holds.
+cycle it continues to hold (ISA.md 4.6); this firmware uses it to tell a
+real bus reset (SE0 > 2.5 us) apart from a low-speed keep-alive (a
+2-bit-time SE0 then J, USB 2.0 7.1.7.5/7.1.7.6).
+
+Because *which* fall of D- is the real SYNC start cannot be assumed (a
+stray glitch or the tail of a keep-alive's own SE0 can also latch the
+watcher), every candidate fall is qualified by two timed `PINS` samples
+before any `SIN` is armed — a "SYNC hunt" rather than a fixed-offset
+guess: 17 cycles later tells a spurious glitch or an SE0 from a real
+J-to-K; 50 cycles later tells SYNC's own internal transitions (try the
+next fall instead) from its closing K-K, meaning this fall was SYNC's
+edge 6 — anchoring there rather than on the first edge follows USB 2.0
+7.1.14.1's own note that the first SYNC bit must not be used to
+synchronise a receiver. A thread that comes back late from dispatching
+the previous packet simply tests whichever fall it reaches next and
+anchors on that SYNC edge instead, rather than losing the packet. The EOP
+itself is judged from four unconditional `PINS` samples spread across the
+packet's computed expected-SE0 window, not one — accepting every SE0 of
+at least 670 ns (the USB 2.0 7.1.13.2.1 floor) while still rejecting a
+transition SE0 of at most 210 ns (7.1.4.1). See `docs/USB_BRINGUP.md` for
+the full write-up (why a single-sample EOP and a first-edge anchor were
+not enough) and the margins actually measured for each of these.
 
 **10BASE-T.** Manchester at 5.0 cycles/bit (`SPER_10M`, exact, no 24.8
 fractional remainder) still has no exact half-bit on a 50 MHz grid: the

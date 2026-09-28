@@ -10,8 +10,24 @@ reference point -- not as raw idle cycles after this model's release.
 tests below; `test_fw_usb_gap_matrix` sweeps down to the spec's own 2-bit-
 time floor.
 
+test_fw_usb_eop_margins/glitch_immunity/k_glitch_recovery/
+sync_glitch_recovery/control_recovery/foreign_traffic (below the four
+original tests) are the robustness-round acceptance tests
+(docs/USB_BRINGUP.md): each uses ImpairedHost (tempo_tb/models/usb.py)
+instead of a plain UsbLsHostModel for a single, targeted real-bus
+impairment. They are deliberately narrower than the full enumeration
+sweep run at ISS level (test/tempo_tb/tests/test_usb_robustness_iss.py,
+whose docstring reports the measured margins) so this file's own RTL
+runtime stays under about ten minutes end to end.
+test_fw_usb_k_glitch_recovery/sync_glitch_recovery are confirmed
+post-round findings, not part of the original robustness round
+(docs/USB_BRINGUP.md "What is still not covered"); the whole module
+passes GATES=yes only with `NO_DUMP=yes` (test/Makefile's own note): a
+full-hierarchy FST dump of the gate-level netlist grows without bound
+across a run this long, without changing whether any test passes.
+
 Run: make -C test COCOTB_TEST_MODULES=test_fw_usb
-     make -C test COCOTB_TEST_MODULES=test_fw_usb GATES=yes
+     make -C test COCOTB_TEST_MODULES=test_fw_usb GATES=yes NO_DUMP=yes
 """
 from __future__ import annotations
 
@@ -29,7 +45,7 @@ sys.path.insert(0, str(ROOT))
 from tools.tempo import asm as tasm                        # noqa: E402
 from tempo_tb import PinBus, SpiHost                        # noqa: E402
 from tempo_tb.gl_init import force_flops                    # noqa: E402
-from tempo_tb.models.usb import UsbLsHostModel               # noqa: E402
+from tempo_tb.models.usb import ImpairedHost, UsbLsHostModel  # noqa: E402
 
 CLK_NS = 20
 DM, DP = 0, 1
@@ -71,7 +87,8 @@ def data_toggles(pids_seen: list[str]) -> list[str]:
     return [p for p in pids_seen if p != "NAK"]
 
 
-async def boot(dut, *, rate_ppm: float = 0.0, eop_se0_ns: float = 1333.3, start_clock: bool = True):
+async def boot(dut, *, rate_ppm: float = 0.0, eop_se0_ns: float = 1333.3, start_clock: bool = True,
+                host_cls=UsbLsHostModel, **host_kwargs):
     if start_clock:
         cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
     dut.ena.value = 1
@@ -97,13 +114,20 @@ async def boot(dut, *, rate_ppm: float = 0.0, eop_se0_ns: float = 1333.3, start_
     # fw/examples/usb_ls_device.s's rxp_idle, from a real reset already
     # under way, which the firmware would otherwise (harmlessly, but
     # confusingly) act on before the test ever does anything.
-    usb = UsbLsHostModel(pins, dminus=DM, dplus=DP, rate_ppm=rate_ppm, eop_se0_ns=eop_se0_ns)
+    #
+    # `host_cls` defaults to the plain UsbLsHostModel; the robustness-round
+    # acceptance tests below pass `host_cls=ImpairedHost` plus whichever of
+    # its impairment knobs (tempo_tb/models/usb.py's module docstring)
+    # that test means to exercise.
+    usb = host_cls(pins, dminus=DM, dplus=DP, rate_ppm=rate_ppm, eop_se0_ns=eop_se0_ns, **host_kwargs)
     return pins, host, usb
 
 
 async def read_counters(host):
     words = await host.read_mem(0x0F80, 4)
-    return dict(crc_err=words[0], stuff_err=words[1], resets=words[2], pkt_ok=words[3])
+    diag = await host.read_mem(0x0F98, 2)  # FIRMWARE 6: CNT_EOPERR, CNT_RUNERR
+    return dict(crc_err=words[0], stuff_err=words[1], resets=words[2], pkt_ok=words[3],
+                eop_err=diag[0], run_err=diag[1])
 
 
 async def read_late(host) -> int:
@@ -353,3 +377,324 @@ async def test_fw_usb_gap_matrix(dut):
         dut._log.info(f"gap_matrix {name}: turnaround {min(usb.turnarounds):.2f}"
                        f"..{max(usb.turnarounds):.2f} bit times, CNT_LATE={late}")
         pins.stop()
+
+
+@cocotb.test(**TIMEOUT)
+async def test_fw_usb_eop_margins(dut):
+    """Risk 1 (USB 2.0 7.1.13.2.1, T_LEOPR): a low-speed EOP's SE0 may be
+    as short as 670 ns (33.5 cycles, rounded up to 34 here); the device
+    must accept every legal EOP, not just a comfortably long one.
+    ImpairedHost's `se0` knob overrides every host packet's own EOP width
+    to exactly that spec floor, at the two host bit-rate corners where the
+    four-sample EOP window (fw/examples/usb_ls_device.s's EOP note) is
+    narrowest (USB 2.0 7.1.11, +/-0.25%). The broader EOP-window sweep
+    (every rate corner, every accepted start-time offset) is at ISS level
+    (test/tempo_tb/tests/test_usb_robustness_iss.py)."""
+    cases = [
+        ("670 ns EOP, host +0.25%", 2500.0),
+        ("670 ns EOP, host -0.25%", -2500.0),
+    ]
+    for i, (name, rate_ppm) in enumerate(cases):
+        pins, spi, usb = await boot(dut, rate_ppm=rate_ppm, start_clock=(i == 0),
+                                     host_cls=ImpairedHost, se0=34)
+        await spi.load_program(fw("usb_ls_device"))
+        await spi.run((0,))
+        await ClockCycles(dut.clk, 200)
+
+        g = BASE
+        await usb.bus_reset()
+        usb.once = g["reset"]
+        data, _ = await usb.control_read(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g)
+        assert usb.errors == [] and data == DEVICE_DESC, (name, usb.errors, data.hex())
+
+        counters = await read_counters(spi)
+        assert counters["crc_err"] == 0 and counters["stuff_err"] == 0, (name, counters)
+        late = await read_late(spi)
+        assert late == 0, (name, "CNT_LATE", late)
+        dut._log.info(f"eop_margins {name}: turnaround {min(usb.turnarounds):.2f}"
+                       f"..{max(usb.turnarounds):.2f} bit times, CNT_LATE={late}")
+        pins.stop()
+
+
+@cocotb.test(**TIMEOUT)
+async def test_fw_usb_glitch_immunity(dut):
+    """Risk 2: a single short glitch on D- between packets must not lose
+    the following packet, and must never force the firmware's 8-bit-time
+    idle re-arm wait (fw/examples/usb_ls_device.s's CAPTURE FRONT END and
+    ERRORS AND GLITCHES notes). ImpairedHost's `glitch` knob drives a
+    brief SE0-like pulse (D- and D+ both low -- at the pins, indistinguish-
+    able from a genuine but far-too-short SE0) a fixed offset after every
+    packet's own EOP; `G2`, the 2-bit-time host-gap floor, puts the next
+    real SYNC as close behind the glitch as USB 2.0 7.1.18.1 allows, the
+    tightest combination this risk describes. The last case is K-shaped
+    (D- low, D+ simultaneously high -- the same electrical pattern as a
+    real SYNC start) starting at offset 1 with width 49, so the line is
+    back to J by the SYNC-hunt front end's own RX_J2=50 qualification
+    sample: a confirmed post-round finding (docs/USB_BRINGUP.md "What is
+    still not covered") showed a K-shaped disturbance of RX_K+1=18 cycles
+    or more IS accepted as a false anchor whenever the line still reads K
+    at that +50 sample (because it lasts 51 cycles or more, or the next
+    SYNC follows within about 50 cycles) -- test_fw_usb_k_glitch_recovery
+    below covers that boundary and its (recoverable) cost directly; this
+    case stays on the safe side, at the tightest gap this risk
+    describes."""
+    cases = [
+        ("1-cycle glitch at +21", 21, 1, 0),
+        ("3-cycle glitch at +45", 45, 3, 0),
+        ("49-cycle K glitch at +1 (safe at this offset: back to J by +50)", 1, 49, 1),
+    ]
+    for i, (name, offset, width, dp) in enumerate(cases):
+        pins, spi, usb = await boot(dut, start_clock=(i == 0),
+                                     host_cls=ImpairedHost, glitch=(offset, width, 0, dp))
+        await spi.load_program(fw("usb_ls_device"))
+        await spi.run((0,))
+        await ClockCycles(dut.clk, 200)
+
+        g = G2
+        await usb.bus_reset()
+        usb.once = g["reset"]
+        data, _ = await usb.control_read(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g)
+        assert usb.errors == [] and data == DEVICE_DESC, (name, usb.errors, data.hex())
+
+        late = await read_late(spi)
+        assert late == 0, (name, "CNT_LATE", late)
+        counters = await read_counters(spi)
+        assert counters["crc_err"] == 0 and counters["stuff_err"] == 0, (name, counters)
+        assert counters["resets"] == 1, (name, "a short glitch must never register as a reset", counters)
+        dut._log.info(f"glitch_immunity {name}: CNT_LATE={late}, glitch events={usb.events[:3]}")
+        pins.stop()
+
+
+@cocotb.test(**TIMEOUT)
+async def test_fw_usb_k_glitch_recovery(dut):
+    """Confirmed post-robustness-round finding (docs/USB_BRINGUP.md "What
+    is still not covered"): a K-shaped bus disturbance (D- low, D+
+    simultaneously high -- the same electrical pattern as a real SYNC
+    start, not an SE0 or a sub-RX_K spurious pulse) held across the
+    SYNC-hunt front end's own two qualification samples (RX_K=17,
+    RX_J2=50 -- fw/examples/usb_ls_device.s's CAPTURE FRONT END note) is
+    accepted as a false anchor exactly like genuine SYNC edge 6, because
+    both samples check only the line's level, not that it actually
+    toggled through SYNC's own KJKJKJKK pattern to get there. The PID
+    decode that follows fails (the bus is actually idle at that point),
+    and the device's own error-recovery path does not re-arm the watcher
+    until it sees 8 bit times of idle, so the real SETUP that follows can
+    be missed entirely -- recoverable by one host retry (USB 2.0 10.2.6,
+    `control_read_r`), not a hard failure, and invisible to
+    CNT_LATE/CNT_CRCERR/CNT_STUFFERR.
+
+    Offset 205 is chosen so the glitch (width 50 or 51, both < 61) fits
+    before the *first* SETUP attempt (BASE's 8-bit-time post-reset gap,
+    ~267 cycles) but not before any later packet's own tighter BASE gap
+    (~243-250 cycles), so it fires exactly once -- each width is safe or
+    unsafe only at this chosen offset (because the line is back to J, or
+    still K, by the +50 sample measured from this offset), not
+    universally by width alone. This test does not cover a persistent
+    source that repeats at the same phase before every packet, which can
+    defeat the host's own retry budget entirely rather than costing one
+    retry (a related but separate, confirmed effect: docs/USB_BRINGUP.md
+    "What is still not covered")."""
+    pins, spi, usb = await boot(dut, host_cls=ImpairedHost)
+    await spi.load_program(fw("usb_ls_device"))
+    await spi.run((0,))
+    await ClockCycles(dut.clk, 200)
+    g = BASE
+
+    # control: 50 cycles -- the RX_J2 boundary's own safe side -- must be
+    # absorbed with no retry at all, exactly like an SE0-shaped glitch.
+    usb.glitch = (205, 50, 0, 1)
+    await usb.bus_reset()
+    usb.once = g["reset"]
+    data, _ = await usb.control_read_r(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g)
+    assert usb.errors == [] and data == DEVICE_DESC, usb.errors
+    assert usb.retries == 0, ("a 50-cycle K glitch at this offset must stay safe (line back to J by +50)", usb.retries)
+    late = await read_late(spi)
+    assert late == 0, ("CNT_LATE", late)
+
+    # 51 cycles -- one cycle past RX_J2 -- must be accepted as a false
+    # anchor (the confirmed gap), and recovered by exactly one host
+    # retry.
+    usb.glitch = (205, 51, 0, 1)
+    usb.retries = 0
+    await usb.bus_reset()
+    usb.once = g["reset"]
+    data, _ = await usb.control_read_r(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g)
+    assert usb.errors == [] and data == DEVICE_DESC, usb.errors
+    assert usb.retries >= 1, ("expected the false anchor to cost a host retry", usb.retries)
+
+    counters = await read_counters(spi)
+    assert counters["crc_err"] == 0 and counters["stuff_err"] == 0, counters
+    assert counters["resets"] == 2, ("two bus_reset() calls above", counters)
+    dut._log.info(f"k_glitch_recovery: retries={usb.retries}, events={usb.events}")
+    pins.stop()
+
+
+@cocotb.test(**TIMEOUT)
+async def test_fw_usb_sync_glitch_recovery(dut):
+    """Confirmed post-round finding (docs/USB_BRINGUP.md "What is still
+    not covered"): every glitch case above (and `ImpairedHost.glitch`
+    itself) lands strictly on the idle bus between packets, never inside
+    a packet's own, currently-transmitting SYNC field, even though real
+    electrical noise cannot tell the difference. `sync_glitch`
+    (tempo_tb/models/usb.py) fixes that; the wide ISS-level sweep is
+    `test_iss_sync_glitch_inside_sync_field_stays_safe`/
+    `test_iss_sync_glitch_near_edge6_is_correctly_crc_rejected`
+    (test_usb_robustness_iss.py). This is the one representative RTL
+    point: a 2-cycle K-shaped disturbance at offset 184 into a real
+    SETUP token's own SYNC field (inside bit index 5, shortly before
+    edge 6) lands past PID decode -- the device correctly rejects the
+    resulting bad CRC5 (CNT_CRCERR) rather than silently dropping the
+    token, and the host's own retry then succeeds cleanly."""
+    pins, spi, usb = await boot(dut, host_cls=ImpairedHost)
+    await spi.load_program(fw("usb_ls_device"))
+    await spi.run((0,))
+    await ClockCycles(dut.clk, 200)
+    g = BASE
+
+    usb.sync_glitch = (184, 2, 0, 1)
+    await usb.bus_reset()
+    usb.once = g["reset"]
+    data, _ = await usb.control_read_r(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g)
+    assert usb.errors == [] and data == DEVICE_DESC, usb.errors
+    assert usb.retries >= 1, ("the CRC-rejected token must cost a host retry", usb.retries)
+
+    counters = await read_counters(spi)
+    assert counters["crc_err"] == 1 and counters["stuff_err"] == 0, counters
+    assert counters["resets"] == 1, counters
+    dut._log.info(f"sync_glitch_recovery: retries={usb.retries}, events={usb.events}")
+    pins.stop()
+
+
+@cocotb.test(**TIMEOUT)
+async def test_fw_usb_control_recovery(dut):
+    """Risk 3 (USB 2.0 8.5.3.3, Table 8-6, 9.4.6): a lost or corrupted
+    host/device handshake inside a control transfer must not break the
+    transfer -- the scenarios docs/USB_BRINGUP.md lists as previously
+    failing, run one after another against the same enumerated device.
+    ImpairedHost's hs_fault (a handshake THIS host sends is dropped or
+    corrupted) and miss_dev_hs (a handshake this host receives from the
+    device is treated as if it had been lost) knobs are set immediately
+    before the call whose handshake each one targets, indexed from a
+    freshly zeroed n_hs/n_dev_hs so the index does not have to account for
+    every earlier sub-scenario's own handshake count -- only this
+    firmware's own fixed device-descriptor sequence (SETUP's own ACK, one
+    NAK-then-retry per PKT_DEV* packet (3 of them), then the status
+    stage; fw/examples/usb_ls_device.s's td_in note)."""
+    pins, spi, usb = await boot(dut, host_cls=ImpairedHost)
+    await spi.load_program(fw("usb_ls_device"))
+    await spi.run((0,))
+    await ClockCycles(dut.clk, 200)
+    g = BASE
+
+    # 1) the host's own ACK for the last of the 3 GET_DESCRIPTOR(64) DATA
+    # packets never reaches the device -- dropped, then corrupted -- and
+    # the device must treat the following status OUT as the transfer's
+    # completion either way (8.5.3.3).
+    for fault in ("drop", "corrupt"):
+        await usb.bus_reset()
+        usb.once = g["reset"]
+        usb.n_hs = 0
+        usb.hs_fault = {2: fault}
+        data, _ = await usb.control_read_r(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g)
+        usb.hs_fault = {}
+        assert usb.errors == [] and data == DEVICE_DESC, (fault, usb.errors, data.hex())
+
+    # 2) the device's own ACK to the first status OUT is missed by the
+    # host, which must retry with an identical status OUT and be ACKed
+    # again (Table 8-6).
+    await usb.bus_reset()
+    usb.once = g["reset"]
+    usb.n_dev_hs = 0
+    usb.miss_dev_hs = {4}
+    data, _ = await usb.control_read_r(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g)
+    usb.miss_dev_hs = set()
+    assert usb.errors == [] and data == DEVICE_DESC, usb.errors
+    assert usb.retries >= 1, "the missed status-OUT ACK should have forced a host retry"
+
+    # 3) SET_ADDRESS's own status-stage ACK is dropped: the device only
+    # applies the pending address once a later token addressed to it
+    # arrives (9.4.6, td_notours), so the very next transfer at the new
+    # address must still succeed.
+    await usb.bus_reset()
+    usb.once = g["reset"]
+    usb.n_hs = 0
+    usb.hs_fault = {0: "drop"}
+    ok = await usb.control_write_nd_r(0x00, 0, 0x00, 0x05, 0x003F, 0x0000, g)
+    usb.hs_fault = {}
+    assert ok and usb.errors == [], usb.errors
+    data, _ = await usb.control_read_r(0x3F, 0, 0x80, 0x06, 0x0100, 0x0000, 18, g)
+    assert usb.errors == [] and data == DEVICE_DESC, ("address never applied", usb.errors, data.hex())
+
+    # 4) the host ends the data stage early (after 0 or 1 of the 3 DATA
+    # packets) instead of collecting every packet -- the device must
+    # still accept the status OUT, and must still be healthy afterward.
+    for n in (0, 1):
+        await usb.bus_reset()
+        usb.once = g["reset"]
+        await usb.control_read_r(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g, status_after=n)
+        assert usb.errors == [], (n, usb.errors)
+
+    await usb.bus_reset()
+    usb.once = g["reset"]
+    data, _ = await usb.control_read_r(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g)
+    assert usb.errors == [] and data == DEVICE_DESC, ("device unhealthy after early status", usb.errors)
+
+    counters = await read_counters(spi)
+    assert counters["crc_err"] == 0 and counters["stuff_err"] == 0, counters
+    assert await read_late(spi) == 0
+    dut._log.info(f"control_recovery: total host retries={usb.retries}, events={usb.events}")
+    pins.stop()
+
+
+@cocotb.test(**TIMEOUT)
+async def test_fw_usb_foreign_traffic(dut):
+    """Foreign traffic (part of the robustness-round acceptance matrix,
+    docs/USB_BRINGUP.md): a hub also relays another low-speed device's own
+    downstream packets -- tokens and DATA addressed elsewhere -- to every
+    port behind it, including ours, but never that other device's own
+    upstream responses (USB 2.0 11.8.4/8.6.5: a hub does not repeat
+    upstream traffic downstream). This device must simply ignore every one
+    of those packets (a CRC5 match on ADDR+ENDP is required before a token
+    is treated as ours) and keep enumerating normally in between them."""
+    pins, spi, usb = await boot(dut, host_cls=ImpairedHost)
+    await spi.load_program(fw("usb_ls_device"))
+    await spi.run((0,))
+    await ClockCycles(dut.clk, 200)
+    g = BASE
+    OTHER_ADDR = 0x05
+
+    async def foreign_transaction():
+        """Another LS device's own transaction, as seen at our port: its
+        SETUP+DATA (an 8-byte payload, matching this risk's own "including
+        8-byte DATA" note), then its OUT+DATA, then an IN -- our port
+        never sees that other device's own upstream response, so the
+        model simply goes idle for a bit in its place."""
+        await usb.token("SETUP", OTHER_ADDR, 0, g["next_host"], release=False)
+        await usb.data("DATA0", bytes([0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x40, 0x00]), g["tok_data"])
+        await usb.idle_bits(25.0)
+        await usb.token("OUT", OTHER_ADDR, 1, 2.0, release=False)
+        await usb.data("DATA1", bytes([0xFF, 0x7F, 0xFE, 0x00, 0x55, 0xAA, 0x01, 0x80]), g["tok_data"])
+        await usb.idle_bits(25.0)
+        await usb.token("IN", OTHER_ADDR, 1, 2.0)
+        await usb.idle_bits(25.0)      # that device's own DATA is not repeated to our port
+        await usb.handshake("ACK", 2.0)  # the host's ACK to it, however, is
+        usb.once = 2.0
+
+    await usb.bus_reset()
+    usb.once = g["reset"]
+    for rep in range(2):
+        await foreign_transaction()
+        data, _ = await usb.control_read(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 18, g)
+        assert usb.errors == [] and data == DEVICE_DESC, (rep, usb.errors, data.hex())
+
+    await foreign_transaction()
+    ok = await usb.control_write_no_data(0x00, 0, 0x00, 0x05, 0x003F, 0x0000, g)
+    assert ok and usb.errors == [], usb.errors
+    await foreign_transaction()
+    data, _ = await usb.control_read(0x3F, 0, 0x80, 0x06, 0x0100, 0x0000, 18, g)
+    assert usb.errors == [] and data == DEVICE_DESC, (usb.errors, data.hex())
+
+    counters = await read_counters(spi)
+    assert counters["crc_err"] == 0 and counters["stuff_err"] == 0, counters
+    assert await read_late(spi) == 0
+    pins.stop()

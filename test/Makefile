@@ -43,10 +43,25 @@ PROJECT_SOURCES = \
 	tempo_host.v \
 	tempo_fifo.v
 
+# make NO_DUMP=yes skips tb.v's $dumpvars (test/tb.v's own note on why): a
+# full-hierarchy FST of the gate-level netlist can grow unboundedly on a
+# long GATES=yes run without changing whether the test passes or fails.
+# cocotb's Icarus makefile keys sim.vvp's rebuild only on the Verilog
+# sources, never on COMPILE_ARGS, so toggling NO_DUMP against an existing
+# $(SIM_BUILD) directory would silently reuse the old binary (the dump
+# either comes back or a debug run gets none, `docs/USB_BRINGUP.md`
+# "Running the acceptance tests"). NO_DUMP_SUFFIX keeps its own build
+# directory instead, so switching it always forces a real rebuild.
+NO_DUMP_SUFFIX :=
+ifeq ($(NO_DUMP),yes)
+COMPILE_ARGS += -DNO_DUMP
+NO_DUMP_SUFFIX := _nodump
+endif
+
 ifneq ($(GATES),yes)
 
 # --- RTL simulation ----------------------------------------------------
-SIM_BUILD := sim_build/rtl
+SIM_BUILD := sim_build/rtl$(NO_DUMP_SUFFIX)
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
 
 ifeq ($(MEM),ihp)
@@ -63,7 +78,7 @@ endif
 else
 
 # --- Gate-level simulation (TT gl_test flow) ----------------------------
-SIM_BUILD := sim_build/gl
+SIM_BUILD := sim_build/gl$(NO_DUMP_SUFFIX)
 COMPILE_ARGS += -DGL_TEST
 COMPILE_ARGS += -DFUNCTIONAL
 COMPILE_ARGS += -DUSE_POWER_PINS

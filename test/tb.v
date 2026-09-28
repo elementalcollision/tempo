@@ -13,11 +13,21 @@ module tb ();
 
   // Dump the signals to a FST file (viewable with gtkwave/surfer via
   // test/tb.gtkw). Icarus selects FST format from the .fst extension.
+  // `make NO_DUMP=yes` (test/Makefile) defines NO_DUMP and skips this: a
+  // full-hierarchy FST of the gate-level netlist (every standard-cell net,
+  // not just RTL registers) grows without bound on a long GATES=yes run
+  // (docs/USB_BRINGUP.md; test_fw_usb_k_glitch_recovery's own two full
+  // control transfers never finished a dumped GATES=yes run at multiple
+  // GB and climbing) -- the dump is optional exactly because nothing here
+  // needs it to determine pass/fail, only a human debugging a failure
+  // with gtkwave/surfer does.
+`ifndef NO_DUMP
   initial begin
     $dumpfile("tb.fst");
     $dumpvars(0, tb);
     #1;
   end
+`endif
 
   // TT boundary ports, driven/observed from the cocotb test.
   reg        clk;

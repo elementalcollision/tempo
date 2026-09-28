@@ -111,9 +111,33 @@ S1. Low-speed USB device (1.5 Mb/s NRZI + bit stuffing, CRC5/16) using the
     **Status: done in simulation** (`fw/examples/usb_ls_device.s`,
     `test/system/test_fw_usb.py`). It meets USB 2.0 7.1.18.1's
     inter-packet timing (host gaps from 2 bit times) at +/-0.25 % host
-    rate and 1.25-1.5 us host EOPs, against an ideal-edge Python host
-    model only, not a real USB host or hub. See `docs/STATUS.md` item 6
-    and `docs/spec/VERIFICATION.md` section 4 for the remaining limits.
+    rate and 1.25-1.5 us host EOPs, and a robustness round
+    (`docs/USB_BRINGUP.md`) went past that ideal-edge model: a SYNC-hunt
+    capture front end and a four-sample EOP judgement accept any SE0 down
+    to 23-26 cycles (past the 670 ns spec floor) without mistaking an
+    SE0-shaped glitch for SYNC, with ideal host edges (a K-shaped
+    disturbance of 18 cycles or more just before a packet, or lasting 51
+    cycles or more, and, narrowly, a 1-cycle SE0-shaped glitch 16-17
+    cycles before a SYNC whose K-to-J edges are 20-60 ns late, are both
+    still accepted as a false anchor; a single occurrence costs one host
+    retry, but one repeating at a fixed phase before every packet can
+    prevent a control transfer from ever completing instead —
+    `docs/USB_BRINGUP.md`), and USB 2.0 8.5.3.3 control-transfer
+    recovery (a lost/corrupted handshake, an early or retried status
+    stage, and a pending `SET_ADDRESS` abandoned after its own SETUP
+    stage, 9.4.6) is implemented, along with GET_STATUS/GET_CONFIGURATION/
+    GET_INTERFACE (precomputed records) and an explicit STALL of an
+    unsupported control write's own 1-8 byte data stage — checked against
+    `ImpairedHost`
+    (`test/tempo_tb/models/usb.py`), which drives SOP distortion, jitter,
+    EOP dribble, D-/D+ skew, glitches (between packets, or, via
+    `sync_glitch`, inside a packet's own SYNC field -- a confirmed
+    post-round finding, characterized as always either safe or a
+    correctly-rejected CRC error, both recovered by one host retry) and
+    lost/corrupted handshakes, still only a Python host model, not a
+    real USB host or hub. See
+    `docs/STATUS.md` item 6 and `docs/spec/VERIFICATION.md` section 4 for
+    what remains untested.
 S2. 10BASE-T Ethernet transmit (Manchester, 10 Mb/s) of a fixed UDP frame
     with hardware CRC-32; receive of link pulses / a frame with the Manchester
     decode mode.

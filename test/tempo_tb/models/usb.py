@@ -43,13 +43,59 @@ drives that whenever it is not transmitting or deliberately turning the
 bus around for the device to speak, so idle behaves like the pull-up USB
 electrically defines rather than depending on PinBus's generic (and, for
 D+, wrong) weak-pullup default.
+
+ImpairedHost (below) is UsbLsHostModel plus a set of *real-bus* impairment
+knobs, each tied to a specific USB 2.0 tolerance the device must survive
+rather than to anything the firmware does -- this is what lets
+test/system/test_fw_usb.py and the ISS-level acceptance sweep regress the
+robustness-round fixes (docs/USB_BRINGUP.md) instead of only ever driving
+an idealised bus:
+
+  sop        first J->K (SOP) edge displacement, + = later.       T_LSOP +/-60 ns (Table 7-11)
+  jk, kj     fixed extra delay of every J->K / K->J edge (incl.   consecutive-transition jitter
+             the SOP)                                             |jk-kj| <= T_DJR1 75 ns (Table 7-10)
+  jit        random per-edge displacement, uniform [-jit, jit]    paired jitter 2*jit <= T_DJR2 45 ns
+             (seeded), every edge including the SOP
+  eop_delay  SE0 start delayed (the last bit stretched, i.e.      T_LEOPD 0..200 ns (Table 7-11),
+             "dribble")                                           7.1.9.1 / Figure 7-33
+  se0        SE0 width at the receiver (overrides eop_se0_ns)     T_LEOPT 1.25-1.5 us source,
+                                                                   T_LHESK +/-300 ns, T_LEOPR 670 ns
+  dp_skew    D+ edges lag (+) / lead (-) D- edges                 T_LST <= 210 ns (7.1.4.1)
+  glitch     (offset, width, dm, dp): drive (dm, dp) for `width`  7.1.4.1 (single-ended receivers,
+             cycles at `offset` after the SE0->J before each      slow T_LR/T_LF edges, hysteresis
+             host packet (host or device EOP reference)           only recommended)
+  sync_glitch (offset, width, dm, dp): one-shot, applies to the   7.1.4.1, same tolerance as `glitch`
+             very next transmitted packet only -- overlay (dm,    but INSIDE a genuine packet (e.g.
+             dp) for `width` cycles at `offset` after that        its own SYNC field) instead of on
+             packet's own SOP (t_start), while it is actually     the idle line between packets --
+             being sent, then restore the packet's own real       real noise does not know a SYNC
+             level (computed from its own bit pattern) and        field from an idle line, and a
+             continue transmitting; cleared after one use whether device that only sees the
+             or not the offset/width fit inside the packet body   between-packet case is untested
+             (before its own SE0)                                 against this
+  hs_fault   {n: 'drop'|'corrupt'}: the n-th host handshake is    8.6.4, 8.5.3.3
+             not sent / sent with a bad PID check nibble
+  miss_dev_hs {n}: the host ignores the n-th device handshake it  8.6.4, Table 8-6
+             receives (as if it had been corrupted/lost) and
+             retries the transaction
+
+All knob values are in 50 MHz cycles (20 ns) except `rate_ppm` and
+`eop_se0_ns`/`ka_se0`, inherited unchanged from UsbLsHostModel.
+`control_read_r`/`control_write_nd_r` compose the impaired primitives into
+full control transfers with a host retry policy (USB 2.0 10.2.6: a
+transaction is retried up to `max_errors` - 1 times before the transfer is
+retired), mirroring `control_read`/`control_write_no_data` but tolerant of
+a lost/corrupted device handshake or a lost/corrupted host handshake.
 """
 
 from __future__ import annotations
 
+import random
+
 __all__ = [
     "UsbLsHostModel",
     "UsbProtocolError",
+    "ImpairedHost",
     "crc5_usb",
     "crc16_usb",
     "bit_stuff",
@@ -639,3 +685,359 @@ class UsbLsHostModel:
             return False
         await self.handshake("ACK", g["hs"])
         return True
+
+
+class ImpairedHost(UsbLsHostModel):
+    """UsbLsHostModel plus the real-bus impairment knobs documented in this
+    file's module docstring. Every knob defaults to "no impairment" (an
+    ImpairedHost with no keyword arguments behaves exactly like
+    UsbLsHostModel), so existing callers can switch to it a case at a time.
+    """
+
+    def __init__(self, pinbus, dminus: int = 0, dplus: int = 1, *,
+                 rate_ppm: float = 0.0, eop_se0_ns: float = 1333.3,
+                 sop: int = 0, jk: int = 0, kj: int = 0, jit: int = 0, seed: int = 1,
+                 eop_delay: int = 0, se0: int | None = None, dp_skew: int = 0,
+                 glitch: tuple[int, int, int, int] | None = None,
+                 sync_glitch: tuple[int, int, int, int] | None = None,
+                 ka_se0: int | None = None,
+                 hs_fault: dict | None = None, miss_dev_hs=None,
+                 max_errors: int = 3, log=None) -> None:
+        super().__init__(pinbus, dminus, dplus, rate_ppm=rate_ppm, eop_se0_ns=eop_se0_ns, log=log)
+        self.sop, self.jk, self.kj, self.jit = sop, jk, kj, jit
+        self.rng = random.Random(seed)
+        self.eop_delay, self.se0_override, self.dp_skew = eop_delay, se0, dp_skew
+        self.glitch = glitch
+        self.sync_glitch = sync_glitch
+        self.ka_se0 = ka_se0
+        self.hs_fault = {int(k): v for k, v in (hs_fault or {}).items()}
+        self.miss_dev_hs = set(miss_dev_hs or ())
+        self.max_errors = max_errors  # 10.2.6: a transfer is retired once a transaction's
+                                       # error count reaches 3
+        self.n_hs = 0          # host handshakes sent (or suppressed by hs_fault)
+        self.n_dev_hs = 0      # device handshakes (ACK/NAK/STALL) received
+        self.tx_events: list[tuple[int, int, int]] = []  # (t_sop, t_se0, t_se0j) per host packet
+        self.events: list[tuple] = []  # protocol log: glitches, dropped/corrupted handshakes, retries
+        self.retries = 0       # transactions repeated because of a missing/corrupt response
+
+    # ------------------------------------------------------------------
+    # a disturbance on the idle J the host drives between packets
+    # ------------------------------------------------------------------
+    def _glitch_before(self, t_start: int):
+        """A coroutine that drives `self.glitch` (offset, width, dm, dp)
+        `offset` cycles after the last SE0-to-J on the bus, for `width`
+        cycles, if it fits strictly before `t_start` and after the driving
+        side's own EOP J bit -- or None if there is nothing to inject (no
+        glitch configured, or this particular gap is too short for it to
+        land without overlapping either EOP)."""
+        if not self.glitch or self.t_se0j is None:
+            return None
+        off, width, gdm, gdp = self.glitch
+        t = self.t_se0j + off
+        if t + width >= t_start or t < self.pinbus.cycle:
+            return None
+        if self.last == "dev" and off < round(1.2 * self.period):
+            return None  # the device still drives its own EOP J bit (7.1.7.4.1)
+        if self.last == "host" and off < 60:
+            return None  # injected by _send right after that host EOP instead (below)
+
+        async def _g():
+            await self._advance_to(t)
+            self._drive(gdm, gdp)
+            await self._advance_to(t + width)
+            self._drive_j()
+        return _g()
+
+    async def _send(self, logical_bits, t_start: int, *, release_after: bool = True) -> None:
+        """UsbLsHostModel._send plus every edge-timing knob (sop/jk/kj/jit/
+        dp_skew), a delayed/overridden EOP (eop_delay/se0), an optional
+        glitch scheduled either before this packet's SOP or, if `glitch`'s
+        offset is inside the 2-bit-time floor after this packet's own EOP,
+        right after it (both branches of the "after this host EOP" case
+        below keep the glitch strictly inside the floor, so it never
+        overlaps the next packet's own SYNC), and an optional `sync_glitch`
+        overlaid onto this packet's own transmission (e.g. inside its SYNC
+        field) -- see this file's module docstring for both knobs."""
+        g = self._glitch_before(t_start)
+        if g is not None:
+            await g
+        ev = []
+        level = 1
+        first = True
+        n = len(logical_bits)
+        for k in range(n):
+            if logical_bits[k] == 0:
+                level ^= 1
+                t = t_start + self._bits_to_cycles(k)
+                if first:
+                    t += self.sop           # T_LSOP: extra distortion of the first bit only
+                    first = False
+                t += (self.jk if level == 0 else self.kj)
+                if self.jit:
+                    t += self.rng.randint(-self.jit, self.jit)
+                ev.append((t, "dm", level))
+                ev.append((t + self.dp_skew, "dp", 1 - level))
+        t_se0 = t_start + self._bits_to_cycles(n) + self.eop_delay
+        ev.append((t_se0, "dm", 0))
+        ev.append((t_se0, "dp", 0))
+        se0 = self.se0_override if self.se0_override is not None else self.eop_se0
+        t_j = t_se0 + se0
+        ev.append((t_j, "dm", 1))
+        ev.append((t_j, "dp", 0))
+        if self.sync_glitch is not None:
+            # One-shot: consumed by this transmission whether or not it
+            # actually fits, so a caller always knows exactly which packet
+            # it applied to (the very next one after it is armed).
+            off, width, gdm, gdp = self.sync_glitch
+            self.sync_glitch = None
+            t_g0, t_g1 = t_start + off, t_start + off + width
+            if 0 <= off and width > 0 and t_g1 <= t_se0:
+                # The real (undisturbed) level each channel would be
+                # driving at the restore time, from the transmission's own
+                # (pre-glitch) event list -- so lifting the glitch resumes
+                # the packet's own bits exactly, mid-field, like a real
+                # transient on the wire would.
+                def _level_at(chan: str, default: int) -> int:
+                    v = default
+                    for et, ec, val in ev:
+                        if ec == chan and et <= t_g1:
+                            v = val
+                    return v
+
+                real_dm, real_dp = _level_at("dm", 1), _level_at("dp", 0)
+                ev.append((t_g0, "dm", gdm))
+                ev.append((t_g0, "dp", gdp))
+                ev.append((t_g1, "dm", real_dm))
+                ev.append((t_g1, "dp", real_dp))
+                self.events.append(("sync_glitch", t_g0, width))
+        ev.sort(key=lambda e: e[0])
+        self._drive_j()
+        cur = {"dm": 1, "dp": 0}
+        for t, which, v in ev:
+            await self._advance_to(t)
+            cur[which] = v
+            self._drive(cur["dm"], cur["dp"])
+        self.t_se0j = t_j
+        self.last = "host"
+        self.tx_events.append((t_start + self.sop, t_se0, t_j))
+        t_rel = t_j + self._bits_to_cycles(1)
+        if self.glitch and self.glitch[0] < 60:
+            # a disturbance after this host EOP's SE0->J, below the 2-bit
+            # inter-packet floor, so it never overlaps the next packet
+            off, width, gdm, gdp = self.glitch
+            if off < self._bits_to_cycles(1):
+                await self._advance_to(t_j + off)
+                self._drive(gdm, gdp)
+                await self._advance_to(t_j + off + width)
+                self._drive_j()
+                await self._advance_to(t_rel)
+                if release_after:
+                    self._release()
+            else:
+                await self._advance_to(t_rel)
+                if release_after:
+                    self._release()
+                await self._advance_to(t_j + off)
+                self._drive(gdm, gdp)
+                await self._advance_to(t_j + off + width)
+                if release_after:
+                    self._release()
+                else:
+                    self._drive_j()
+            self.events.append(("glitch", t_j + off))
+            return
+        await self._advance_to(t_rel)
+        if release_after:
+            self._release()
+
+    async def keepalive(self, gap_bits: float) -> None:
+        t = self._start_after(gap_bits, "->keepalive")
+        g = self._glitch_before(t)
+        if g is not None:
+            await g
+        await self._advance_to(t)
+        self._drive(0, 0)
+        w = self.ka_se0 if self.ka_se0 is not None else self.eop_se0
+        await self._advance_to(t + w)
+        self._drive_j()
+        self.t_se0j = t + w
+        self.last = "ka"
+        self.log.append(("tx", "KEEPALIVE"))
+
+    async def handshake(self, pid_name: str, gap_bits: float,
+                         situation: str = "dev data->host hs", *, release: bool = False) -> None:
+        """hs_fault: drop or corrupt (bad PID check nibble) the n-th host
+        handshake this call sends (n = self.n_hs, incremented on every
+        call regardless of outcome), exercising 8.6.4/8.5.3.3's "the
+        function did not receive the ACK" recovery paths."""
+        n = self.n_hs
+        self.n_hs += 1
+        f = self.hs_fault.get(n)
+        if f == "drop":
+            self.events.append(("hs_dropped", n))
+            return
+        if f == "corrupt":
+            t = self._start_after(gap_bits, situation)
+            await self._send(_sync_bits() + _bits_of_byte(PID_BYTE[pid_name] ^ 0x10), t,
+                              release_after=release)
+            self.events.append(("hs_corrupted", n))
+            return
+        await super().handshake(pid_name, gap_bits, situation, release=release)
+
+    async def expect(self, **kw):
+        """miss_dev_hs: as if the n-th device handshake (ACK/NAK/STALL)
+        this host receives (n = self.n_dev_hs) had been lost or corrupted
+        in transit -- returns {"pid": None} instead, so the caller's own
+        retry policy (control_read_r/control_write_nd_r below) repeats the
+        transaction exactly as it would for a real loss."""
+        r = await super().expect(**kw)
+        if r.get("pid") in ("ACK", "NAK", "STALL"):
+            n = self.n_dev_hs
+            self.n_dev_hs += 1
+            if n in self.miss_dev_hs:
+                self.events.append(("dev_hs_missed", n, r["pid"]))
+                return {"pid": None, "missed": r["pid"]}
+        return r
+
+    # ------------------------------------------------------------------
+    # control transfers with a host retry policy (USB 2.0 8.5.3.3, 8.6.4):
+    # every transaction whose response is missing or corrupted is retried
+    # up to `max_errors` times; a repeated DATA packet (the device missed
+    # our ACK) is discarded and ACKed again, per Table 8-6.
+    # ------------------------------------------------------------------
+    async def _status_out(self, addr: int, ep: int, g: dict) -> bool:
+        for _attempt in range(self.max_errors):
+            await self._pre_token(g)
+            await self.token("OUT", addr, ep, self._tok_gap(g), release=False)
+            await self.data("DATA1", b"", g["tok_data"])
+            r = await self.expect()
+            if r["pid"] == "ACK":
+                return True
+            self.retries += 1
+            if r["pid"] == "STALL":
+                self.errors.append(UsbProtocolError("status OUT STALLed"))
+                return False
+        self.errors.append(UsbProtocolError(f"status stage not ACKed after {self.max_errors} tries"))
+        return False
+
+    async def control_read_r(self, addr, ep, bmRequestType, bRequest, wValue, wIndex, wLength, g: dict,
+                              status_after: int | None = None):
+        """control_read with a host retry policy; `status_after=k` starts
+        the status stage after k data packets instead of waiting for
+        wLength bytes or a short packet (USB 2.0 8.5.3.3's own scenario: a
+        lost last-DATA ACK, from the host's side, looks just like the host
+        deciding to end the data stage early).
+
+        `dups` bounds a run of consecutive duplicate-DATA responses
+        (8.6.4: discarded and ACKed again, which -- unlike a CRC/PID
+        error or a NAK -- never advances `errs`). A persistent glitch
+        source that repeats at the same phase before every packet can
+        make the device re-send the same DATA packet forever
+        (docs/USB_BRINGUP.md "What is still not covered"); without this
+        bound `errs`/`naks` never trip and this loop would spin forever
+        instead of the transfer ever failing. `MAX_NAK_RETRIES` consecutive
+        duplicates is treated the same as exhausting the NAK limit: a
+        genuine `UsbProtocolError`, not a silent hang."""
+        setup = bytes([bmRequestType, bRequest, wValue & 0xFF, (wValue >> 8) & 0xFF,
+                       wIndex & 0xFF, (wIndex >> 8) & 0xFF, wLength & 0xFF, (wLength >> 8) & 0xFF])
+        for _attempt in range(self.max_errors):
+            await self._pre_token(g)
+            await self.token("SETUP", addr, ep, self._tok_gap(g), release=False)
+            await self.data("DATA0", setup, g["tok_data"])
+            hs = await self.expect()
+            if hs["pid"] == "ACK":
+                break
+            self.retries += 1
+        else:
+            self.errors.append(UsbProtocolError("SETUP not ACKed after retries"))
+            return b"", []
+        collected = bytearray()
+        toggle = "DATA1"
+        pids: list = []
+        errs = naks = ndata = dups = 0
+        while len(collected) < wLength:
+            if status_after is not None and ndata >= status_after:
+                break
+            await self._pre_token(g)
+            await self.token("IN", addr, ep, self._tok_gap(g))
+            r = await self.expect()
+            pids.append(r["pid"])
+            if r["pid"] == "NAK":
+                naks += 1
+                if naks > MAX_NAK_RETRIES:
+                    self.errors.append(UsbProtocolError("NAK limit"))
+                    return bytes(collected), pids
+                continue
+            if r["pid"] == "STALL":
+                return bytes(collected), pids
+            if r["pid"] not in ("DATA0", "DATA1") or not r.get("crc_ok"):
+                errs += 1
+                self.retries += 1
+                if errs >= self.max_errors:
+                    self.errors.append(UsbProtocolError(f"IN failed {errs} times: {r}"))
+                    return bytes(collected), pids
+                continue
+            errs = 0
+            if r["pid"] == toggle:
+                collected += r["payload"]
+                toggle = "DATA0" if toggle == "DATA1" else "DATA1"
+                ndata += 1
+                dups = 0
+                short = len(r["payload"]) < 8
+            else:
+                self.events.append(("dup_data", r["pid"]))  # 8.6.4: discard, ACK again
+                dups += 1
+                self.retries += 1
+                if dups > MAX_NAK_RETRIES:
+                    self.errors.append(UsbProtocolError(
+                        f"duplicate DATA received {dups} times in a row with no "
+                        f"progress (limit {MAX_NAK_RETRIES}) -- a persistent "
+                        "false-SYNC-anchor source repeating at a fixed phase "
+                        "before every packet can livelock this loop forever, "
+                        "since 8.6.4's discard-and-ACK-again rule never trips "
+                        "errs/naks (docs/USB_BRINGUP.md \"What is still not "
+                        "covered\")"))
+                    return bytes(collected), pids
+                short = False
+            await self.handshake("ACK", g["hs"])
+            if short:
+                break
+        await self._status_out(addr, ep, g)
+        return bytes(collected), pids
+
+    async def control_write_nd_r(self, addr, ep, bmRequestType, bRequest, wValue, wIndex, g: dict) -> bool:
+        """control_write_no_data with a host retry policy (SET_ADDRESS/
+        SET_CONFIGURATION): retries the SETUP stage, then the status IN,
+        each up to `max_errors` times."""
+        setup = bytes([bmRequestType, bRequest, wValue & 0xFF, (wValue >> 8) & 0xFF,
+                       wIndex & 0xFF, (wIndex >> 8) & 0xFF, 0, 0])
+        for _attempt in range(self.max_errors):
+            await self._pre_token(g)
+            await self.token("SETUP", addr, ep, self._tok_gap(g), release=False)
+            await self.data("DATA0", setup, g["tok_data"])
+            hs = await self.expect()
+            if hs["pid"] == "ACK":
+                break
+            self.retries += 1
+        else:
+            self.errors.append(UsbProtocolError("SETUP not ACKed after retries"))
+            return False
+        errs = naks = 0
+        while True:
+            await self._pre_token(g)
+            await self.token("IN", addr, ep, self._tok_gap(g))
+            r = await self.expect()
+            if r["pid"] == "NAK":
+                naks += 1
+                if naks > MAX_NAK_RETRIES:
+                    self.errors.append(UsbProtocolError("NAK limit"))
+                    return False
+                continue
+            if r["pid"] == "DATA1" and r.get("crc_ok") and r.get("payload") == b"":
+                await self.handshake("ACK", g["hs"])
+                return True
+            errs += 1
+            self.retries += 1
+            if errs >= self.max_errors:
+                self.errors.append(UsbProtocolError(f"status IN failed: {r}"))
+                return False

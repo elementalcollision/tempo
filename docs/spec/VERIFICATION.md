@@ -329,8 +329,18 @@ standards, not from the firmware, under `test/tempo_tb/models/`:
 clock stretching, NACK injection), `usb.py` (a low-speed USB host:
 enumeration, NAK/retry, bus-reset/keep-alive discrimination; every packet
 scheduled from the SE0-to-J transition that ended the previous one's own
-EOP, USB 2.0 7.1.18.1, at a configurable +/-0.25% bit rate and EOP width;
-ideal edges: no jitter, SOP distortion, EOP dribble or glitches),
+EOP, USB 2.0 7.1.18.1, at a configurable +/-0.25% bit rate and EOP width.
+`UsbLsHostModel` itself drives ideal edges; `ImpairedHost`, a subclass,
+adds real-bus impairment knobs, each tied to a specific USB 2.0 tolerance
+(its own module docstring has the full list and spec clause per knob):
+SOP distortion, consecutive-edge and paired jitter, EOP dribble/width
+override, D-/D+ skew, a D- glitch at a chosen offset/width strictly
+between packets, a one-shot `sync_glitch` overlaid onto an actual,
+currently-transmitting packet's own encoding (e.g. inside its SYNC
+field), keep-alive SE0 width, and a dropped/corrupted host or device
+handshake, the last two composed into `control_read_r`/
+`control_write_nd_r`, control transfers with a host retry policy (USB
+2.0 10.2.6) — see `docs/USB_BRINGUP.md` for what each one caught),
 `eth10.py` (a 10BASE-T monitor, NLP driver, Manchester frame transmitter and
 link-integrity reference), `jtag.py` (an IEEE 1149.1 TAP chain), `swd.py`
 (an ADIv5 SW-DP with WAIT/FAULT/parity handling). Each model records a
@@ -343,20 +353,30 @@ Negative tests exercise each protocol's own error paths against the RTL
 `test_fw_jtag_swd`'s SWD tests; a corrupted-FCS frame in
 `test_fw_eth10_rx_frame`), and at gate level (`GATES=yes`, the
 `v0.3-signoff` netlist) against `test/gate_level_netlist.v`:
-`test_fw_usb` 4/4, `test_fw_eth` 6/6, `test_fw_jtag_swd` 13/13.
+`test_fw_usb` 10/10 (the original 4 plus the robustness-round and
+post-round acceptance tests, `docs/USB_BRINGUP.md`; needs `NO_DUMP=yes`
+too, test/Makefile's own note), `test_fw_eth` 6/6, `test_fw_jtag_swd`
+13/13.
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(124 tests total), independent of cocotb or Icarus: USB CRC5/CRC16
+(516 tests total), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
 regenerate-and-decode check of every precomputed USB packet record
-(`tools/tempo/usb_pktgen.py`) against `usb_ls_device.s`'s own literals, and
+(`tools/tempo/usb_pktgen.py`) against `usb_ls_device.s`'s own literals,
 `usb.py`'s own host-side timing model (inter-packet gap scheduled from the
 last SE0-to-J at every +/-0.25% rate corner, EOP width, keep-alive gap
 chaining, device-turnaround acceptance/rejection at the USB 2.0 7.1.18.1
-boundary, receiving a real device response over a shared `FakePinBus`);
-IEEE 1149.1 TAP walks with setup/hold checks; SW-DP WAIT/FAULT/parity/
-RESEND behaviour with DPIDR-first after line reset; and the existing
-UART/SPI/I2C and 10BASE-T (Manchester/NLP/FCS) model checks.
+boundary, receiving a real device response over a shared `FakePinBus`),
+and `ImpairedHost`'s own knobs (sop/jk/kj/jit/dp_skew/eop_delay/se0/
+glitch/sync_glitch/hs_fault/miss_dev_hs), each checked against a
+`FakePinBus` bus trace in isolation; IEEE 1149.1 TAP walks with
+setup/hold checks; SW-DP WAIT/FAULT/parity/RESEND behaviour with
+DPIDR-first after line reset; and the existing UART/SPI/I2C and 10BASE-T
+(Manchester/NLP/FCS) model checks.
+`test/tempo_tb/tests/test_usb_robustness_iss.py` (369 tests, pure ISS, no
+simulator) is the wider robustness-round acceptance sweep the RTL/GL
+`test_fw_usb` cases above are representative samples of — see
+`docs/USB_BRINGUP.md` for the measured margins it and the RTL tests found.
 
 Documented protocol-firmware limits, each pinned by its own test rather
 than left as an assumption: USB meets USB 2.0 7.1.18.1's inter-packet
@@ -370,31 +390,52 @@ turnaround 3.6 to 4.5 bit times (`test_fw_usb_gap_matrix` on RTL and
 `GATES=yes`; ISS sweep of every gap from 2.0 to 7.5 bit times). It
 replaced `test_fw_usb_min_gap`, whose 150-cycle minimum came from the old
 firmware re-arming its capture only after validating a packet, and from
-the old host model measuring gaps from its own release. What the
-ideal-edge model does not cover, measured on the ISS and confirmed on
-RTL:
-(a) The EOP is recognised from one D-/D+ sample taken about 19 to 35
-cycles after the expected start of the SE0. The device therefore needs at
-least 36 cycles (720 ns) of SE0 at the nominal rate (34 to 38 over
-+/-0.25 %), where USB 2.0 says a receiver must accept 670 ns. It accepts
-an SE0 that starts at most 18 cycles late (10 at -0.25 %), against a hub
-EOP delay of up to 200 ns (10 cycles).
-(b) Receive sampling is anchored once per packet, on the SYNC's first
-J-to-K, without resynchronising on later transitions. It tolerates an
-anchor error of -15 to +12 cycles at the nominal rate and 7 to 8 cycles on
-the adverse side at +/-0.25 %. A hub's worst SOP distortion, EOP delay and
-width skew plus +/-80 ns jitter, stacked on a -0.25 % host, loses SETUP
-data packets; the same stack passes at +/-0.05 %.
-(c) The capture watcher is a latched D- falling edge armed before the
-host's SE0-to-J. A single spurious D- low of one cycle after the input
-synchroniser, anywhere between an EOP and the next SYNC, loses the next
-packet at a 2-bit gap. Right after the SE0-to-J it is also counted in
-`CNT_LATE`, and the firmware then waits for 8 idle bit times. The host
-has to retry.
-(d) USB 2.0 8.5.3.3 is not implemented. If the host's ACK to the last
-DATA packet of a control read is lost, or the host starts the status
-stage early, the device never ACKs the status stage, and that transfer
-fails until the next SETUP.
+the old host model measuring gaps from its own release.
+
+The robustness round (`docs/USB_BRINGUP.md`) then went past the
+ideal-edge model and fixed what it does not cover: a single-sample EOP
+that needed more SE0 than USB 2.0's own 670 ns floor requires; a
+first-edge capture anchor with no protection at all against a glitch
+being mistaken for SYNC; USB 2.0 8.5.3.3 (a lost/corrupted host handshake
+anywhere in a control transfer) unimplemented; and no impairment coverage
+at all in the host peer model itself to catch any of the above in a
+regression run. The fix (a SYNC-hunt front end qualifying every candidate
+fall with two timed samples, `RX_K`/`RX_J2`) absorbs an SE0-shaped
+glitch at every offset tested with ideal host edges, and a K-shaped one
+of up to 17 cycles. A fall is still taken for SYNC edge 6 whenever both
+samples read K: a K-shaped disturbance of 18 cycles or more that lasts
+51 cycles or is followed within about 50 cycles by the next SYNC, or a
+1-cycle SE0-shaped glitch 16-17 cycles before a SYNC whose K-to-J edges
+are 20-60 ns late. A single occurrence of either costs the next packet,
+recovered by one host retry, not eliminated
+(`docs/USB_BRINGUP.md` "What is still not covered",
+`test_fw_usb_k_glitch_recovery`) -- but the K-shaped case, repeated at
+the same fixed phase before every packet (width 18-26 cycles, offset
+~40-48 cycles after the previous SE0-to-J), is confirmed to livelock a
+control transfer indefinitely instead of costing a bounded number of
+retries (`docs/USB_BRINGUP.md` "What is still not covered"). A second
+confirmed post-round finding: every one of those glitch knobs lands
+strictly between packets, never
+inside a packet's own, currently-transmitting SYNC field — `sync_glitch`
+overlays a one-shot in-packet disturbance instead, and a 204-case ISS
+sweep across SYNC's own field (`test_fw_usb_sync_glitch_recovery`,
+`test_iss_sync_glitch_inside_sync_field_stays_safe`) found every case
+either has no effect, is silently dropped and recovered by one host
+retry (the same outcome as the between-packet cases), or — at one
+narrow offset, inside SYNC bit index 5 — corrupts the token's own
+CRC5, which the device correctly rejects and the host retries
+(`test_iss_sync_glitch_near_edge6_is_correctly_crc_rejected`); no case
+loses a packet without recovering or corrupts a counter incorrectly.
+`ImpairedHost` (`test/tempo_tb/models/usb.py`) now drives SOP
+distortion, consecutive-edge and paired jitter, EOP dribble, D-/D+ skew,
+EOP width overrides, D- glitches (both SE0- and K-shaped, between
+packets or, via `sync_glitch`, inside one) and dropped/corrupted
+host/device handshakes; `docs/USB_BRINGUP.md` has the full before/after
+description and the margins measured for each (RTL, gate level and a
+wider ISS-level sweep, `test/tempo_tb/tests/test_usb_robustness_iss.py`);
+the jitter, skew and bit-rate margins are measured and now spot-checked
+by regression tests at several inner points (docs/USB_BRINGUP.md
+"Receive sampling"), not the full measured envelope.
 No real host, hub, cable or pad electrics (low-speed edge rates, the
 external 1.5 kOhm D- pull-up, single-ended D- reception) have been
 tested. JTAG's TCK period floor is 5 cycles
