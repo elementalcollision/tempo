@@ -326,8 +326,9 @@ def test_iss_k_glitch_above_threshold_recovers_via_retry(fw_words):
     SETUP attempt (the 8-bit-time gap after bus_reset) but not before any
     later packet's own tighter gap, so it fires exactly once -- this
     isolates the RX_J2 boundary itself rather than a persistent source
-    repeatedly defeating the host's own retry budget (a related, separate
-    effect, not asserted here). width=50 (the RX_J2 boundary's safe side)
+    repeatedly defeating the host's own retry budget (that effect is
+    pinned separately by
+    test_iss_k_glitch_repeating_exhausts_setup_retries). width=50 (the RX_J2 boundary's safe side)
     must need no retry at all; width=51/60 must recover with exactly the
     cost of one retry and no CRC/stuffing/late side effects."""
     g = BASE
@@ -896,6 +897,70 @@ def test_iss_glitch_repeats_before_every_packet_can_livelock(fw_words):
     m, h = _run(fw_words, ImpairedHost, dict(glitch=(44, 20, 0, 1)), sc)
     assert h.errors, "expected the repeating false anchor to eventually raise a UsbProtocolError, not recover silently"
     assert any(isinstance(e, UsbProtocolError) for e in h.errors), h.errors
+
+
+def test_iss_k_glitch_repeating_exhausts_setup_retries(fw_words):
+    """Known limitation, pinned so it cannot change silently
+    (docs/USB_BRINGUP.md "What is still not covered"): a K-shaped
+    disturbance (D- low, D+ high) that repeats at the same phase before
+    every host packet, and is committed as a false SYNC anchor each time
+    (18 cycles or more, with the line still K at the hunt's RX_J2 = 50
+    sample: it lasts 51 cycles or more, or the real SYNC starts within
+    about 50 cycles), takes the SETUP token of every attempt, so the host
+    never sees an ACK and gives up after its own 3 tries (USB 2.0 10.2.6,
+    `control_read_r`'s max_errors). This differs from
+    test_iss_k_glitch_above_threshold_recovers_via_retry, whose glitch
+    fits only before the first SETUP and so costs exactly one retry, and
+    from test_iss_glitch_repeats_before_every_packet_can_livelock, where a
+    narrower band lets the SETUP through and loops the data stage instead.
+    Points from the ISS sweep of width x offset (BASE: widths >= 51 from
+    about 50 cycles after the previous SE0-to-J to where they still end
+    before the next SYNC; widths 18-40 only in the last ~50 cycles before
+    it; G2: widths >= 18 at offset ~50). What must hold at each: the
+    failure is the bounded "SETUP not ACKed after retries" (no hang, no
+    false success), the descriptor is never delivered, nothing is taken
+    for a bus reset or counted as CRC/stuffing/late, and every attempt's
+    false anchor is visible in CNT_RUNERR or CNT_EOPERR. Control: the same
+    disturbance at 50 cycles, back to J at the RX_J2 sample, costs nothing."""
+    cases = [
+        ("BASE", BASE, (150, 51, 0, 1)),
+        ("BASE", BASE, (150, 60, 0, 1)),
+        ("BASE", BASE, (100, 51, 0, 1)),
+        ("BASE", BASE, (190, 51, 0, 1)),
+        ("BASE", BASE, (210, 26, 0, 1)),
+        ("G2", G2, (50, 18, 0, 1)),
+        ("G2", G2, (50, 60, 0, 1)),
+    ]
+    for name, g, glitch in cases:
+        result = {}
+
+        async def sc(h, g=g, result=result):
+            await h.bus_reset()
+            h.once = g["reset"]
+            result["r"] = await h.control_read_r(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g)
+
+        m, h = _run(fw_words, ImpairedHost, dict(glitch=glitch), sc)
+        where = (name, glitch)
+        assert [str(e) for e in h.errors] == ["SETUP not ACKed after retries"], (where, h.errors)
+        assert h.retries == h.max_errors == 3, (where, h.retries)
+        assert result["r"][0] == b"", (where, "the descriptor must not be delivered")
+        c, d = _counters(m), _diag_counters(m)
+        assert c["resets"] == 1, (where, "must not register as a bus reset", c)
+        assert c["crc_err"] == 0 and c["stuff_err"] == 0 and c["late"] == 0, (where, c)
+        assert c["pkt_ok"] == 0, (where, c)
+        assert d["run_err"] + d["eop_err"] >= h.max_errors, (where, "each attempt's false anchor must be counted", d)
+
+    # control: a 50-cycle K disturbance at the same phase is back to J by the RX_J2 sample
+    result = {}
+
+    async def sc_ok(h, result=result):
+        await h.bus_reset()
+        h.once = BASE["reset"]
+        result["r"] = await h.control_read_r(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, BASE)
+
+    m, h = _run(fw_words, ImpairedHost, dict(glitch=(150, 50, 0, 1)), sc_ok)
+    assert h.errors == [] and h.retries == 0, (h.errors, h.retries)
+    assert result["r"][0] == DEVICE_DESC, result["r"][0].hex()
 
 
 # ---------------------------------------------------------------------

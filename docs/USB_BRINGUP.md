@@ -165,9 +165,16 @@ holds for widths of 1 to 45 cycles at every offset of a 2-bit-time gap
 and 1 to 60 cycles in a 7.3-bit-time gap. The first version lost the
 next packet to a 1-cycle glitch at any offset from 1 to 51 cycles. A
 K-shaped disturbance (D- low, D+ simultaneously high) of up to 17 cycles
-is absorbed at every offset. Longer K-shaped disturbances, and one
-narrow SE0-shaped case with non-ideal edges, can still be taken for
-SYNC; see "What is still not covered".
+is absorbed at every offset. Longer K-shaped disturbances, and one narrow SE0-shaped case with
+non-ideal edges, can still be taken for SYNC; see "What is still not
+covered". A one-off occurrence costs one host retry
+(`test_iss_k_glitch_above_threshold_recovers_via_retry`,
+`test_fw_usb_k_glitch_recovery`); a K-shaped disturbance that repeats at
+the same phase before every packet defeats the retries instead, taking
+every SETUP attempt until the host gives up
+(`test_iss_k_glitch_repeating_exhausts_setup_retries`) or, in a narrower
+band, looping the data stage
+(`test_iss_glitch_repeats_before_every_packet_can_livelock`).
 
 **In-packet SYNC glitch (confirmed post-round finding).** Every glitch
 above lands strictly between packets. `sync_glitch` overlays a one-shot
@@ -257,7 +264,27 @@ depending on exactly where the noise lands, `CNT_EOPERR`) does -- see
 
 **A source that repeats at the same phase before every packet is worse
 than one extra retry: it can stop a control transfer from ever
-completing.** A K-shaped disturbance of width 18-26 cycles, positioned
+completing.** There are two outcomes, both measured on the ISS by a
+width x offset sweep of a K-shaped disturbance repeated before every
+packet.
+
+*Every SETUP attempt lost.* When each repetition is committed as a false
+anchor, the real SETUP token that follows it is lost every time, so the
+host never sees an ACK and fails the transfer after its own three tries
+(USB 2.0 10.2.6; the host model raises `UsbProtocolError("SETUP not ACKed
+after retries")`). With 7.3-bit-time gaps this happens for widths of 51
+cycles or more from about 50 cycles after the previous SE0-to-J to
+wherever the disturbance still ends before the next SYNC (at 51 cycles
+wide: offsets of about 50-190), and for widths of 18-40 cycles in the last
+~50 cycles before the SYNC; with 2-bit-time gaps, for widths of 18 cycles
+or more at an offset of about 50 (not 50 cycles wide, which is back to J
+by the second sample). Nothing is counted as a bus reset, CRC, stuffing or
+late error, but every attempt's false anchor is counted in `CNT_RUNERR` or
+`CNT_EOPERR` (three or more per failed transfer), so bring-up can see it.
+`test_iss_k_glitch_repeating_exhausts_setup_retries` pins seven points of
+this band and a 50-cycle control that costs nothing.
+
+*Data stage livelock.* A K-shaped disturbance of width 18-26 cycles, positioned
 about 40-48 cycles after the previous packet's own SE0-to-J (i.e. inside
 the last third of the minimum-legal 2-bit-time inter-packet gap, and the
 same phase in wider gaps too), repeated before every packet, is confirmed
@@ -272,9 +299,13 @@ grows (a single point, offset 40, at width 26) and disappears at width
 and predates this branch (also reproduces against the pre-round
 firmware). `test_iss_glitch_repeats_before_every_packet_can_livelock`
 pins this: the host model is bounded so it raises `UsbProtocolError`
-after its own retry limit instead of looping forever. Closing the
-underlying gap needs the hunt to require a preceding SYNC edge; that is
-not implemented.
+after its own retry limit instead of looping forever. Closing the underlying gap for both outcomes needs the hunt to require a
+preceding SYNC edge before it commits edge 6. A prototype of that check lost no packet on the ISS to K-shaped glitches
+of any width from 1 to 55 cycles at any offset of a 2-bit-time gap, but it
+cuts the dispatch-delay budget from 150 to 110 cycles and raises the
+in-SYNC glitches that cost a retry from 54 to 94 of 804, so it is not
+implemented; real-hardware captures should first show whether such a
+repeating K-shaped source exists.
 
 **Standard requests.** GET_STATUS, GET_CONFIGURATION and GET_INTERFACE
 are now implemented as precomputed records (`tools/tempo/usb_pktgen.py`):

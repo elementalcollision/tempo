@@ -90,7 +90,7 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 driver |
 | `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive, JTAG and SWD debug-probe masters |
-| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 29 more (10 USB, 6 10BASE-T, 13 JTAG/SWD) against their own peer models, 516 simulator-free peer-model self-tests (`test/tempo_tb/tests`, including a 369-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`), ISS-vs-RTL co-simulation |
+| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 29 more (10 USB, 6 10BASE-T, 13 JTAG/SWD) against their own peer models, 517 simulator-free peer-model self-tests (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`), ISS-vs-RTL co-simulation |
 | `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD — each with its own self-test file in `test/tempo_tb/tests/` |
 | `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
 | `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
@@ -153,7 +153,7 @@ own `ImpairedHost` (`test/tempo_tb/models/usb.py`) adds real-bus impairments
 packets, or, via `sync_glitch`, inside a packet's own SYNC field),
 lost/corrupted handshakes — each tied to a USB 2.0 tolerance; the EOP,
 glitch, handshake-loss and foreign-traffic cases are checked in a
-369-case ISS sweep as well as on RTL and at gate level (`GATES=yes
+370-case ISS sweep as well as on RTL and at gate level (`GATES=yes
 NO_DUMP=yes`), and the jitter, skew and bit-rate margins are measured and
 spot-checked by regression tests in `docs/USB_BRINGUP.md`.
 RETRACE (`github.com/elementalcollision/retrace`), an independently written
@@ -210,7 +210,7 @@ protocol firmware and each checked against its own peer model in
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
 python -m pytest tools/tempo/tests -q                    # toolchain (1254 tests)
-python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (516 tests)
+python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (517 tests)
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # UART/SPI/I2C firmware vs. protocol peer models (11 tests)

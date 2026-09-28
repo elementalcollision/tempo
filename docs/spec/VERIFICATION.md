@@ -359,7 +359,7 @@ too, test/Makefile's own note), `test_fw_eth` 6/6, `test_fw_jtag_swd`
 13/13.
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(516 tests total), independent of cocotb or Icarus: USB CRC5/CRC16
+(517 tests total), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
 regenerate-and-decode check of every precomputed USB packet record
 (`tools/tempo/usb_pktgen.py`) against `usb_ls_device.s`'s own literals,
@@ -373,7 +373,7 @@ glitch/sync_glitch/hs_fault/miss_dev_hs), each checked against a
 setup/hold checks; SW-DP WAIT/FAULT/parity/RESEND behaviour with
 DPIDR-first after line reset; and the existing UART/SPI/I2C and 10BASE-T
 (Manchester/NLP/FCS) model checks.
-`test/tempo_tb/tests/test_usb_robustness_iss.py` (369 tests, pure ISS, no
+`test/tempo_tb/tests/test_usb_robustness_iss.py` (370 tests, pure ISS, no
 simulator) is the wider robustness-round acceptance sweep the RTL/GL
 `test_fw_usb` cases above are representative samples of — see
 `docs/USB_BRINGUP.md` for the measured margins it and the RTL tests found.
@@ -409,11 +409,14 @@ samples read K: a K-shaped disturbance of 18 cycles or more that lasts
 are 20-60 ns late. A single occurrence of either costs the next packet,
 recovered by one host retry, not eliminated
 (`docs/USB_BRINGUP.md` "What is still not covered",
-`test_fw_usb_k_glitch_recovery`) -- but the K-shaped case, repeated at
-the same fixed phase before every packet (width 18-26 cycles, offset
-~40-48 cycles after the previous SE0-to-J), is confirmed to livelock a
-control transfer indefinitely instead of costing a bounded number of
-retries (`docs/USB_BRINGUP.md` "What is still not covered"). A second
+`test_fw_usb_k_glitch_recovery`) -- but the K-shaped case, repeated at the same fixed phase before every
+packet, stops a control transfer completing instead of costing a bounded
+number of retries: it takes every SETUP attempt until the host gives up
+after three tries (`test_iss_k_glitch_repeating_exhausts_setup_retries`)
+or, in a narrower band (width 18-26 cycles, offset ~40-48 cycles after
+the previous SE0-to-J), loops the data stage indefinitely
+(`test_iss_glitch_repeats_before_every_packet_can_livelock`;
+`docs/USB_BRINGUP.md` "What is still not covered"). A second
 confirmed post-round finding: every one of those glitch knobs lands
 strictly between packets, never
 inside a packet's own, currently-transmitting SYNC field — `sync_glitch`
