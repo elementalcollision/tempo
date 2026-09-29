@@ -378,7 +378,7 @@ one regex), `test_fw_can` 9/9 (the PS/2, 1-Wire and CAN gate-level runs
 also need `NO_DUMP=yes`).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(718 tests total; every push runs 633 of them, and the 85 on-demand
+(728 tests total; every push runs 640 of them, and the 88 on-demand
 sweep cases marked slow run with `--runslow` or the manual `tempo-slow`
 workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
@@ -408,9 +408,14 @@ timing corners the RTL suite's real-time budget does not reach — 19
 PS/2 cases (parametrised bit-timing corners, host-command and
 error-path coverage, pinned host-inhibit-race and T5-timing-violation
 negatives, and F5/F6 resetting the recorded scan-code set and
-typematic value to their power-on defaults), 123 1-Wire cases
+typematic value to their power-on defaults), 133 1-Wire cases
 (device-count and family-mix sweeps for SEARCH/ALARM SEARCH up to 8
 devices including the CRC-faulted-candidate-sorts-first regression,
+the exactly-full table (8 stored, truncated 0, a CRC-bad candidate
+reached after it dropped) and exactly which 8 are kept past capacity
+(AN187 order), SEARCH and ALARM SEARCH keeping their tables, counts
+and truncated flags apart in memory and discarding their own stale
+results, all-zero data rejected on the SEARCH and TEMP_ALL paths too,
 reset/presence duration and delay boundaries, the tRSTH
 release-to-first-slot floor, CRC-faulted and all-zero ROM/scratchpad
 rejection, READSP_ONE's post-fix recovery, CONVERT_ALL's wrap-safe

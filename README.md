@@ -91,7 +91,7 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 driver |
 | `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive, JTAG and SWD debug-probe masters, PS/2 keyboard device, 1-Wire bus master, CAN 2.0A node |
-| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 51 more (10 USB, 6 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN) against their own peer models, 718 simulator-free peer-model self-tests (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire and CAN sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`), ISS-vs-RTL co-simulation |
+| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 51 more (10 USB, 6 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN) against their own peer models, 728 simulator-free peer-model self-tests (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire and CAN sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`), ISS-vs-RTL co-simulation |
 | `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD, PS/2 (`ps2.py`), 1-Wire (`onewire.py`), CAN (`can.py`) — each with its own self-test file in `test/tempo_tb/tests/` |
 | `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
 | `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
@@ -218,8 +218,8 @@ protocol firmware and each checked against its own peer model in
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
 python -m pytest tools/tempo/tests -q                    # toolchain (1254 tests)
-python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (633 per push)
-python -m pytest test/tempo_tb/tests -q --runslow        # ... plus the 85 on-demand sweep cases (718 tests, ~18 min)
+python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (640 per push)
+python -m pytest test/tempo_tb/tests -q --runslow        # ... plus the 88 on-demand sweep cases (728 tests, ~20 min)
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # UART/SPI/I2C firmware vs. protocol peer models (11 tests)

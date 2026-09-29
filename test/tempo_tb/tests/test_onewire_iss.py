@@ -1,9 +1,10 @@
 """ISS-level acceptance sweep for fw/examples/onewire_master.s: the
 OneWireBus peer model (tempo_tb/models/onewire.py) drives the firmware
-through tools.tempo.iss.Machine -- unmodified; this file only reads its
+through tools.tempo.iss.Machine -- unmodified; this file only uses its
 public `Machine`/`ThreadState` state (`load_words`, `threads[i].run`,
-`step_cycle`, `align_start`, `read_word`, `push`/`pop`, the pad/pin
-accessors), the same surface test/cosim's own RTL-vs-ISS harness already
+`threads[i].pc`, `step_cycle`, `align_start`, `read_word`/`write_word`,
+`push`/`pop`, the pad/pin accessors; test_ps2_iss.py uses the same
+`write_word`), the surface test/cosim's own RTL-vs-ISS harness already
 relies on -- rather than a cocotb RTL simulation. It carries this
 firmware's breadth (device-count sweeps, timing corners, fault
 injection) because RTL is only about 11-16k cycles/s (test/system/
@@ -39,6 +40,18 @@ from tempo_tb.models.onewire import (
 FW_PATH = REPO_ROOT / "fw" / "examples" / "onewire_master.s"
 OW_PIN = 4
 CNT_RESYNC = 0x0CE0
+# onewire_master.s data area (byte addresses, the firmware header's memory
+# map): the SEARCH twin (ROMTAB / NDEV / TRUNC_DEV), the ALARM SEARCH twin
+# (ALARMTAB / NALARM / TRUNC_ALARM), TEMP_ALL's RESULTS and the search's
+# candidate buffer.
+ROMTAB = 0x0C00
+NDEV = 0x0C40
+ROM_CUR = 0x0C48    # 8-byte scratch: the candidate ROM the search read last
+RESULTS = 0x0C60
+NALARM = 0x0CE4
+ALARMTAB = 0x0CE8
+TRUNC_DEV = 0x0D74
+TRUNC_ALARM = 0x0D78
 
 
 class _AllZeroRom(RomOnlyModel):
@@ -158,6 +171,50 @@ def _rom_bytes(lo: int, hi: int) -> bytes:
     return struct.pack("<II", lo, hi)
 
 
+def _table_roms(r: "Rig", base: int, n: int) -> list[bytes]:
+    """The first n 8-byte ROM entries of the table at byte address `base`,
+    read back from the machine's memory."""
+    return [_rom_bytes(r.read_word(base + 8 * i), r.read_word(base + 8 * i + 4))
+            for i in range(n)]
+
+
+def _preload_table(r: "Rig", base: int, cnt_addr: int, flag_addr: int,
+                   roms: list[bytes], truncated: int) -> None:
+    """Write a table's state straight into memory (r.m.write_word), as an
+    earlier search that found `len(roms)` devices would have left it: the
+    entries, the count word and the truncated flag."""
+    for i, rom in enumerate(roms):
+        lo, hi = struct.unpack("<II", rom)
+        r.m.write_word(base + 8 * i, lo)
+        r.m.write_word(base + 8 * i + 4, hi)
+    r.m.write_word(cnt_addr, len(roms))
+    r.m.write_word(flag_addr, truncated)
+
+
+def _an187_order(roms: list[bytes]) -> list[bytes]:
+    """`roms` in the order an AN187 search discovers (and so stores) them:
+    ascending by bit sequence, bit 0 (LSB of byte 0, the first bit on the
+    wire) first, 0 before 1 at every discrepancy -- a new branch point
+    takes its 0-branch on this pass and its 1-branch on a later one."""
+    return sorted(roms, key=lambda rom: [(rom[i >> 3] >> (i & 7)) & 1 for i in range(64)])
+
+
+def _wait_parked(r, quiet: int = 64, limit: int = 20_000) -> None:
+    """Tick until thread 0 has sat on one PC for `quiet` cycles: the
+    start-up code (which zeroes NDEV and friends) has finished and the
+    firmware is blocked on main_loop's POP, so a host-side preload of the
+    data area is no longer overwritten."""
+    last, still = None, 0
+    for _ in range(limit):
+        r._tick()
+        pc = r.m.threads[0].pc
+        still = still + 1 if pc == last else 0
+        last = pc
+        if still >= quiet:
+            return
+    raise AssertionError("firmware never parked on main_loop's POP")
+
+
 @pytest.fixture(scope="module")
 def fw_words():
     return tasm.assemble_file(str(FW_PATH))
@@ -275,7 +332,10 @@ def _family_set(n: int, base_family: int = 0x28) -> list[Ds18b20Model]:
 
 
 # Per push: n=1 (every SEARCH-path defect is also caught by the per-push
-# adjacent-ROM, truncation and CRC-drop tests); n=2..8 on demand.
+# adjacent-ROM, truncation and CRC-drop tests); n=2..8 on demand. The one
+# thing only a full table shows -- 8 devices fill ROMTAB exactly and must NOT
+# report truncated -- is checked per push, without 8 real passes, by
+# test_iss_search_table_exactly_full_is_not_truncated; n=8 is the end-to-end check.
 @pytest.mark.parametrize("n", _per_push([1, 2, 3, 4, 5, 6, 7, 8], {1}))
 def test_iss_search_enumerates_every_device(fw_words, n):
     devs = _family_set(n)
@@ -290,6 +350,17 @@ def test_iss_search_enumerates_every_device(fw_words, n):
     assert found == {d.rom for d in devs}
     for rom in found:
         assert dallas_crc8(rom) == 0
+    # What is in memory, not just what was pushed: the count, the "more than 8
+    # matched" flag and the table itself agree with the reply (n=8 fills ROMTAB
+    # exactly: NDEV == 8 with TRUNC_DEV == 0 is the "full but nothing dropped"
+    # state), and SEARCH wrote nothing into the ALARM SEARCH count/flag (both
+    # are 0 from boot; that SEARCH leaves nonzero ones alone is
+    # test_iss_search_discards_stale_results_and_spares_the_other_table).
+    assert r.read_word(NDEV) == n
+    assert r.read_word(TRUNC_DEV) == 0
+    assert [r.read_word(ROMTAB + 4 * i) for i in range(2 * n)] == words
+    assert r.read_word(NALARM) == 0
+    assert r.read_word(TRUNC_ALARM) == 0
     assert r.ow.errors == []
 
 
@@ -344,11 +415,17 @@ def test_iss_search_truncates_past_capacity(fw_words):
     (trunc,) = r.pop_n(1, max_cycles=60_000_000)
     assert trunc == 1, trunc
     words = r.pop_n(2 * 8, max_cycles=60_000_000)
-    found = {_rom_bytes(words[2 * i], words[2 * i + 1]) for i in range(8)}
-    assert len(found) == 8                          # 8 distinct entries, none corrupted/duplicated
-    assert found <= {d.rom for d in devs}            # every entry is a real device's ROM
-    for rom in found:
+    pushed = [_rom_bytes(words[2 * i], words[2 * i + 1]) for i in range(8)]
+    order = _an187_order([d.rom for d in devs])
+    # exactly the first 8 in AN187 order, in that order: the 9th (order[8])
+    # is neither stored nor written over one of the first 8
+    assert pushed == order[:8], [p.hex() for p in pushed]
+    assert _table_roms(r, ROMTAB, 8) == pushed
+    for rom in pushed:
         assert dallas_crc8(rom) == 0
+    # ALARM SEARCH's twins (never run on this boot) are untouched
+    assert (r.read_word(NALARM), r.read_word(TRUNC_ALARM)) == (0, 0)
+    assert _table_roms(r, ALARMTAB, 8) == [bytes(8)] * 8
     # NDEV in memory agrees with what was pushed, and PRES (the very next
     # word after NDEV, the first byte a 9th unbounded store used to hit)
     # still holds a plausible tPDH/tPDL pair, not stray ROM bytes.
@@ -361,6 +438,121 @@ def test_iss_search_truncates_past_capacity(fw_words):
     r.push(0x01)
     assert r.pop_n(1) == [0]
     assert r.ow.errors == []
+
+
+def _run_until_line_low(r: "Rig", max_cycles: int = 100_000) -> None:
+    """Step the rig until the master first pulls the 1-Wire line low: its
+    first reset pulse, so the search has begun, and its first candidate ROM
+    (one full 64-bit pass, ~790k cycles, away) is nowhere near stored yet."""
+    for _ in range(max_cycles):
+        r._tick()
+        if r.bus.resolved(OW_PIN) == 0:
+            return
+    raise TimeoutError("the master never pulled the line low")
+
+
+# The 7 entries a table would already hold before its 8th device is found:
+# recognisable words that are not valid ROMs (SEARCH never reads a stored entry).
+_PRIOR_ROMS = [(0x5EED0000 | i, 0xA5A50000 | i) for i in range(7)]
+
+
+@pytest.mark.parametrize("kind", [
+    "search",
+    pytest.param("alarm", marks=pytest.mark.slow),   # same shared ow_search path; the real 8-device
+                                                       # ALARM SEARCH twin below is the end-to-end check
+])
+def test_iss_search_table_exactly_full_is_not_truncated(fw_words, kind):
+    """The 8th device fills the table exactly: it must be stored and the
+    "more than 8 matched" flag must stay 0 -- truncated=1 means a 9th
+    matching device existed and was dropped, and here there is none. The
+    bus also holds a device whose ROM CRC is bad, which the search reaches
+    only AFTER the table is full: like any CRC-bad candidate it is dropped
+    (not stored, not counted), so it is no 9th device either. (The 9-device
+    tests cannot see any of this: a firmware that flags truncated as soon
+    as the table reaches 8, or as soon as any further candidate turns up
+    once it is full, CRC-checked or not, still reports 8 + truncated=1 for
+    9 good devices.)
+
+    Reaching count 8 with real devices costs 8 passes (~40 s of ISS time),
+    so this makes the count 7 by hand instead. SEARCH zeroes its count and
+    flag before its first reset (and `start` zeroes them at boot), so 7
+    cannot be preloaded before the command -- but ow_search re-reads the
+    count from memory at every store, so once the search is under way
+    (first reset pulse on the wire, the zeroing asserted done) writing 7
+    there, with 7 recognisable entries already in the table, is exactly the
+    state after seven devices were found. The good device is then the 8th
+    (the two ROMs first differ at bit 9, serial byte 0 bit 1: 0 in the
+    good one, 1 in the CRC-bad one, and AN187 takes a fresh branch point's
+    0 side first) and the CRC-bad one arrives on the next pass with the
+    table full: two ~790k-cycle passes (~10 s)."""
+    if kind == "search":
+        cmd, tab, cnt, flag = 0x02, ROMTAB, NDEV, TRUNC_DEV
+        other_cnt, other_flag = NALARM, TRUNC_ALARM
+    else:
+        cmd, tab, cnt, flag = 0x03, ALARMTAB, NALARM, TRUNC_ALARM
+        other_cnt, other_flag = NDEV, TRUNC_DEV
+    dev = _family_set(1)[0]                                   # serial[0] = 0x01
+    bad = Ds18b20Model(bytes([0x03, 0x11, 0x22, 0x33, 0x44, 0x55]), rom_crc_fault=True)
+    for d in (dev, bad):
+        d.alarm_active = True
+    r = Rig(fw_words, [dev, bad])
+    _wait_parked(r)                     # booted: `start` has run, main_loop is waiting for a command
+    for i, (lo, hi) in enumerate(_PRIOR_ROMS):
+        r.m.write_word(tab + 8 * i, lo)
+        r.m.write_word(tab + 8 * i + 4, hi)
+    r.m.write_word(cnt, 5)              # stale results of an earlier search: SEARCH must discard both
+    r.m.write_word(flag, 1)
+    r.m.write_word(other_cnt, 3)        # the other search's results: must survive this one untouched
+    r.m.write_word(other_flag, 1)
+    r.push(cmd)
+    _run_until_line_low(r)
+    assert (r.read_word(cnt), r.read_word(flag)) == (0, 0)   # zeroed; we are past that point
+    r.m.write_word(cnt, 7)
+    n, trunc = r.pop_n(2, max_cycles=30_000_000)
+    assert (n, trunc) == (8, 0), (n, trunc)
+    expect = [w for lo_hi in _PRIOR_ROMS for w in lo_hi] + list(_rom_words(dev))
+    assert r.pop_n(16, max_cycles=30_000_000) == expect
+    # the last candidate the search read is the CRC-bad one: it really was
+    # reached, after the 8th store, so the case above is not vacuous
+    assert _rom_bytes(r.read_word(ROM_CUR), r.read_word(ROM_CUR + 4)) == bad.rom
+    # memory agrees: count 8, flag clear, the 8th entry is the device's ROM, the
+    # 7 before it undisturbed, and the other search's count/flag untouched.
+    assert r.read_word(cnt) == 8
+    assert r.read_word(flag) == 0
+    assert [r.read_word(tab + 4 * i) for i in range(16)] == expect
+    assert (r.read_word(other_cnt), r.read_word(other_flag)) == (3, 1)
+    r.push(0x01)
+    assert r.pop_n(1) == [0]
+    assert r.ow.errors == []
+
+
+@pytest.mark.parametrize("kind", ["search", "alarm"])
+def test_iss_search_discards_stale_results_and_spares_the_other_table(fw_words, kind):
+    """A search starts from its OWN count and "more than 8 matched" flag
+    at 0 -- an earlier search's NDEV/TRUNC_DEV (SEARCH) or NALARM/
+    TRUNC_ALARM (ALARM SEARCH) must not survive it, in the reply or in
+    memory -- and never touches the other search's count and flag. The
+    reply alone cannot show the flag half: ow_push_result_table reads the
+    flag through the same V_TRUNCADDR pointer ow_search set, so a search
+    wired to the wrong table's flag still pushes the right value. The
+    other search tests (apart from the exactly-full one above, whose ALARM
+    case is on demand) start from a freshly booted rig, where `start` has
+    already zeroed all four words, so this preloads stale values after
+    boot, before the command. The bus is empty: ow_search clears its count
+    and flag before its first reset, then stops at the missing presence
+    pulse (well under 1 s)."""
+    if kind == "search":
+        cmd, cnt, flag, other_cnt, other_flag = 0x02, NDEV, TRUNC_DEV, NALARM, TRUNC_ALARM
+    else:
+        cmd, cnt, flag, other_cnt, other_flag = 0x03, NALARM, TRUNC_ALARM, NDEV, TRUNC_DEV
+    r = Rig(fw_words, [])
+    _wait_parked(r)                     # booted: `start` has run, main_loop is waiting for a command
+    for addr, stale in ((cnt, 5), (flag, 1), (other_cnt, 3), (other_flag, 1)):
+        r.m.write_word(addr, stale)
+    r.push(cmd)
+    assert r.pop_n(2) == [0, 0]         # count, truncated: nothing on an empty bus
+    assert (r.read_word(cnt), r.read_word(flag)) == (0, 0)
+    assert (r.read_word(other_cnt), r.read_word(other_flag)) == (3, 1)
 
 
 def test_iss_alarm_search_finds_only_alarmed(fw_words):
@@ -393,13 +585,122 @@ def test_iss_alarm_search_truncates_past_capacity(fw_words):
     (trunc,) = r.pop_n(1, max_cycles=60_000_000)
     assert trunc == 1, trunc
     words = r.pop_n(2 * 8, max_cycles=60_000_000)
-    found = {_rom_bytes(words[2 * i], words[2 * i + 1]) for i in range(8)}
-    assert len(found) == 8
-    assert found <= {d.rom for d in devs}
-    assert r.read_word(0x0CE4) == 8                  # NALARM
+    pushed = [_rom_bytes(words[2 * i], words[2 * i + 1]) for i in range(8)]
+    assert len(set(pushed)) == 8                     # 8 distinct entries, none corrupted/duplicated
+    assert set(pushed) <= {d.rom for d in devs}      # every entry is a real alarmed device's ROM
+    # exactly the first 8 in AN187 order, in that order: the 9th (order[8])
+    # is neither stored nor written over one of the first 8
+    assert pushed == _an187_order([d.rom for d in devs])[:8], [p.hex() for p in pushed]
+    for rom in pushed:
+        assert dallas_crc8(rom) == 0
+    # ALARM SEARCH's own bookkeeping, read from memory (the pushed words are
+    # built from the same V_CNTADDR/V_TABBASE/V_TRUNCADDR pointers, so they
+    # cannot tell a wrong pointer from a right one): NALARM, TRUNC_ALARM and
+    # ALARMTAB hold what was pushed, and the SEARCH-side twins (NDEV,
+    # TRUNC_DEV, ROMTAB -- never touched on this boot) are still all zero.
+    assert r.read_word(NALARM) == 8
+    assert r.read_word(TRUNC_ALARM) == 1
+    assert _table_roms(r, ALARMTAB, 8) == pushed
+    assert r.read_word(NDEV) == 0
+    assert r.read_word(TRUNC_DEV) == 0
+    assert _table_roms(r, ROMTAB, 8) == [bytes(8)] * 8
     # S_LD (0x0D30), the search cursor a 10th store would have clobbered,
     # is not read back here (private to ow_search) -- a healthy RESET
     # afterward is the external proxy that no live state was corrupted.
+    r.push(0x01)
+    assert r.pop_n(1) == [0]
+    assert r.ow.errors == []
+
+
+# ow_search serves both commands and picks its table in one place
+# (srch_settab: {ROMTAB, NDEV, TRUNC_DEV} for SEARCH, {ALARMTAB, NALARM,
+# TRUNC_ALARM} for ALARM SEARCH), but the C2H result it pushes is built from
+# those very same pointers -- so pointing ALARM SEARCH at SEARCH's words (or
+# the reverse) still pushes a correct-looking result, and the only place the
+# error shows is memory. The two searches' state must not overlap; this reads
+# it back after each command.
+_SEARCH_TABLES = {                      # command word, table, count word, flag word
+    "search": (0x02, ROMTAB, NDEV, TRUNC_DEV),
+    "alarm": (0x03, ALARMTAB, NALARM, TRUNC_ALARM),
+}
+
+
+@pytest.mark.parametrize("which", ["alarm", "search"])
+def test_iss_search_and_alarm_search_tables_are_independent(fw_words, which):
+    """Run one search command with BOTH tables preloaded with a previous,
+    overflowed search's state (8 entries, count 8, truncated flag 1, with
+    ROMs that are on neither the bus nor each other's table), on the
+    cheapest bus that makes the command find exactly one device (one
+    pass, ~5 s). Afterwards, in memory: the command's own table holds
+    exactly the one device it found (count 1, truncated flag 0, entry 0 =
+    that ROM = the pushed ROM) -- its stale state was replaced, not
+    appended to -- and the OTHER command's table is bit-for-bit what was
+    preloaded (all 8 entries, count 8, flag 1). Catches a search that
+    counts in, stores into or flags via the other command's words
+    (mutants: ALARM SEARCH using NDEV/ROMTAB/TRUNC_DEV, SEARCH using
+    NALARM/ALARMTAB/TRUNC_ALARM).
+
+    The preload is written with Machine.write_word after the firmware has
+    booted (start zeroes NDEV/NALARM/TRUNC_*; _wait_parked waits until
+    that has run) and before the command is pushed."""
+    other = "search" if which == "alarm" else "alarm"
+    cmd, tab, cnt, flag = _SEARCH_TABLES[which]
+    _, o_tab, o_cnt, o_flag = _SEARCH_TABLES[other]
+    dev = Ds18b20Model(bytes([0x11, 0x22, 0x33, 0x44, 0x55, 0x66]), alarm_active=True)
+    # ALARM SEARCH also gets a quiet (not alarmed) device, which must not be
+    # listed and costs no extra pass: after 0xEC it drops out, leaving one
+    # candidate. SEARCH would list both devices, so it stays a one-device bus.
+    devs = [Ds18b20Model(bytes([0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC])), dev] if which == "alarm" else [dev]
+    stale_own = [Ds18b20Model(bytes([0xC0 + i, 1, 2, 3, 4, 5])).rom for i in range(8)]
+    stale_other = [Ds18b20Model(bytes([0xA0 + i, 5, 4, 3, 2, 1])).rom for i in range(8)]
+    assert len({dev.rom, *stale_own, *stale_other}) == 17
+
+    r = Rig(fw_words, devs)
+    _wait_parked(r)                                # booted: start's zero-init has run
+    _preload_table(r, tab, cnt, flag, stale_own, 1)
+    _preload_table(r, o_tab, o_cnt, o_flag, stale_other, 1)
+
+    r.push(cmd)
+    n, trunc, lo, hi = r.pop_n(4)
+    assert (n, trunc) == (1, 0)
+    assert _rom_bytes(lo, hi) == dev.rom
+
+    # the other command's state: exactly as preloaded
+    assert r.read_word(o_cnt) == 8, f"{which} clobbered the {other} count word"
+    assert r.read_word(o_flag) == 1, f"{which} clobbered the {other} truncated flag"
+    assert _table_roms(r, o_tab, 8) == stale_other, f"{which} clobbered the {other} table"
+    # this command's own state, in memory
+    assert r.read_word(cnt) == 1, f"{which} did not count in its own count word"
+    assert r.read_word(flag) == 0, f"{which} did not clear its own truncated flag"
+    assert _table_roms(r, tab, 1) == [dev.rom], f"{which} did not store into its own table"
+    assert r.ow.errors == []
+
+
+@pytest.mark.slow   # ~40 s (8 real ALARM SEARCH passes); test_iss_search_table_exactly_full_is_not_truncated
+                    # is its cheap per-push twin
+def test_iss_alarm_search_exactly_capacity_not_truncated(fw_words):
+    """Exactly 8 alarmed devices (on a bus of 10, so 2 devices that must
+    not answer): ALARMTAB is full but nothing was dropped, so NALARM = 8,
+    TRUNC_ALARM = 0, and the table holds exactly the alarmed ROMs. Twin of
+    test_iss_search_enumerates_every_device[8]."""
+    devs = _family_set(10)
+    alarmed = [d for i, d in enumerate(devs) if i not in (3, 7)]
+    for d in alarmed:
+        d.alarm_active = True
+    r = Rig(fw_words, devs)
+    r.push(0x03)
+    (n,) = r.pop_n(1, max_cycles=60_000_000)
+    assert n == 8, n
+    (trunc,) = r.pop_n(1, max_cycles=60_000_000)
+    assert trunc == 0, trunc
+    words = r.pop_n(2 * 8, max_cycles=60_000_000)
+    found = {_rom_bytes(words[2 * i], words[2 * i + 1]) for i in range(8)}
+    assert found == {d.rom for d in alarmed}         # all 8 alarmed, and none of the 2 quiet ones
+    assert r.read_word(NALARM) == 8
+    assert r.read_word(TRUNC_ALARM) == 0
+    assert [r.read_word(ALARMTAB + 4 * i) for i in range(16)] == words
+    assert (r.read_word(NDEV), r.read_word(TRUNC_DEV)) == (0, 0)   # nothing nonzero written there (0 from
+                                                                   # boot; the stale-results test covers the rest)
     r.push(0x01)
     assert r.pop_n(1) == [0]
     assert r.ow.errors == []
@@ -497,6 +798,47 @@ def test_iss_alarm_search_drops_crc_faulted_rom_bad_sorts_first(fw_words):
     assert trunc == 0, trunc
     lo, hi = r.pop_n(2, max_cycles=30_000_000)
     assert _rom_bytes(lo, hi) == good.rom, "the good device was dropped along with the bad one"
+    r.push(0x01)
+    assert r.pop_n(1) == [0]
+    assert r.ow.errors == []
+
+
+def test_iss_search_drops_all_zero_rom(fw_words):
+    """SEARCH ROM must drop an all-zero ROM candidate, just as READ ROM
+    does (test_iss_read_rom_all_zero_rejected). _AllZeroRom (family 0x00
+    plus an all-zero serial and CRC) has CRC-8/MAXIM residue 0 like any
+    all-zero span, so a bare residue test would take it for a good device;
+    ow_crc8_check rejects it explicitly, and ow_search's per-candidate
+    check (srch_bit_end) must inherit that rejection. AN187 takes the
+    forced-0 branch at every new branch point, so the all-zero device is
+    always the FIRST candidate the search finds (pass 1): it must be
+    dropped without ending the enumeration, and the real device behind it
+    (found on pass 2) must still be found. The real device's ROM, 01 5E
+    00 00 00 00 00 00, is as close to all-zero as a valid ROM gets: six of
+    its eight bytes, its CRC byte among them, are 0x00, so a rejection
+    keyed on the CRC byte (or on any other subset of bytes) rather than
+    on every byte being zero drops it too. Checked on the pushed reply AND
+    in NDEV/ROMTAB: only the real device's ROM, no all-zero entry."""
+    zero = _AllZeroRom(bytes(6))
+    real = RomOnlyModel(bytes([0x5E, 0, 0, 0, 0, 0]))
+    assert zero.rom == bytes(8)
+    assert dallas_crc8(zero.rom) == 0             # the residue a bare CRC test would accept
+    assert real.rom == bytes([0x01, 0x5E, 0, 0, 0, 0, 0, 0]) and dallas_crc8(real.rom) == 0
+    r = Rig(fw_words, [zero, real])
+    r.push(0x02)
+    (ndev,) = r.pop_n(1, max_cycles=30_000_000)
+    assert ndev == 1, f"ndev={ndev}, want 1 (2: all-zero ROM counted; 0: real ROM dropped)"
+    (trunc,) = r.pop_n(1, max_cycles=30_000_000)
+    assert trunc == 0, trunc
+    lo, hi = r.pop_n(2, max_cycles=30_000_000)
+    assert _rom_bytes(lo, hi) == real.rom, _rom_bytes(lo, hi).hex()
+    # NDEV/ROMTAB in memory agree with the reply: exactly the real ROM.
+    assert r.read_word(NDEV) == 1
+    stored = [_rom_bytes(r.read_word(ROMTAB + 8 * i), r.read_word(ROMTAB + 8 * i + 4))
+              for i in range(r.read_word(NDEV))]
+    assert stored == [real.rom], [s.hex() for s in stored]
+    assert r.read_word(TRUNC_DEV) == 0
+    # the bus (and this thread's state) is still healthy afterward
     r.push(0x01)
     assert r.pop_n(1) == [0]
     assert r.ow.errors == []
@@ -724,6 +1066,78 @@ def test_iss_temp_all_family_28_only(fw_words):
             raw = sp0 & 0xFFFF
             signed = raw - 0x10000 if raw & 0x8000 else raw
             assert signed / 16.0 == dev.temperature_c
+    assert r.ow.errors == []
+
+
+# Per push: "preload" (ROMTAB/NDEV written straight into data memory, see
+# below); the real-SEARCH variant costs ~9 s more and is on demand -- the
+# SEARCH -> TEMP_ALL hand-off itself is already covered per push by
+# test_iss_temp_all_family_28_only.
+@pytest.mark.parametrize("populate", _per_push(["preload", "search"], {"preload"}))
+def test_iss_temp_all_all_zero_scratchpad_rejected(fw_words, populate):
+    """TEMP_ALL must report status 1 (CRC bad) for a family-0x28 device
+    whose READ SCRATCHPAD reply is all zeros -- CRC-8/MAXIM residue 0 like
+    any all-zero span, never real data (test_iss_readsp_all_zero_rejected
+    pins the same rule through READSP_ONE) -- while the normal DS18B20
+    beside it still reads status 0 with its exact scratchpad and
+    temperature. That normal device reads 0.0 C with TL=10, so its real
+    scratchpad, 00 00 4B 0A 7F FF 0C 10 00, starts with two 0x00
+    temperature bytes and ends with a 0x00 CRC byte: a rejection keyed on
+    the temperature bytes or the CRC byte rather than on every byte being
+    zero marks it bad too. The all-zero device is FIRST in ROMTAB (preloaded
+    there; SEARCH's AN187 order puts it there too, and the test checks
+    that): an implementation that gave up on the first bad device would
+    then lose the good one behind it too.
+
+    "preload" (per push): after the firmware has booted, ROMTAB/NDEV are
+    written directly with Machine.write_word (the documented ROMTAB layout:
+    8 bytes per device, ROM bytes 0-3 then 4-7 as little-endian words),
+    instead of paying ~9 s for a real SEARCH; "search" (on demand)
+    populates them with a real SEARCH ROM. Either way RESULTS' status words
+    are poisoned first, so a slot TEMP_ALL never wrote cannot pass as
+    status 0/1 by accident."""
+    zero = _AllZeroScratchpadDs18b20(bytes([2, 0, 0, 0, 0, 2]), temperature_c=85.0, convert_cycles=200)
+    good = Ds18b20Model(bytes([1, 0, 0, 0, 0, 1]), temperature_c=0.0, tl=10, convert_cycles=200)
+    assert zero.scratchpad == bytes(9) and dallas_crc8(zero.scratchpad) == 0
+    assert good.scratchpad == bytes.fromhex("00004b0a7fff0c1000")   # valid: residue 0, CRC byte 0x00
+    r = Rig(fw_words, [zero, good])
+    if populate == "search":
+        r.push(0x02)
+        (n,) = r.pop_n(1, max_cycles=30_000_000)
+        assert n == 2, n
+        r.pop_n(1 + 2 * n, max_cycles=30_000_000)     # truncated flag + the ROM words
+    else:
+        _wait_parked(r)
+        r.m.write_word(NDEV, 2)
+        for i, dev in enumerate((zero, good)):
+            lo, hi = _rom_words(dev)
+            r.m.write_word(ROMTAB + 8 * i, lo)
+            r.m.write_word(ROMTAB + 8 * i + 4, hi)
+    # all-zero device first, in both modes (see the docstring)
+    assert _rom_bytes(r.read_word(ROMTAB), r.read_word(ROMTAB + 4)) == zero.rom
+    for i in range(2):
+        r.m.write_word(RESULTS + 16 * i, 0xDEADBEEF)  # status words: poison
+    r.push(0x08)                                       # TEMP_ALL
+    (nres,) = r.pop_n(1, max_cycles=10_000_000)
+    assert nres == 2, nres
+    by_rom = {zero.rom: zero, good.rom: good}
+    seen = set()
+    for i in range(2):
+        rom = _rom_bytes(r.read_word(ROMTAB + 8 * i), r.read_word(ROMTAB + 8 * i + 4))
+        dev = by_rom[rom]
+        seen.add(rom)
+        status = r.read_word(RESULTS + 16 * i)
+        if dev is zero:
+            assert status == 1, f"all-zero scratchpad: status {status:#x}, want 1 (CRC bad)"
+        else:
+            assert status == 0, f"normal DS18B20: status {status:#x}, want 0"
+            sp = [r.read_word(RESULTS + 16 * i + 4 * k) for k in (1, 2, 3)]
+            got = _rom_bytes(sp[0], sp[1]) + bytes([sp[2] & 0xFF])
+            assert got == good.scratchpad, got.hex()
+            raw = sp[0] & 0xFFFF
+            signed = raw - 0x10000 if raw & 0x8000 else raw
+            assert signed / 16.0 == good.temperature_c
+    assert seen == {zero.rom, good.rom}
     assert r.ow.errors == []
 
 
