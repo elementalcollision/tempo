@@ -136,9 +136,10 @@ protocol-aware trigger or a logic analyser without any new hardware.
 
 ## 10. Stretch-protocol patterns
 
-Four more protocols (`usb_ls_device.s`, `eth10_tx.s`/`eth10_rx.s`,
-`jtag_probe.s`, `swd_probe.s`) reuse everything above; these are the new
-patterns worth carrying into the next one.
+Seven more protocols (`usb_ls_device.s`, `eth10_tx.s`/`eth10_rx.s`,
+`jtag_probe.s`, `swd_probe.s`, `ps2_keyboard.s`, `onewire_master.s`,
+`can_node.s`) reuse everything above; these are the new patterns worth
+carrying into the next one.
 
 **USB.** A device's responses are fixed at build time (the descriptors do
 not depend on anything the host sends), so `tools/tempo/usb_pktgen.py`
@@ -225,3 +226,86 @@ still landing correctly; `LATE` and "returns wrong data" are two different
 thresholds, and the gap between them shrinks as the loop's own per-bit cost
 grows relative to the period — measure both directly rather than trusting
 whichever one happens to still "work".
+
+**PS/2.** The device (not the host) drives the clock in both directions
+(IBM PS/2 Hardware Interface Technical Reference, "Signals": open
+collector, pulled up externally), so `ps2_keyboard.s` is a device
+emulation, not a master: every bit period is a plain timed `OUTTB`/
+`SETPT`/`CLRPT` sequence, same as SWD's bit-bang, but the thing being
+timed is the firmware's own clock, not a sampling window on someone
+else's. Host contention (an 8042-style inhibit, held-low CLK) is only
+ever visible while the device has released CLK, so the firmware checks
+for it with plain `INT` at two fixed points per bit — `CHK_PRE` cycles
+before each fall it is about to drive, `CHK_REL` cycles after each
+release — rather than a `WATCH`, which would trigger on the device's own
+edges as readily as the host's. That check necessarily happens some
+cycles before the fall it guards, not at the fall itself, so a host
+inhibit landing in that gap is not always distinguishable from one a few
+cycles earlier that *is* still a genuine abort (`ps2_keyboard.s`'s own
+"Known limitation" header comment measures the window). Receive-direction
+framing (`rx_byte`/`rb_bit`) needs no `WATCH` either, unlike `eth10_rx.s`'s
+Manchester anchor: a request-to-send (CLK high, DATA low) only ever
+follows the device's own idle-loop poll, which IBM allows to run as
+infrequently as every 10 ms, so the plain `inp` the loop already does on
+every pass is confirmation enough — there is no cycle-exact edge to
+anchor on the way there is for a frame preamble.
+
+**1-Wire.** Every slot is two queued edges (`CLRPT` at the slot start,
+`SETPT` at the release, same 2-entry timed-output FIFO as every other
+protocol's `OUTT`-style writes), so pulse widths are exact regardless of
+software timing; a read slot samples with `INT` 13 us in (`TM_SAMP`,
+within the datasheet's 15 us read window). Reset and presence are timed
+with the watcher (`WAITE` stamps the release, the presence fall and its
+end), so the presence pulse is measured to the cycle, and the first
+ROM-command slot's floor (`ow_reset`'s `rst_cursor` tail) is the later
+of tRSTH after the release or presence-end plus settle -- a fixed floor
+from the datasheet, not derived from how long the presence pulse itself
+measured. `ow_reset` applies section 1's own rules to itself: it keeps
+its incoming `r3` cursor whenever a previous slot or its own tRSTH tail
+is still ahead of `TIME` (resyncing to `TIME` + 2 us only when the
+cursor is stale, or so far ahead that `TIME` must have wrapped during a
+long host idle), rather than resyncing unconditionally on every call --
+resyncing unconditionally moves the cursor backwards past writes
+already queued whenever `ow_reset` is entered a second time with no
+host round trip (SEARCH's own per-pass loop, TEMP_ALL's per-device
+loop, CONVERT_ONE immediately followed by READSP_ONE), shortening the
+reset pulse and the following tRSTH gap below the datasheet floor. It
+also arms its `W_OW_RISE` release watcher only after `waitt`ing for its
+own low pulse to reach PINS (uio: +3 cycles, ISA.md 4.6): watching
+before that lets a device still releasing the previous read slot's `0`
+bit be read as the reset's own release, and the reset's own fall be
+read as the presence fall. A byte-level routine the host can call at any time
+(`ow_wbyte`/`ow_rbyte`) re-syncs the time cursor whenever it is less
+than 1 us ahead of `TIME`, not only when it is a full slot behind: a
+cursor resync threshold measured in slot widths looks safe but is not,
+since a cursor that is merely a few cycles stale still fires the
+current slot's fall late while keeping its scheduled release, silently
+shrinking a write-0 into a write-1. A routine reached with `call`
+(`JAL r7`, ISA.md) that itself issues a nested `call` -- even to a
+"leaf" that makes no further calls of its own, such as
+`ow_push_status_sp` calling `ow_crc8_check` -- still overwrites r7 the
+way any nested call does, so it has to save and restore r7 (to a free
+slot of scratch memory, since a helper reached by `call` has nowhere
+else to put it) around that call. Whether the callee itself is a leaf
+says nothing about whether the call clobbers the caller's own link
+register. CRC-8/MAXIM runs on the CRC unit (`CRCCFG 7|(1<<8)`,
+`CRCPOLY 0x31`); an all-zero ROM or scratchpad also leaves a zero
+residue, so `ow_crc8_check` rejects it explicitly rather than trusting
+the arithmetic alone.
+
+**CAN.** Every other stretch protocol drives one exclusive line pair;
+`can_node.s`'s bus is a wired-AND of every node's TX pin — TEMPO's own
+transmitted bit and the bus level it reads back on RX can differ any time
+another node is also transmitting, and telling the two apart (arbitration:
+a dominant bit lost to a recessive one is not an error; the reverse is) is
+the whole point of the bit engine, not a fault case bolted on afterward.
+ISO 11898-1's resynchronisation (hard sync on SOF, then per-bit relative to
+the last sampled edge, both limited to the configured SJW) has to run every
+bit even when nothing is wrong, since two independent oscillators drift
+apart on their own; the watcher's edge timestamp (ISA.md 4.6) gives the bit
+engine the one piece of information hard sync and resync both need — when
+the edge actually happened, not just that it happened — without a
+dedicated capture unit. Bit stuffing/destuffing and the CRC-15 (via the
+per-thread CRC unit, `docs/spec/ISA.md`'s CRC ops) both run inline in the
+same per-bit loop that also drives TX and samples RX, the same discipline
+`usb_ls_device.s`'s software NRZI decode uses on its own per-bit loop.

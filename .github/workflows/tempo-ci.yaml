@@ -29,6 +29,25 @@ jobs:
           make -C test COCOTB_TEST_MODULES=test_fw_usb COCOTB_RESULTS_FILE=results_usb.xml
           make -C test COCOTB_TEST_MODULES=test_fw_eth COCOTB_RESULTS_FILE=results_eth.xml
           make -C test COCOTB_TEST_MODULES=test_fw_jtag_swd COCOTB_RESULTS_FILE=results_jtag_swd.xml
+      - name: Stretch firmware tests II (PS/2, CAN)
+        run: |
+          make -C test COCOTB_TEST_MODULES=test_fw_ps2 COCOTB_RESULTS_FILE=results_ps2.xml
+          make -C test COCOTB_TEST_MODULES=test_fw_can COCOTB_RESULTS_FILE=results_can.xml
+      - name: Stretch firmware tests III (1-Wire)
+        # 1-Wire is by far the slowest module here (RTL cocotb runs it at
+        # only about 11-16k cycles/s, test_fw_onewire.py's own module
+        # docstring; a SEARCH pass alone is ~750k cycles): the full 10-test
+        # module takes well over 10 minutes even on a fast local machine,
+        # so CI runs a 3-test subset (one test per code path family:
+        # reset/presence, SEARCH, and the CONVERT T + READSP_ONE composed
+        # transaction) with COCOTB_TESTCASE, not a comma-separated
+        # COCOTB_TEST_FILTER (cocotb 2.0.1 treats that as one regex and
+        # matches nothing) -- the same subset test_fw_onewire.py's own
+        # module docstring documents running locally at GATES=yes (this
+        # workflow has no GATES=yes step of its own). The full module runs
+        # locally (`make -C test COCOTB_TEST_MODULES=test_fw_onewire`),
+        # which its own module docstring also documents.
+        run: make -C test COCOTB_TEST_MODULES=test_fw_onewire NO_DUMP=yes COCOTB_TESTCASE=test_fw_onewire_reset_presence,test_fw_onewire_search_two_devices,test_fw_onewire_convert_and_readsp COCOTB_RESULTS_FILE=results_onewire.xml
       - name: Peer-model self-tests (no simulator)
         run: python -m pytest test/tempo_tb/tests -q
       - name: Upload results

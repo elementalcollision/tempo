@@ -6,8 +6,9 @@ TEMPO is a general-purpose **protocol emulator**: a small 32-bit CPU whose
 instruction set is built for reading pins, writing pins and hitting timing
 exactly, so that UART, SPI, I2C (and, demonstrated in simulation as stretch
 goals, a low-speed USB device that enumerates against a USB host model, a
-10BASE-T Ethernet transmitter and receiver, and a JTAG/SWD debug probe) are
-implemented in firmware loaded after fabrication.
+10BASE-T Ethernet transmitter and receiver, a JTAG/SWD debug probe, a PS/2
+keyboard device, a 1-Wire bus master and a CAN 2.0A node) are implemented
+in firmware loaded after fabrication.
 
 ![Block diagram of TEMPO: two hardware threads and the core's unit bus fan
 out to the TIME/pin unit (tempo_tio), two serializer units, a per-thread
@@ -75,8 +76,9 @@ bidirectional pins, pin-space 0-7).](tempo_pinout.png)
    little-endian words), write CSR 2 (`CTRL`) with bit 0 set to run thread
    0, poll CSR 3 (`STATUS`) for `halted`, read CSR 6 for the exit code.
 4. The repository ships firmware for UART TX/RX, SPI master/slave, I2C
-   master, a USB low-speed device, 10BASE-T transmit/receive and JTAG/SWD
-   debug probes (`fw/`), an assembler and cycle-accurate simulator
+   master, a USB low-speed device, 10BASE-T transmit/receive, JTAG/SWD
+   debug probes, a PS/2 keyboard device, a 1-Wire bus master and a CAN
+   2.0A node (`fw/`), an assembler and cycle-accurate simulator
    (`tools/tempo/`), and a MicroPython host driver for the TT demo board.
    A UART echo at 115200 baud on pins 10 (TX) and 19 (RX) is the quickest
    demo: load `fw/examples/uart_echo.bin`, run, and type into a terminal.
@@ -85,5 +87,8 @@ bidirectional pins, pin-space 0-7).](tempo_pinout.png)
 
 None required. Any 3.3 V logic device to talk to (a USB-UART adapter, an
 SPI flash, an I2C sensor) connects directly to the Pmod pins. Open-drain
-buses (I2C) need external pull-ups. For USB low-speed and 10BASE-T
-experiments external termination/level circuitry is required.
+buses (I2C, 1-Wire) need external pull-ups (the DS18B20 datasheet uses
+5 kOhm). A PS/2 host pulls CLK and DATA up to 5 V, so each line needs a
+bidirectional open-drain level shifter; CAN needs an external
+transceiver (TX on uio[0], RX on ui_in[3]). For USB low-speed and
+10BASE-T experiments external termination/level circuitry is required.

@@ -12,7 +12,7 @@ reference models.
 | L0 Lint | every RTL file | `verilator --lint-only -Wall`, yosys `read_verilog` | `make lint` |
 | L1 Unit | each module in isolation | cocotb directed + constrained-random | `test/unit/<module>/` |
 | L2 Core co-sim | `tempo_core` + generic memory vs. Python ISS | random instruction streams (ALU/branch/memory subset), lock-step compare of PC, regs, memory after each retired instruction; thread-isolation check by running the same program on thread 0 with thread 1 idle vs. busy | `test/cosim/` |
-| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, I2C slave (with clock stretching), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`) | `test/system/` |
+| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, I2C slave (with clock stretching), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`) | `test/system/` |
 | L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
 | L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile); the flops are X-initialised during reset and the cell models get a 50 ps clock-to-Q (test/README.md) |
 | L5b Independent LVS | the sign-off GDS against its own DEF, netlist and LEF, with an extractor independent of LibreLane's Magic/Netgen | RETRACE (`github.com/elementalcollision/retrace`, pinned commit): placements, net partition vs DEF and vs `nl.v`, pin names and pin geometry vs LEF, electrical sanity (one driver per net; every POWER pin on one net and every GROUND pin on another), cell geometry vs the PDK, and a second (KLayout) extractor; six faults planted in a copy of the GDS (via open, mirrored cell, Metal2 bridge, swapped SRAM labels, VDD-VSS short, rail cut off from the grid) must each be reported where they were planted | `.github/workflows/lvs.yaml`, called by `gds.yaml` after the gds job; runnable by hand against an earlier run; on failure it draws the findings on the die (`lvs_where.png`); a manual run with `drill` plants the six faults and draws them |
@@ -343,7 +343,19 @@ handshake, the last two composed into `control_read_r`/
 2.0 10.2.6) — see `docs/USB_BRINGUP.md` for what each one caught),
 `eth10.py` (a 10BASE-T monitor, NLP driver, Manchester frame transmitter and
 link-integrity reference), `jtag.py` (an IEEE 1149.1 TAP chain), `swd.py`
-(an ADIv5 SW-DP with WAIT/FAULT/parity handling). Each model records a
+(an ADIv5 SW-DP with WAIT/FAULT/parity handling), `ps2.py` (a PS/2
+keyboard-controller host: both link directions, the IBM PS/2 Hardware
+Interface Technical Reference's own timing windows T1-T5 checked
+bit-by-bit, host inhibit/abort handling), `onewire.py` (a wired-AND
+1-Wire bus of DS18B20-style and ROM-only devices from the DS18B20
+datasheet and Maxim AN187: reset/presence timing including tRSTH,
+write/read-slot timing, CRC-8/MAXIM on ROM and scratchpad data,
+all-zero-data rejection, SEARCH ROM/ALARM SEARCH device enumeration up
+to 8 devices, and a recorded `errors` list of every master-timing
+violation seen), `can.py` (a CAN node and bus:
+ISO 11898-1 bit timing with hard sync and SJW-limited resynchronisation,
+stuffing/destuffing, CRC-15, bitwise arbitration, ACK/error/overload
+frames, an injectable oscillator offset per node). Each model records a
 timeline that the tests turn into ASCII waveforms
 (`test/tempo_tb/ascii_wave.py`) and diff against golden files
 (`test/system/expect/*.txt`) — "expect tests" in the Hardcaml spirit.
@@ -351,15 +363,22 @@ Negative tests exercise each protocol's own error paths against the RTL
 (a bad CRC5/CRC16 or a stuffing violation silently dropped in
 `test_fw_usb_negative`; DAPABORT/RESEND and bad-parity recovery in
 `test_fw_jtag_swd`'s SWD tests; a corrupted-FCS frame in
-`test_fw_eth10_rx_frame`), and at gate level (`GATES=yes`, the
+`test_fw_eth10_rx_frame`; a CRC-faulted or all-zero ROM/scratchpad, an
+absent device and an out-of-spec presence pulse in `test_fw_onewire`),
+and at gate level (`GATES=yes`, the
 `v0.3-signoff` netlist) against `test/gate_level_netlist.v`:
 `test_fw_usb` 10/10 (the original 4 plus the robustness-round and
 post-round acceptance tests, `docs/USB_BRINGUP.md`; needs `NO_DUMP=yes`
 too, test/Makefile's own note), `test_fw_eth` 6/6, `test_fw_jtag_swd`
-13/13.
+13/13, `test_fw_ps2` 3/3, `test_fw_onewire` 3 of 10
+(`test_fw_onewire_reset_presence`, `test_fw_onewire_search_two_devices`,
+`test_fw_onewire_convert_and_readsp` — `COCOTB_TESTCASE`, not a
+comma-separated `COCOTB_TEST_FILTER`, since cocotb 2.0.1 treats that as
+one regex), `test_fw_can` 9/9 (the PS/2, 1-Wire and CAN gate-level runs
+also need `NO_DUMP=yes`).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(517 tests total), independent of cocotb or Icarus: USB CRC5/CRC16
+(718 tests total), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
 regenerate-and-decode check of every precomputed USB packet record
 (`tools/tempo/usb_pktgen.py`) against `usb_ls_device.s`'s own literals,
@@ -377,6 +396,40 @@ DPIDR-first after line reset; and the existing UART/SPI/I2C and 10BASE-T
 simulator) is the wider robustness-round acceptance sweep the RTL/GL
 `test_fw_usb` cases above are representative samples of — see
 `docs/USB_BRINGUP.md` for the measured margins it and the RTL tests found.
+`test_ps2_iss.py`, `test_onewire_iss.py` and `test_can_iss.py` follow the
+same pattern for `ps2_keyboard.s`, `onewire_master.s` and `can_node.s`:
+the RTL-facing peer model driven against `tools/tempo/iss.py` through a
+small pinbus adapter instead of cocotb, orders of magnitude faster than
+RTL simulation (1-Wire alone is otherwise ~11-16k cycles/s,
+`test_fw_onewire`'s own module docstring), so each sweeps parameter and
+timing corners the RTL suite's real-time budget does not reach — 19
+PS/2 cases (parametrised bit-timing corners, host-command and
+error-path coverage, pinned host-inhibit-race and T5-timing-violation
+negatives, and F5/F6 resetting the recorded scan-code set and
+typematic value to their power-on defaults), 123 1-Wire cases
+(device-count and family-mix sweeps for SEARCH/ALARM SEARCH up to 8
+devices including the CRC-faulted-candidate-sorts-first regression,
+reset/presence duration and delay boundaries, the tRSTH
+release-to-first-slot floor, CRC-faulted and all-zero ROM/scratchpad
+rejection, READSP_ONE's post-fix recovery, CONVERT_ALL's wrap-safe
+timeout across the `TIME` 0x80000000 boundary, a 0-300 us host-delay
+sweep over SKIP_ROM/WRITE_BYTE/READ_BYTE checked byte for byte through
+the scratchpad, and a RESET-after-READ_BYTE sweep over 0-60 us host
+delays x 15/30/45 us device holds — the regression coverage for all
+five firmware fixes `docs/STATUS.md` lists, including `ow_reset`'s own
+time cursor and release-watcher fixes), and 10 CAN
+cases (500 kbit/s against one or two independent peers at +/-0.8% and
++/-1.1% oscillator offset, inside ISO 11898-1's 1.18% bound for this bit
+timing, checking every frame's data content in both directions, each
+frame delivered exactly once, plus every DLC 0-8 with
+random data across several seeds, checked byte for byte through the RX
+mailbox -- the regression test for the h_dlast/h_d0/h_d1
+data-realignment fix; plus a 4-case sweep at the two-peer, opposite-sign
++/-1.1% corner with more traffic (nframes=20) and fixed integer data
+seeds, pinning that corner's transient peer crc/form_eof errors and
+their recovery -- see the CAN limit below). All three stay on
+`test_fw_ps2`/`test_fw_onewire`/`test_fw_can` (RTL, and
+`GATES=yes NO_DUMP=yes` the `v0.3-signoff` netlist) as the sign-off gate.
 
 Documented protocol-firmware limits, each pinned by its own test rather
 than left as an assumption: USB meets USB 2.0 7.1.18.1's inter-packet
@@ -448,6 +501,23 @@ smallest even P measured fully `LATE`-free on every transaction type —
 after an earlier round found P=22 already tripping `LATE` on writes and
 P=18 silently returning wrong data with `ACK` still `OK`
 (`test_fw_swd_p24_floor`, `test_fw_swd_p22_below_floor`).
+CAN's two-peer, opposite-sign +/-1.1% oscillator-offset corner is inside
+ISO 11898-1's oscillator tolerance for P500's bit timing (NBT 10 TQ,
+PS1 = PS2 = SJW = 3 TQ: min(PS1, PS2) / (2 (13 NBT - PS2)) = 3/254 =
+1.18%), but close enough to the peer model's own limit that over enough
+traffic (nframes=20) the +1.1% peer occasionally mis-samples a frame
+the -1.1% peer is transmitting and logs `crc`; its error flag starts in
+the end of frame, so the transmitting peer logs `form_eof` and TEMPO
+counts one hardware FORM error. TEMPO samples that frame correctly (its
+CRC counter stays 0) and the peer's automatic retransmission delivers it
+exactly once
+(`test_iss_can_p500_two_pm1pt1pct_corner_transient_errors_still_recover`,
+fixed integer seeds). The two peer models alone, with no TEMPO on the
+bus, show the same onset: no errors at +/-1.0%, and on some seeds at
++/-1.1% the same p0 CRC mis-sample (seen as `ack`/`form_ackdelim`,
+since no third node ACKs), every frame still delivered exactly once
+(`test_can_model.py`'s
+`test_p500_two_peers_alone_error_onset_between_1pct_and_1pt1pct`).
 
 **Verification finding.** An early diagnosis of the USB firmware's
 "GET_DESCRIPTOR does not complete end to end" symptom attributed it to a

@@ -145,10 +145,16 @@ S2. 10BASE-T Ethernet transmit (Manchester, 10 Mb/s) of a fixed UDP frame
     `test/system/test_fw_eth.py`).
 S3. JTAG/SWD probe, PS/2, WS2812, 1-Wire, CAN bit timing — each as a firmware
     example with a peer model.
-    **Status: partly done** — JTAG and SWD (`fw/examples/jtag_probe.s`/
-    `swd_probe.s`, `test/system/test_fw_jtag_swd.py`) and WS2812
-    (`fw/examples/ws2812.s`) are done; PS/2, 1-Wire and CAN bit timing are
-    still open.
+    **Status: done in simulation** — JTAG and SWD
+    (`fw/examples/jtag_probe.s`/`swd_probe.s`,
+    `test/system/test_fw_jtag_swd.py`), WS2812 (`fw/examples/ws2812.s`),
+    PS/2 as a keyboard device (`fw/examples/ps2_keyboard.s`,
+    `test/system/test_fw_ps2.py`), 1-Wire as a bus master for
+    DS18B20-class devices (`fw/examples/onewire_master.s`,
+    `test/system/test_fw_onewire.py`) and CAN bit timing as a CAN 2.0A
+    node (`fw/examples/can_node.s`, `test/system/test_fw_can.py`), each
+    against an independent Python peer model; none has been tried on
+    real hardware.
 S4. Logic-analyzer mode: stream timestamped edges to the host FIFO.
 S5. 4 hardware threads and/or 8 KB SRAM if area permits after first P&R.
 

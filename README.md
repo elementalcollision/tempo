@@ -6,7 +6,8 @@ TEMPO is an entry for the [Jane Street Protocol Emulator ASIC Competition](https
 an open-source, general-purpose protocol emulator on IHP's 130 nm SG13CMOS5L
 process through Tiny Tapeout (6x4 tiles, ~0.9 mm²). UART, SPI and I2C are
 firmware; so, demonstrated in simulation as stretch goals, are a USB 1.1
-low-speed device, a 10BASE-T transmitter/receiver and a JTAG/SWD debug probe.
+low-speed device, a 10BASE-T transmitter/receiver, a JTAG/SWD debug probe, a
+PS/2 keyboard device, a 1-Wire bus master and a CAN 2.0A node.
 The hardware only knows about pins, time and bits.
 
 ## Status
@@ -89,9 +90,9 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `docs/info.md` | the Tiny Tapeout datasheet source (how it works, how to test), with the images above |
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 driver |
-| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive, JTAG and SWD debug-probe masters |
-| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 29 more (10 USB, 6 10BASE-T, 13 JTAG/SWD) against their own peer models, 517 simulator-free peer-model self-tests (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`), ISS-vs-RTL co-simulation |
-| `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD — each with its own self-test file in `test/tempo_tb/tests/` |
+| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive, JTAG and SWD debug-probe masters, PS/2 keyboard device, 1-Wire bus master, CAN 2.0A node |
+| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 51 more (10 USB, 6 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN) against their own peer models, 718 simulator-free peer-model self-tests (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire and CAN sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`), ISS-vs-RTL co-simulation |
+| `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD, PS/2 (`ps2.py`), 1-Wire (`onewire.py`), CAN (`can.py`) — each with its own self-test file in `test/tempo_tb/tests/` |
 | `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
 | `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
 | `scripts/layout_check/` | netlist-equivalence and GDS-hash-normalisation checks used to verify LibreLane flow-variant candidates against the current signoff |
@@ -140,14 +141,21 @@ green end to end. Two notes for anyone reusing the configuration: LibreLane
 (upstream issue librelane#1039), and Magic's cmos5l DRC deck is switched off
 in favour of the KLayout foundry DRC that the precheck runs.
 
-The three stretch protocols (PRD S1-S3) get the same treatment as UART/SPI/
+The six stretch protocols (PRD S1-S3) get the same treatment as UART/SPI/
 I2C. `usb.py` (written from USB 2.0), `eth10.py` (IEEE 802.3-2008 clause 14),
-`jtag.py` (IEEE 1149.1) and `swd.py` (ADIv5) are independent Python peer
-models, not derived from the firmware, each with its own negative tests — a
-bad CRC5/CRC16 or a stuffing violation for USB, a corrupted FCS for Ethernet,
-DAPABORT/RESEND and bad-parity recovery for SWD — run against the RTL and,
-like every other protocol test, against the `v0.3-signoff` gate-level
-netlist (`test_fw_usb` 10/10, `test_fw_eth` 6/6, `test_fw_jtag_swd` 13/13). USB's
+`jtag.py` (IEEE 1149.1), `swd.py` (ADIv5), `ps2.py` (the IBM PS/2 Hardware
+Interface Technical Reference), `onewire.py` (the DS18B20 datasheet and
+Maxim AN187) and `can.py` (ISO 11898-1) are independent
+Python peer models, not derived from the firmware, each with its own
+negative tests — a bad CRC5/CRC16 or a stuffing violation for USB, a
+corrupted FCS for Ethernet, DAPABORT/RESEND and bad-parity recovery for
+SWD, a host inhibit/abort mid-frame for PS/2, a CRC-faulted or all-zero
+ROM/scratchpad and an out-of-spec presence pulse for 1-Wire, stuff/form/CRC
+bus faults for CAN — run against the RTL and, like every other protocol
+test, against the `v0.3-signoff` gate-level netlist (`test_fw_usb` 10/10,
+`test_fw_eth` 6/6, `test_fw_jtag_swd` 13/13, `test_fw_ps2` 3/3,
+`test_fw_onewire` 10/10 (3 of them also at `GATES=yes`, selected with
+`COCOTB_TESTCASE`), `test_fw_can` 9/9). USB's
 own `ImpairedHost` (`test/tempo_tb/models/usb.py`) adds real-bus impairments
 — SOP distortion, edge jitter, EOP dribble, D-/D+ skew, glitches (between
 packets, or, via `sync_glitch`, inside a packet's own SYNC field),
@@ -210,13 +218,16 @@ protocol firmware and each checked against its own peer model in
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
 python -m pytest tools/tempo/tests -q                    # toolchain (1254 tests)
-python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (517 tests)
+python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (718 tests)
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # UART/SPI/I2C firmware vs. protocol peer models (11 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_usb             # USB 1.1 low-speed device, stretch (10 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_eth             # 10BASE-T transmit/receive, stretch (6 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_jtag_swd        # JTAG + SWD debug probes, stretch (13 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_ps2             # PS/2 keyboard device, stretch (3 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_onewire         # 1-Wire bus master, stretch (10 tests, slow: ~11-16k cycles/s)
+make -C test COCOTB_TEST_MODULES=test_fw_can             # CAN 2.0A node, stretch (9 tests)
 make -C test COCOTB_TEST_MODULES=cosim.test_cosim        # ISS-vs-RTL co-simulation (COSIM_SEEDS, COSIM_OPS)
 python -m lanes.run --seeds 1-10000 --lanes 4096         # lane-parallel ISS-vs-netlist co-simulation, at scale
 (cd formal/isa && sby -f isa.sby bmc cover cost)         # formal ISA checks (OSS CAD Suite)
