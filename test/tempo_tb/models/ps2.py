@@ -78,7 +78,7 @@ class Ps2HostModel:
 
     def stop(self) -> None:
         if self._monitor_task is not None:
-            self._monitor_task.kill()
+            self._monitor_task.cancel()
             self._monitor_task = None
 
     # ------------------------------------------------------------ small helpers

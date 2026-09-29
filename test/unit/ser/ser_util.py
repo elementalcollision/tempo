@@ -310,7 +310,7 @@ class Monitor:
 
     def stop(self):
         if self._task is not None:
-            self._task.kill()
+            self._task.cancel()
             self._task = None
 
     def since(self, t0):

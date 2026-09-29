@@ -261,7 +261,7 @@ class Eth10Monitor:
 
     def stop(self) -> None:
         if self._task is not None:
-            self._task.kill()
+            self._task.cancel()
             self._task = None
 
     def nlp_widths(self) -> list[int]:
