@@ -1,0 +1,24 @@
+name: tempo-slow
+# On demand only (Actions tab -> tempo-slow -> Run workflow): the full ISS
+# sweeps in test/tempo_tb/tests, including the cases marked slow that the
+# per-push tempo-ci run skips (test/tempo_tb/tests/conftest.py).
+on: workflow_dispatch
+concurrency:
+  group: tempo-slow-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  slow-sweeps:
+    runs-on: ubuntu-24.04
+    # About 18 minutes on a fast local machine; a run past 90 minutes is hung.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Python deps
+        run: pip install -r test/requirements.txt
+      - name: Peer-model self-tests, full sweeps
+        run: python -m pytest test/tempo_tb/tests -q --runslow

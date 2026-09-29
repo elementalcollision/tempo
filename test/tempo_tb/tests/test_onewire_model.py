@@ -299,6 +299,7 @@ def test_read_rom_corrupted_crc_is_detected():
 # MATCH ROM / SKIP ROM + CONVERT T + READ SCRATCHPAD
 # ---------------------------------------------------------------------
 
+@pytest.mark.slow   # 16 s; the model's MATCH ROM runs per push in test_onewire_iss's composed MATCH_ROM test
 def test_match_rom_selects_only_the_addressed_device():
     a = Ds18b20Model(bytes([1, 1, 1, 1, 1, 1]), temperature_c=10.0)
     b = Ds18b20Model(bytes([2, 2, 2, 2, 2, 2]), temperature_c=20.0)
@@ -381,6 +382,7 @@ def _make_family(n: int, family: int = 0x28) -> list[Ds18b20Model]:
     return devs
 
 
+@pytest.mark.slow   # 53 s; the model's SEARCH runs per push in test_onewire_iss's SEARCH tests
 def test_search_enumerates_every_device_once():
     devs = _make_family(4)
 
@@ -396,6 +398,7 @@ def test_search_enumerates_every_device_once():
     assert bus.errors == []
 
 
+@pytest.mark.slow   # 26 s; same shape runs per push as test_onewire_iss's adjacent-ROM SEARCH test
 def test_search_two_devices_one_bit_apart():
     """A minimal, deliberately adversarial pair whose ROMs differ in only
     the last serial byte -- exercises the AN187 last-discrepancy branch

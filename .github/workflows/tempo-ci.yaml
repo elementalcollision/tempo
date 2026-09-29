@@ -1,8 +1,16 @@
 name: tempo-ci
 on: [push, workflow_dispatch]
+# A newer push to the same ref cancels a run still in progress, so runs for
+# superseded commits don't pile up.
+concurrency:
+  group: tempo-ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   lint-unit-system:
     runs-on: ubuntu-24.04
+    # The RTL firmware steps take about 70 minutes on a hosted runner; a run
+    # past 2 hours is hung, not slow (GitHub's own default is 6 hours).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
         with:
@@ -49,6 +57,8 @@ jobs:
         # which its own module docstring also documents.
         run: make -C test COCOTB_TEST_MODULES=test_fw_onewire NO_DUMP=yes COCOTB_TESTCASE=test_fw_onewire_reset_presence,test_fw_onewire_search_two_devices,test_fw_onewire_convert_and_readsp COCOTB_RESULTS_FILE=results_onewire.xml
       - name: Peer-model self-tests (no simulator)
+        # Representative cases of the long ISS sweeps only; the full sweeps
+        # (marked slow) run on demand in the tempo-slow workflow.
         run: python -m pytest test/tempo_tb/tests -q
       - name: Upload results
         if: always()

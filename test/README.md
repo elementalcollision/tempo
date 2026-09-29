@@ -8,7 +8,7 @@ the full layer map, L0-L6):
 | L3 system tests (cocotb, full chip + SPI host) | `test/system/` | `make -C test` (this directory) |
 | L5 gate-level tests (same system tests, post-synthesis netlist) | `test/system/` | `make -C test GATES=yes` |
 | L1 unit tests (cocotb, one RTL module at a time) | `test/unit/<module>/` | `make unit` (repo root) or `make -C test/unit/<module>` |
-| Harness self-tests (pure Python, no simulator) | `test/tempo_tb/tests/` | `pytest test/tempo_tb/tests` |
+| Harness self-tests (pure Python, no simulator) | `test/tempo_tb/tests/` | `pytest test/tempo_tb/tests` (add `--runslow` for the on-demand sweeps) |
 
 ## Setup
 
@@ -139,8 +139,18 @@ the ISS, and the outcomes of the conditional and blocking instructions.
 ## Running the harness self-tests (no simulator)
 
 ```bash
-pytest test/tempo_tb/tests
+pytest test/tempo_tb/tests              # the per-push set (what tempo-ci runs)
+pytest test/tempo_tb/tests --runslow    # plus the on-demand sweep cases (or TEMPO_RUN_SLOW=1)
 ```
+
+Cases marked `@pytest.mark.slow` are the long ISS sweep points: the 1-Wire
+host-delay, reset-after-read and SEARCH device-count sweeps, the
+temperature round-trip values, and the largest 1-Wire model SEARCH/MATCH
+ROM runs. Each sweep keeps representative cases in the per-push set,
+chosen so the per-push run still fails against every 1-Wire firmware
+defect fixed so far when that defect is put back (`test_onewire_iss.py`'s
+`_per_push`). The rest run with `--runslow` locally and in the manual
+`tempo-slow` CI workflow (`test/tempo_tb/tests/conftest.py`).
 
 These validate `test/tempo_tb/ascii_wave.py` (golden-file rendering) and
 the independent protocol peer models (`test/tempo_tb/models/{uart,spi,i2c}.py`)

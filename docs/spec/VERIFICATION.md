@@ -378,7 +378,9 @@ one regex), `test_fw_can` 9/9 (the PS/2, 1-Wire and CAN gate-level runs
 also need `NO_DUMP=yes`).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(718 tests total), independent of cocotb or Icarus: USB CRC5/CRC16
+(718 tests total; every push runs 633 of them, and the 85 on-demand
+sweep cases marked slow run with `--runslow` or the manual `tempo-slow`
+workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
 regenerate-and-decode check of every precomputed USB packet record
 (`tools/tempo/usb_pktgen.py`) against `usb_ls_device.s`'s own literals,

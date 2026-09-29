@@ -163,6 +163,16 @@ def fw_words():
     return tasm.assemble_file(str(FW_PATH))
 
 
+def _per_push(values, keep):
+    """Parametrize `values`: the ones in `keep` run on every push, the rest
+    are on-demand sweep points (marked slow, conftest.py). Each keep set is
+    chosen so the per-push run still fails against every fixed firmware
+    defect reinstated as a mutant (the fix's own regression case)."""
+    return [v if v in keep else
+            pytest.param(*(v if isinstance(v, tuple) else (v,)), marks=pytest.mark.slow)
+            for v in values]
+
+
 # ---------------------------------------------------------------------
 # harness smoke test
 # ---------------------------------------------------------------------
@@ -264,7 +274,9 @@ def _family_set(n: int, base_family: int = 0x28) -> list[Ds18b20Model]:
             for i in range(n)]
 
 
-@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 7, 8])
+# Per push: n=1 (every SEARCH-path defect is also caught by the per-push
+# adjacent-ROM, truncation and CRC-drop tests); n=2..8 on demand.
+@pytest.mark.parametrize("n", _per_push([1, 2, 3, 4, 5, 6, 7, 8], {1}))
 def test_iss_search_enumerates_every_device(fw_words, n):
     devs = _family_set(n)
     r = Rig(fw_words, devs)
@@ -281,6 +293,7 @@ def test_iss_search_enumerates_every_device(fw_words, n):
     assert r.ow.errors == []
 
 
+@pytest.mark.slow   # 18 s; SEARCH itself is family-agnostic and covered per push
 def test_iss_search_mixed_families(fw_words):
     devs = [
         Ds18b20Model(bytes([1, 0, 0, 0, 0, 1]), temperature_c=21.0),
@@ -364,6 +377,7 @@ def test_iss_alarm_search_finds_only_alarmed(fw_words):
     assert r.ow.errors == []
 
 
+@pytest.mark.slow   # 39 s; the shared 8-entry bound is caught per push by the SEARCH twin
 def test_iss_alarm_search_truncates_past_capacity(fw_words):
     """9 alarmed devices: ALARMTAB/NALARM hold only the first 8, the 9th
     is never stored, and truncated=1 is reported (the finding this pins:
@@ -516,7 +530,7 @@ def test_iss_readsp_one_recovers_after_crc_bad_scratchpad(fw_words):
 # after the reset's own release, regardless of when presence resolves.
 # ---------------------------------------------------------------------
 
-@pytest.mark.parametrize("delay_us,dur_us", [(15, 60), (60, 240)])
+@pytest.mark.parametrize("delay_us,dur_us", _per_push([(15, 60), (60, 240)], {(15, 60)}))
 def test_iss_reset_trsth_release_to_first_slot_floor(fw_words, delay_us, dur_us):
     """Before the fix, the first ROM-command slot started only TM_RSTH
     (15 us) after presence resolved -- 90-315 us after the reset's own
@@ -627,7 +641,7 @@ def test_iss_reset_presence_duration_above_240us_still_accepted(fw_words):
 # CONVERT T / READ SCRATCHPAD, per device, and the TEMP_ALL sweep
 # ---------------------------------------------------------------------
 
-@pytest.mark.parametrize("temp_c", [25.0625, -10.5, 0.0, -0.0625, 85.0, -55.0])
+@pytest.mark.parametrize("temp_c", _per_push([25.0625, -10.5, 0.0, -0.0625, 85.0, -55.0], {-55.0}))
 def test_iss_convert_and_readsp_temperature_roundtrip(fw_words, temp_c):
     dev = Ds18b20Model(bytes(range(1, 7)), temperature_c=temp_c, convert_cycles=300)
     r = Rig(fw_words, [dev])
@@ -785,9 +799,9 @@ def test_iss_cnt_resync_quiet_on_back_to_back_commands(fw_words):
     assert r.ow.errors == []
 
 
-@pytest.mark.parametrize("delay_us", [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120,
-                                       130, 140, 150, 160, 170, 180, 190, 200, 210, 220, 230,
-                                       240, 250, 260, 270, 280, 290, 300])
+# Per push: 120 and 210 us, two of the delays at which ow_wbyte/ow_rbyte's
+# old full-slot-late cursor resync corrupted a byte; the rest on demand.
+@pytest.mark.parametrize("delay_us", _per_push(list(range(0, 301, 10)), {120, 210}))
 def test_iss_composed_primitives_correct_across_host_delay_sweep(fw_words, delay_us):
     """ow_wbyte/ow_rbyte used to resync the time cursor only when it had
     fallen at least a full TM_SLOT (75 us) stale, not whenever it was any
@@ -874,8 +888,10 @@ def test_iss_cnt_resync_increments_and_data_still_correct_on_long_idle(fw_words)
 # range either side of it).
 # ---------------------------------------------------------------------
 
-@pytest.mark.parametrize("hold_us", [15, 30, 45])
-@pytest.mark.parametrize("delay_us", [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60])
+# Per push: delay 0 / hold 15 us, which fails against both ow_reset
+# defects (cursor resync, early release watcher); the rest on demand.
+@pytest.mark.parametrize("delay_us,hold_us", _per_push(
+    [(d, h) for h in (15, 30, 45) for d in range(0, 61, 5)], {(0, 15)}))
 def test_iss_reset_after_read_byte_last_bit_zero(fw_words, hold_us, delay_us):
     dev = Ds18b20Model(bytes(range(1, 7)), temperature_c=3.5)
     assert dev.scratchpad[8] & 0x80 == 0   # the last bit READ_BYTE sends for this byte is 0

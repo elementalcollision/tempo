@@ -3,6 +3,8 @@ on: [push, workflow_dispatch]
 jobs:
   test:
     runs-on: ubuntu-24.04
+    # Runs in about a minute; anything past 30 is hung.
+    timeout-minutes: 30
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
