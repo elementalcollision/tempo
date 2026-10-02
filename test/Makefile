@@ -22,6 +22,12 @@ export PYTHONPATH := $(TEST_DIR)/system:$(TEST_DIR):$(PYTHONPATH)
 COCOTB_TOPLEVEL = tb
 COCOTB_TEST_MODULES = test_system
 
+# cocotb 2.0.1 sets up its native GPI log filter only when GPI_LOG_LEVEL is
+# set; left unset, every GPI debug message is still formatted and handed to
+# Python before being dropped. INFO keeps the log output as it was and takes
+# about 5-9% of the instructions out of an Icarus run.
+export GPI_LOG_LEVEL ?= INFO
+
 # Mirrors info.yaml's source_files, minus RM_IHPSG13_1P_1024x32_c2_bm_bist.v:
 # that blackbox stub is synthesis-only ("(* blackbox *)", see its header) and
 # is not simulatable; the MEM=ihp variant below substitutes the behavioural
@@ -52,16 +58,57 @@ PROJECT_SOURCES = \
 # either comes back or a debug run gets none, `docs/USB_BRINGUP.md`
 # "Running the acceptance tests"). NO_DUMP_SUFFIX keeps its own build
 # directory instead, so switching it always forces a real rebuild.
+# SIM=verilator: tb.v's dump block has a `#1` delay (Verilator would then want
+# --timing) and Verilator writes no waves without --trace anyway, so a
+# Verilator build is always a NO_DUMP build; its own build directory suffix
+# keeps it apart from Icarus's. Verilator is RTL-only here: GATES=yes stays on
+# Icarus, whose 4-state X handling and 50 ps flop model gate-level runs need.
+VLT_PUBLIC ?= tb
+SIM_SUFFIX :=
+ifeq ($(SIM),verilator)
+ifeq ($(GATES),yes)
+$(error SIM=verilator is RTL-only; run GATES=yes on Icarus)
+endif
+override NO_DUMP := yes
+SIM_SUFFIX := _vlt
+ifneq ($(VLT_SEED),)
+SIM_SUFFIX := $(SIM_SUFFIX)_xrand
+endif
+ifneq ($(VLT_PUBLIC),tb)
+SIM_SUFFIX := $(SIM_SUFFIX)_puball
+endif
+endif
+
+# MEM=ihp compiles a different memory in (-DTEMPO_MEM_IHP), so it gets its
+# own build directory too; sharing one would let a later plain `make` reuse
+# the IHP binary without TEMPO_MEM_IHP set.
+MEM_SUFFIX :=
+ifeq ($(MEM),ihp)
+MEM_SUFFIX := _ihp
+endif
+
 NO_DUMP_SUFFIX :=
 ifeq ($(NO_DUMP),yes)
 COMPILE_ARGS += -DNO_DUMP
 NO_DUMP_SUFFIX := _nodump
 endif
 
+# make REC=yes compiles tb.v's equivalence recorder (TEMPO_REC) in, with its
+# own build directory for the same reason as NO_DUMP. REC_PREFIX names the
+# log files (an absolute prefix keeps parallel runs apart); compare two runs
+# with scripts/sim_equiv/compare.py.
+REC_SUFFIX :=
+ifeq ($(REC),yes)
+COMPILE_ARGS += -DTEMPO_REC
+REC_SUFFIX := _rec
+REC_PREFIX ?= $(TEST_DIR)/rec
+override COCOTB_PLUSARGS += +rec=$(REC_PREFIX)
+endif
+
 ifneq ($(GATES),yes)
 
 # --- RTL simulation ----------------------------------------------------
-SIM_BUILD := sim_build/rtl$(NO_DUMP_SUFFIX)
+SIM_BUILD := sim_build/rtl$(MEM_SUFFIX)$(NO_DUMP_SUFFIX)$(REC_SUFFIX)$(SIM_SUFFIX)
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
 
 ifeq ($(MEM),ihp)
@@ -73,12 +120,14 @@ ifeq ($(MEM),ihp)
 COMPILE_ARGS += -DTEMPO_MEM_IHP -DFUNCTIONAL
 VERILOG_SOURCES += $(TEST_DIR)/models/RM_IHPSG13_1P_core_behavioral_bm_bist.v
 VERILOG_SOURCES += $(TEST_DIR)/models/RM_IHPSG13_1P_1024x32_c2_bm_bist.v
+# tells SpiHost(backdoor=True) there is no generic RTL array to preload
+export TEMPO_MEM_IHP := 1
 endif
 
 else
 
 # --- Gate-level simulation (TT gl_test flow) ----------------------------
-SIM_BUILD := sim_build/gl$(NO_DUMP_SUFFIX)
+SIM_BUILD := sim_build/gl$(NO_DUMP_SUFFIX)$(REC_SUFFIX)
 COMPILE_ARGS += -DGL_TEST
 COMPILE_ARGS += -DFUNCTIONAL
 COMPILE_ARGS += -DUSE_POWER_PINS
@@ -108,12 +157,44 @@ export TEMPO_GL_NETLIST := $(TEST_DIR)/gate_level_netlist.v
 
 endif
 
+# --- Verilator (make SIM=verilator; cocotb 2.0.1 needs Verilator >= 5.036) ----
+# cocotb's Makefile.verilator passes --public-flat-rw (every signal public),
+# which costs some speed (5-10% here) and trips SPLITVAR/UNOPTFLAT on
+# tempo_tio.v's split_var pout_stage[]. The system tests touch only tb's ports
+# and the memory array SpiHost(backdoor=True) preloads, so test/verilator.vlt
+# publishes just those (VLT_PUBLIC=all keeps cocotb's default, for anything
+# that reaches further into dut.user_project, and then needs -Wno-fatal in
+# VLT_WARN). Verilator is 2-state: VLT_SEED=<n> randomises the power-on state
+# of every flop (with that seed) instead of zeroing it, to recover some of
+# the uninitialised-state coverage Icarus's X gives; tempo_mem's array keeps
+# its simulation zero-fill (src/tempo_mem.v).
+ifeq ($(SIM),verilator)
+ifeq ($(VLT_PUBLIC),tb)
+VERILOG_SOURCES += $(TEST_DIR)/verilator.vlt
+endif
+ifeq ($(MEM),ihp)
+# the behavioural SRAM model's `#` delays; irrelevant to a cycle-based run
+COMPILE_ARGS += --no-timing -Wno-STMTDLY
+endif
+ifneq ($(VLT_SEED),)
+COMPILE_ARGS += --x-assign unique --x-initial unique
+override COCOTB_PLUSARGS += +verilator+rand+reset+2 +verilator+seed+$(VLT_SEED)
+endif
+COMPILE_ARGS += $(VLT_WARN) $(VLT_ARGS)
+BUILD_ARGS   += $(VLT_BUILD)
+endif
+
 # Allow sharing tempo_defs.vh between design and testbench via `include`.
 COMPILE_ARGS += -I$(SRC_DIR)
 
 VERILOG_SOURCES += $(TEST_DIR)/tb.v
 
 include $(shell cocotb-config --makefiles)/Makefile.sim
+
+ifeq ($(SIM)/$(VLT_PUBLIC),verilator/tb)
+# (recipes expand lazily, so this reaches the verilator command line)
+COMPILE_ARGS := $(filter-out --public-flat-rw,$(COMPILE_ARGS))
+endif
 
 clean::
 	rm -rf sim_build

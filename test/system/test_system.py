@@ -15,13 +15,13 @@ import random
 
 import cocotb
 import enc_min as enc
-from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
 
 import os
 import pathlib
 from tempo_tb.gl_init import force_flops
 from tempo_tb import CSR, PinBus, SpiHost, ascii_wave
+from tempo_tb.clock import start_clock
 from tempo_tb.models.i2c import I2cSlaveModel
 from tempo_tb.models.uart import UartMonitor
 from tempo_tb.spi_host import CTRL_RST0
@@ -36,7 +36,7 @@ GL_NETLIST = os.environ.get("TEMPO_GL_NETLIST")
 async def boot(dut) -> tuple[PinBus, SpiHost]:
     """Start the clock, hold reset (HOST.md 3.1: rst_n low >= 2 clocks),
     and bring up PinBus before any other driver touches ui_in/uio_in."""
-    cocotb.start_soon(Clock(dut.clk, CLK_PERIOD_NS, unit="ns").start())
+    start_clock(dut, CLK_PERIOD_NS)
     dut.ena.value = 1
     dut.rst_n.value = 0
 

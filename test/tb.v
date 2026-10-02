@@ -4,7 +4,9 @@
  * Instantiates the top-level DUT (info.yaml top_module) as `user_project`,
  * matching test/tb.gtkw's saved signal paths (tb.user_project.*). All pin
  * driving/observing is done from Python (test/tempo_tb/pins.py PinBus,
- * spi_host.py) via the boundary ports below -- never hierarchically.
+ * spi_host.py) via the boundary ports below -- never hierarchically, apart
+ * from SpiHost(backdoor=True)'s program preload into tempo_mem's array and,
+ * at gate level, tempo_tb/gl_init.py's flop initialisation.
  */
 `default_nettype none
 `timescale 1ns / 1ps
@@ -58,5 +60,41 @@ module tb ();
       .clk    (clk),
       .rst_n  (rst_n)
   );
+
+  // Equivalence recorder, `make REC=yes` (test/Makefile) only: logs every
+  // change on the chip's boundary inputs and outputs (X/Z read as 0) and a
+  // running hash of the outputs sampled at each rising clock edge, so that
+  // two runs of the same tests (a harness or simulator change against its
+  // baseline) can be compared with scripts/sim_equiv/compare.py. Passive:
+  // it only reads the ports. +rec=<prefix> names <prefix>.in.log and
+  // <prefix>.out.log (default "rec").
+`ifdef TEMPO_REC
+  function [7:0] rec_c8(input [7:0] v);
+    integer i;
+    begin
+      for (i = 0; i < 8; i = i + 1) rec_c8[i] = (v[i] === 1'b1);
+    end
+  endfunction
+  string     rec_prefix;
+  integer    rec_in, rec_out;
+  reg [63:0] rec_hash = 64'd0;
+  initial begin
+    if (!$value$plusargs("rec=%s", rec_prefix)) rec_prefix = "rec";
+    rec_in  = $fopen({rec_prefix, ".in.log"}, "w");
+    rec_out = $fopen({rec_prefix, ".out.log"}, "w");
+  end
+  always @(ui_in or uio_in or ena or rst_n)
+    $fdisplay(rec_in, "%0t %h %h %b %b", $time, rec_c8(ui_in), rec_c8(uio_in),
+              ena === 1'b1, rst_n === 1'b1);
+  always @(uo_out or uio_out or uio_oe)
+    $fdisplay(rec_out, "%0t %h %h %h", $time, rec_c8(uo_out), rec_c8(uio_out), rec_c8(uio_oe));
+  always @(posedge clk)
+    rec_hash <= (rec_hash * 64'd1099511628211) ^ {40'd0, rec_c8(uo_out), rec_c8(uio_out), rec_c8(uio_oe)};
+  final begin
+    $fdisplay(rec_out, "hash %h", rec_hash);
+    $fclose(rec_in);
+    $fclose(rec_out);
+  end
+`endif
 
 endmodule

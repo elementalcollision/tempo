@@ -1,0 +1,9 @@
+// Configuration file for SIM=verilator (test/Makefile, VLT_PUBLIC=tb).
+// cocotb's Makefile.verilator passes --public-flat-rw, which makes every
+// signal public; that pessimises the model and blocks split_var on
+// tempo_tio.v's pout_stage[]. The system tests only touch the testbench's
+// own ports, plus the generic memory array that SpiHost(backdoor=True)
+// preloads, so publish just those.
+`verilator_config
+public_flat_rw -module "tb" -var "*"
+public_flat_rw -module "tempo_mem" -var "mem"

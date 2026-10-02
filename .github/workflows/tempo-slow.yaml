@@ -1,16 +1,27 @@
 name: tempo-slow
-# On demand only (Actions tab -> tempo-slow -> Run workflow): the full ISS
-# sweeps in test/tempo_tb/tests, including the cases marked slow that the
-# per-push tempo-ci run skips (test/tempo_tb/tests/conftest.py).
+# On demand only (Actions tab -> tempo-slow -> Run workflow):
+#   slow-sweeps   every peer-model self-test, including the sweep cases marked
+#                 slow that the per-push tempo-ci run skips
+#                 (test/tempo_tb/tests/conftest.py), in four shards
+#   icarus        every RTL system and firmware module under Icarus (tempo-ci
+#                 runs only test_system and the test_firmware parity check
+#                 there), the full 1-Wire module included
 on: workflow_dispatch
 concurrency:
   group: tempo-slow-${{ github.ref }}
   cancel-in-progress: true
+permissions:
+  contents: read
 jobs:
   slow-sweeps:
     runs-on: ubuntu-24.04
-    # About 18 minutes on a fast local machine; a run past 90 minutes is hung.
-    timeout-minutes: 90
+    # A quarter of the ~54-minute full run each; past 60 minutes is hung.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    name: slow-sweeps (${{ matrix.shard }}/4)
     steps:
       - uses: actions/checkout@v6
         with:
@@ -21,4 +32,34 @@ jobs:
       - name: Python deps
         run: pip install -r test/requirements.txt
       - name: Peer-model self-tests, full sweeps
-        run: python -m pytest test/tempo_tb/tests -q --runslow
+        run: python -m pytest test/tempo_tb/tests -q --runslow --shard ${{ matrix.shard }}/4
+
+  icarus:
+    runs-on: ubuntu-24.04
+    # The full 1-Wire module is the long one under Icarus (~20 minutes on a
+    # fast local machine); past 2 hours it is hung, past 1 hour any other is.
+    timeout-minutes: ${{ matrix.module == 'test_fw_onewire' && 120 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [test_system, test_firmware, test_fw_usb, test_fw_eth, test_fw_jtag_swd, test_fw_ps2, test_fw_can, test_fw_onewire]
+    name: icarus (${{ matrix.module }})
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Install Icarus
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Python deps
+        run: pip install -r test/requirements.txt
+      - name: ${{ matrix.module }} (Icarus)
+        run: make -C test NO_DUMP=yes COCOTB_TEST_MODULES=${{ matrix.module }} COCOTB_RESULTS_FILE=results_${{ matrix.module }}.xml
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: results-icarus-${{ matrix.module }}
+          path: test/**/results*.xml

@@ -16,7 +16,6 @@ import struct
 import sys
 
 import cocotb
-from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -24,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools.tempo import asm as tasm                        # noqa: E402
 from tempo_tb import PinBus, SpiHost                        # noqa: E402
+from tempo_tb.clock import start_clock
 from tempo_tb.gl_init import force_flops                    # noqa: E402
 from tempo_tb.models.eth10 import (                          # noqa: E402
     EVT_FRAME_BAD,
@@ -50,12 +50,12 @@ def fw(name: str) -> list[int]:
 
 
 async def boot(dut):
-    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    start_clock(dut, CLK_NS)
     dut.ena.value = 1
     dut.rst_n.value = 0
     pins = PinBus(dut)
     pins.start()
-    host = SpiHost(dut)
+    host = SpiHost(dut, backdoor=True)
     if GL_NETLIST:                       # gate level: give every flop a value before reset does
         await ClockCycles(dut.clk, 2)
         await force_flops(dut, dut.user_project, dut.clk, pathlib.Path(GL_NETLIST))

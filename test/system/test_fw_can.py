@@ -1,7 +1,8 @@
 """Firmware-level system tests for the CAN 2.0A bit-timing node (PRD S3):
-assemble fw/examples/can_node.s with the real assembler, load over SPI, run,
-and check against the independent CAN peer model in
-tempo_tb/models/can.py (VERIFICATION.md layer L3) on a wired-AND bus
+assemble fw/examples/can_node.s with the real assembler, load (backdoor
+into the generic RTL memory; over SPI at gate level and with MEM=ihp), run,
+and check against the independent CAN peer model in tempo_tb/models/can.py
+(VERIFICATION.md layer L3) on a wired-AND bus
 (tempo_tb.models.can.CanBusModel) driven through PinBus.
 
 This module does not import test_firmware (per the task's isolation rules);
@@ -18,7 +19,6 @@ import re
 import sys
 
 import cocotb
-from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools.tempo import asm as tasm                         # noqa: E402
 from tempo_tb import PinBus, SpiHost, CSR                    # noqa: E402
+from tempo_tb.clock import start_clock
 from tempo_tb.gl_init import force_flops                     # noqa: E402
 from tempo_tb.models.can import CanBusModel, CanNode          # noqa: E402
 
@@ -67,12 +68,12 @@ def fw(**equ_overrides) -> list[int]:
 
 
 async def boot(dut):
-    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    start_clock(dut, CLK_NS)
     dut.ena.value = 1
     dut.rst_n.value = 0
     pins = PinBus(dut)
     pins.start()
-    host = SpiHost(dut)
+    host = SpiHost(dut, backdoor=True)
     if GL_NETLIST:
         await ClockCycles(dut.clk, 2)
         await force_flops(dut, dut.user_project, dut.clk, pathlib.Path(GL_NETLIST))
@@ -91,8 +92,8 @@ async def start_node(dut, pins, host, nodes=(), nbtc: int = NBTC, words=None):
     unlike the register file -- a reset pulse does not clear (real SRAM
     doesn't either): zero that region explicitly so counters read by one
     test in a run never leak into the next."""
-    await host.write_mem(0xC00, [0] * 64)           # RX ring (0xC00-0xC7F) .. 0xD00-0xDFF
-    await host.write_mem(0xD00, [0] * 64)
+    await host.preload_mem(0xC00, [0] * 64)         # RX ring (0xC00-0xC7F) .. 0xD00-0xDFF
+    await host.preload_mem(0xD00, [0] * 64)
     bus = CanBusModel(pins, TX_PIN, RX_PIN, nodes)
     bus.start()
     await host.load_program(words if words is not None else fw())

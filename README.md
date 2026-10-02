@@ -97,7 +97,7 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
 | `scripts/layout_check/` | netlist-equivalence and GDS-hash-normalisation checks used to verify LibreLane flow-variant candidates against the current signoff |
 | `scripts/docs_images/` | generates the datasheet images (block diagram, timing, GDS render, pinout) from the frozen RTL and the signoff GDS |
-| `.github/workflows/` | `tempo-ci` (lint, unit, system and firmware tests incl. the stretch protocols, and the peer-model self-tests without the on-demand sweep cases, on every push; a newer push cancels a run still in progress, 2-hour job limit), `tempo-slow` (the full peer-model sweeps including the cases marked slow, manual dispatch only), `test` (the TT template's original system-only workflow), `docs` (the TT datasheet build), `gds` (hardening on the self-hosted runner, then independent LVS, gate-level tests, precheck and the layout viewer, on tags or manual dispatch), `lvs` (the independent RETRACE LVS, also runnable standalone), `fpga` (an on-demand ICE40UP5K FPGA bitstream build via TT's action, workflow_dispatch only) |
+| `.github/workflows/` | `tempo-ci` (on every push that touches anything it tests (pushes touching only docs, markdown, `lanes/`, `test/cosim/` or `scripts/` other than `scripts/sim_equiv/` start no run), as parallel jobs: lint, unit and system tests on Icarus; the firmware suites, the full 1-Wire module included, under Verilator; an Icarus-vs-Verilator parity check on `test_firmware`; and the peer-model self-tests without the on-demand sweep cases, in four shards. A newer push cancels a run still in progress, and a commit already tested on another branch is not re-tested), `tempo-slow` (manual dispatch only: the full peer-model sweeps including the cases marked slow, and every RTL module under Icarus), `test` (the TT template's original system-only workflow), `docs` (the TT datasheet build), `gds` (hardening on the self-hosted runner, then independent LVS, gate-level tests, precheck and the layout viewer, on tags or manual dispatch), `lvs` (the independent RETRACE LVS, also runnable standalone), `fpga` (an on-demand ICE40UP5K FPGA bitstream build via TT's action, workflow_dispatch only) |
 
 ## Verification, in one paragraph
 
@@ -228,6 +228,7 @@ make -C test COCOTB_TEST_MODULES=test_fw_eth             # 10BASE-T transmit/rec
 make -C test COCOTB_TEST_MODULES=test_fw_jtag_swd        # JTAG + SWD debug probes, stretch (13 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_ps2             # PS/2 keyboard device, stretch (3 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_onewire         # 1-Wire bus master, stretch (10 tests, slow: ~11-16k cycles/s)
+make -C test SIM=verilator COCOTB_TEST_MODULES=test_fw_can  # any RTL module, about 6x faster in simulation under Verilator >= 5.036
 make -C test COCOTB_TEST_MODULES=test_fw_can             # CAN 2.0A node, stretch (9 tests)
 make -C test COCOTB_TEST_MODULES=cosim.test_cosim        # ISS-vs-RTL co-simulation (COSIM_SEEDS, COSIM_OPS)
 python -m lanes.run --seeds 1-10000 --lanes 4096         # lane-parallel ISS-vs-netlist co-simulation, at scale

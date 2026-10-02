@@ -2,8 +2,34 @@
 
 Verification is a judged deliverable. Every claim in the PRD maps to an
 artifact below. Tools: cocotb 2.0.1 + Icarus 13 (RTL and gate level),
-Verilator 5 (lint, fast random co-sim later), SymbiYosys (formal), Python
-reference models.
+Verilator 5 (lint, and the per-push RTL firmware runs, below), SymbiYosys
+(formal), Python reference models.
+
+Simulators and equivalence. Icarus is the reference simulator (4-state,
+and the only one the gate-level flow runs on). Per-push CI runs the RTL
+firmware suites under Verilator (`make -C test SIM=verilator`, 2-state,
+about 6x faster in simulation), loading each test's image straight into the
+RTL memory array (`SpiHost(backdoor=True)`) instead of over SPI. Three
+properties keep that honest, all checked on all eight RTL modules with the
+boundary recorder in `test/tb.v` (`make REC=yes`) and
+`scripts/sim_equiv/compare.py` (test/README.md), Icarus 13 / Verilator 5.052:
+- Runs with and without the harness's per-cycle shortcuts (GPI clock, GPI
+  log filter, skipped no-op writes, no RTL settle wait) see the same inputs
+  at every clock edge and produce byte-identical output logs
+  (`compare.py sampled`, and the .out.log files compared byte for byte).
+  At gate level, where only the log filter and the skipped writes apply,
+  the recordings are byte-identical outright (`test_fw_eth`,
+  `compare.py exact`).
+- A backdoor-loaded run goes through the same sequence of output states,
+  MISO masked, as an SPI-loaded one (`compare.py sequence`); only the load
+  gaps change length, plus, for CAN, gaps around peer frames, whose bit
+  timing is anchored to `CanBusModel.start()`, which runs before the load.
+- Verilator and Icarus see the same inputs at every clock edge and produce
+  the same output hash (`compare.py sampled`). CI re-checks this on
+  `test_firmware` in every tempo-ci run (the `parity` job). Separately it
+  runs `test_firmware` under Verilator from a seeded random power-on state
+  (pass/fail), and `tempo-slow` runs the full RTL set under Icarus on
+  demand (pass/fail, not compared).
 
 ## 1. Layers
 

@@ -31,6 +31,8 @@ ui_in[2:0]); tb.v exposes ui_in[7:3] as the separate register ``ui_user``.
 
 from __future__ import annotations
 
+import os
+
 import cocotb
 from cocotb.handle import LogicObject
 from cocotb.triggers import NextTimeStep, ReadOnly, RisingEdge, Timer
@@ -41,7 +43,15 @@ __all__ = ["PinBus", "PinContention", "UIO_RANGE", "UO_RANGE", "UI_RANGE"]
 # outputs are already settled at the edge's read-only phase, but the
 # gate-level models (test/models/gl/) give every flop a 50 ps clock-to-Q, so
 # sampling exactly at the edge would see every chip output one cycle late.
+# The wait is only taken against the gate-level netlist (test/Makefile sets
+# TEMPO_GL_NETLIST for GATES=yes): in RTL it is one more simulator callback
+# and task resume per sampler per cycle for nothing. Dropping it moves some
+# input writes later within the same clock cycle (SpiHost's CS_n assert, from
+# edge + 1 ns to the falling edge) but not what the chip samples at any
+# rising edge, nor anything it outputs (test/tb.v `make REC=yes`, compared
+# with scripts/sim_equiv/compare.py sampled).
 SETTLE_NS = 1
+SETTLE = bool(os.environ.get("TEMPO_GL_NETLIST"))
 
 UIO_RANGE = range(0, 8)     # uio[7:0]
 UO_HOST = (8, 9)            # uo_out[0], uo_out[1]  (MISO, IRQ)
@@ -109,6 +119,7 @@ class PinBus:
         self.dut.host_cs_n.value = 1
         self.dut.host_mosi.value = 0
         self.dut.uio_in.value = 0
+        self._uio_in_last = 0
 
     # ------------------------------------------------------------------
     # lifecycle
@@ -131,7 +142,8 @@ class PinBus:
         while True:
             await RisingEdge(self.dut.clk)
             self.cycle += 1
-            await Timer(SETTLE_NS, unit="ns")   # past the gate-level flop delays (no-op for RTL)
+            if SETTLE:
+                await Timer(SETTLE_NS, unit="ns")   # past the gate-level flop delays
             await ReadOnly()
             resolved_uio = self._resolve_uio()
             self._record_watched()
@@ -224,7 +236,8 @@ class PinBus:
         consistent because ReadOnly guarantees full settlement regardless
         of callback ordering."""
         await RisingEdge(self.dut.clk)
-        await Timer(SETTLE_NS, unit="ns")
+        if SETTLE:
+            await Timer(SETTLE_NS, unit="ns")
         await ReadOnly()
         return self.cycle
 
@@ -255,7 +268,12 @@ class PinBus:
         return result
 
     def _apply_uio_in(self, resolved_uio: int) -> None:
-        self.dut.uio_in.value = resolved_uio
+        # PinBus is uio_in's only writer, so an unchanged value needs no
+        # write: re-writing it is a no-op in the simulator but still costs a
+        # ReadWrite callback and two task resumes.
+        if resolved_uio != self._uio_in_last:
+            self.dut.uio_in.value = resolved_uio
+            self._uio_in_last = resolved_uio
         if getattr(self, "_ui_dirty", False):
             word = 0
             for i, v in enumerate(self._ui_drive):

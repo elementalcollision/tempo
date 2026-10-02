@@ -19,6 +19,7 @@ immediately before driving the rising edge.
 
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
@@ -104,6 +105,29 @@ def _read_words_file(path) -> list[int]:
     return words
 
 
+def _backdoor_array(dut):
+    """tempo_mem's generic RTL array (src/tempo_mem.v, IMPL="generic"), or
+    None when this run simulates the gate-level netlist or the IHP SRAM
+    macro (MEM=ihp), where only the real SPI path is meaningful.
+
+    Loading a test's image over SPI is most of the simulated cycles of a
+    short firmware test (the core sits halted for it, at 64 core clocks per
+    byte), and it repeats in every test; writing the array directly removes
+    those cycles. The firmware then starts earlier in absolute time, so the
+    run is not cycle-identical to an SPI-loaded one, but the chip goes
+    through the same sequence of output states
+    (scripts/sim_equiv/compare.py sequence)."""
+    if os.environ.get("TEMPO_GL_NETLIST") or os.environ.get("TEMPO_MEM_IHP"):
+        return None
+    try:
+        return dut.user_project.u_top.u_mem.mem
+    except AttributeError as e:
+        raise RuntimeError(
+            "SpiHost(backdoor=True): dut.user_project.u_top.u_mem.mem is not "
+            "visible (renamed in src/, or not public in this simulator build)"
+        ) from e
+
+
 class SpiHost:
     """SPI master for TEMPO's host port.
 
@@ -111,12 +135,17 @@ class SpiHost:
     (ui_in[2:0]); user pins ui_in[7:3] live in tb.ui_user and belong to PinBus.
     """
 
-    def __init__(self, dut, sck_period_cycles: int = 8):
+    def __init__(self, dut, sck_period_cycles: int = 8, backdoor: bool = False):
+        """backdoor=True makes the memory preloads (load_program, preload_mem)
+        write tempo_mem's RTL array directly instead of over SPI; see
+        _backdoor_array. Every other command, and every write_mem, still goes
+        over the wire."""
         if sck_period_cycles % 2 != 0 or sck_period_cycles < 2:
             raise ValueError("sck_period_cycles must be a positive even number")
         self.dut = dut
         self.period = sck_period_cycles
         self.half = sck_period_cycles // 2
+        self._mem = _backdoor_array(dut) if backdoor else None
         # idle: SCK=0 (mode 0), CS_n=1 (deasserted), MOSI=0
         self._set_bit(0, 0)
         self._set_bit(1, 1)
@@ -230,19 +259,34 @@ class SpiHost:
     # convenience helpers (HOST.md section 3 boot sequence)
     # ------------------------------------------------------------------
     async def load_program(self, path_or_words, base: int = 0, chunk_words: int = 64) -> int:
-        """Write a program image to memory via WRITE_MEM. Accepts either a
-        list of 32-bit words or a path to a one-word-per-line text file.
-        Returns the number of words written."""
+        """Write a program image to memory via WRITE_MEM (or the backdoor,
+        see preload_mem). Accepts either a list of 32-bit words or a path to
+        a one-word-per-line text file. Returns the number of words written."""
         if isinstance(path_or_words, (str, Path)):
             words = _read_words_file(path_or_words)
         else:
             words = list(path_or_words)
-        addr = base
+        await self.preload_mem(base, words, chunk_words)
+        return len(words)
+
+    async def preload_mem(self, byte_addr: int, words, chunk_words: int = 64) -> None:
+        """Fill memory before the threads run: over SPI (WRITE_MEM in
+        chunks), or with backdoor=True straight into the RTL array, which
+        takes no simulated time. Only for setup a test does not itself check
+        the host port with; a write the firmware must see while it runs
+        belongs in write_mem. The backdoor writes immediately, so unlike the
+        SPI path it must not be called from a ReadOnly phase (e.g. straight
+        after a model's wait_cycle)."""
+        words = list(words)
+        if self._mem is not None:
+            for i, w in enumerate(words):
+                self._mem[(byte_addr >> 2) + i].value = w & 0xFFFFFFFF
+            return
+        addr = byte_addr
         for i in range(0, len(words), chunk_words):
             chunk = words[i:i + chunk_words]
             await self.write_mem(addr, chunk)
             addr += 4 * len(chunk)
-        return len(words)
 
     async def run(self, threads=(0,)) -> None:
         """WRITE_CSR CTRL = run bits (HOST.md 3.5): sets exactly the given

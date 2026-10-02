@@ -1,5 +1,6 @@
 """Firmware-level system tests: assemble fw/examples/*.s with the real
-assembler, load over SPI, run, and check against the independent protocol
+assembler, load (backdoor into the generic RTL memory; over SPI at gate
+level and with MEM=ihp), run, and check against the independent protocol
 peer models (VERIFICATION.md layer L3).
 
 Run: make -C test COCOTB_TEST_MODULES=test_firmware
@@ -12,7 +13,6 @@ import random
 import sys
 
 import cocotb
-from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 from tools.tempo import asm as tasm                       # noqa: E402
 from tools.tempo import la as tla                         # noqa: E402
 from tempo_tb import CSR, PinBus, SpiHost                 # noqa: E402
+from tempo_tb.clock import start_clock
 from tempo_tb.gl_init import force_flops                  # noqa: E402
 from tempo_tb.models.uart import UartMonitor, UartDriver  # noqa: E402
 from tempo_tb.models.spi import SpiSlaveModel, SpiMasterModel  # noqa: E402
@@ -38,12 +39,12 @@ def fw(name: str) -> list[int]:
 
 
 async def boot(dut):
-    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    start_clock(dut, CLK_NS)
     dut.ena.value = 1
     dut.rst_n.value = 0
     pins = PinBus(dut)
     pins.start()
-    host = SpiHost(dut)
+    host = SpiHost(dut, backdoor=True)
     if GL_NETLIST:                       # gate level: give every flop a value before reset does
         await ClockCycles(dut.clk, 2)
         await force_flops(dut, dut.user_project, dut.clk, pathlib.Path(GL_NETLIST))

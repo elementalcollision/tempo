@@ -43,7 +43,7 @@ below).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SIM` | `icarus` | cocotb simulator backend |
+| `SIM` | `icarus` | cocotb simulator backend. `verilator` (RTL only, Verilator >= 5.036) runs the same tests about 6x faster in simulation; see "Simulators" below |
 | `GATES` | unset | `yes` selects the gate-level flow: the PDK's `sg13cmos5l_io`/`sg13cmos5l_udp` models, `test/models/gl/sg13cmos5l_stdcell_gl.v` (the PDK's stdcell models with a 50 ps clock-to-Q on every flop, see below) plus `test/gate_level_netlist.v` (the flow's `final/nl/*.nl.v`, copied in by hand or by the GDS action), with `-DGL_TEST -DFUNCTIONAL -DUSE_POWER_PINS -DSIM -DUNIT_DELAY=#1` (the IHP models ignore `UNIT_DELAY`). Exports `TEMPO_GL_NETLIST` so the tests' `boot()` X-initialises the flops (`tempo_tb/gl_init.py`) |
 | `GL_ZERO_DELAY` | unset | `1` uses the unmodified PDK stdcell models (zero delay) instead of `test/models/gl/` |
 | `MEM` | unset | `ihp` (RTL sim only, i.e. not combined with `GATES=yes`) substitutes `test/models/RM_IHPSG13_1P_{core_behavioral,1024x32_c2}_bm_bist.v` for `tempo_mem`'s generic `reg [31:0] mem[]` array, with `-DTEMPO_MEM_IHP -DFUNCTIONAL` |
@@ -51,11 +51,63 @@ below).
 | `UPDATE_EXPECT` | unset | `1` creates/overwrites `test/system/expect/*.txt` golden waveform files instead of comparing against them (`tempo_tb.ascii_wave.expect`) |
 | `COCOTB_TESTCASE` | unset | comma-separated test function name(s) to run instead of the whole module, e.g. `COCOTB_TESTCASE=test_run_halt make -C test` |
 | `NO_DUMP` | unset | `yes` skips `tb.v`'s `$dumpvars` (`-DNO_DUMP`) -- needed for `test_fw_usb` at gate level, whose longer multi-control-transfer tests grow an unbounded FST (`docs/USB_BRINGUP.md`). cocotb's Icarus makefile only rebuilds `sim.vvp` when a Verilog source changes, never on `COMPILE_ARGS`, so `test/Makefile` gives each `NO_DUMP` setting its own `sim_build/{rtl,gl}{,_nodump}` directory instead of silently reusing a binary built with the other setting |
+| `REC` | unset | `yes` compiles `tb.v`'s equivalence recorder in (its own `sim_build`); see "Proving a harness or simulator change" below |
+| `REC_PREFIX` | `test/rec` | where `REC=yes` writes `<prefix>.in.log` and `<prefix>.out.log`; give parallel runs distinct absolute prefixes |
+| `VLT_SEED` | unset | `SIM=verilator` only: randomise the power-on state of every flop with this seed instead of zeroing it (`tempo_mem`'s array keeps its simulation zero-fill, `src/tempo_mem.v`) |
+| `VLT_PUBLIC` | `tb` | `SIM=verilator` only: `tb` publishes just the testbench ports and the preloaded memory array (`test/verilator.vlt`); `all` keeps cocotb's `--public-flat-rw` for code that reaches deeper into `dut.user_project` (then add `VLT_WARN=-Wno-fatal`) |
+| `VLT_ARGS`, `VLT_BUILD`, `VLT_WARN` | unset | extra Verilator arguments, C++ build arguments (e.g. `-j4`), and warning flags |
+| `GPI_LOG_LEVEL` | `INFO` | cocotb's native log level, exported by `test/Makefile`: set, it filters GPI debug messages before they reach Python (about 5-9% of an Icarus run's instructions) without changing the log |
 
 `test/Makefile` sets `COCOTB_TOPLEVEL=tb`, `COCOTB_TEST_MODULES=test_system`,
 and exports `PYTHONPATH` so `test/tempo_tb` and `test/system` (hence
 `enc_min`) are importable regardless of the invoking shell's own
 `PYTHONPATH`.
+
+### Simulators
+
+Icarus Verilog is the reference: 4-state, so uninitialised state shows up
+as X, and the only simulator the gate-level flow (`GATES=yes`) runs on.
+`make -C test SIM=verilator` runs the same RTL tests about 6x faster in
+simulation (4.7-8.5x per module, Icarus 13 against Verilator 5.052; each
+Verilator build adds about 9 s, so the short modules gain little end to
+end). Verilator is 2-state and cycle based, and is what per-push CI runs the
+firmware suites on. The two are kept honest against each other: CI records
+`test_firmware` under both (`REC=yes`) and requires the same inputs and the
+same outputs at every rising clock edge (`scripts/sim_equiv/compare.py
+sampled`), and the full Icarus set runs on demand in the `tempo-slow`
+workflow. `VLT_SEED=<n>` gives Verilator's flops a random power-on state,
+as partial cover for the X behaviour it cannot model.
+
+### Program loading: SPI or backdoor
+
+`SpiHost.load_program` loads over the host SPI port, 64 core clocks per byte
+with the core halted. The firmware modules construct `SpiHost(dut,
+backdoor=True)`, which writes the image (and `preload_mem` setup data)
+straight into `tempo_mem`'s RTL array instead and takes no simulated time;
+it switches itself off against the gate-level netlist and `MEM=ihp`, where
+only the SPI path is meaningful. `test_system` keeps the SPI path, because
+it tests the loader itself. A backdoor-loaded run starts the firmware
+earlier, so it is not cycle-identical to an SPI-loaded one; it does go
+through the same sequence of output states, MISO masked
+(`scripts/sim_equiv/compare.py sequence`).
+
+### Proving a harness or simulator change
+
+`make REC=yes REC_PREFIX=<prefix>` records every change on the chip's
+boundary inputs and outputs and a hash of the outputs at each rising clock
+edge. Record the tests before and after a change and compare:
+
+```bash
+make -C test NO_DUMP=yes REC=yes REC_PREFIX=/tmp/before COCOTB_TEST_MODULES=test_fw_can
+# ... make the change ...
+make -C test NO_DUMP=yes REC=yes REC_PREFIX=/tmp/after COCOTB_TEST_MODULES=test_fw_can
+python3 scripts/sim_equiv/compare.py sampled /tmp/before /tmp/after
+```
+
+`exact` requires byte-identical logs, `sampled` the same inputs at every
+rising clock edge plus the same output hash (writes may move within a
+cycle), and `sequence` the same order of output states regardless of
+timing, MISO masked.
 
 ### Regenerating a waveform golden file
 
@@ -141,6 +193,7 @@ the ISS, and the outcomes of the conditional and blocking instructions.
 ```bash
 pytest test/tempo_tb/tests              # the per-push set (what tempo-ci runs)
 pytest test/tempo_tb/tests --runslow    # plus the on-demand sweep cases (or TEMPO_RUN_SLOW=1)
+pytest test/tempo_tb/tests --shard 1/4  # one quarter of either, as CI splits it across jobs
 ```
 
 Cases marked `@pytest.mark.slow` are the long ISS sweep points: the 1-Wire

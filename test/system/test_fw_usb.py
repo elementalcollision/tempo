@@ -36,7 +36,6 @@ import pathlib
 import sys
 
 import cocotb
-from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -44,6 +43,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools.tempo import asm as tasm                        # noqa: E402
 from tempo_tb import PinBus, SpiHost                        # noqa: E402
+from tempo_tb.clock import start_clock as start_gpi_clock
 from tempo_tb.gl_init import force_flops                    # noqa: E402
 from tempo_tb.models.usb import ImpairedHost, UsbLsHostModel  # noqa: E402
 
@@ -90,12 +90,12 @@ def data_toggles(pids_seen: list[str]) -> list[str]:
 async def boot(dut, *, rate_ppm: float = 0.0, eop_se0_ns: float = 1333.3, start_clock: bool = True,
                 host_cls=UsbLsHostModel, **host_kwargs):
     if start_clock:
-        cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+        start_gpi_clock(dut, CLK_NS)
     dut.ena.value = 1
     dut.rst_n.value = 0
     pins = PinBus(dut)
     pins.start()
-    host = SpiHost(dut)
+    host = SpiHost(dut, backdoor=True)
     if GL_NETLIST:
         await ClockCycles(dut.clk, 2)
         await force_flops(dut, dut.user_project, dut.clk, pathlib.Path(GL_NETLIST))

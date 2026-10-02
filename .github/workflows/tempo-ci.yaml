@@ -1,21 +1,84 @@
 name: tempo-ci
-on: [push, workflow_dispatch]
-# A newer push to the same ref cancels a run still in progress, so runs for
-# superseded commits don't pile up.
+# Per-push verification, as jobs that run side by side after a one-step
+# dedup check (rtl and parity also wait for the verilator job, which builds
+# or restores the cached Verilator), so the wall-clock is the slowest job
+# rather than the sum of all of them.
+#
+#   quick         toolchain tests, lint, unit tests, system tests (Icarus)
+#   verilator     builds (or restores from cache) the Verilator the RTL jobs use
+#   rtl           the firmware suites under Verilator, against their peer models
+#   parity        test_firmware under both Icarus and Verilator, recorded
+#                 (test/tb.v REC=yes) and compared edge by edge, so a
+#                 simulator difference cannot hide behind Verilator's speed
+#   peer-models   the simulator-free peer-model self-tests, in four shards
+#
+# The on-demand sweeps and the full Icarus RTL set run in tempo-slow.
+on:
+  push:
+    # Nothing in this workflow reads these, so a push that touches only them
+    # starts no run (and cannot cancel one in progress).
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - '!lanes/**'
+      - '!test/cosim/**'
+      - '!scripts/**'
+      - 'scripts/sim_equiv/**'
+      - '!.github/workflows/docs.yaml'
+      - '!.github/workflows/fpga.yaml'
+      - '!.github/workflows/gds.yaml'
+      - '!.github/workflows/lvs.yaml'
+      - '!.github/workflows/tempo-slow.yaml'
+  workflow_dispatch:
+# A newer push to the same ref cancels a run still in progress.
 concurrency:
   group: tempo-ci-${{ github.ref }}
   cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+env:
+  VERILATOR_VERSION: v5.052
+  # bump to rebuild the cached Verilator
+  VERILATOR_CACHE: verilator-v5.052-r2-ubuntu-24.04
+  # verilated.mk wraps every model compile in $(OBJCACHE) if the build host
+  # had ccache; the runners that restore the cache do not
+  OBJCACHE: ''
+
 jobs:
-  lint-unit-system:
+  dedup:
+    # A commit that already passed on another ref (a branch, then main
+    # fast-forwarded to it) is not tested again; only completed runs count,
+    # and a manual run or a re-run always tests.
     runs-on: ubuntu-24.04
-    # The RTL firmware steps take about 70 minutes on a hosted runner; a run
-    # past 2 hours is hung, not slow (GitHub's own default is 6 hours).
-    timeout-minutes: 120
+    timeout-minutes: 5
+    outputs:
+      tested: ${{ steps.check.outputs.tested }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=0
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tempo-ci.yaml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.total_count' || echo 0)
+          fi
+          echo "tested=$([ "${n:-0}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  quick:
+    needs: dedup
+    if: needs.dedup.outputs.tested != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
+      - name: Runner
+        run: nproc; lscpu | sed -n '1,20p'
       - name: Install simulators
+        # apt's Verilator (5.020) is only used for lint, which is pinned to it
         run: sudo apt-get update && sudo apt-get install -y iverilog verilator yosys
       - uses: actions/setup-python@v6
         with:
@@ -28,43 +91,181 @@ jobs:
         run: make lint
       - name: Unit tests
         run: make unit
-      - name: System tests
-        run: make test
-      - name: Firmware tests (fw/examples vs. protocol peer models)
-        run: make -C test COCOTB_TEST_MODULES=test_firmware COCOTB_RESULTS_FILE=results_fw.xml
-      - name: Stretch firmware tests (USB, 10BASE-T, JTAG/SWD)
-        run: |
-          make -C test COCOTB_TEST_MODULES=test_fw_usb COCOTB_RESULTS_FILE=results_usb.xml
-          make -C test COCOTB_TEST_MODULES=test_fw_eth COCOTB_RESULTS_FILE=results_eth.xml
-          make -C test COCOTB_TEST_MODULES=test_fw_jtag_swd COCOTB_RESULTS_FILE=results_jtag_swd.xml
-      - name: Stretch firmware tests II (PS/2, CAN)
-        run: |
-          make -C test COCOTB_TEST_MODULES=test_fw_ps2 COCOTB_RESULTS_FILE=results_ps2.xml
-          make -C test COCOTB_TEST_MODULES=test_fw_can COCOTB_RESULTS_FILE=results_can.xml
-      - name: Stretch firmware tests III (1-Wire)
-        # 1-Wire is by far the slowest module here (RTL cocotb runs it at
-        # only about 11-16k cycles/s, test_fw_onewire.py's own module
-        # docstring; a SEARCH pass alone is ~750k cycles): the full 10-test
-        # module takes well over 10 minutes even on a fast local machine,
-        # so CI runs a 3-test subset (one test per code path family:
-        # reset/presence, SEARCH, and the CONVERT T + READSP_ONE composed
-        # transaction) with COCOTB_TESTCASE, not a comma-separated
-        # COCOTB_TEST_FILTER (cocotb 2.0.1 treats that as one regex and
-        # matches nothing) -- the same subset test_fw_onewire.py's own
-        # module docstring documents running locally at GATES=yes (this
-        # workflow has no GATES=yes step of its own). The full module runs
-        # locally (`make -C test COCOTB_TEST_MODULES=test_fw_onewire`),
-        # which its own module docstring also documents.
-        run: make -C test COCOTB_TEST_MODULES=test_fw_onewire NO_DUMP=yes COCOTB_TESTCASE=test_fw_onewire_reset_presence,test_fw_onewire_search_two_devices,test_fw_onewire_convert_and_readsp COCOTB_RESULTS_FILE=results_onewire.xml
-      - name: Peer-model self-tests (no simulator)
-        # Representative cases of the long ISS sweeps only; the full sweeps
-        # (marked slow) run on demand in the tempo-slow workflow.
-        run: python -m pytest test/tempo_tb/tests -q
+      - name: System tests (Icarus)
+        id: system
+        run: make test NO_DUMP=yes
+      - name: System tests, waveform for the failure
+        if: failure() && steps.system.outcome == 'failure'
+        timeout-minutes: 10
+        run: make test || true
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: sim-results
+          name: results-quick
           path: |
             test/**/results*.xml
-            test/**/*.fst
+            test/tb.fst
+
+  verilator:
+    needs: dedup
+    # also on a deduped main run, so main's cache (which every branch can
+    # restore) stays warm
+    if: needs.dedup.outputs.tested != 'true' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/verilator
+          key: ${{ env.VERILATOR_CACHE }}
+      - name: Build Verilator (cache miss only)
+        # cocotb 2.0.1 needs Verilator >= 5.036; Ubuntu 24.04 ships 5.020
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git help2man perl python3 make autoconf g++ flex bison libfl2 libfl-dev zlib1g-dev
+          git clone --depth 1 --branch "$VERILATOR_VERSION" https://github.com/verilator/verilator.git /tmp/verilator-src
+          cd /tmp/verilator-src
+          autoconf
+          ./configure --prefix="$HOME/verilator"
+          make -j"$(nproc)"
+          make install
+
+  rtl:
+    needs: [dedup, verilator]
+    if: needs.dedup.outputs.tested != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: firmware
+            modules: test_firmware test_fw_usb test_fw_eth test_fw_jtag_swd test_fw_ps2 test_fw_can
+          - name: onewire
+            modules: test_fw_onewire
+    name: rtl (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/verilator
+          key: ${{ env.VERILATOR_CACHE }}
+          fail-on-cache-miss: true
+      - run: echo "$HOME/verilator/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Python deps
+        run: pip install -r test/requirements.txt
+      - name: Firmware suites (Verilator)
+        id: vlt
+        run: |
+          verilator --version
+          : > failed.txt
+          for m in ${{ matrix.modules }}; do
+            make -C test SIM=verilator VLT_BUILD=-j$(nproc) COCOTB_TEST_MODULES=$m COCOTB_RESULTS_FILE=results_$m.xml || echo $m >> failed.txt
+          done
+          if [ -s failed.txt ]; then echo "failed: $(cat failed.txt)"; exit 1; fi
+      - name: Failed tests again under Icarus, with a waveform
+        # only the failing test cases, and only modules that produced results
+        # (a build failure has nothing to rerun)
+        if: failure() && steps.vlt.outcome == 'failure'
+        timeout-minutes: 20
+        run: |
+          sudo apt-get update && sudo apt-get install -y iverilog
+          mkdir -p waves
+          for m in $(cat failed.txt); do
+            x=test/results_$m.xml
+            [ -f "$x" ] || { echo "$m: no results (build failure), not rerun"; continue; }
+            tcs=$(python3 -c 'import sys, xml.etree.ElementTree as E; print(",".join(t.get("name") for t in E.parse(sys.argv[1]).iter("testcase") if t.find("failure") is not None or t.find("error") is not None))' "$x")
+            [ -n "$tcs" ] || continue
+            make -C test COCOTB_TEST_MODULES=$m COCOTB_TESTCASE=$tcs COCOTB_RESULTS_FILE=results_${m}_icarus.xml || true
+            mv test/tb.fst waves/$m.fst || true
+          done
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: results-rtl-${{ matrix.name }}
+          retention-days: 7
+          path: |
+            test/**/results*.xml
+            waves/*.fst
+
+  parity:
+    needs: [dedup, verilator]
+    if: needs.dedup.outputs.tested != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/verilator
+          key: ${{ env.VERILATOR_CACHE }}
+          fail-on-cache-miss: true
+      - run: echo "$HOME/verilator/bin" >> "$GITHUB_PATH"
+      - name: Install Icarus
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Python deps
+        run: pip install -r test/requirements.txt
+      - name: test_firmware under Icarus and Verilator, recorded
+        env:
+          COCOTB_RANDOM_SEED: '12345'
+        run: |
+          make -C test NO_DUMP=yes REC=yes REC_PREFIX=$PWD/rec_icarus COCOTB_TEST_MODULES=test_firmware COCOTB_RESULTS_FILE=results_parity_icarus.xml
+          make -C test SIM=verilator VLT_BUILD=-j$(nproc) REC=yes REC_PREFIX=$PWD/rec_verilator COCOTB_TEST_MODULES=test_firmware COCOTB_RESULTS_FILE=results_parity_verilator.xml
+      - name: Same inputs at every clock edge, same outputs
+        run: python3 scripts/sim_equiv/compare.py sampled rec_icarus rec_verilator
+      - name: test_firmware from a random power-on state (Verilator)
+        # Verilator is 2-state: with every flop starting from a seeded random
+        # value instead of 0 (tempo_mem's array keeps its simulation
+        # zero-fill), a dependence on uninitialised state shows up here.
+        # Reproduce a failure with VLT_SEED=<run number>.
+        run: make -C test SIM=verilator VLT_BUILD=-j$(nproc) VLT_SEED=${{ github.run_number }} COCOTB_TEST_MODULES=test_firmware COCOTB_RESULTS_FILE=results_parity_xrand.xml
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: results-parity
+          path: test/results_parity_*.xml
+      - name: Upload recordings
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: parity-recordings
+          retention-days: 7
+          path: rec_*.log
+
+  peer-models:
+    needs: dedup
+    if: needs.dedup.outputs.tested != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    name: peer-models (${{ matrix.shard }}/4)
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Python deps
+        run: pip install -r test/requirements.txt
+      - name: Peer-model self-tests (no simulator)
+        # the per-push cases; the on-demand sweep cases run in tempo-slow
+        run: python -m pytest test/tempo_tb/tests -q --shard ${{ matrix.shard }}/4
