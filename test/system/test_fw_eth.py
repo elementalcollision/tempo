@@ -14,6 +14,7 @@ import os
 import pathlib
 import struct
 import sys
+import zlib
 
 import cocotb
 from cocotb.triggers import ClockCycles
@@ -33,6 +34,7 @@ from tempo_tb.models.eth10 import (                          # noqa: E402
     NlpDriver,
     build_reference_frame,
     drive_manchester_frame,
+    frame_with_length,
 )
 
 CLK_NS = 20
@@ -463,3 +465,150 @@ async def test_fw_eth10_rx_frame(dut):
 
     frames_seen = (await host.read_mem(0x400, 1))[0]
     assert frames_seen == 2, frames_seen
+
+
+# ---------------------------------------------------------------------------
+# eth10_rx.s thread 1 with clock recovery: an independently clocked sender,
+# frames of 64..1518 bytes, and the frames it must reject (SPEC 9.8).
+# ---------------------------------------------------------------------------
+
+RX_MAP = 0x400                 # thread 1's host-readable map: S_RXFRAMES .. S_RXSSTAT
+RX_MAP_WORDS = 23              # 0x400 .. 0x458 inclusive
+RX_SLEW_PER_BYTE_PPM = 1.28e-3  # S_RXSLEW (1/32 cycle) per byte per ppm of sender clock offset
+RX_SLEW_TOL = 64               # 1/32 cycle
+RX_OVERRUN = 0x2               # S_RXSSTAT: SER1 SSTAT bit 1, rx_overrun (a byte was dropped)
+
+
+async def rx_boot(dut):
+    """Thread 1 of eth10_rx.s alone (independent of thread 0), idle, with
+    RXD low."""
+    pins, host = await boot(dut)
+    await host.load_program(fw("eth10_rx"))
+    await host.set_pc1(RXF_BASE)
+    await host.run((1,))
+    await ClockCycles(dut.clk, 300)               # let thread 1 reach its first WATCH
+    return pins, host
+
+
+async def rx_events(dut, host) -> list[int]:
+    """The C2H events a frame left, then one more pop so that nothing
+    further can hide behind them (the FIFO holds 4 and PUSHNB drops
+    silently, so every frame is drained)."""
+    got = []
+    for _ in range(100):
+        got += await host.pop()
+        if got:
+            break
+        await ClockCycles(dut.clk, 200)
+    got += await host.pop()
+    return got
+
+
+async def rx_state(host) -> dict:
+    w = await host.read_mem(RX_MAP, RX_MAP_WORDS)
+    slew = w[21]
+    return dict(
+        frames=w[0], fcs=w[1], fcsrx=w[2], ok=w[3],
+        rxbuf=b"".join(struct.pack("<I", x) for x in w[4:19]),   # 0x410-0x44B: the first 60 bytes after the SFD
+        rxlen=w[20], slew=slew - (1 << 32) if slew & 0x80000000 else slew, sstat=w[22],
+    )
+
+
+async def rx_send(dut, pins, host, label, frame, **kw):
+    """One frame onto RXD (`kw`: the sender's options; none = the legacy
+    driver), wait for the end-of-frame report, drain the events, read the
+    map. Returns (frames_before, events, state)."""
+    before = (await host.read_mem(RX_MAP, 1))[0]
+    await drive_manchester_frame(pins, RXD, frame, bit_cycles=BIT_CYCLES, **kw)
+    await ClockCycles(dut.clk, 2000)               # let the FCS check/report finish
+    events = await rx_events(dut, host)
+    st = await rx_state(host)
+    dut._log.info("%s: events=%s state=%s", label, [hex(e) for e in events],
+                  {k: v for k, v in st.items() if k != "rxbuf"})
+    return before, events, st
+
+
+def rx_expect_ok(label, frame, L, ppm, before, events, st):
+    """The standard OK assertions of the ISS suite (test_eth10_rx_iss.py,
+    SPEC 9.3) for a frame of L bytes after the SFD, FCS included."""
+    body = frame[8:-4]
+    assert len(body) == L - 4, label
+    crc = zlib.crc32(body)
+    where = f"{label}: events={[hex(e) for e in events]} state={ {k: v for k, v in st.items() if k != 'rxbuf'} }"
+    assert events == [EVT_FRAME_OK], where
+    assert st["ok"] == 1, where
+    assert st["rxlen"] == L, where
+    assert st["fcs"] == crc and st["fcsrx"] == crc, where
+    assert st["rxbuf"] == body[:60], (label, st["rxbuf"], body[:60])
+    want = RX_SLEW_PER_BYTE_PPM * L * ppm
+    assert abs(st["slew"] - want) <= RX_SLEW_TOL, f"S_RXSLEW vs {want:+.1f}: {where}"
+    assert st["sstat"] & RX_OVERRUN == 0, f"rx_overrun (a byte was dropped): {where}"
+    assert st["frames"] == before + 1, where
+
+
+@cocotb.test(**TIMEOUT)
+async def test_fw_eth10_rx_independent_clock(dut):
+    """eth10_rx.s's thread 1 receives frames from a sender whose clock is NOT
+    the chip's (drive_manchester_frame(..., ppm=, phase=): a true 2.5/2.5
+    Manchester split at a bit period of 5 cycles x (1 + ppm/1e6), its first
+    edge at a given sub-cycle phase), tracking it by SPER trimming and ending
+    each frame on loss of carrier. The 72-byte reference frame at -600 ppm
+    and +500 ppm -- cases the previous firmware (anchored once) loses -- then
+    1518 bytes at +200 ppm and -200 ppm: each [OK] with the exact length, FCS,
+    body, the slew the tracker applied (about 1.28e-3 * L * ppm) and
+    rx_overrun clear. The 1518-byte frames are skipped at gate level."""
+    pins, host = await rx_boot(dut)
+    ref = build_reference_frame()
+    cases = [("72 B -600 ppm", ref, 64, -600, 0.5), ("72 B +500 ppm", ref, 64, +500, 0.25)]
+    if not GL_NETLIST:
+        long = frame_with_length(1518)
+        cases += [("1518 B +200 ppm", long, 1518, +200, 0.3), ("1518 B -200 ppm", long, 1518, -200, 0.8)]
+    for label, frame, L, ppm, phase in cases:
+        before, events, st = await rx_send(dut, pins, host, label, frame, ppm=ppm, phase=phase)
+        rx_expect_ok(label, frame, L, ppm, before, events, st)
+    await host.stop()
+
+
+@cocotb.test(**TIMEOUT)
+async def test_fw_eth10_rx_rejects(dut):
+    """What eth10_rx.s's thread 1 must NOT accept, then proof it still
+    receives. A 1518-byte frame at +200 ppm with its last FCS byte flipped
+    is received in full (S_RXLEN == 1518, S_RXFCS == the CRC of the body)
+    and rejected on the FCS: [BAD], S_RXOK == 0, S_RXFCSRX != S_RXFCS. A
+    60-byte frame with a *valid* FCS is rejected by the length gate alone:
+    [BAD], S_RXLEN == 60, S_RXFCS == S_RXFCSRX. Then the legacy-driver
+    reference frame is [OK]. The 1518-byte case is skipped at gate level."""
+    pins, host = await rx_boot(dut)
+    done = 0
+
+    if not GL_NETLIST:
+        good = frame_with_length(1518)
+        bad = bytearray(good)
+        bad[-1] ^= 0xFF
+        bad = bytes(bad)
+        before, events, st = await rx_send(dut, pins, host, "1518 B bad FCS", bad, ppm=+200, phase=0.3)
+        body = bad[8:-4]
+        assert events == [EVT_FRAME_BAD], events
+        assert st["ok"] == 0, st["ok"]
+        assert st["rxlen"] == 1518, st["rxlen"]
+        assert st["fcs"] == zlib.crc32(body), hex(st["fcs"])
+        assert st["fcsrx"] == struct.unpack("<I", bad[-4:])[0] != st["fcs"], hex(st["fcsrx"])
+        assert st["sstat"] & RX_OVERRUN == 0, hex(st["sstat"])
+        assert st["frames"] == before + 1, st["frames"]
+        done = st["frames"]
+
+    short = frame_with_length(60)                      # runt, valid FCS
+    before, events, st = await rx_send(dut, pins, host, "60 B valid FCS", short, ppm=+150, phase=0.4)
+    body = short[8:-4]
+    assert events == [EVT_FRAME_BAD], events
+    assert st["ok"] == 0, st["ok"]
+    assert st["rxlen"] == 60, st["rxlen"]
+    assert st["fcs"] == st["fcsrx"] == zlib.crc32(body), (hex(st["fcs"]), hex(st["fcsrx"]))
+    assert st["sstat"] & RX_OVERRUN == 0, hex(st["sstat"])
+    assert st["frames"] == before + 1 == done + 1, st["frames"]
+
+    ref = build_reference_frame()
+    before, events, st = await rx_send(dut, pins, host, "72 B legacy driver", ref)
+    rx_expect_ok("72 B legacy driver", ref, 64, 0, before, events, st)
+    assert st["fcs"] == 0x38EF3C94, hex(st["fcs"])
+    await host.stop()

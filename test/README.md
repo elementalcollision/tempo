@@ -198,8 +198,10 @@ pytest test/tempo_tb/tests --shard 1/4  # one quarter of either, as CI splits it
 
 Cases marked `@pytest.mark.slow` are the long ISS sweep points: the 1-Wire
 host-delay, reset-after-read and SEARCH device-count sweeps, the
-temperature round-trip values, and the largest 1-Wire model SEARCH/MATCH
-ROM runs. Each sweep keeps representative cases in the per-push set,
+temperature round-trip values, the largest 1-Wire model SEARCH/MATCH
+ROM runs, and the 10BASE-T clock-recovery sweeps S1-S5 in
+`test_eth10_rx_iss.py` (ppm x frame length x phase, payload patterns,
+jitter/DCD, random cases, the old firmware's ppm map). Each sweep keeps representative cases in the per-push set,
 chosen so the per-push run still fails against every 1-Wire firmware
 defect fixed so far when that defect is put back (`test_onewire_iss.py`'s
 `_per_push`). The rest run with `--runslow` locally and in the manual

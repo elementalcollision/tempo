@@ -10,7 +10,8 @@ and the only one the gate-level flow runs on). Per-push CI runs the RTL
 firmware suites under Verilator (`make -C test SIM=verilator`, 2-state,
 about 6x faster in simulation), loading each test's image straight into the
 RTL memory array (`SpiHost(backdoor=True)`) instead of over SPI. Three
-properties keep that honest, all checked on all eight RTL modules with the
+properties keep that honest, all checked on all eight RTL modules (`test_fw_eth`
+before its clock-recovery firmware and tests, not yet re-recorded) with the
 boundary recorder in `test/tb.v` (`make REC=yes`) and
 `scripts/sim_equiv/compare.py` (test/README.md), Icarus 13 / Verilator 5.052:
 - Runs with and without the harness's per-cycle shortcuts (GPI clock, GPI
@@ -18,7 +19,7 @@ boundary recorder in `test/tb.v` (`make REC=yes`) and
   at every clock edge and produce byte-identical output logs
   (`compare.py sampled`, and the .out.log files compared byte for byte).
   At gate level, where only the log filter and the skipped writes apply,
-  the recordings are byte-identical outright (`test_fw_eth`,
+  the recordings are byte-identical outright (`test_fw_eth`, measured before the clock-recovery firmware and to be re-run on it,
   `compare.py exact`).
 - A backdoor-loaded run goes through the same sequence of output states,
   MISO masked, as an SPI-loaded one (`compare.py sequence`); only the load
@@ -38,7 +39,7 @@ boundary recorder in `test/tb.v` (`make REC=yes`) and
 | L0 Lint | every RTL file | `verilator --lint-only -Wall`, yosys `read_verilog` | `make lint` |
 | L1 Unit | each module in isolation | cocotb directed + constrained-random | `test/unit/<module>/` |
 | L2 Core co-sim | `tempo_core` + generic memory vs. Python ISS | random instruction streams (ALU/branch/memory subset), lock-step compare of PC, regs, memory after each retired instruction; thread-isolation check by running the same program on thread 0 with thread 1 idle vs. busy | `test/cosim/` |
-| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, I2C slave (with clock stretching), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`) | `test/system/` |
+| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, I2C slave (with clock stretching), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`) | `test/system/` |
 | L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
 | L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile); the flops are X-initialised during reset and the cell models get a 50 ps clock-to-Q (test/README.md) |
 | L5b Independent LVS | the sign-off GDS against its own DEF, netlist and LEF, with an extractor independent of LibreLane's Magic/Netgen | RETRACE (`github.com/elementalcollision/retrace`, pinned commit): placements, net partition vs DEF and vs `nl.v`, pin names and pin geometry vs LEF, electrical sanity (one driver per net; every POWER pin on one net and every GROUND pin on another), cell geometry vs the PDK, and a second (KLayout) extractor; six faults planted in a copy of the GDS (via open, mirrored cell, Metal2 bridge, swapped SRAM labels, VDD-VSS short, rail cut off from the grid) must each be reported where they were planted | `.github/workflows/lvs.yaml`, called by `gds.yaml` after the gds job; runnable by hand against an earlier run; on failure it draws the findings on the die (`lvs_where.png`); a manual run with `drill` plants the six faults and draws them |
@@ -367,8 +368,11 @@ field), keep-alive SE0 width, and a dropped/corrupted host or device
 handshake, the last two composed into `control_read_r`/
 `control_write_nd_r`, control transfers with a host retry policy (USB
 2.0 10.2.6) — see `docs/USB_BRINGUP.md` for what each one caught),
-`eth10.py` (a 10BASE-T monitor, NLP driver, Manchester frame transmitter and
-link-integrity reference), `jtag.py` (an IEEE 1149.1 TAP chain), `swd.py`
+`eth10.py` (a 10BASE-T monitor, NLP driver, Manchester frame transmitter with an
+independent-clock mode (`manchester_edge_schedule` and `drive_manchester_frame(ppm=...)`:
+its own ppm offset, sub-cycle phase, DCD, jitter and TP_IDL plateau, with the
+frame builders `build_udp_frame` and `frame_with_length`), and link-integrity
+reference), `jtag.py` (an IEEE 1149.1 TAP chain), `swd.py`
 (an ADIv5 SW-DP with WAIT/FAULT/parity handling), `ps2.py` (a PS/2
 keyboard-controller host: both link directions, the IBM PS/2 Hardware
 Interface Technical Reference's own timing windows T1-T5 checked
@@ -389,13 +393,13 @@ Negative tests exercise each protocol's own error paths against the RTL
 (a bad CRC5/CRC16 or a stuffing violation silently dropped in
 `test_fw_usb_negative`; DAPABORT/RESEND and bad-parity recovery in
 `test_fw_jtag_swd`'s SWD tests; a corrupted-FCS frame in
-`test_fw_eth10_rx_frame`; a CRC-faulted or all-zero ROM/scratchpad, an
+`test_fw_eth10_rx_frame`, a 1518-byte corrupted-FCS frame and a 60-byte runt with a valid FCS in `test_fw_eth10_rx_rejects`, and, on the ISS only, over-long and corrupted-SFD frames in `test_eth10_rx_iss.py`; a CRC-faulted or all-zero ROM/scratchpad, an
 absent device and an out-of-spec presence pulse in `test_fw_onewire`),
 and at gate level (`GATES=yes`, the
 `v0.3-signoff` netlist) against `test/gate_level_netlist.v`:
 `test_fw_usb` 10/10 (the original 4 plus the robustness-round and
 post-round acceptance tests, `docs/USB_BRINGUP.md`; needs `NO_DUMP=yes`
-too, test/Makefile's own note), `test_fw_eth` 6/6, `test_fw_jtag_swd`
+too, test/Makefile's own note), `test_fw_eth` 8/8 (the two clock-recovery tests skip their 1518-byte frames here by design; their 72-byte -600/+500 ppm cases, the 60-byte reject and the reference frame run), `test_fw_jtag_swd`
 13/13, `test_fw_ps2` 3/3, `test_fw_onewire` 3 of 10
 (`test_fw_onewire_reset_presence`, `test_fw_onewire_search_two_devices`,
 `test_fw_onewire_convert_and_readsp` — `COCOTB_TESTCASE`, not a
@@ -404,7 +408,7 @@ one regex), `test_fw_can` 9/9 (the PS/2, 1-Wire and CAN gate-level runs
 also need `NO_DUMP=yes`).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(728 tests total; every push runs 640 of them, and the 88 on-demand
+(958 tests total; every push runs 786 of them, and the 172 on-demand
 sweep cases marked slow run with `--runslow` or the manual `tempo-slow`
 workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
@@ -419,7 +423,7 @@ glitch/sync_glitch/hs_fault/miss_dev_hs), each checked against a
 `FakePinBus` bus trace in isolation; IEEE 1149.1 TAP walks with
 setup/hold checks; SW-DP WAIT/FAULT/parity/RESEND behaviour with
 DPIDR-first after line reset; and the existing UART/SPI/I2C and 10BASE-T
-(Manchester/NLP/FCS) model checks.
+(Manchester/NLP/FCS) model checks, the independent-clock edge-schedule, driver and frame-builder checks in `test_eth10_model.py`, and the static firmware checks of `eth10_rx.s` thread 1 (slot budget, WAITE arm point, SPER slots, CRC-lag initialisation, and the three mutants those checks must catch) in `test_eth10_rx_static.py`.
 `test/tempo_tb/tests/test_usb_robustness_iss.py` (370 tests, pure ISS, no
 simulator) is the wider robustness-round acceptance sweep the RTL/GL
 `test_fw_usb` cases above are representative samples of — see
@@ -462,7 +466,7 @@ data-realignment fix; plus a 4-case sweep at the two-peer, opposite-sign
 seeds, pinning that corner's transient peer crc/form_eof errors and
 their recovery -- see the CAN limit below). All three stay on
 `test_fw_ps2`/`test_fw_onewire`/`test_fw_can` (RTL, and
-`GATES=yes NO_DUMP=yes` the `v0.3-signoff` netlist) as the sign-off gate.
+`GATES=yes NO_DUMP=yes` the `v0.3-signoff` netlist) as the sign-off gate. `test_eth10_rx_iss.py` follows the same pattern for the clock-recovery receiver in thread 1 of `eth10_rx.s`: the independent-clock sender of `eth10.py` is driven against `tools/tempo/iss.py` through its own `IssBus`, with per-push cases P1-P10 (the legacy driver and its bad-FCS twin, 1518-byte frames at +/-200 ppm, 72-byte frames at -600/+500 and 300-byte frames at +400 ppm, 64- and 67-byte frames at +/-200 ppm, the minimum-length end-of-frame exits, edge-starved payloads, length and corrupted-SFD rejects, back-to-back frames with a white-box check that SER1's period is nominal between them, thread 0 running alongside, the TP_IDL plateau, the v0-versus-new comparison, and the mutants, each of which must fail) and on-demand sweeps S1-S5 marked slow (84 cases; 134 in all under `--runslow`, all passing; S1 covers -700..+500 ppm on 64/67/300/1518-byte frames).
 
 Documented protocol-firmware limits, each pinned by its own test rather
 than left as an assumption: USB meets USB 2.0 7.1.18.1's inter-packet

@@ -17,11 +17,15 @@
 ; PMA/PLS receive -- Manchester *frame* receive -- is thread 1, below
 ; (rx_start, .org RXF_BASE): an on-chip demo that anchors SER1 in Manchester
 ; RX mode from a WAITE on the preamble's own first edge, reads the frame
-; byte by byte through the SFD and the 60-byte Ethernet payload, and checks
-; the FCS with the CRC unit, entirely independent of thread 0. Thread 1's
-; own header below covers the anchor arithmetic and its margins directly,
-; verified against real RTL (see also PROGRAMMING.md's serializer section
-; for the general SER1/CRC primitives thread 1 uses).
+; byte by byte through the SFD to the end of carrier, TRACKS THE
+; TRANSMITTER'S CLOCK (a decision-directed edge-timing loop trimming SER1's
+; SPER, so frames of up to 1518 bytes survive an independent oscillator
+; within several hundred ppm (modelled; ISS runs at +/-200 ppm on
+; 64-1518-byte frames and -600/+500 ppm on the 72-byte frame pass), and
+; checks the FCS with the CRC unit,
+; entirely independent of thread 0. Thread 1's own header below covers the
+; algorithm, its arithmetic and its margins (see also PROGRAMMING.md's
+; serializer section for the general SER1/CRC primitives thread 1 uses).
 ;
 ; Host protocol (thread 0, link integrity):
 ;   Before `run`, write the parameter block (WRITE_MEM), then `run` thread 0.
@@ -123,112 +127,197 @@ reset_count:
         b       main
 
 ; ===========================================================================
-; Thread 1 (PC1 = RXF_BASE): Manchester frame receive.
+; Thread 1 (PC1 = RXF_BASE): Manchester frame receive with clock recovery.
 ;
 ; Demonstrates the other half of clause 14 PMA/PLS receive (PRD S2): anchors
-; SER1 (S_MANCH, rx_en, 5.0 cycles/bit -- ISA.md 4.7 needs >= 4.0 for
+; SER1 (S_MANCH, rx_en, nominal 5.0 cycles/bit -- ISA.md 4.7 needs >= 4.0 for
 ; Manchester) from a WAITE on the preamble's own first edge, reads the frame
-; byte by byte through the SFD and the 60-byte Ethernet payload, and checks
-; the FCS with the CRC unit -- entirely independent of thread 0's
-; link-integrity state machine above: a separate pin (RXD, ui_in[4]) and a
-; separate serializer unit (SER1).
+; byte by byte through the SFD to the end of carrier, follows the
+; transmitter's clock while it does so, and checks the FCS with the CRC unit
+; -- entirely independent of thread 0's link-integrity state machine above:
+; a separate pin (RXD, ui_in[4]), a separate serializer unit (SER1) and
+; thread 1's own watcher (thread 0's watcher stays armed on RXP).
 ;
-; No clock recovery, and none is needed here: TX and RX share one 50 MHz
-; system clock (this is one chip's own demo, not two independently-clocked
-; PHYs), so there is no FREQUENCY drift between whatever drives RXD and this
-; receiver's own timeline to correct for. SPER_10M_RXF = 0x500 (5.0
-; cycles/bit exactly -- no 24.8 fractional remainder) means SER1's anchored
-; timeline accumulates *zero* rounding error from the first sampled bit to
-; the last, for a frame of any length. The only thing this design solves,
-; once per frame, is PHASE: where the transmitter's bit boundaries fall
-; relative to TIME, found from a single edge timestamp. The margins:
-;   - Anchor lead time: WAITE's r1 is the cycle of the preamble's first
-;     rising edge (a "1" bit's mid-transition -- 802.3's Manchester line
-;     code has bit 1 as low->high, ISA.md 4.7 -- and, since the line idles
-;     at 0 and this watcher is armed before any transmission starts, this
-;     really is bit 0's own mid-transition, not some later preamble bit's).
-;     RX_ANCHOR_OFFSET = 38 cycles places SSTART's t0 at that edge's own
-;     bit boundary (+3 cycles: half a 5-cycle bit rounds down to 2, so the
-;     boundary after a mid-transition is 5-2=3 cycles later) plus 7 more
-;     full bit periods (+35): landing exactly 8 bits after the detected
-;     edge's bit, i.e. exactly 1 preamble byte later and byte-aligned (8 is
-;     a multiple of 8, which is what lets the scan below read clean 0x55
-;     bytes instead of a bit-rotated pattern). Four instructions -- ADDI,
-;     LI, SCFG, SSTART -- separate WAITE completing from SSTART executing,
-;     each 1 slot (2 clocks at NUM_THREADS=2, ISA.md 1.1): about 4 slots,
-;     8 or more clocks, against a 38-cycle budget, about a 4x margin,
-;     comfortably before TIME could reach t0 and trigger the
-;     self-correcting late-SSTART rule (ISA.md 1.5) instead of anchoring
-;     exactly where intended.
-;   - Preamble margin: landing byte-aligned after 1 of the preamble's 7
-;     bytes leaves 6 more 0x55 bytes before the SFD; RX_SCAN_MAX = 12 gives
-;     a further margin over the 7 scan iterations actually needed (6
-;     preamble bytes + the SFD itself) before giving up as a framing error,
-;     so a little extra jitter from a future edit would degrade gracefully
-;     (fewer preamble bytes of margin) rather than break outright.
-;   - Per-byte CPU budget: 8 bits/byte * 5 cycles/bit = 40 cycles between
-;     one SIN completing and the next word needing to be popped; the
-;     per-byte body -- SIN, CRCFEED, SB (2 slots), ADDI, DJNZ -- is 6
-;     slots, 12 clocks (NUM_THREADS=2, ISA.md 1.1), about a 3x margin
-;     against the 40-cycle budget, so there is no realistic risk of the
-;     RTL's rx_overrun (SSTAT bit 1, ISA.md 4.7) -- not explicitly checked
-;     here, a natural hardening item for a non-demo receiver.
-; This fixed-size, single-transmitter setup is exactly what makes zero
-; clock recovery sufficient: the anchored timeline does not drift no matter
-; how long the frame is, but a *second*, independently-clocked transmitter
-; (two separate chips, each with its own oscillator) would need actual
-; clock recovery (a DPLL bit-tracking the incoming edges each bit), which
-; this design does not attempt and PRD S2 does not ask for.
+; Why clock recovery: the transmitter runs on its own oscillator. 10 Mb/s is
+; specified to +/-0.01 % per station (+/-100 ppm, i.e. +/-200 ppm between
+; two stations; recalled from IEEE 802.3 clause 14, subclause unverified).
+; At 200 ppm the bit cells slide 0.001 cycle per bit against SER1's grid, and
+; the decode window for a sub-cycle-random edge (below) is only 2.5 cycles
+; wide, so an anchor-once receiver holds a 72-byte frame only to about
+; -190/+370 ppm and a 1518-byte frame only to about -9/+16 ppm (modelled,
+; pure-Python cycle model; the ISS runs at +/-200 ppm on 64-1518-byte frames
+; and -600/+500 ppm on the 72-byte frame pass).
 ;
-; The one real gotcha this took a wrong ISS run to find, kept here for
-; whoever next touches this: SSTOP clears tx_en, rx_en *and* clk_gen
-; (ISA.md 4.7), so SCFG (which sets rx_en) must be reissued before every
-; SSTART, not just once at start -- otherwise the second and later frames
-; silently fall back to the serializer's plain, non-Manchester receive path
-; (still assembling 8-bit "words" from raw per-boundary pin samples, so
-; nothing crashes or hangs -- it just silently decodes noise instead of the
-; real frame). rx_wait_frame below redoes the SCFG every time for exactly
-; this reason.
+; ---- Anchor (unchanged) ----------------------------------------------------
+; WAITE's r1 is the cycle of the preamble's first rising edge (bit 0's
+; mid-transition: 802.3 Manchester sends a 1 as low->high, ISA.md 4.7, the
+; line idles low and the watcher is armed before the frame). RX_ANCHOR_OFFSET
+; = 38 = 3 (the boundary after a mid-bit edge on a 2/3-split source) + 35
+; (7 more bits) puts SSTART's t0 on bit 8's boundary: byte-aligned, one
+; preamble byte past the edge. For an edge at a random sub-cycle phase the
+; grid starts with the mid-bit edge 1..2 cycles after each cell boundary.
+; RX_SCAN_MAX = 12 bounds the scan (6 preamble bytes + the SFD are needed).
+; SSTOP clears rx_en, so SCFG is reissued before every SSTART.
 ;
-; The wire source for RXD in test/system/test_fw_eth.py is the independent
-; peer model's own Manchester transmitter (test/tempo_tb/models/eth10.py),
-; not a TD+ (this chip's own SER0 output) loopback: driving RXD from a
-; genuinely independent source -- including a frame with a deliberately
-; corrupted FCS that must be rejected -- proves this receiver against
-; something other than this chip's own transmitter, the same independence
-; principle as every other peer model in this codebase (VERIFICATION.md
-; section 4). A TD+-to-RXD loopback would only prove TX and RX agree with
-; each other, not that either is correct against the standard.
+; ---- Decode window -----------------------------------------------------------
+; SER1 commits the PINS level at T+3 of each cell (T = the cell's integer
+; boundary; q3 = floor(3*period/4) = 3 for SPER 0x4FF..0x501, tempo_ser.v).
+; With x the bit's true cell start the sample is right iff the mid-bit edge
+; (x+2.5) has shown by T+3 and the next boundary edge (x+5) has not:
+; eps = T - x in [-0.5, 2.0). SER1's grid is T = floor(A/256), A the 24.8
+; accumulator, so a SPER trim moves the integer boundaries only in whole-
+; cycle steps when the fraction wraps. The loop below therefore regulates
+; the REAL-valued phase eps_r = A/256 - x, which must lie in [0.5, 2.0) to
+; decode whatever the fraction holds: centre 1.25, half-width 0.75.
 ;
-; Host protocol:
+; ---- Phase detector (every byte; used once per 4 bytes) ----------------------
+; The WAITE in every iteration is the 3rd slot counting from the SIN pop P
+; (SIN, ADDI, WAITE), so it executes at P+4: it consumes the watcher's
+; pending stamp and re-arms it (an enabled watcher keeps latching; ISA.md
+; 4.6). P = (last q3 of the byte) + 1..2, so the next stamp (consumed by the
+; next iteration, which pops that byte) is the FIRST rising edge at or after
+; 4..5 cycles into the next byte (3..6 when a 24.8 carry made the byte's last
+; cell 4 or 6 cycles). The WAITE's operand r6 = Tc (the nominal grid time of
+; the next byte) is at or before TIME unless the tracker has slewed the grid
+; early by more than ~3 cycles; either way a pending stamp returns at once
+; (events win over timeouts), so inside a frame the WAITE never stalls.
+; Every Manchester byte holds a rising edge after its 4th cycle, so TO=1
+; (no stamp) means the byte held no rising edge at all: end of carrier.
+;
+; Which edge was caught follows from the byte's own bits b0..b2
+; (decision-directed): rising edges are mid-bit edges of 1s (half-bit index
+; n = 2k+1) and boundary edges between two 0s (n = 2k). With the arm point at
+; 4..5 cycles the candidates are n = 2 (b0=b1=0), 3 (b1=1), 4 (b1=b2=0) and
+; 5 (b1=0, b2=1); n = 2 vs 4/5 is told apart by the stamp being earlier than
+; 6.75 cycles after the byte start (the sign of Y below): inside the decode
+; window n=2 stamps fall 3..5.5 cycles after it and n=4/5 stamps 8..13, so
+; the split is right for any eps_r in (-0.75, 3.25), centred on the setpoint.
+; Residual: with b0=1 and a 3-cycle arm point (the PREVIOUS byte ended in a
+; 6-cycle cell and its SIN popped 1 cycle after completion) the n=1 edge can
+; be caught and read as n=2 or n=3: one wrong 0.125-cycle decision, bounded,
+; and already inside the modelled results.
+; Let T_real be the REAL start of the byte that holds the stamp: its nominal
+; start (Tc - 40, since r6 = Tc has already advanced to the byte after it,
+; 40 cycles per byte) plus Ff/32, Ff being the trim applied so far in 1/32
+; cycle -- one byte at one SPER LSB is exactly 1/32 cycle. The caught edge
+; bounds the phase: eps_r in [e0, e0+1), e0 = 2.5 n - (stamp - T_real).
+; In 1/32-cycle units, firmware arithmetic (1280 = 32 * 40, one byte):
+;   A byte:  Y = 32 (stamp - Tc) - (Ff - RX_FF_BIAS)
+;              = 32 (stamp - T_real) - 1280 + RX_FF_BIAS
+;              = 32 (stamp - T_real) - 216         (Y < 0: stamp - T_real < 6.75)
+;   B byte:  d = (Y + K_n) >> 3,  K_n = 244 - 80 n  (= 24 - 32 e0 + 4)
+; d > 0: e0 below 0.625 (grid early: lengthen); d < 0: e0 above 0.875 (grid
+; late: shorten); d = 0: hold. The setpoint e0 = 0.75 centres eps_r at 1.25.
+;
+; ---- Loop ------------------------------------------------------------------
+; Memoryless bang-bang, one decision per group of 4 bytes (byte A measured,
+; B identifies and computes d, C decides and writes SPER, D closes the
+; group): SPER = 0x501 / 0x500 / 0x4FF, +/-1 LSB = +/-1/256 cycle per bit =
+; +/-781 ppm of authority, 0.125 cycle per decision. "A period change moves
+; only later cells" (ISA.md 4.7: q-offsets are latched when a cell starts),
+; so no bit is lost or duplicated (a mid-stream SSTART, by contrast, would
+; rewrite the cell's q3 equality-compare target). r2 = the trim in force;
+; every byte Ff += r2. The SPER write lands in cell 5 (phase 1) or cell 4
+; (phase 2) of byte D, so the model leads the hardware by at most 6 cells x
+; 1/256 = 0.023 cycle, bounded, never cumulative. Each frame starts from
+; SPER 0x500 (rx_wait_frame), since SSTOP does not reset the period.
+; Modelled (pure-Python cycle model of tempo_ser.v/tempo_tio.v and this
+; code; the ISS suite test/tempo_tb/tests/test_eth10_rx_iss.py confirms only
+; +/-200 ppm on 64..1518-byte frames and -600/+500 ppm on the 72-byte frame;
+; the range and margin below are the model's, not measured on RTL):
+; tracks -780/+605 ppm on 64..1518-byte frames, sampling margin >= 0.36
+; cycle at +/-200 ppm (0.50 at 0 ppm; 1.25 is the most any sample can have,
+; half the 2.5-cycle gap between mid-bit and boundary edge). At 0 ppm the
+; two edge classes straddle the hold band, so SPER toggles in about half the
+; groups with zero net slew: a bounded limit cycle, not drift.
+;
+; ---- End of frame, FCS, length ---------------------------------------------
+; End of frame = loss of carrier: the first byte whose WAITE returns TO=1.
+; That (idle) byte is dropped before the CRC. The CRC lags 4 bytes: r7
+; (hist) holds the last 4 bytes, oldest in bits 7:0, and each iteration
+; feeds hist[7:0] before shifting the new byte in, so at end of carrier the
+; CRC has seen all but the last 4 bytes and r7 is the little-endian on-wire
+; FCS. CRCINIT RXF_CRC32_INIT_LAG = 0x46AF6449 is the state from which the
+; first 4 (virtual, all-zero) feeds reach 0xFFFFFFFF, so S_RXFCS is
+; zlib.crc32(frame minus its last 4 bytes) exactly as before. Accepted
+; lengths: 64..1518 bytes after the SFD, FCS included; shorter (a runt),
+; longer (1519..1523 bytes by the length gate, 1524 and up by the
+; RX_MAX_GROUPS cap) or a mismatching FCS is EVT_FRAME_BAD. A failure before
+; end of carrier (framing error, runt under 60 bytes, cap) waits for
+; RX_QUIET cycles without a rising edge before re-arming, so the rest of a
+; broken frame is not taken for a new one.
+;
+; ---- Cycle budget (pop deadline) ---------------------------------------------
+; One completed word waits in SER1's result register; a word that completes
+; while it is still full is dropped (rx_overrun), even if a SIN pops in that
+; very cycle (ISA.md 4.7). Bytes are 39..41 cycles (8 cells of 4..6), every
+; path from one SIN to the next is <= 17 slots = 34 cycles (scan 6, SFD 12,
+; phase 1: A 14, B 14/16/17, C 16/17, D 14/15; phase 2: A 12, B 12/14/15,
+; C 14/15, D 10), so every SIN reaches the receiver before its word
+; completes and pops it 1..2 cycles after completion: 37 cycles (18 slots)
+; of margin to the drop on every byte, and the arm point stays grid-tied.
+; S_RXSSTAT keeps SER1's status from the end of every frame that reached end
+; of carrier; its rx_overrun bit (1) must be 0. Its manch_viol bit (6) is a
+; diagnostic only: it sets legitimately whenever eps >= 1.5.
+;
+; The wire source for RXD in test/system/test_fw_eth.py and
+; test/tempo_tb/tests/test_eth10_rx_iss.py is the independent peer model's
+; Manchester transmitter (test/tempo_tb/models/eth10.py), with an
+; independent-clock mode (ppm offset, sub-cycle phase), not a TD+ loopback.
+;
+; Registers: r1 stamp -> Y -> d / temp   r2 trim in force (-1/0/+1)
+;   r3 byte from SIN (shifted into hist at the end of each iteration)
+;   r4 Ff - RX_FF_BIAS (Ff, 1/32 cycle)   r5 RXBUF pointer / group countdown
+;   r6 Tc, nominal grid time of the NEXT byte   r7 hist (last 4 bytes)
+;
+; Host protocol (unchanged):
 ;   `run` thread 1 (PC1 = RXF_BASE) any time before, after, or alongside
 ;   thread 0 (they share no state and touch different pins/units).
 ;   C2H (PUSHNB, so a full FIFO never stalls the receive loop):
 ;     0x52000001 -- a frame was received and its FCS matched: RXBUF/S_RXFCS/
-;                   S_RXFCSRX hold that frame's body/computed/on-wire FCS
-;     0x52000000 -- a frame was received but rejected: either the FCS did
-;                   not match (RXBUF/S_RXFCS/S_RXFCSRX are still valid, for
-;                   diagnosis) or a framing error was found before the SFD
-;                   (the preamble/SFD scan gave up; RXBUF is stale/undefined)
+;                   S_RXFCSRX/S_RXLEN describe it
+;     0x52000000 -- rejected: FCS mismatch, a 60..63-byte runt or a
+;                   1519..1523-byte frame (RXBUF/S_RXFCS/S_RXFCSRX/S_RXLEN
+;                   valid, for diagnosis), or a runt under 60 bytes, a frame
+;                   at the 1524-byte cap, or a framing error before the SFD
+;                   (those words, and RXBUF, are stale)
 ;   S_RXFRAMES (host-readable) counts every attempt, accepted or not.
 ;
 ; Memory map (byte addresses):
 ;   0x400 S_RXFRAMES  frames attempted so far, good or bad (debug)
-;   0x404 S_RXFCS     last frame's FCS as computed here from the received bytes
+;   0x404 S_RXFCS     last frame's FCS as computed here (CRC-32 of all but its last 4 bytes)
 ;   0x408 S_RXFCSRX   last frame's FCS as it arrived on the wire
 ;   0x40C S_RXOK      1 if the last frame's FCS matched, 0 otherwise
-;   0x410-0x44C RXBUF 60 bytes, dst..payload (Ethernet header + IPv4/UDP +
-;                     payload) of the last frame that reached the FCS check
+;   0x410-0x44B RXBUF the first 60 bytes after the SFD (dst..payload) of the last frame
+;                     (partly stale after a runt or a framing error)
+;   0x450 S_RXLEN     last frame's length after the SFD, FCS included (new)
+;   0x454 S_RXSLEW    net slew the tracker applied, 1/32 cycle, signed; about
+;                     1.28e-3 * S_RXLEN * ppm for a transmitter that is ppm slow
+;                     (negative ppm: fast) (new, debug)
+;   0x458 S_RXSSTAT   SER1 SSTAT at the end of the last frame that reached end of
+;                     carrier (new, debug): bit 1 rx_overrun must be 0
 ;   0x480 code (RXF_BASE = word 0x120)
 .equ RXD_PIN,          PIN_UI4                       ; ui_in[4]: frame data in (SER1)
 .equ CFG_RXF,          S_MANCH | S_RXEN | (RXD_PIN << S_INPIN)
 .equ SPER_10M_RXF,     0x500                         ; 5.0 cycles/bit, matches eth10_tx.s
 .equ W_RXD_RISE,       W_EN | (W_RISE << 5) | RXD_PIN
-.equ RX_ANCHOR_OFFSET, 38                            ; see the header above
+.equ RX_ANCHOR_OFFSET, 38                            ; first-edge stamp -> bit 8's boundary
 .equ RX_SCAN_MAX,      12                            ; preamble bytes scanned before giving up
 .equ RXF_CRC32_CFG,    0x11F
 .equ RXF_CRC32_POLY,   0x04C11DB7
-.equ RXF_CRC32_INIT,   0xFFFFFFFF
+.equ RXF_CRC32_INIT_LAG, 0x46AF6449                  ; X: 4 zero bytes fed from X give 0xFFFFFFFF
+.equ RX_PFX_END,       0x44C                         ; RXBUF + 60
+.equ RX_MAX_GROUPS,    366                           ; tail groups of 4 bytes: 60 + 4*366 = 1524 >= 1518 + 1
+.equ RX_MIN_LEN,       64                            ; 802.3 minimum frame, dst..FCS
+.equ RX_MAX_LEN1,      1519                          ; 1518 + 1: longest legal frame is 1518
+.equ RX_QUIET,         24                            ; cycles without a rising edge = carrier gone (max gap inside a frame: 10)
+.equ RX_FF_BIAS,       1064                          ; r4 = Ff - RX_FF_BIAS; Y<0 <=> stamp < 6.75 cycles after the byte start
+.equ RX_HOLD_SHIFT,    3                             ; hold band = 2^3 = 8 units of 1/32 cycle
+; K_n = 24 + (1280 - RX_FF_BIAS) - 80 n + 2^(RX_HOLD_SHIFT-1) = 244 - 80 n: d = srai(32 u' - Ff' + K_n, RX_HOLD_SHIFT)
+.equ RX_K2,            84
+.equ RX_K3,            4
+.equ RX_K4,            -76
+.equ RX_K5,            -156
 .equ EVT_FRAME_OK,     0x52000001
 .equ EVT_FRAME_BAD,    0x52000000
 
@@ -238,80 +327,271 @@ S_RXFCS:    .word 0
 S_RXFCSRX:  .word 0
 S_RXOK:     .word 0
 RXBUF:      .word 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0      ; 15 words = 60 bytes
+.org 0x114
+S_RXLEN:    .word 0
+S_RXSLEW:   .word 0
+S_RXSSTAT:  .word 0
 
 .equ RXF_BASE, 0x120
 .org RXF_BASE
 rx_start:
-        li      r1, SPER_10M_RXF
-        sper    1, r1
         li      r1, RXF_CRC32_CFG
         crccfg  r1
         li      r1, RXF_CRC32_POLY
         crcpoly r1
 
 rx_wait_frame:
+        li      r1, SPER_10M_RXF
+        sper    1, r1                  ; the tracker leaves SPER trimmed: nominal period every frame
         watch   W_RXD_RISE            ; arm: the next rising edge is a "1" bit's mid-transition
         waite   r1, r0                 ; r1 = that edge's cycle (blocks indefinitely)
-        addi    r2, r1, RX_ANCHOR_OFFSET
+        addi    r6, r1, RX_ANCHOR_OFFSET ; r6 = t0 = start of the first popped byte (also the model Tc)
         li      r1, CFG_RXF
         scfg    1, r1                  ; SSTOP cleared rx_en last time -- reassert it every frame
-        sstart  1, r2                  ; anchor: byte-aligned, 1 preamble byte past the edge
-
+        sstart  1, r6                  ; anchor: byte-aligned, 1 preamble byte past the edge
+        li      r4, -RX_FF_BIAS        ; Ff := 0 (SPER is 0x500 and frac_q = 0 at SSTART)
+        li      r2, 0                  ; no trim in force
         li      r5, RX_SCAN_MAX
+                                       ; (SIN arms by t0+2: SSTART is >= 26 cycles before t0)
+
+; ---- preamble / SFD scan: one WAITE per byte keeps the watcher arm point on
+; the same slot as in the body (3rd slot, P+4 -> arm point 4-5 cycles after
+; the next byte's grid start).  W = 6 (0x55); the SFD path is 7 slots here
+; plus 5 in rx_sfd_found = 12.
 rx_scan:
-        sin     r3, 1, 8               ; first SIN arms nbits=8; later ones just pop (ISA.md 4.7)
-        li      r4, 0x55
-        beq     r3, r4, rx_scan_next   ; still preamble
-        li      r4, 0xD5
-        beq     r3, r4, rx_sfd_found
+        sin     r3, 1, 8               ; P: pop (stalls until the byte is complete)
+        addi    r6, r6, 40             ; Tc := start of the next byte
+        waite   r0, r6                 ; P+4: consume the stamp, re-arm; r6 = Tc <= TIME here (no trim yet): a poll
+        li      r1, 0x55
+        beq     r3, r1, rx_scan_next   ; still preamble
+        li      r1, 0xD5
+        beq     r3, r1, rx_sfd_found
         b       rx_bad_frame           ; neither: a framing error before the SFD
 rx_scan_next:
         djnz    r5, rx_scan
         b       rx_bad_frame           ; too many preamble bytes: give up
 
+; W = 12: sin addi waite li beq li beq | li(2) crcinit li li
 rx_sfd_found:
-        li      r1, RXF_CRC32_INIT
+        li      r1, RXF_CRC32_INIT_LAG
         crcinit r1
-        li      r4, RXBUF
-        li      r5, 60                 ; dst..payload, 60 bytes (eth10_tx.s's FCS_WORDS*4)
-rx_body_loop:
-        sin     r3, 1, 8
-        crcfeed r3, 8                  ; LSB-first per byte, refin=1 (ISA.md 4.8), matches TX
-        sb      r3, [r4 + 0]
-        addi    r4, r4, 1
-        djnz    r5, rx_body_loop
+        li      r5, RXBUF
+        li      r7, 0                  ; hist := 0 (the four "virtual" zero bytes)
 
-        sin     r3, 1, 8               ; FCS, 4 bytes, LSB-first -> a little-endian 32-bit word
-        mov     r5, r3
+; ===========================================================================
+; Phase 1: bytes 0..59 (15 groups of 4): store to RXBUF, track, CRC lagged.
+; A = stamp -> Y, B = n and d, C = trim decision + SPER write, D = loop ctl.
+; Common part of an iteration (9 slots): sin addi waite bto | crcfeed srli |
+; sb(2) | add r4,r4,r2 ; the byte is then shifted into hist (2 slots).
+; ===========================================================================
+p1_a:                                  ; W = 14
         sin     r3, 1, 8
-        slli    r3, r3, 8
-        or      r5, r5, r3
-        sin     r3, 1, 8
-        slli    r3, r3, 16
-        or      r5, r5, r3
-        sin     r3, 1, 8
+        addi    r6, r6, 40
+        waite   r1, r6                 ; r1 = stamp of the first rising edge of this byte at/after the arm point
+        bto     rx_bad_frame           ; no edge at all in a byte before the 60th: carrier lost -> runt (< 60 bytes)
+        crcfeed r7, 8                  ; lag-4: feed the oldest of the last four bytes
+        srli    r7, r7, 8
+        sb      r3, [r5 + 0]
+        sub     r1, r1, r6             ; u' = stamp - Tc
+        slli    r1, r1, 5
+        sub     r1, r1, r4             ; Y = 32 u' - Ff'  (= 32 (stamp - T_real) - 1280 + RX_FF_BIAS = 32 (stamp - T_real) - 216)
+        add     r4, r4, r2             ; model: this byte's cells ran at the trim in force
         slli    r3, r3, 24
-        or      r5, r5, r3
+        or      r7, r7, r3             ; hist := {byte, hist[31:8]}
 
-        sstop   1
-        sw      r5, [r0 + S_RXFCSRX]
-        crcrd   r1
-        brev    r1, r1
-        not     r1, r1                 ; BREV(CRCRD)^0xFFFFFFFF == zlib.crc32 (ISA.md 4.8)
-        sw      r1, [r0 + S_RXFCS]
-        lw      r2, [r0 + S_RXFRAMES]
-        addi    r2, r2, 1
-        sw      r2, [r0 + S_RXFRAMES]
-        bne     r1, r5, rx_fcs_bad
+p1_b:                                  ; W <= 17 (b1=0, Y>=0, b2=1)
+        sin     r3, 1, 8
+        addi    r6, r6, 40
+        waite   r0, r6
+        bto     rx_bad_frame
+        crcfeed r7, 8
+        srli    r7, r7, 8              ; byte A is now r7[23:16]
+        sb      r3, [r5 + 1]
+        add     r4, r4, r2
+        bbs     r7, 17, p1_b_n3        ; A.b1 = 1: the captured edge is n = 3 (mid of bit 1)
+        bbs     r1, 31, p1_b_n2        ; b1 = 0 and Y < 0 (stamp < 6.75 cycles): n = 2 (boundary into bit 1)
+        bbc     r7, 18, p1_b_n4        ; A.b2 = 0: n = 4 (boundary into bit 2), else n = 5 (mid of bit 2)
+        addi    r1, r1, RX_K5
+        b       p1_b_join
+p1_b_n4:
+        addi    r1, r1, RX_K4
+        b       p1_b_join
+p1_b_n2:
+        addi    r1, r1, RX_K2
+        b       p1_b_join
+p1_b_n3:
+        addi    r1, r1, RX_K3
+p1_b_join:
+        srai    r1, r1, RX_HOLD_SHIFT  ; d > 0: e0 below the band (grid early); d < 0: above (grid late)
+        slli    r3, r3, 24
+        or      r7, r7, r3
+
+p1_c:                                  ; W <= 17
+        sin     r3, 1, 8
+        addi    r6, r6, 40
+        waite   r0, r6
+        bto     rx_bad_frame
+        crcfeed r7, 8
+        srli    r7, r7, 8
+        sb      r3, [r5 + 2]
+        add     r4, r4, r2
+        blt     r1, r0, p1_c_fast      ; d < 0: grid late -> shorten
+        bz      r1, p1_c_hold
+        li      r2, 1                  ; d > 0: grid early -> lengthen
+        b       p1_c_wr
+p1_c_fast:
+        li      r2, -1
+        b       p1_c_wr
+p1_c_hold:
+        li      r2, 0
+p1_c_wr:
+        addi    r1, r2, SPER_10M_RXF   ; 0x4FF / 0x500 / 0x501
+        sper    1, r1
+        slli    r3, r3, 24
+        or      r7, r7, r3
+
+p1_d:                                  ; W = 14 (+1 on the last group)
+        sin     r3, 1, 8
+        addi    r6, r6, 40
+        waite   r0, r6
+        bto     rx_bad_frame
+        crcfeed r7, 8
+        srli    r7, r7, 8
+        sb      r3, [r5 + 3]
+        add     r4, r4, r2
+        slli    r3, r3, 24
+        or      r7, r7, r3
+        addi    r5, r5, 4
+        slti    r1, r5, RX_PFX_END
+        bnz     r1, p1_a
+        li      r5, RX_MAX_GROUPS      ; phase 2: r5 = tail-group countdown
+
+; ===========================================================================
+; Phase 2: bytes 60.. : no store; end of frame = first byte without a rising
+; edge.  The four bto sites are the end-of-carrier exits (k = group position).
+; ===========================================================================
+p2_a:                                  ; W = 12
+        sin     r3, 1, 8
+        addi    r6, r6, 40
+        waite   r1, r6
+        bto     p2_eof0
+        crcfeed r7, 8
+        srli    r7, r7, 8
+        sub     r1, r1, r6
+        slli    r1, r1, 5
+        sub     r1, r1, r4
+        add     r4, r4, r2
+        slli    r3, r3, 24
+        or      r7, r7, r3
+
+p2_b:                                  ; W <= 15
+        sin     r3, 1, 8
+        addi    r6, r6, 40
+        waite   r0, r6
+        bto     p2_eof1
+        crcfeed r7, 8
+        srli    r7, r7, 8
+        add     r4, r4, r2
+        bbs     r7, 17, p2_b_n3
+        bbs     r1, 31, p2_b_n2
+        bbc     r7, 18, p2_b_n4
+        addi    r1, r1, RX_K5
+        b       p2_b_join
+p2_b_n4:
+        addi    r1, r1, RX_K4
+        b       p2_b_join
+p2_b_n2:
+        addi    r1, r1, RX_K2
+        b       p2_b_join
+p2_b_n3:
+        addi    r1, r1, RX_K3
+p2_b_join:
+        srai    r1, r1, RX_HOLD_SHIFT
+        slli    r3, r3, 24
+        or      r7, r7, r3
+
+p2_c:                                  ; W <= 15
+        sin     r3, 1, 8
+        addi    r6, r6, 40
+        waite   r0, r6
+        bto     p2_eof2
+        crcfeed r7, 8
+        srli    r7, r7, 8
+        add     r4, r4, r2
+        blt     r1, r0, p2_c_fast
+        bz      r1, p2_c_hold
         li      r2, 1
-        sw      r2, [r0 + S_RXOK]
-        li      r2, EVT_FRAME_OK
-        pushnb  r2
+        b       p2_c_wr
+p2_c_fast:
+        li      r2, -1
+        b       p2_c_wr
+p2_c_hold:
+        li      r2, 0
+p2_c_wr:
+        addi    r1, r2, SPER_10M_RXF
+        sper    1, r1
+        slli    r3, r3, 24
+        or      r7, r7, r3
+
+p2_d:                                  ; W = 10
+        sin     r3, 1, 8
+        addi    r6, r6, 40
+        waite   r0, r6
+        bto     p2_eof3
+        crcfeed r7, 8
+        srli    r7, r7, 8
+        add     r4, r4, r2
+        slli    r3, r3, 24
+        or      r7, r7, r3
+        djnz    r5, p2_a
+        b       rx_bad_frame           ; cap reached with carrier still present: over-long frame
+
+; ---- end of carrier (no deadline from here on) ----
+p2_eof0:
+        li      r1, 0
+        b       p2_eof
+p2_eof1:
+        li      r1, 1
+        b       p2_eof
+p2_eof2:
+        li      r1, 2
+        b       p2_eof
+p2_eof3:
+        li      r1, 3
+p2_eof:                                ; r7 = on-wire FCS, r1 = byte position k in the group, r5 = groups left
+        sstat   r6, 1                  ; SER1 status before SSTOP clears it: rx_overrun (bit 1) must be 0
+        sstop   1
+        sw      r6, [r0 + S_RXSSTAT]
+        sw      r7, [r0 + S_RXFCSRX]
+        crcrd   r2
+        brev    r2, r2
+        not     r2, r2                 ; BREV(CRCRD)^0xFFFFFFFF == zlib.crc32 (ISA.md 4.8)
+        sw      r2, [r0 + S_RXFCS]
+        li      r3, RX_MAX_GROUPS
+        sub     r3, r3, r5
+        slli    r3, r3, 2
+        add     r3, r3, r1
+        addi    r3, r3, 60             ; r3 = bytes received incl. FCS
+        sw      r3, [r0 + S_RXLEN]
+        addi    r4, r4, RX_FF_BIAS     ; Ff: net slew applied, 1/32 cycle
+        sw      r4, [r0 + S_RXSLEW]
+        lw      r1, [r0 + S_RXFRAMES]
+        addi    r1, r1, 1
+        sw      r1, [r0 + S_RXFRAMES]
+        slti    r1, r3, RX_MIN_LEN     ; runt (60..63 bytes with a correct FCS must still be rejected)
+        bnz     r1, rx_fcs_bad
+        slti    r1, r3, RX_MAX_LEN1    ; 1519..1523 bytes: over-long (1524 and up never get here: cap)
+        bz      r1, rx_fcs_bad
+        bne     r2, r7, rx_fcs_bad
+        li      r3, 1
+        sw      r3, [r0 + S_RXOK]
+        li      r3, EVT_FRAME_OK
+        pushnb  r3
         b       rx_wait_frame
 rx_fcs_bad:
         sw      r0, [r0 + S_RXOK]
-        li      r2, EVT_FRAME_BAD
-        pushnb  r2
+        li      r3, EVT_FRAME_BAD
+        pushnb  r3
         b       rx_wait_frame
 
 rx_bad_frame:
@@ -322,4 +602,10 @@ rx_bad_frame:
         sw      r0, [r0 + S_RXOK]
         li      r2, EVT_FRAME_BAD
         pushnb  r2
+        watch   W_RXD_RISE            ; do not re-anchor on the tail of a frame that failed mid-way:
+rx_quiet:                              ; wait until RXD shows no rising edge for RX_QUIET cycles
+        rdtime  r1
+        addi    r1, r1, RX_QUIET
+        waite   r2, r1                 ; edge -> TO=0 (keep waiting); RX_QUIET cycles of silence -> TO=1
+        bnto    rx_quiet
         b       rx_wait_frame

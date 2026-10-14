@@ -142,7 +142,12 @@ S2. 10BASE-T Ethernet transmit (Manchester, 10 Mb/s) of a fixed UDP frame
     with hardware CRC-32; receive of link pulses / a frame with the Manchester
     decode mode.
     **Status: done in simulation** (`fw/examples/eth10_tx.s`/`eth10_rx.s`,
-    `test/system/test_fw_eth.py`).
+    `test/system/test_fw_eth.py`). Receive with clock recovery (64-1518-byte
+    frames from an independently clocked sender) is done in simulation: the ISS cases
+    pass at +/-200 ppm on 64-1518-byte frames and at -600/+500 ppm on the
+    72-byte frame, and `test_fw_eth` passes 8/8 on RTL (Icarus; not yet run
+    under Verilator, which per-push CI uses) and 8/8 at gate level (the two clock-recovery tests skip
+    their 1518-byte frames there by design).
 S3. JTAG/SWD probe, PS/2, WS2812, 1-Wire, CAN bit timing — each as a firmware
     example with a peer model.
     **Status: done in simulation** — JTAG and SWD

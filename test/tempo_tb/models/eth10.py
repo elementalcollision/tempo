@@ -29,6 +29,19 @@ RTL, built from the standard). Two roles:
                          exercising a receiver (eth10_rx.s's thread 1,
                          PRD S2's Manchester frame receive) from a source
                          that shares no code with this chip's own SER0.
+                         Default: the legacy 5-cycle driver, whose clock is
+                         TEMPO's own (2-cycle then 3-cycle half-bits). With
+                         `ppm=` it is instead an independently clocked
+                         sender (see manchester_edge_schedule).
+  manchester_edge_schedule  the pure, exact-arithmetic edge-time model behind
+                         that independently clocked sender: a bit period
+                         offset by `ppm`, a free-running phase, a true
+                         2.5/2.5 half-bit split, optional jitter / duty-cycle
+                         distortion / TP_IDL plateau.
+  build_ethernet_frame / build_udp_frame / frame_with_length
+                         frame builders for lengths other than the 72-byte
+                         reference frame (runts, long frames), each with a
+                         valid FCS.
 
 Both classes talk to a `pinbus`-shaped object exposing ``resolved(pin) ->
 int``, ``set_input(pin, value)``, ``cycle`` and ``async wait_cycle()`` (see
@@ -39,9 +52,12 @@ test/tempo_tb/tests.
 
 from __future__ import annotations
 
+import math
+import random
 import struct
 import zlib
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 import cocotb
 
@@ -52,8 +68,12 @@ __all__ = [
     "NlpDriver",
     "LinkIntegrityReference",
     "build_reference_frame",
+    "build_ethernet_frame",
+    "build_udp_frame",
+    "frame_with_length",
     "checksum16",
     "drive_manchester_frame",
+    "manchester_edge_schedule",
     "EVT_FRAME_OK",
     "EVT_FRAME_BAD",
 ]
@@ -137,8 +157,221 @@ def build_reference_frame(payload: bytes = DEFAULT_PAYLOAD) -> bytes:
     return frame
 
 
+_PREAMBLE_SFD = bytes([0x55] * 7 + [0xD5])
+
+
+def build_ethernet_frame(body: bytes) -> bytes:
+    """On-the-wire bytes of an arbitrary Ethernet frame: 7 x 0x55 preamble,
+    the 0xD5 SFD, `body` (destination MAC .. last payload byte) and its
+    little-endian CRC-32 FCS. `body` is sent as given -- no padding and no
+    length check -- so a body shorter than the 60-byte minimum yields a runt
+    frame with a *valid* FCS, which a receiver must reject on length alone."""
+    return _PREAMBLE_SFD + body + struct.pack("<I", zlib.crc32(body) & 0xFFFFFFFF)
+
+
+def build_udp_frame(payload: bytes) -> bytes:
+    """`build_reference_frame` for any UDP payload length: Ethernet II / IPv4 /
+    UDP with correct IPv4-header and UDP checksums (computed here from
+    scratch, as in `build_reference_frame`) and FCS, with the body
+    zero-padded up to the 60-byte Ethernet minimum (the IP total-length and
+    UDP length fields describe the unpadded datagram, as on a real wire).
+    `build_udp_frame(DEFAULT_PAYLOAD) == build_reference_frame()`.
+
+    A 1500-byte IP MTU leaves a 1472-byte payload (the longest legal frame,
+    1518 bytes after the SFD); lengths up to the 65507-byte UDP maximum are
+    accepted so that over-long (> 1518) frames can be built for the
+    receiver's reject tests."""
+    if not 0 <= len(payload) <= 65507:
+        raise ValueError(f"payload must be 0..65507 bytes, got {len(payload)}")
+    udp_len = 8 + len(payload)
+    ip_total_len = 20 + udp_len
+    ip_hdr = (
+        bytes([0x45, 0x00])
+        + struct.pack(">H", ip_total_len)
+        + struct.pack(">H", 0)
+        + bytes([0x40, 0x00])
+        + bytes([64, 17])
+        + bytes([0, 0])
+        + SRC_IP
+        + DST_IP
+    )
+    ip_hdr = ip_hdr[:10] + struct.pack(">H", checksum16(ip_hdr)) + ip_hdr[12:]
+    udp_hdr = (
+        struct.pack(">H", UDP_SRC_PORT) + struct.pack(">H", UDP_DST_PORT)
+        + struct.pack(">H", udp_len) + bytes([0, 0])
+    )
+    pseudo = SRC_IP + DST_IP + bytes([0, 17]) + struct.pack(">H", udp_len)
+    udp_cksum = checksum16(pseudo + udp_hdr + payload)
+    if udp_cksum == 0:
+        udp_cksum = 0xFFFF  # RFC 768: an all-zero checksum is sent as all-ones
+    udp_hdr = udp_hdr[:6] + struct.pack(">H", udp_cksum)
+    body = DST_MAC + SRC_MAC + bytes([0x08, 0x00]) + ip_hdr + udp_hdr + payload
+    body += bytes(max(0, 60 - len(body)))
+    return build_ethernet_frame(body)
+
+
+def frame_with_length(length: int, seed: int = 0) -> bytes:
+    """On-the-wire frame (preamble + SFD + body + FCS) whose bytes after the
+    SFD, FCS included, number exactly `length`, with seeded pseudo-random
+    content (bytes 0..255, so every Manchester edge pattern occurs).
+
+    `length >= 64`: a well-formed UDP frame (`build_udp_frame`, valid IPv4
+    and UDP checksums, FCS). `4 <= length < 64`: a runt -- a random body of
+    `length - 4` bytes with a *valid* FCS (`build_ethernet_frame`)."""
+    if length < 4:
+        raise ValueError(f"length must be >= 4 (the FCS alone), got {length}")
+    rng = random.Random(seed)
+    if length >= 64:
+        return build_udp_frame(rng.randbytes(length - 46))
+    return build_ethernet_frame(rng.randbytes(length - 4))
+
+
+def _dec(x) -> Fraction:
+    """`x` as the exact decimal it spells: ``_dec(0.4) == Fraction(2, 5)``.
+    ``Fraction(0.4)`` is instead the binary double just above 2/5, which would
+    push a half-bit that should land exactly on a cycle to the next one."""
+    if isinstance(x, Fraction):
+        return x
+    if isinstance(x, int):
+        return Fraction(x)
+    return Fraction(repr(float(x)))
+
+
+def manchester_edge_schedule(
+    data: bytes,
+    bit_cycles: float = 5.0,
+    *,
+    ppm: float = 0.0,
+    phase: float = 0.0,
+    idle_level: int = 0,
+    first_half: float = 0.5,
+    jitter_cycles: float = 0.0,
+    dcd_cycles: float = 0.0,
+    tp_idl_cycles: float = 0.0,
+    rng: "random.Random | None" = None,
+) -> list[tuple[int, int]]:
+    """The edges an independently clocked 10BASE-T sender would put on one
+    pin for `data` (LSB first per byte, as in `drive_manchester_frame`),
+    quantised onto the DUT's cycle grid. Returns ``[(n, level), ...]``,
+    meaning "call ``set_input(pin, level)`` after ``n`` calls to
+    ``wait_cycle()``"; the first entry is ``(0, idle_level)``.
+
+    The sender's clock is its own: its bit period is
+    ``B = bit_cycles * (1 + ppm / 1e6)`` DUT cycles (``ppm > 0``: the sender
+    is *slower*, a longer bit), and cell ``k`` starts at the real time
+    ``origin + k * B`` with ``origin = int(bit_cycles) + phase`` (the legacy
+    driver's leading idle plus a fractional phase in ``[0, 1)``, the unknown
+    alignment between the two oscillators). The mid-bit transition is at
+    ``first_half * B`` into the cell: ``0.5`` is a true 2.5/2.5 split at
+    5 cycles/bit, ``0.4`` the 2/3 split of TEMPO's own transmitter. Times are
+    exact (:class:`fractions.Fraction`; floats are read as the decimals they
+    spell, so ``first_half=0.4`` is exactly 2/5). An edge at real time ``x``
+    is visible from DUT cycle ``n = ceil(x)``, the first cycle at or after it.
+    Only actual level changes become entries.
+
+    Impairments: falling edges (to level 0) are delayed by `dcd_cycles`
+    (duty-cycle distortion; ``|dcd_cycles|`` must be below
+    ``B * min(first_half, 1 - first_half) - 1`` cycles, else `ValueError`, so
+    it can never reorder edges); with ``jitter_cycles > 0`` every edge also gets
+    a uniform ``+-jitter_cycles`` from `rng` (default ``random.Random(0)``;
+    the rng is not consumed when jitter is 0). Two edges that quantise onto
+    the same cycle raise `ValueError`, unless jittered, when the later one is
+    moved to the next cycle.
+
+    End of frame (``t_end = origin + 8 * len(data) * B``): the line goes to
+    `idle_level` at ``t_end``; or, with ``tp_idl_cycles > 0``, rises to 1 at
+    ``t_end`` (if low) and falls to `idle_level` ``tp_idl_cycles`` later
+    (the TP_IDL plateau, 14.3.1.2.1). The schedule always ends with an entry
+    at the frame's end that sets `idle_level` (repeating the current level if
+    there is no change), so a driver following it returns where the legacy
+    one does."""
+    if idle_level not in (0, 1):
+        raise ValueError(f"idle_level must be 0 or 1, got {idle_level!r}")
+    ph = _dec(phase)
+    fh = _dec(first_half)
+    if not 0 <= ph < 1:
+        raise ValueError(f"phase must be in [0, 1), got {phase!r}")
+    if not 0 < fh < 1:
+        raise ValueError(f"first_half must be in (0, 1), got {first_half!r}")
+    period = _dec(bit_cycles) * (1 + _dec(ppm) / 1_000_000)
+    if period * min(fh, 1 - fh) < 1:
+        raise ValueError(
+            f"a half-bit of {float(period * min(fh, 1 - fh)):.3f} cycles is shorter "
+            "than one DUT cycle: bit_cycles/first_half/ppm leave no room for the mid-bit edge"
+        )
+    dcd = _dec(dcd_cycles)
+    # The shortest gap between two edges is min(fh, 1 - fh) * period; a
+    # delayed (or, negative, advanced) falling edge needs |dcd| below that
+    # gap less one cycle, or it reorders with, or lands on the same DUT cycle
+    # as, a neighbouring edge. No impairment (dcd == 0) is always fine.
+    dcd_limit = period * min(fh, 1 - fh) - 1
+    if dcd != 0 and abs(dcd) >= dcd_limit:
+        raise ValueError(
+            f"|dcd_cycles| = {float(abs(dcd)):g} must be below {float(dcd_limit):g} cycles "
+            "(bit period * min(first_half, 1 - first_half) - 1): a larger duty-cycle "
+            "distortion would reorder or merge edges"
+        )
+    tp_idl = _dec(tp_idl_cycles)
+    if jitter_cycles < 0 or tp_idl < 0:
+        raise ValueError("jitter_cycles and tp_idl_cycles must be >= 0")
+    if rng is None:
+        rng = random.Random(0)
+
+    # 1. ideal (real-time) edges: (time, new level), in order
+    origin = int(bit_cycles) + ph
+    edges: list[tuple[Fraction, int]] = []
+    level = idle_level
+    cell = 0
+    for byte in data:
+        for k in range(8):
+            bit = (byte >> k) & 1
+            start = origin + cell * period
+            if level != 1 - bit:
+                edges.append((start, 1 - bit))
+                level = 1 - bit
+            if level != bit:
+                edges.append((start + fh * period, bit))
+                level = bit
+            cell += 1
+    t_end = origin + cell * period
+    t_idle = t_end
+    if tp_idl > 0:
+        if level != 1:
+            edges.append((t_end, 1))
+            level = 1
+        t_idle = t_end + tp_idl
+    ends_with_edge = level != idle_level
+    if ends_with_edge:
+        edges.append((t_idle, idle_level))
+
+    # 2. impairments, then quantise to the first DUT cycle at or after each edge
+    schedule: list[tuple[int, int]] = [(0, idle_level)]
+    prev = 0
+    for x, lvl in edges:
+        if lvl == 0:
+            x += dcd
+        if jitter_cycles > 0:
+            x += Fraction(rng.uniform(-jitter_cycles, jitter_cycles))
+        n = math.ceil(x)
+        if n <= prev:
+            if jitter_cycles <= 0:
+                raise ValueError(
+                    f"edges at cycle {prev} and {float(x):.3f} (-> {n}) collide on the DUT "
+                    "cycle grid: bit period / first_half too short"
+                )
+            n = prev + 1
+        schedule.append((n, lvl))
+        prev = n
+    if not ends_with_edge:
+        schedule.append((max(math.ceil(t_idle), prev + 1), idle_level))
+    return schedule
+
+
 async def drive_manchester_frame(
-    pinbus, pin: int, data: bytes, bit_cycles: float = 5.0, idle_level: int = 0
+    pinbus, pin: int, data: bytes, bit_cycles: float = 5.0, idle_level: int = 0,
+    *, ppm: float | None = None, phase: float | None = None, first_half: float = 0.5,
+    jitter_cycles: float = 0.0, dcd_cycles: float = 0.0, tp_idl_cycles: float = 0.0,
+    rng: "random.Random | None" = None,
 ) -> None:
     """Drives `data` (on-the-wire bytes, e.g. from `build_reference_frame`)
     onto a single pin as Manchester-encoded bits, LSB-first per byte
@@ -160,7 +393,44 @@ async def drive_manchester_frame(
     the preamble's leading `1` of 0x55) so the very first mid-transition is
     this waveform's first edge -- true by construction here since the idle
     level defaults to 0. Awaits until the line has settled back to
-    `idle_level` after the frame's last bit."""
+    `idle_level` after the frame's last bit.
+
+    Without `ppm` this is the legacy driver: whole-cycle bits, each split
+    `int(bit_cycles) // 2` cycles then the rest (2 then 3 at 5 cycles/bit),
+    exactly TEMPO's own transmitter, so its clock is the DUT's clock.
+
+    With `ppm` it is instead an independently clocked sender
+    (`manchester_edge_schedule`, which documents `ppm`, `phase`, `first_half`,
+    `jitter_cycles`, `dcd_cycles` and `tp_idl_cycles`): its bit period is
+    `bit_cycles * (1 + ppm / 1e6)` DUT cycles and its first cell starts
+    `phase` (default: drawn from `rng`, a `random.Random(0)` if not given) of
+    a cycle after the legacy driver's would. `ppm=0.0` is *not* the legacy
+    waveform -- it is a true 2.5/2.5 split; `first_half=0.4` emulates TEMPO's
+    2/3 split. The edge options without `ppm` are an error, so a call cannot
+    silently fall back to the legacy waveform. The driver counts its *own*
+    `wait_cycle()` calls rather than reading `pinbus.cycle`, so it behaves
+    identically on `PinBus`, `FakePinBus` and an ISS bus."""
+    if ppm is not None:
+        if rng is None:
+            rng = random.Random(0)
+        if phase is None:
+            phase = rng.random()
+        schedule = manchester_edge_schedule(
+            data, bit_cycles, ppm=ppm, phase=phase, idle_level=idle_level,
+            first_half=first_half, jitter_cycles=jitter_cycles, dcd_cycles=dcd_cycles,
+            tp_idl_cycles=tp_idl_cycles, rng=rng,
+        )
+        n = 0
+        for target, level in schedule:
+            while n < target:
+                await pinbus.wait_cycle()
+                n += 1
+            pinbus.set_input(pin, level)
+        return
+    if (phase is not None or first_half != 0.5 or jitter_cycles != 0.0
+            or dcd_cycles != 0.0 or tp_idl_cycles != 0.0 or rng is not None):
+        raise ValueError("independent-clock options need ppm=")
+    # The legacy driver, unchanged (its default trace is pinned in test_eth10_model.py):
     for _ in range(int(bit_cycles)):
         pinbus.set_input(pin, idle_level)
         await pinbus.wait_cycle()

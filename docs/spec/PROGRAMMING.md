@@ -198,11 +198,24 @@ transmit-jitter allowance, not noise to filter out. Normal Link Pulses are
 two timed `POUT` writes (`OUTT`) queued just before they are due, so they
 fire exactly on schedule regardless of what else the thread is doing.
 Frame receive (`eth10_rx.s` thread 1) is anchored by `WATCH`+`WAITE` on the
-preamble's own first edge — the only reference clock available, since there
-is no clock recovery — and only works for frames short enough that the
-transmitter's and receiver's clocks do not drift apart in that time (a
-demo, not a PHY: an independent transmitter with real clock skew would
-need clock recovery this design does not have).
+preamble's own first edge, then tracks the sender's clock, so a frame from
+an independently clocked transmitter is meant to be received for its whole
+length (64 to 1518 bytes), not only while the two clocks stay in step. Each byte's
+`WAITE` sits two instructions after its `SIN` (the third slot of the
+iteration), so it both re-arms the watcher and takes the first rising edge
+at or after 4 to 5 cycles into the byte. The byte's own bits b0..b2 say which edge that
+was (a mid-bit edge of a 1, or a boundary between two 0s). Once per four
+bytes a bang-bang decision writes `SPER` 0x4FF, 0x500 or 0x501, one LSB of
+which is about 781 ppm. A period change moves only later cells (ISA.md 4.7),
+unlike a mid-stream `SSTART`. The integer grid moves only when the 24.8
+fraction wraps, so the firmware regulates its own real-valued phase model
+rather than the integer boundaries. The same poll ends the frame at loss of
+carrier, and the CRC lags four bytes so the FCS never enters it. The
+pure-Python model of this loop gives about -780/+605 ppm of tracking range,
+against the ±200 ppm the design targets. It is a demo, not a PHY: the
+analogue front end is not modelled, and the receiver is not checked against
+the IEEE jitter and DCD limits (it meets the sender model's DCD and jitter
+options only at a few points, in the on-demand ISS sweep S3).
 
 **JTAG.** SER0 runs in master mode as the TCK/TDI/TDO engine; SER1 runs a
 second, phase-locked timeline as the TMS stream, started a fixed number of
