@@ -39,7 +39,7 @@ boundary recorder in `test/tb.v` (`make REC=yes`) and
 | L0 Lint | every RTL file | `verilator --lint-only -Wall`, yosys `read_verilog` | `make lint` |
 | L1 Unit | each module in isolation | cocotb directed + constrained-random | `test/unit/<module>/` |
 | L2 Core co-sim | `tempo_core` + generic memory vs. Python ISS | random instruction streams (ALU/branch/memory subset), lock-step compare of PC, regs, memory after each retired instruction; thread-isolation check by running the same program on thread 0 with thread 1 idle vs. busy | `test/cosim/` |
-| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, I2C slave (with clock stretching), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`) | `test/system/` |
+| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, SPI master peer with on-edge sampling, set-up/hold checks and CS timing (`SpiMasterPeer`), nRF24L01 register oracle, I2C slave (with clock stretching), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`) | `test/system/` |
 | L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
 | L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile); the flops are X-initialised during reset and the cell models get a 50 ps clock-to-Q (test/README.md) |
 | L5b Independent LVS | the sign-off GDS against its own DEF, netlist and LEF, with an extractor independent of LibreLane's Magic/Netgen | RETRACE (`github.com/elementalcollision/retrace`, pinned commit): placements, net partition vs DEF and vs `nl.v`, pin names and pin geometry vs LEF, electrical sanity (one driver per net; every POWER pin on one net and every GROUND pin on another), cell geometry vs the PDK, and a second (KLayout) extractor; six faults planted in a copy of the GDS (via open, mirrored cell, Metal2 bridge, swapped SRAM labels, VDD-VSS short, rail cut off from the grid) must each be reported where they were planted | `.github/workflows/lvs.yaml`, called by `gds.yaml` after the gds job; runnable by hand against an earlier run; on failure it draws the findings on the die (`lvs_where.png`); a manual run with `drill` plants the six faults and draws them |
@@ -352,7 +352,7 @@ fix of A1 (2026-09-25) the same three sweeps match on every seed:
 Independent implementations in Python, written from the protocol
 standards, not from the firmware, under `test/tempo_tb/models/`:
 `uart.py` (arbitrary baud, ±3% tolerance checks, framing errors), `spi.py`
-(all four modes, master and slave), `i2c.py` (slave device with registers,
+(all four modes, master and slave; `SpiMasterPeer`, an on-edge master peer with set-up/hold and CS-timing checks, and a `mosi_delay` option; `nrf24.py`, the nRF24L01 register oracle), `i2c.py` (slave device with registers,
 clock stretching, NACK injection), `usb.py` (a low-speed USB host:
 enumeration, NAK/retry, bus-reset/keep-alive discrimination; every packet
 scheduled from the SE0-to-J transition that ended the previous one's own
@@ -408,8 +408,8 @@ one regex), `test_fw_can` 9/9 (the PS/2, 1-Wire and CAN gate-level runs
 also need `NO_DUMP=yes`).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(958 tests total; every push runs 786 of them, and the 172 on-demand
-sweep cases marked slow run with `--runslow` or the manual `tempo-slow`
+(1821 tests total; every push runs 1362 of them, and the 459 on-demand
+sweep cases, 287 of them SPI, marked slow run with `--runslow` or the manual `tempo-slow`
 workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
 regenerate-and-decode check of every precomputed USB packet record
@@ -571,6 +571,24 @@ in the ISA it implements; the RTL and ISS are unchanged. This is recorded
 here as the finding it is: a firmware/test-harness misdiagnosis, caught
 before publication, not a hardware finding.
 
+The SPI target, register device and master (2026-10) are checked twice on
+the same firmware files. `test/tempo_tb/tests/test_spi_target_iss.py` runs
+`fw/examples/spi_slave.s`, `spi_regdev.s` and `spi_master.s` on the
+cycle-accurate ISS (`tools/tempo/iss.py`) against `SpiMasterPeer`
+and the nRF24L01 oracle: frames in all four modes and both bit orders, the
+SCK ceiling, the tCSS and CS-high minima, MISO enable and release, partial
+bytes, a shared bus with a bus-mate, late frames that must be skipped and
+reported, a 70-byte frame, the undrained C2H ring, a random contract
+sequence, thread-1 coexistence, the register-device floor and the master at
+fast rates. Its 23 per-push checks (P01-P23) run in every push; its seven
+sweeps (S1-S7, `--runslow`) cover the full tCSS, CS-high, ceiling, random,
+partial, register-device and master grids. `test/system/test_fw_spi.py` runs
+the same three programs in the RTL under Icarus (seven tests: target modes,
+ceiling, CS timing, framing, register device against the nRF24L01 oracle,
+master at fast rates, thread-1 coexistence), with `SpiMasterPeer` sampling
+on the edge and checking set-up, hold and CS timing. `test_spi_peer_model.py`
+self-tests the peer model itself, including the `mosi_delay` cases.
+
 ## 4b. Mutation testing
 
 `test/mutation/campaign.py` plants one representative fault at a time in the
@@ -622,6 +640,14 @@ undetected faults of the generic run sit mostly in the host port (431; its
 read paths only show on MISO, which no lane compares), the serializers (306),
 the top-level glue registers (150), the timed-I/O unit (127) and the core
 (125); a fault is counted once for each module it reaches.
+
+SPI firmware mutants (2026-10) are a separate set from the RTL catalogue
+above. `test/tempo_tb/tests/test_spi_target_iss.py` plants them as exact text
+replacements in the firmware (21 in `spi_slave.s`, 10 in `spi_regdev.s`, 3 in
+`spi_master.s`: 34 in all) and requires each to fail its designated check,
+while the unmutated text passes. All 34 are killed. Some are visible in one
+configuration only: `cpha_ignored` passes the plain target checks and fails
+only with the `mosi_delay=1` peer.
 
 ## 5. Coverage
 

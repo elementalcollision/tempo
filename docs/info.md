@@ -24,7 +24,7 @@ pins to a value *at* `TIME == rt`; `INT rd, rs` samples all pins *at*
 `TIME == rs`; a per-thread watcher latches the exact cycle of an edge for
 `WAITE`; two serializer units shift bits in or out at `t0 + k*period` with
 a 24.8 fixed-point period, in NRZ, NRZI or Manchester coding, with an
-optional generated clock (SPI master) or an external clock (SPI slave).
+optional generated clock (SPI master) or an external clock (a CS-aware SPI target).
 
 ![Two timing traces of pin 10 captured live from an Icarus simulation of
 the frozen RTL, both plotted against the TIME register read live over SPI.
@@ -75,13 +75,16 @@ bidirectional pins, pin-space 0-7).](tempo_pinout.png)
 3. Load a program with command `0x01` (WRITE_MEM, 16-bit byte address, then
    little-endian words), write CSR 2 (`CTRL`) with bit 0 set to run thread
    0, poll CSR 3 (`STATUS`) for `halted`, read CSR 6 for the exit code.
-4. The repository ships firmware for UART TX/RX, SPI master/slave, I2C
-   master, a USB low-speed device, 10BASE-T transmit/receive, JTAG/SWD
+4. The repository ships firmware for UART TX/RX, SPI master and a CS-aware
+   SPI target (plus an nRF24L01-style register device), I2C master, a USB
+   low-speed device, 10BASE-T transmit/receive, JTAG/SWD
    debug probes, a PS/2 keyboard device, a 1-Wire bus master and a CAN
    2.0A node (`fw/`), an assembler and cycle-accurate simulator
    (`tools/tempo/`), and a MicroPython host driver for the TT demo board.
    A UART echo at 115200 baud on pins 10 (TX) and 19 (RX) is the quickest
    demo: load `fw/examples/uart_echo.bin`, run, and type into a terminal.
+   The SPI target firmware uses uo_out[7] (pin 15) as an internal park
+   clock; leave it unconnected.
 
 ## External hardware
 

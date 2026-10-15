@@ -19,8 +19,9 @@ Conventions (see `fw/lib/tempo.inc`):
 | `uart_tx_ser.s` | TX 10 | serializer-based UART TX from the H2C FIFO |
 | `uart_rx.s` | RX 19 | watcher-anchored serializer RX to the C2H FIFO |
 | `uart_echo.s` | RX 19, TX 10 | thread 0 RX + thread 1 TX through shared memory ring |
-| `spi_master.s` | SCK 3, MOSI 1, MISO 2, CS 0 | serializer master mode, mode 0-3 selectable |
-| `spi_slave.s` | SCK 3, MOSI 1, MISO 2, CS 0 | serializer clocked mode |
+| `spi_master.s` | SCK 3, MOSI 1, MISO 2, CS 0 | serializer master mode, modes 0-3, either bit order; the whole frame is buffered (TX popped before CS falls, RX pushed after CS rises), so transfers are exact up to SCK = clk/6 at any host pace |
+| `spi_slave.s` | SCK 3, MOSI 1, MISO 2, CS 0; park clock 15 | CS-aware SPI target, one thread: modes 0-3, either bit order, MISO driven only while CS is low, a byte cut by CS dropped, SCK with CS high ignored, a frame that starts too early skipped and reported; mailbox TXBUF/RXBUF in SRAM and one C2H token per frame; SCK <= clk/8 (5 MHz recommended); timing contract in the file header |
+| `spi_regdev.s` | as `spi_slave.s` | nRF24L01-style SPI register device (STATUS during the command, R/W_REGISTER, write-1-to-clear STATUS, 32 x 8-byte register file at 0x400 the host can read and write): a protocol TEMPO was not designed for; SCK <= 1.56 MHz (modes 0/2), 0.96 MHz (modes 1/3) |
 | `i2c_master.s` | SCL 2, SDA 3 | open-drain, clock stretching, ACK/NACK, repeated start |
 | `ws2812.s` | 10 | 800 kHz timed pulses (bonus) |
 | `trigger.s` | RX 19, out 10 (noise 11) | protocol-aware trigger / glitch scheduler: a pulse of WIDTH cycles placed OFFSET cycles after a matched UART byte sequence, jitter-free (host sweeps OFFSET in 20 ns steps) |

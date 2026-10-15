@@ -23,7 +23,7 @@ from .onewire import (
     dallas_crc8,
 )
 from .ps2 import Ps2HostModel, Ps2ProtocolError
-from .spi import SpiMasterModel, SpiProtocolError, SpiSlaveModel
+from .spi import SpiFrame, SpiMasterModel, SpiMasterPeer, SpiProtocolError, SpiSlaveModel
 from .swd import SwDpModel, SwdProtocolError
 from .uart import UartDriver, UartFramingError, UartMonitor, UartTimingError
 from .usb import UsbLsHostModel, UsbProtocolError
@@ -35,6 +35,8 @@ __all__ = [
     "UartTimingError",
     "SpiSlaveModel",
     "SpiMasterModel",
+    "SpiMasterPeer",
+    "SpiFrame",
     "SpiProtocolError",
     "I2cSlaveModel",
     "I2cProtocolError",

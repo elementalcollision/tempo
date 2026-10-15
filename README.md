@@ -90,8 +90,8 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `docs/info.md` | the Tiny Tapeout datasheet source (how it works, how to test), with the images above |
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 driver |
-| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master, SPI slave, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive (receive with clock recovery), JTAG and SWD debug-probe masters, PS/2 keyboard device, 1-Wire bus master, CAN 2.0A node |
-| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 53 more (10 USB, 8 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN) against their own peer models, 958 simulator-free peer-model self-tests (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire, CAN and clock-recovery sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`/`test_eth10_rx_iss.py`), ISS-vs-RTL co-simulation |
+| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master (to clk/6), CS-aware SPI target (to clk/8), nRF24L01-style SPI register device, I2C master, WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive (receive with clock recovery), JTAG and SWD debug-probe masters, PS/2 keyboard device, 1-Wire bus master, CAN 2.0A node |
+| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 60 more (10 USB, 8 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN, 7 SPI target, register device and master) against their own peer models, 1821 simulator-free peer-model self-tests (1362 per push, 459 on demand) (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire, CAN and clock-recovery sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`/`test_eth10_rx_iss.py`), ISS-vs-RTL co-simulation |
 | `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD, PS/2 (`ps2.py`), 1-Wire (`onewire.py`), CAN (`can.py`) — each with its own self-test file in `test/tempo_tb/tests/` |
 | `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
 | `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
@@ -218,8 +218,8 @@ protocol firmware and each checked against its own peer model in
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
 python -m pytest tools/tempo/tests -q                    # toolchain (1254 tests)
-python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (786 per push)
-python -m pytest test/tempo_tb/tests -q --runslow        # ... plus the 172 on-demand sweep cases (958 tests; ~20 min before the clock-recovery sweeps, not re-timed since)
+python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (1362 per push)
+python -m pytest test/tempo_tb/tests -q --runslow        # ... plus the 459 on-demand sweep cases (1821 tests; ~20 min before the clock-recovery and SPI sweeps, not re-timed since)
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # UART/SPI/I2C firmware vs. protocol peer models (11 tests)
@@ -230,6 +230,7 @@ make -C test COCOTB_TEST_MODULES=test_fw_ps2             # PS/2 keyboard device,
 make -C test COCOTB_TEST_MODULES=test_fw_onewire         # 1-Wire bus master, stretch (10 tests, slow: ~11-16k cycles/s)
 make -C test SIM=verilator COCOTB_TEST_MODULES=test_fw_can  # any RTL module, about 6x faster in simulation under Verilator >= 5.036
 make -C test COCOTB_TEST_MODULES=test_fw_can             # CAN 2.0A node, stretch (9 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_spi             # SPI target, nRF24L01-style register device, fast SPI master (7 tests)
 make -C test COCOTB_TEST_MODULES=cosim.test_cosim        # ISS-vs-RTL co-simulation (COSIM_SEEDS, COSIM_OPS)
 python -m lanes.run --seeds 1-10000 --lanes 4096         # lane-parallel ISS-vs-netlist co-simulation, at scale
 (cd formal/isa && sby -f isa.sby bmc cover cost)         # formal ISA checks (OSS CAD Suite)

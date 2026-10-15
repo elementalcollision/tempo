@@ -89,6 +89,9 @@ G1. Implement UART (TX and RX, 300 baud to 1 Mbaud), SPI master and slave
     (mode 0-3, up to clk/4), and I2C master (100/400 kHz, clock stretching,
     ACK/NACK, repeated start) entirely in firmware, with cocotb-verified
     reference programs.
+    Measured in simulation (ISS and RTL), 2026-10: SPI master full duplex to
+    clk/6, target to clk/8 (5 MHz recommended); clk/4 not reached for read data
+    (3-cycle SCK-to-MISO path).
 G2. Deterministic timing: any output edge scheduled with a timestamp lands on
     the pad in the specified clock cycle (formally verified on the RTL).
 G3. Fit in 6x4 tiles with margin (<= 70% of the logic area after the SRAM),
@@ -230,7 +233,7 @@ S5. 4 hardware threads and/or 8 KB SRAM if area permits after first P&R.
 |---|---|
 | P1 | 50 MHz core clock with positive slack at slow corner (1.08 V, 125 C); goal 66 MHz typ |
 | P2 | Timed output resolution 1 cycle (20 ns); scheduling window +-2^31 cycles |
-| P3 | Per-thread throughput 25 MIPS at 50 MHz; UART 1 Mbaud, SPI 12.5 MHz (serializer), I2C 400 kHz |
+| P3 | Per-thread throughput 25 MIPS at 50 MHz; UART 1 Mbaud, SPI 12.5 MHz (serializer), I2C 400 kHz. Measured in simulation (ISS and RTL), 2026-10: SPI master full duplex to clk/6, target to clk/8 (5 MHz recommended); clk/4 not reached for read data (3-cycle SCK-to-MISO path) |
 | P4 | Host SPI SCK up to clk/6 |
 
 ### 7.3 Physical

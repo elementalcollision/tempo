@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [test_system, test_firmware, test_fw_usb, test_fw_eth, test_fw_jtag_swd, test_fw_ps2, test_fw_can, test_fw_onewire]
+        module: [test_system, test_firmware, test_fw_usb, test_fw_eth, test_fw_jtag_swd, test_fw_ps2, test_fw_can, test_fw_onewire, test_fw_spi]
     name: icarus (${{ matrix.module }})
     steps:
       - uses: actions/checkout@v6

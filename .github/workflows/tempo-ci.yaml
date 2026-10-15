@@ -146,6 +146,8 @@ jobs:
             modules: test_firmware test_fw_usb test_fw_eth test_fw_jtag_swd test_fw_ps2 test_fw_can
           - name: onewire
             modules: test_fw_onewire
+          - name: spi
+            modules: test_fw_spi
     name: rtl (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v6

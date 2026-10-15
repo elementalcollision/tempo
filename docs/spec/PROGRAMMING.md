@@ -56,6 +56,14 @@ the data-bit edges inside the frame you are receiving. Either re-arm with
   10BASE-T. `S_DIFF` mirrors the complement on the next pin.
 * The serializer only owns the *value* of its pins; direction (`PINCFG`)
   is yours.
+* SPI target (`fw/examples/spi_slave.s`): arm the receiver once (timeline
+  mode, bounded `SIN`) and never `SSTOP` it; freeze it between frames by
+  moving its clock pin to a quiet `POUT` pin, and finish a cut byte by
+  pulsing that pin. Stop and flush only the transmitter. Latch CS with level
+  watchers, and poll, never block, inside a frame.
+* SPI master (`fw/examples/spi_master.s`): queue byte k+1 before waiting for
+  byte k, and never let the clock wait for the host. An armed master
+  receiver samples at every timeline event (ISA.md 4.7).
 
 ## 4. Open-drain buses
 
@@ -68,7 +76,9 @@ so clock stretching and multi-master arbitration are just reads.
 Thread 1 starts at `PC1` (host CSR, default word 0x200). Share data through
 memory (a ring buffer) or the 8 signal flags (`SIGSET`/`WAITSIG`). Threads
 never disturb each other's timing; only the host's memory port can (bounded
-to one stolen slot per 16 cycles while it is active).
+to one stolen slot per 16 cycles while it is active). `PINCFG` is not
+masked by thread: the thread that uses it owns every uio direction, so the
+other thread must never execute it.
 
 ## 6. CRC
 
