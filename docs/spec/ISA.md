@@ -307,8 +307,9 @@ Cycle-level rules (what the RTL does, and what the ISS models):
   serializers sample it too: a `POUT` write and a capture or sample in the
   same cycle do not see each other.
 
-`TO` is written by `WAITE`, `WAITP`, `PUSHNB`, `POPNB`, `SIN` (0 always),
-and is read by `BTO/BNTO`.
+`TO` is written by `WAITE`, `WAITP`, `PUSHNB` and `POPNB`, and is read by
+`BTO/BNTO`. No other instruction changes it; in particular `SIN` leaves `TO`
+as it was (the serializer unit never writes the flag).
 
 ### 4.7 Serializers (SER0, SER1)
 Configuration word (`SCFG`):

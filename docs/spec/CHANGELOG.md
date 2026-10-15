@@ -43,6 +43,13 @@ its reviews (VERIFICATION.md section 8, entries 15-26) and now written down;
   configuration resets to 0: LSB first, NRZ timeline, `tx_en` and `rx_en`
   clear, pins 0 (24).
 
+## v0.1.4 — 2026-10-15 (clarification; hardware unchanged)
+* §4.6: `SIN` does not write `TO`; the flag keeps its previous value. The
+  text listed `SIN` (0 always) among the `TO` writers, but the RTL never
+  did (`tempo_ser_block.v`: `u_flag_we = 0`) and neither does the ISS
+  (`iss.py` `h_sin`). No firmware in `fw/examples` relied on the old text.
+  Found by the SPI-target design review.
+
 ## Microarchitecture v0.2 — 2026-09-16 (ISA unchanged)
 Instruction-register stage in `tempo_core`: a thread's slot cycle executes
 from its IR and issues its next fetch or data access; the SRAM output is only
