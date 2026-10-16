@@ -10,6 +10,8 @@ low-speed device, a 10BASE-T transmitter/receiver, a JTAG/SWD debug probe, a
 PS/2 keyboard device, a 1-Wire bus master and a CAN 2.0A node.
 The hardware only knows about pins, time and bits.
 
+**For judges:** Start with [docs/WRITEUP.md](docs/WRITEUP.md) (architecture, flexibility evidence, protocol matrix, verification) and [docs/AI_USAGE.md](docs/AI_USAGE.md) (how AI tools were used).
+
 ## Status
 
 `v0.3-signoff` (commit 42399f0) is the submission layout: 50 MHz, implemented
@@ -89,7 +91,7 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `docs/COMPETITION.md` | the competition checklist: deadline, judging criteria, what to submit |
 | `docs/info.md` | the Tiny Tapeout datasheet source (how it works, how to test), with the images above |
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
-| `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 driver |
+| `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, RP2040 MicroPython host driver (tools/tempo/rp2040_host.py; not yet run on hardware) |
 | `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master (to clk/6), CS-aware SPI target (to clk/8), nRF24L01-style SPI register device, I2C controller (100/400 kHz and 1 MHz, repeated START) and I2C target (24C02-style EEPROM), WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive (receive with clock recovery), JTAG and SWD debug-probe masters, PS/2 keyboard device, 1-Wire bus master, CAN 2.0A node |
 | `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 65 more (10 USB, 8 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN, 7 SPI target, register device and master, 5 I2C (controller and target)) against their own peer models, 2095 simulator-free peer-model self-tests (1520 per push, 575 on demand) (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire, CAN and clock-recovery sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`/`test_eth10_rx_iss.py`), ISS-vs-RTL co-simulation |
 | `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD, PS/2 (`ps2.py`), 1-Wire (`onewire.py`), CAN (`can.py`) — each with its own self-test file in `test/tempo_tb/tests/` |

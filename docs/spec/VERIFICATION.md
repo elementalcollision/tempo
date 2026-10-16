@@ -666,17 +666,39 @@ only with the `mosi_delay=1` peer.
 
 ## 5. Coverage
 
-Functional coverage collected in cocotb (Python) for: opcode executed per
-thread, stall reasons, timed-output late events, FIFO full/empty,
-serializer modes, CRC widths, host command sequences. Report in CI.
+Planned, not implemented: a functional-coverage model collected in cocotb
+(Python) for opcode executed per thread, stall reasons, timed-output late
+events, FIFO full/empty, serializer modes, CRC widths and host command
+sequences, reported in CI. There is no cocotb coverage collector in the
+repository and CI publishes no coverage report. What exists instead:
 
-## 6. AI-assisted methodology (to be documented in the write-up)
+* Mutation testing of the RTL (section 4b, `test/mutation/campaign.py`,
+  `docs/MUTATION.md`): it measures how well the unit, system, firmware,
+  co-simulation and formal suites detect planted faults, which is the
+  question a coverage model would only approximate.
+* Stimulus coverage on the ISS side, `test/cosim/coverage.py` (section 3):
+  for a seed range, which mnemonics the random programs contain and retire
+  per thread, the blocked attempts of the blocking instructions and the
+  outcomes of the conditional ones (branches taken or not, waits ending by
+  event or timeout, non-blocking FIFO ops succeeding or not, watcher
+  conditions, serializer modes and word lengths). This measures the
+  generated programs on the ISS, not the RTL.
+* The lane-parallel harness (`lanes/run.py`) keeps the same per-mnemonic
+  and per-category counters over every seed of a sweep (`categories`,
+  `never_in_programs` in its report).
 
-Spec-first: the ISA/arch documents were written before any RTL; each
-agent implemented one block from the contract with its own tests; the
-integrator wrote the co-sim harness from the ISS, so the RTL author and
-the golden model author are different agents. Formal properties were
-derived from the contract sentences in `ARCH.md` §6.
+## 6. AI-assisted methodology
+
+The verification structure was set up spec-first and with separate agents
+for the RTL and for the golden model (the instruction-set simulator), so
+that the two are independent implementations checked against each other;
+the protocol peer models were written from the standards, and mutation
+testing (section 4b) and adversarial review checked the tests themselves.
+Which AI tools and models were used, what was delegated to them and what the
+human author decided, the multi-agent workflow used for the October firmware,
+and examples of the defects that AI review found are documented in
+[`docs/AI_USAGE.md`](../AI_USAGE.md). Formal properties were derived from the
+contract sentences in `ARCH.md` §6.
 
 ## 7. Co-simulation findings (sprint 0)
 
