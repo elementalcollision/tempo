@@ -216,7 +216,7 @@ This is what makes it possible to validate the protocol models before any
 RTL exists, and to keep validating them in isolation afterwards. See that
 file's docstring for how it composes two independent `FakePinBus` *views*
 of one shared bus to model real open-drain contention (e.g. an I2C slave
-and master both driving SDA).
+and master both driving SDA). New I2C peers share a bus through `I2cBus` views (wired-AND + journal, peers see the pad one cycle late).
 
 A plain import/compile check for the cocotb-dependent modules (which
 `pytest` alone doesn't exercise, since it never touches `cocotb.*` APIs):
@@ -241,7 +241,7 @@ test/
     pins.py             PinBus: TT pin-space <-> DUT boundary port resolution
     spi_host.py         SpiHost: HOST.md SPI master + boot-sequence helpers
     ascii_wave.py       waveform rendering + golden-file expect()
-    models/             independent UART/SPI/I2C peer models
+    models/             independent UART/SPI/I2C peer models, 24C02 oracle
     tests/              pytest unit tests for everything above (no simulator)
   system/
     test_system.py      the L3 cocotb tests

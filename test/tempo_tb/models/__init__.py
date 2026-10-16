@@ -13,7 +13,19 @@ from .eth10 import (
     NlpDriver,
     build_reference_frame,
 )
-from .i2c import I2cProtocolError, I2cSlaveModel
+from .eeprom24 import Eeprom24C02
+from .i2c import (
+    I2cBus,
+    I2cBusView,
+    I2cMasterModel,
+    I2cProtocolError,
+    I2cScriptedSlave,
+    I2cSlaveModel,
+    I2cStretchTimeout,
+    I2cTiming,
+    I2cTimingError,
+    I2cTimingMonitor,
+)
 from .jtag import JtagChainModel, JtagProtocolError, JtagTap
 from .onewire import (
     Ds18b20Model,
@@ -40,6 +52,15 @@ __all__ = [
     "SpiProtocolError",
     "I2cSlaveModel",
     "I2cProtocolError",
+    "I2cTimingError",
+    "I2cStretchTimeout",
+    "I2cTiming",
+    "I2cBus",
+    "I2cBusView",
+    "I2cTimingMonitor",
+    "I2cMasterModel",
+    "I2cScriptedSlave",
+    "Eeprom24C02",
     "Eth10Monitor",
     "Eth10FramingError",
     "Eth10FcsError",

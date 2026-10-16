@@ -55,5 +55,5 @@
 .equ UART_115200, (50000000*256)/115200      ; 111,111 = 434.03 cycles/bit
 .equ UART_9600, (50000000*256)/9600
 .equ I2C_100K_HALF, 250                       ; half SCL period, cycles
-.equ I2C_400K_HALF, 62
+.equ I2C_400K_HALF, 62                        ; NOT a valid 400 kHz half period: 62 clocks = 1.24 us < tLOW 1.3 us (UM10204 Table 11); i2c_master.s uses asymmetric presets (low 70 / high 55)
 .equ SPI_1M, 50*256                           ; 1 MHz SCK: 50 cycles/bit

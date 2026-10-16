@@ -200,17 +200,6 @@ parentheses. Integer division (`/`) truncates toward zero (not Python's
 floor division), matching typical C/assembler expectations for negative
 operands.
 
-## Suspected firmware bug found while checking `fw/examples/`
+## Resolved: `fw/examples/i2c_master.s` assembles
 
-Not part of this toolchain's own deliverables (`fw/examples/` was
-explicitly out of scope to modify), but found while verifying every file
-there assembles: **`fw/examples/i2c_master.s` fails to assemble.**
-`.equ TMO, 50000` (a 1 ms clock-stretch timeout, presumably in cycles) is
-used directly as an `ADDI` immediate at five call sites (lines 97, 116,
-128, 149, 173: `addi r4, r3, TMO`). `ADDI`'s immediate is a signed 16-bit
-field (max 32767, ISA.md section 3); 50000 does not fit, and the
-assembler correctly rejects it ("fail loudly on out-of-range
-immediates"). This is a genuine firmware issue, not an assembler
-limitation -- a load-then-add (`li r6, TMO` / `add r4, r3, r6`) would fix
-all five sites. Left unmodified per instructions; reported here and in
-the final summary for the firmware author.
+The TMO-as-ADDI-immediate problem previously reported here (`.equ TMO, 50000` used as a signed 16-bit `ADDI` immediate) was fixed in the firmware (li/add); since 2026-10 the file is the v2 controller described in fw/README.md.

@@ -148,6 +148,8 @@ jobs:
             modules: test_fw_onewire
           - name: spi
             modules: test_fw_spi
+          - name: i2c
+            modules: test_fw_i2c
     name: rtl (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v6

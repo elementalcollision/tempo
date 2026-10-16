@@ -76,7 +76,7 @@ bidirectional pins, pin-space 0-7).](tempo_pinout.png)
    little-endian words), write CSR 2 (`CTRL`) with bit 0 set to run thread
    0, poll CSR 3 (`STATUS`) for `halted`, read CSR 6 for the exit code.
 4. The repository ships firmware for UART TX/RX, SPI master and a CS-aware
-   SPI target (plus an nRF24L01-style register device), I2C master, a USB
+   SPI target (plus an nRF24L01-style register device), I2C controller and target (24C02-style EEPROM), a USB
    low-speed device, 10BASE-T transmit/receive, JTAG/SWD
    debug probes, a PS/2 keyboard device, a 1-Wire bus master and a CAN
    2.0A node (`fw/`), an assembler and cycle-accurate simulator

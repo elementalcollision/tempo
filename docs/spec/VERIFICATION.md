@@ -39,7 +39,7 @@ boundary recorder in `test/tb.v` (`make REC=yes`) and
 | L0 Lint | every RTL file | `verilator --lint-only -Wall`, yosys `read_verilog` | `make lint` |
 | L1 Unit | each module in isolation | cocotb directed + constrained-random | `test/unit/<module>/` |
 | L2 Core co-sim | `tempo_core` + generic memory vs. Python ISS | random instruction streams (ALU/branch/memory subset), lock-step compare of PC, regs, memory after each retired instruction; thread-isolation check by running the same program on thread 0 with thread 1 idle vs. busy | `test/cosim/` |
-| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, SPI master peer with on-edge sampling, set-up/hold checks and CS timing (`SpiMasterPeer`), nRF24L01 register oracle, I2C slave (with clock stretching), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`) | `test/system/` |
+| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, SPI master peer with on-edge sampling, set-up/hold checks and CS timing (`SpiMasterPeer`), nRF24L01 register oracle, I2C slave (register model, opt-in UM10204 timing checks), scripted I2C target (NACK injection, per-bit stretching), I2C controller (`I2cMasterModel`), UM10204 timing monitor, 24C02 oracle (`eeprom24.py`), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`) | `test/system/` |
 | L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
 | L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile); the flops are X-initialised during reset and the cell models get a 50 ps clock-to-Q (test/README.md) |
 | L5b Independent LVS | the sign-off GDS against its own DEF, netlist and LEF, with an extractor independent of LibreLane's Magic/Netgen | RETRACE (`github.com/elementalcollision/retrace`, pinned commit): placements, net partition vs DEF and vs `nl.v`, pin names and pin geometry vs LEF, electrical sanity (one driver per net; every POWER pin on one net and every GROUND pin on another), cell geometry vs the PDK, and a second (KLayout) extractor; six faults planted in a copy of the GDS (via open, mirrored cell, Metal2 bridge, swapped SRAM labels, VDD-VSS short, rail cut off from the grid) must each be reported where they were planted | `.github/workflows/lvs.yaml`, called by `gds.yaml` after the gds job; runnable by hand against an earlier run; on failure it draws the findings on the die (`lvs_where.png`); a manual run with `drill` plants the six faults and draws them |
@@ -352,8 +352,7 @@ fix of A1 (2026-09-25) the same three sweeps match on every seed:
 Independent implementations in Python, written from the protocol
 standards, not from the firmware, under `test/tempo_tb/models/`:
 `uart.py` (arbitrary baud, ±3% tolerance checks, framing errors), `spi.py`
-(all four modes, master and slave; `SpiMasterPeer`, an on-edge master peer with set-up/hold and CS-timing checks, and a `mosi_delay` option; `nrf24.py`, the nRF24L01 register oracle), `i2c.py` (slave device with registers,
-clock stretching, NACK injection), `usb.py` (a low-speed USB host:
+(all four modes, master and slave; `SpiMasterPeer`, an on-edge master peer with set-up/hold and CS-timing checks, and a `mosi_delay` option; `nrf24.py`, the nRF24L01 register oracle), `i2c.py` (slave device with registers and clock stretching, opt-in UM10204 Table 11 timing checks; I2cScriptedSlave with NACK injection; I2cMasterModel; I2cTimingMonitor; I2cBus wired-AND joiner), `eeprom24.py` (24C02 oracle), `usb.py` (a low-speed USB host:
 enumeration, NAK/retry, bus-reset/keep-alive discrimination; every packet
 scheduled from the SE0-to-J transition that ended the previous one's own
 EOP, USB 2.0 7.1.18.1, at a configurable +/-0.25% bit rate and EOP width.
@@ -408,8 +407,8 @@ one regex), `test_fw_can` 9/9 (the PS/2, 1-Wire and CAN gate-level runs
 also need `NO_DUMP=yes`).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(1821 tests total; every push runs 1362 of them, and the 459 on-demand
-sweep cases, 287 of them SPI, marked slow run with `--runslow` or the manual `tempo-slow`
+(2095 tests total; every push runs 1520 of them, and the 575 on-demand
+sweep cases, 287 of them SPI and 116 I2C, marked slow run with `--runslow` or the manual `tempo-slow`
 workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
 regenerate-and-decode check of every precomputed USB packet record
@@ -588,6 +587,22 @@ ceiling, CS timing, framing, register device against the nRF24L01 oracle,
 master at fast rates, thread-1 coexistence), with `SpiMasterPeer` sampling
 on the edge and checking set-up, hold and CS timing. `test_spi_peer_model.py`
 self-tests the peer model itself, including the `mosi_delay` cases.
+
+The I2C controller and the 24C02-style target (2026-10) are checked the same
+way. `test/tempo_tb/tests/test_i2c_target_iss.py` and
+`test_i2c_master_iss.py` run `fw/examples/i2c_target.s` and `i2c_master.s`
+on the ISS over a wired-AND bus against `I2cMasterModel`,
+`I2cSlaveModel(timing=...)`, `I2cScriptedSlave` and the `Eeprom24C02`
+oracle, with a UM10204 Table 11 timing monitor on the wires: Sm, Fm and the
+digital-only Fm+ preset, repeated START and mixed-rate chains, clock
+stretching, address and data NACK, page-write wrap, sequential and random
+reads, ACK polling, the target's SDA delay and its ceilings, and the old
+controller's three defects pinned on a frozen copy
+(`tests/data/i2c_master_v1.s`). 163 checks run per push, including the 28
+target and 22 controller mutants; 116 sweeps run with `--runslow`.
+`test/system/test_fw_i2c.py` runs both programs in the RTL under Icarus
+(five tests: target, controller, target corners, controller corners, host
+traffic), and `test_i2c_model.py` self-tests the models and the monitor.
 
 ## 4b. Mutation testing
 

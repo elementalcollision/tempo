@@ -17,7 +17,7 @@ FIFO (2 entries per thread) absorbs the difference. Rules:
   `LATE` flag is set — visible in `RDSTAT` and in the `STATUS` CSR. Never
   move the cursor *backwards* past writes already queued: the timed-output
   FIFO fires in order, so an earlier time behind a later head waits
-  (`i2c_master.s` waits for the STOP to complete before re-syncing).
+  (`i2c_master.s`'s `resync` keeps the cursor while 0 <= cursor - (TIME + margin) < 2^20 and replaces it otherwise, so a stale cursor or a TIME wrap can never schedule into the past).
 * Never queue more than two timed writes before something that blocks
   until they fire (`WAITT`, `WAITP`, `INT`), or the third write blocks the
   thread — harmless, but it makes the program's own timing depend on the
