@@ -38,9 +38,20 @@ The margin becomes a full SCK period (6 clocks) instead of half a period,
 because the value prepared after detecting rising edge *i* only has to be
 ready before rising edge *i+1* is detected, not before the master's very
 next action. `mosi` sampling (`rx_shift`) and `cs_n`/command framing are
-unaffected; the wire-level protocol (mode 0, MSB first, values stable across
-each full bit period) is unchanged and was re-verified bit-by-bit against a
-cocotb trace after the change.
+unaffected. Mode 0, MSB first and byte granularity are unchanged, and the
+bit-by-bit cocotb trace after the change showed each MISO bit stable from
+about 3 clocks after one rising edge to the next. **The wire protocol is not
+unchanged for the master**, though: MISO now changes right after each rising
+edge instead of on the falling edge, so a master written to the literal
+HOST.md wording (sample after raising SCK, the falling edge included) reads
+every bit one position late. The master must sample MISO at or before the
+rising edge: set MOSI, wait, sample MISO, raise SCK, wait, lower SCK, which is
+what `test/tempo_tb/spi_host.py` does and `tools/tempo/rp2040_host.py` does
+since 2026-10-17. Its first version sampled after the rising edge (and
+returned `A8 8A 9A A0` for the ID in an RTL probe at its own 2 µs timing;
+speed is not the cause, the same ordering at 4 clocks per half period fails
+identically); `test/system/test_rp2040_host_rtl.py` now runs the driver
+against the RTL. HOST.md carries the erratum.
 
 ## 2. POP: FIFO-head read latency
 

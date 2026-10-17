@@ -6,6 +6,19 @@ All multi-byte values are **little-endian** unless stated. SPI mode 0
 samples MOSI on the rising SCK edge and drives MISO on the falling edge.
 SCK must be ≤ core clock / 6.
 
+> **Erratum (2026-10-17), MISO timing as built.** `tempo_host.v` does not
+> drive MISO on the falling edge: it changes MISO a few core clocks (about
+> 3) *after each rising SCK edge* and holds it until the next rising edge
+> (`NOTES-host.md` §1). A master therefore samples MISO **at or before the
+> rising SCK edge** (set MOSI, wait, sample MISO, raise SCK, wait, lower
+> SCK: `test/tempo_tb/spi_host.py`, `tools/tempo/rp2040_host.py`). Sampling
+> after the rising edge (the falling edge included) reads every bit one
+> position late, or races the change at SCK = clk/6 (the ID comes back
+> `A8 8A 9A A0`, not `TEMP`). The rest of this
+> section stands: SCK ≤ core clock / 6, and CS_n high between transactions
+> (the RP2040 driver holds it high for half an SCK period, 2 µs by default;
+> the RTL's own minimum was not measured).
+
 | TT pin | Signal |
 |---|---|
 | `ui_in[0]` | SCK |

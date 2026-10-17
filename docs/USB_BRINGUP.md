@@ -452,17 +452,33 @@ None of this has been tested; each item needs a board and a real host.
 
 **On the TT demo board.** Assemble `usb_ls_device.s`
 (`python -m tools.tempo.asm fw/examples/usb_ls_device.s -o usb_ls_device.bin`)
-and load it from the board's own RP2040 with `tools/tempo/rp2040_host.py`:
-`TempoHost(...).boot()`, then `.load_bin("usb_ls_device.bin")`, then
-`.run(run0=True)` (or `set_csr(CSR_CTRL, 0x01)` directly) to start thread
-0. D- is `uio[0]` and D+ is `uio[1]` on the bidirectional PMOD; as far as
-this doc's author knows, the demo board's own RP2040 GPIOs are also
-wired to those same two uio pins, so they must be left as inputs while
-this firmware drives the pins, or the two drivers will contend on the
-same wires -- unconfirmed against the actual board wiring, verify before
-connecting a USB cable. Set the
-project clock to exactly 50.000 MHz from the RP2040 and measure it
-(`BITPER` assumes this; item 3 above). Derive the switched 3.3 V for the
+and load it from the board's own RP2350 with `tools/tempo/rp2040_host.py`
+(steps and shared-pin notes in `docs/info.md`, "On the Tiny Tapeout demo
+board"; not yet run on hardware):
+`host = TempoHost.from_tt(tt)`, `host.boot()`, `host.load_bin("usb_ls_device.bin")`,
+then `host.run(run0=True)` (or `set_csr(CSR_CTRL, 0x01)` directly) to start
+thread 0. `boot()` enables the project, starts the project clock at 50 MHz
+and resets the chip with that clock running, so it is right after every
+select; deselecting TEMPO loses the program.
+
+D- is `uio[0]` and D+ is `uio[1]` on the bidirectional PMOD. In the TT SDK's
+GPIO map for the ETR board (tt-micropython-firmware d485c7a,
+`gpio_map_dbv3.py`) `uio[0]` is RP2350 GPIO25 and `uio[1]` is GPIO26, so the
+RP2350 is wired to those same two pins and the two drivers would contend if
+the RP drove them. The SDK makes every `uio` an input when it enables a
+project (`ProjectMux.enable` calls `safe_bidir`; `uio_oe_pico` defaults to 0),
+so leave `uio_oe_pico` bits 0 and 1 clear, and leave `uio_in` out of
+`config.ini` (the SDK's `uio_in` handling drives a bit high that the config
+sets to 0). That is from reading the SDK and its GPIO map; the pin-to-pad
+wiring of the actual board and the line levels with a USB cable attached are
+still unconfirmed, so verify them before connecting a USB cable.
+
+The project clock is set by the driver through the SDK (`clock_project_PWM`
+at 50 MHz; the SDK picks a 100 MHz RP system clock, which divides to exactly
+50 MHz, checked by running the SDK's frequency-selection function, and the
+driver checks the frequency the SDK reports). That is not a measurement:
+measure the clock pin at exactly 50.000 MHz (`BITPER` assumes this; item 3
+above). Derive the switched 3.3 V for the
 1.5 kOhm D- pull-up from VBUS, so it is only driven while the host is
 actually present (item 1 above). Read the diagnostic counters over SPI
 with `TempoHost.read_mem(byte_addr, n_words)`, which takes byte

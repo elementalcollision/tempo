@@ -93,13 +93,17 @@ bidirectional pins, pin-space 0-7).](tempo_pinout.png)
   powers it down and **loses the SRAM and all thread state**, and SRAM
   contents are undefined at power-up. After every (re)select: supply the
   clock, hold `rst_n` low for at least 2 clocks, release, then **reload the
-  program** before running it. Nothing survives a deselect.
+  program** before running it. Nothing survives a deselect. On the demo
+  board `TempoHost.boot()` does all of this (below).
 
 ### Quick check
 
 1. Over SPI (`ui_in[0]` SCK, `ui_in[1]` CS_n, `ui_in[2]` MOSI,
    `uo_out[0]` MISO; mode 0, MSB first) send command `0x08` and read four
-   bytes: they spell `TEMP`.
+   bytes: they spell `TEMP`. **Sample MISO at or before the rising SCK
+   edge**, not after it: the chip changes MISO a few core clocks after each
+   rising edge (`docs/spec/HOST.md` erratum). A master that samples after the
+   rising edge reads `A8 8A 9A A0`.
 2. Single-thread program: load it with command `0x01` (WRITE_MEM, 16-bit
    byte address, then little-endian words), write CSR 2 (`CTRL`) = 1 to run
    thread 0, poll CSR 3 (`STATUS`) bit 0 (`halted0`), read CSR 6
@@ -131,20 +135,108 @@ python -m tools.tempo.asm fw/examples/uart_echo.s -o build/uart_echo.bin
 5. Type into a terminal at 115200 8N1 attached to pin 19 (RX) and pin 10
    (TX); the characters come back. Write `CTRL` = 0 to stop.
 
-With the MicroPython driver:
+With the MicroPython driver (`host` as made in the next section):
 
 ```python
-# from rp2040_host import TempoHost, CSR_PC1, CSR_CTRL
-host.load_bin("build/uart_echo.bin")
-host.set_csr(CSR_PC1, 0x200)
-host.set_csr(CSR_CTRL, 0x200)            # rst1 pulse
+host.load_bin("build/uart_echo.bin")     # writes, then reads back and compares
+host.set_pc1(0x200)                      # PC1 = 0x200, then the rst1 pulse
 host.run(run0=True, run1=True)           # CTRL = 0x3
 ```
 
 The same sequence (load, `PC1` = `0x200` plus `rst1`, run threads 0 and 1)
 is what `test_fw_uart_echo` in `test/system/test_firmware.py` runs in RTL
-simulation. The MicroPython driver was written for the RP2040 API and has
-not yet been run on hardware.
+simulation, and `test_demo_script_uart_echo` in
+`test/system/test_rp2040_host_rtl.py` runs it through the MicroPython driver
+itself, byte-echoing on pin 19 / pin 10 in RTL simulation.
+
+### On the Tiny Tapeout demo board (ETR, RP2350)
+
+**Not yet run on hardware.** What is checked: the driver, unmodified, against
+the RTL through a fake `machine.Pin` and the demo board's reset/clock/enable
+sequence (`test/system/test_rp2040_host_rtl.py`), and against a model of the
+host port and a fake TT SDK object (`tools/tempo/tests/test_rp2040_host.py`).
+What is not: the SDK itself, the board, MicroPython timing, and whether
+`tt_um_elementalcollision_tempo` is in the shuttle index on the board.
+
+Host-port wiring is the board's own (TT SDK `GPIOMapTTDBv3`, tt-micropython-
+firmware d485c7a): SCK `ui_in[0]` = RP GPIO17, CS_n `ui_in[1]` = GPIO18, MOSI
+`ui_in[2]` = GPIO19, MISO `uo_out[0]` = GPIO33, IRQ `uo_out[1]` = GPIO34;
+project clock GPIO16, project reset GPIO14, project mux GPIO0-2. The old
+example's GPIO 2-6 are the mux and management lines on this board: do not use
+them. The SPI is bit-banged because machine.SPI needs SCK on a GPIO with
+`gpio & 3 == 2` (MicroPython `ports/rp2/machine_spi.c`) and GPIO17 is not one.
+
+1. On the PC, assemble the program (thread 1 programs sit at word `0x200`):
+   `mkdir -p build && python -m tools.tempo.asm fw/examples/uart_echo.s -o build/uart_echo.bin`
+   (and `blink.s` the same way for a one-thread program).
+2. Copy to the board: `mpremote fs mkdir :lib`, then
+   `mpremote fs cp tools/tempo/rp2040_host.py :lib/rp2040_host.py`,
+   `mpremote fs cp tools/tempo/board/demo.py :demo.py`,
+   `mpremote fs cp build/uart_echo.bin :uart_echo.bin`.
+   Optionally add the section from `tools/tempo/board/config.ini.tempo` to
+   the board's `config.ini` (mode `ASIC_RP_CONTROL`, 50 MHz, CS_n idling
+   high, start in reset). The driver does not depend on it.
+3. Run it: `mpremote run tools/tempo/board/demo.py`, or at the REPL
+   `import demo; demo.run("uart_echo.bin", pc1=0x200)` (a one-thread program
+   such as `blink.bin`: `demo.run("blink.bin")`, no `pc1`). `demo.py` makes
+   the SDK object itself and runs the SDK's board probe first when `main.py`
+   has not (a fresh interpreter, which `mpremote run` may start; without the
+   probe the SDK cannot find the project in the shuttle). Which is:
+
+```python
+from rp2040_host import TempoHost
+host = TempoHost.from_tt(tt)        # tt = DemoBoard.get(), the SDK object
+host.boot()                         # see below; checks the ID is "TEMP"
+host.load_bin("uart_echo.bin")
+host.set_pc1(0x200)                 # only for a program that uses thread 1
+host.run(True, True)
+```
+
+`boot()` is correct after every project select. It (1) enables the project
+(`tt.shuttle.tt_um_elementalcollision_tempo.enable()`, which powers it up) and
+checks that the SDK selected it, (2) looks the SDK's pin objects up again (a
+`config.ini` section with `mode =` makes the SDK replace them) and drives
+SCK/CS_n/MOSI as outputs at their idle levels, refusing to if one of them is an
+input reading high (a DIP switch is on), (3) makes `ui_in[3..7]`
+inputs, (4) starts the project clock at 50 MHz (`tt.clock_project_PWM`, the
+SDK resolves it to a 100 MHz RP system clock) and checks the SDK reports 50 MHz,
+(5) holds `rst_n` low for 2 ms **with the clock running** (100,000 clocks;
+HOST.md needs 2), (6) releases it and reads the ID. The SDK's own reset is not
+relied on: with no `config.ini` section for the project the SDK pulses reset
+once per session before it starts the clock (and leaves the `ui_in` directions
+alone); with a section it pulses reset after the clock starts, or, if
+`start_in_reset` is set, asserts reset and then starts the clock while it is
+held, and a section with `mode =` also re-initialises every pin.
+
+Deselecting the project (enabling another one, or `tt.shuttle.disable()`)
+powers TEMPO down and loses the SRAM: call `boot()` and `load_bin()` again.
+
+Load time is unmeasured. The SPI is bit-banged in MicroPython through the SDK's
+pin objects (several calls per bit, two 2 us waits per bit), so a 2 KB image
+written and read back (about 4,400 bytes on the wire) will take on the order of
+seconds, not milliseconds. `tempo_host.v` has no timeout (no `timeout` or
+`watchdog` in it), so a slow load should cost only time.
+
+**Shared pins on the board.** `ui_in[0..7]` are shared by the eight DIP
+switches (SW1), the INPUT Pmod and the RP2350. Keep DIP switches 1-3 off:
+they are the host SPI lines, and the SDK leaves a `ui_in` that reads high as an
+input and only logs an error (`from_tt` raises instead). In the SDK's default
+`ASIC_RP_CONTROL` mode the RP drives all of `ui_in` as outputs, including
+`ui_in[3]` (pin 19) and `ui_in[4]` (pin 20), where firmware reads its UART RX
+and the 10BASE-T inputs; `boot()` turns `ui_in[3..7]` into inputs so a USB-UART
+adapter or comparator on the INPUT Pmod can drive them, and DIP switches 4-8
+must then be off too unless they are the stimulus. Do not connect anything to
+`ui_in[0..2]` of the INPUT Pmod. Setting `force_shuttle` in `config.ini`'s
+`[DEFAULT]` only skips the SDK's read of the shuttle ROM (at start-up if a
+default `project` is set, at the first use of `tt.shuttle`, inside `boot()`,
+if not); that read works the project clock and reset lines and `uo_out`, and
+only its fallback for older chips writes `ui_in`. It does not stop the RP
+driving `ui_in`: in `ASIC_RP_CONTROL` mode `DemoBoard()` makes every `ui_in`
+an output whether or not it is set, so a device on the INPUT Pmod is driven against from the start of
+`DemoBoard()` until `boot()` releases `ui_in[3..7]`. `uo_out[0..1]` (MISO, IRQ) also
+feed the 7-segment display and the OUTPUT Pmod. The bidirectional Pmod
+(`uio`) is left as inputs by `enable()`; leave `uio_in` out of `config.ini`
+(SDK d485c7a sets a bit to 1 where the config says 0).
 
 ### Firmware in the repository
 
@@ -153,7 +245,8 @@ nRF24L01-style register device), I2C controller and target (24C02-style
 EEPROM), a USB low-speed device, 10BASE-T transmit/receive, JTAG/SWD debug
 probes, a PS/2 keyboard device, a 1-Wire bus master and a CAN 2.0A node
 (`fw/`, pin table in `fw/README.md`); an assembler and cycle-accurate
-simulator (`tools/tempo/`); and the MicroPython host driver. Only one
+simulator (`tools/tempo/`); and the MicroPython host driver and board demo
+(`tools/tempo/rp2040_host.py`, `tools/tempo/board/`). Only one
 protocol image is loaded at a time, and several protocols use the same pins.
 
 ## What the design needs externally

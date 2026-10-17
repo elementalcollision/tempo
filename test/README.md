@@ -245,6 +245,12 @@ test/
     tests/              pytest unit tests for everything above (no simulator)
   system/
     test_system.py      the L3 cocotb tests
+    test_rp2040_host_rtl.py  tools/tempo/rp2040_host.py (MicroPython, unmodified) driving the RTL
+                        through a cocotb bridge thread and a fake machine.Pin / time / TT SDK object
+                        (both SDK enable() paths: with and without a config.ini section; every pin
+                        read takes simulated time, so a MISO sample after the rising edge fails):
+                        `make -C test NO_DUMP=yes COCOTB_TEST_MODULES=test_rp2040_host_rtl`
+                        (8 tests, about 5 minutes under Icarus; TEMPO_RP2040_HOST=<path> tests another copy)
     enc_min.py           small local TEMPO instruction encoder (ISA.md)
     expect/             golden waveform files for ascii_wave.expect()
   unit/<module>/        L1 per-module cocotb tests (populated separately)

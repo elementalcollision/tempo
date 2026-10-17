@@ -8,7 +8,8 @@ Modules:
     disasm         -- disassembler, round-trips through ``asm``.
     iss            -- cycle-accurate instruction-set simulator.
     host           -- HostProtocol SPI byte-sequence builder (no I/O).
-    rp2040_host    -- MicroPython-compatible driver for an RP2040 host.
+    rp2040_host    -- MicroPython driver for the Tiny Tapeout demo board (RP2350) or an RP2040.
+    board/         -- MicroPython demo script and config.ini section for that board.
 """
 
 __version__ = "0.1.0"

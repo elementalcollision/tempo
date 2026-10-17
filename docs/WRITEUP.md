@@ -171,7 +171,7 @@ Verification is layered so that no layer is the only evidence for anything impor
 | System tests | full chip through the SPI host port | 6/6 |
 | Firmware vs. peer models | the real firmware binaries on the real RTL against Python models of the other end | 76 tests across 9 modules (11 + 10 + 8 + 13 + 3 + 10 + 9 + 7 + 5) |
 | Peer-model self-tests | the models themselves, no simulator, including negative tests | 2095 tests: 1520 per push, 575 on demand (1997 pass; 98 are strict expected-failure rows pinning the replaced SPI master) |
-| Toolchain | assembler, disassembler, simulator, host library | 1254 tests; all 22 examples assemble |
+| Toolchain | assembler, disassembler, simulator, host library | 1324 tests; all 22 examples assemble |
 | ISS-vs-RTL co-simulation | independent cycle-accurate simulator vs. RTL on constrained-random two-thread programs, every pad edge compared | 280 seeds on the final tree, 296/296 two-thread seeds, 272 seeds with all 35,434 pad edges identical |
 | Lane-parallel co-simulation (`lanes/`) | the same comparison against the gate-level netlist at scale, on CPU (numpy) or Apple GPU (one generated Metal kernel) | 1,200,000 programs: identical compared state on the generic, `v0.3-signoff` and RETRACE-extracted netlists, all matching the ISS; multi-million-seed sweeps beyond that with every mismatch classified |
 | Formal (SymbiYosys) | arbiter proven unboundedly (k-induction); FIFO ordering BMC depth 20; timed-output exactness BMC depth 40; riscv-formal-style per-instruction checks against a spec model written from ISA.md, BMC depth 30 with 21/21 covers; cycle-exact instruction cost whatever the other thread runs, depth 26; the traced core proven equivalent to the production core by Yosys | 10/10 planted ISA bugs caught |
@@ -267,7 +267,7 @@ From a clean checkout (the README "Quick start" has the full list):
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
-python -m pytest tools/tempo/tests -q                    # toolchain (1254 tests)
+python -m pytest tools/tempo/tests -q                    # toolchain (1324 tests)
 python -m pytest test/tempo_tb/tests -q                  # peer-model self-tests, no simulator (1520 per push)
 make unit                                                # 168 unit tests on Icarus
 make -C test                                             # 6 system tests through the SPI host port

@@ -7,7 +7,12 @@ Conventions (see `fw/lib/tempo.inc`):
 * Pin-space indices: 0..7 = uio[7:0], 10..15 = uo_out[7:2], 19..23 = ui_in[7:3].
 * `PERIOD_*` constants assume a 50 MHz clock; the host may patch them.
 * Programs exit with `halt 0` on success, `halt N` on error. Thread 1 code,
-  if any, is placed with `.org 0x200` (word address) unless noted.
+  if any, is placed with `.org 0x200` (word address) unless noted; the host
+  must write that address to `PC1` (`TempoHost.set_pc1`) before running it.
+* On the Tiny Tapeout demo board the firmware inputs `ui_in[3..7]` (pins
+  19..23) are shared with the DIP switches, the INPUT Pmod and the RP2350,
+  which drives them by default; `TempoHost.boot()` releases them. See
+  `docs/info.md`, "On the Tiny Tapeout demo board".
 * All timing is done with `OUTT`/`INT`/`WAITE` timestamps or the serializers;
   no delay loops.
 

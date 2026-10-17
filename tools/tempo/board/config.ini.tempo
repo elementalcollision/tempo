@@ -1,0 +1,46 @@
+# TEMPO on the Tiny Tapeout demo board (ETR, DB v3, RP2350B), for the TT SDK's
+# config.ini on the board. Not run on hardware yet. docs/info.md has the steps.
+#
+# Copy the [tt_um_elementalcollision_tempo] section below into the board's
+# config.ini (keep the SDK's own [DEFAULT] section), e.g.
+#     mpremote fs cp :/config.ini /tmp/config.ini      # fetch, then append this section
+#     mpremote fs cp /tmp/config.ini :/config.ini
+#
+# The driver (tools/tempo/rp2040_host.py, TempoHost.from_tt(tt).boot()) does not
+# need this file: boot() enables the project, starts the 50 MHz clock, resets
+# with the clock running and checks the ID by itself. The section only makes the
+# SDK leave the chip in a safe state when it enables the project (from the REPL,
+# or from [DEFAULT] project =): clock running, CS_n high, held in reset.
+
+[tt_um_elementalcollision_tempo]
+# the SDK drives ui_in, which carries SCK/CS_n/MOSI. The other modes
+# (SAFE, ASIC_MANUAL_INPUTS) leave ui_in as inputs and cannot talk SPI.
+mode = ASIC_RP_CONTROL
+# info.yaml clock_hz. The SDK resolves this to a 100 MHz RP system clock.
+# Every protocol timing in fw/ assumes exactly 50 MHz.
+clock_frequency = 50000000
+# ui_in default: bit 1 = CS_n idles high; SCK (bit 0) and MOSI (bit 2) low;
+# ui_in[7:3] low. The SDK writes this to ui_in as outputs on enable; the driver
+# then releases ui_in[3..7] as inputs for external devices (boot()).
+ui_in = 0b00000010
+# hold the project in reset when it is enabled. With clock_frequency set the SDK
+# asserts reset first and then starts the clock while reset is held, so the chip
+# is reset with the clock running; boot() releases it. (Without the line the SDK
+# pulses reset once per session after the clock has started; with no section at
+# all it pulses it before the clock starts.)
+start_in_reset = yes
+# Do not set uio_in or uio_oe_pico here: demoboard.py (SDK d485c7a) drives a uio
+# bit that the config sets to 0 high (its two branches both assign 1).
+
+# ---- optional, in [DEFAULT] -----------------------------------------------
+# project = tt_um_elementalcollision_tempo
+#     enable it at power-up. Without a project line the SDK enables nothing and
+#     the driver enables it (boot()).
+# force_shuttle = <shuttle run name, see tt.shuttle.run>
+#     Skips the SDK's read of the shuttle ROM, which the SDK's own config.ini
+#     suggests when something is connected to the demo board. It does not stop
+#     the SDK driving ui_in: DemoBoard() makes every ui_in an output in
+#     ASIC_RP_CONTROL mode whether or not this is set, until boot() releases
+#     ui_in[3..7]. The ROM read itself works the project clock and reset lines
+#     and reads uo_out; only its fallback for older chips (rom.py address mode)
+#     writes ui_in. I do not know the run name for this chip; take it from the SDK.
