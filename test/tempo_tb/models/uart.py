@@ -9,6 +9,20 @@ Both classes talk to a single pin through a `pinbus`-shaped object exposing
 
 Frame: 1 start bit (0), `data_bits` data bits (LSB first), optional parity,
 `stop_bits` stop bits (1). Idle line level is 1.
+
+Two opt-in extensions serve the exact-timing proofs of fw/examples/uart_baud.s
+(gapless frames at fractional bit periods, sender clock error); with their
+defaults every existing caller behaves exactly as before:
+
+* ``UartMonitor(..., resync=True)``: each frame ends at the centre of its last
+  bit and the next start is hunted afresh, so a gapless stream is timed from
+  every start bit's own falling edge (the default takes the previous frame's
+  computed end as the next start, which is off by up to a cycle per frame at a
+  fractional period);
+* ``UartDriver.send_exact(...)``: every bit boundary is placed at
+  ``round(t0 + k * baud_cycles * scale)`` from the start of the call (no
+  per-bit rounding drift) so a sender whose clock is off by a given fraction
+  can be modelled, with an optional gap after every frame.
 """
 
 from __future__ import annotations
@@ -42,6 +56,7 @@ class UartMonitor:
         stop_bits: int = 1,
         tolerance: float = 0.03,
         idle_level: int = 1,
+        resync: bool = False,
     ):
         if parity not in (None, "even", "odd"):
             raise ValueError("parity must be None, 'even' or 'odd'")
@@ -53,6 +68,7 @@ class UartMonitor:
         self.stop_bits = stop_bits
         self.tolerance = tolerance
         self.idle_level = idle_level
+        self.resync = resync
 
         self.received: list[int] = []   # decoded, well-formed bytes/words, in order
         self.frames: list[dict] = []    # every frame attempted, well-formed or not
@@ -79,7 +95,7 @@ class UartMonitor:
         idle = self.idle_level
         synced = False
         while True:
-            if synced and self.pinbus.resolved(self.pin) != idle:
+            if synced and not self.resync and self.pinbus.resolved(self.pin) != idle:
                 # Back-to-back frames (no inter-byte gap): we stopped
                 # watching the previous frame exactly at its end cycle,
                 # which is already this frame's start bit -- there is no
@@ -102,6 +118,11 @@ class UartMonitor:
             # gap) mean anything beyond this cycle already belongs to the
             # *next* frame's start bit -- watching further would desync.
             end_cycle = start_cycle + nbits * self.baud_cycles
+            if self.resync:
+                # stop at the centre of the last bit: the line is then at (or, on a
+                # framing error, still hunting for) its idle level and the next
+                # start is found by its own falling edge
+                end_cycle = start_cycle + (nbits - 0.5) * self.baud_cycles
 
             while self.pinbus.cycle < end_cycle:
                 await self.pinbus.wait_cycle()
@@ -230,3 +251,49 @@ class UartDriver:
     async def send(self, data: bytes | list[int], jitter_cycles: float = 0, gap_cycles: float = 0) -> None:
         for b in data:
             await self.send_byte(b, jitter_cycles=jitter_cycles, gap_cycles=gap_cycles)
+
+    def frame_levels(self, value: int) -> list[int]:
+        """The line levels of one frame, bit by bit: start, data (LSB first), parity, stop bit(s)."""
+        lv = [1 - self.idle_level]
+        ones = 0
+        for i in range(self.data_bits):
+            bit = (value >> i) & 1
+            ones += bit
+            lv.append(bit)
+        if self.parity is not None:
+            data_parity = ones % 2
+            lv.append(data_parity if self.parity == "even" else 1 - data_parity)
+        lv += [1] * self.stop_bits
+        return lv
+
+    async def send_exact(self, data: bytes | list[int], scale: float = 1.0, gap_cycles: float = 0.0,
+                         parity_error: bool = False) -> None:
+        """Send `data` with every bit boundary at ``round(t0 + k * baud_cycles * scale)`` from the start of the call
+        (t0 = the cycle it is called in), so there is no per-bit rounding drift: `scale` = 1.03 models a sender whose
+        bit time is 3 % long.  `gap_cycles` (float, >= 0) idles the line after every frame, counted from the end of
+        its last stop bit.  `parity_error` inverts the parity bit of every frame.  Returns at the end of the last
+        frame (and its gap).
+
+        The call first waits one cycle: on the cocotb PinBus a level set from a ReadOnly phase (where every `wait_cycle()`
+        returns) reaches the pad one cycle earlier than one set from any other phase (a ClockCycles wait, say), so a first
+        edge set at once would be a cycle late against the grid of all the others -- a start bit one cycle short, which is
+        a sender 0.2-0.4 % fast for the first frame, enough to move a floor measured in single clocks."""
+        await self.pinbus.wait_cycle()
+        t0 = self.pinbus.cycle
+        pos = 0.0
+        bit = self.baud_cycles * scale
+        for value in data:
+            lv = self.frame_levels(value)
+            if parity_error and self.parity is not None:
+                lv[1 + self.data_bits] ^= 1
+            for level in lv:
+                self.pinbus.set_input(self.pin, level)
+                pos += bit
+                while self.pinbus.cycle < t0 + round(pos):
+                    await self.pinbus.wait_cycle()
+            if gap_cycles:
+                self.pinbus.set_input(self.pin, self.idle_level)
+                pos += gap_cycles
+                while self.pinbus.cycle < t0 + round(pos):
+                    await self.pinbus.wait_cycle()
+        self.pinbus.set_input(self.pin, self.idle_level)
