@@ -22,7 +22,8 @@ peers drive 0 or release, never a 1 (PinContention).
   test_fw_i2c_target_corners      STOP after 0 / 3 / 7 data bits, repeated START in a byte, a foreign slave, ACK polling with
                                   tWR 3000, 8 transactions back to back at the Fm minima
   test_fw_i2c_controller_corners  data-NACK drain, a stretching scripted slave, a mixed-rate repeated-START chain, a custom
-                                  timing word, a slow host at 100 and 400 kHz
+                                  timing word, a slow host at 100 and 400 kHz, and rate changes between descriptors (the bus
+                                  free time after a STOP, the repeated START after a held bus) judged by the rate-aware monitor
   test_fw_i2c_host_traffic        READ_MEM hammering during target and controller transfers: exact, STATUS.late0 clear
 
 Run: make -C test NO_DUMP=yes COCOTB_TEST_MODULES=test_fw_i2c
@@ -45,7 +46,7 @@ from tempo_tb.clock import start_clock                    # noqa: E402
 from tempo_tb.gl_init import force_flops                  # noqa: E402
 from tempo_tb.models.eeprom24 import Eeprom24C02          # noqa: E402
 from tempo_tb.models.i2c import (                         # noqa: E402
-    I2cBus, I2cMasterModel, I2cScriptedSlave, I2cSlaveModel, I2cTiming, I2cTimingMonitor)
+    I2cBus, I2cMasterModel, I2cRateAwareMonitor, I2cScriptedSlave, I2cSlaveModel, I2cTiming, I2cTimingMonitor)
 
 CLK_NS = 20
 TIMEOUT = dict(timeout_time=50, timeout_unit="ms")
@@ -291,8 +292,10 @@ async def test_fw_i2c_target_corners(dut):
 
 @cocotb.test(**TIMEOUT)
 async def test_fw_i2c_controller_corners(dut):
-    """Data-NACK drain, a stretching scripted slave, a repeated-START chain at three rates, a custom timing word, and a
-    slow host (one H2C word per 3000 / 9000 clocks mid-write) at 400 and 100 kHz with the UM10204 set-up checked."""
+    """Data-NACK drain, a stretching scripted slave, a repeated-START chain at three rates, a custom timing word, a slow
+    host (one H2C word per 3000 / 9000 clocks mid-write) at 400 and 100 kHz with the UM10204 set-up checked, and rate changes
+    between descriptors: the bus free time after a STOP and the SCL low phase, tSU;STA and tHD;STA of a repeated START meet the
+    stricter of the two modes (I2cRateAwareMonitor) and the design values 2 max(QD) / max(HH) + 3 of the firmware header."""
     words = fw("i2c_master")
     b = Bench(dut)
     jb, jt = await b.session()
@@ -344,6 +347,44 @@ async def test_fw_i2c_controller_corners(dut):
         assert slv.monitor.seen["su_dat"][0] >= spec.t_su_dat
         dut._log.info(f"slow host @rate {rate} ok: su_dat min {slv.monitor.seen['su_dat'][0]} (spec {spec.t_su_dat})")
         slv.stop()
+        jt.cancel()
+    # rate changes between descriptors: both descriptors queued, the second at another rate (QD, HH of the presets)
+    qdhh = {0: (SM, 125, 250), 1: (FM, 35, 52), 2: (FMP, 14, 19)}
+    for kind, ra, rb in (("stop", 1, 0), ("stop", 0, 2), ("sr_w", 0, 1), ("sr_r", 0, 2), ("sr_w", 1, 2)):
+        jb, jt = await b.session()
+        errs = []
+        sl = I2cScriptedSlave(jb.view("slave"), SCL, SDA, A, read_data=(0xA5, 0x5A))
+        task = cocotb.start_soon(sl.run())
+        (sa, qa, ha), (sb, qb, hb) = qdhh[ra], qdhh[rb]
+        mon = I2cRateAwareMonitor(jb, [sa, sb], errs, ALL)
+        await b.start_controller(words)
+        if kind == "stop":          # write 2 at ra, STOP, read 1 at rb
+            await b.host.push([desc(A, 2, rate=ra), 0x10, 0xAA, desc(A, 1, read=True, rate=rb)])
+            want = [0, 0xA5, 0]
+        elif kind == "sr_w":        # write 1 at ra held, repeated START, read 2 at rb
+            await b.host.push([desc(A, 1, rate=ra, nostop=True), 0x10, desc(A, 2, read=True, rate=rb)])
+            want = [0, 0xA5, 0x5A, 0]
+        else:                       # read 2 at ra held, repeated START, write 1 at rb
+            await b.host.push([desc(A, 2, read=True, rate=ra, nostop=True), desc(A, 1, rate=rb), 0x42])
+            want = [0xA5, 0x5A, 0, 0]
+        st = await b.pop_n(len(want))
+        await ClockCycles(dut.clk, 700)
+        tag = f"{kind} rate {ra} -> {rb}"
+        assert st == want, (tag, [hex(x) for x in st])
+        assert not errs, (tag, [str(e) for e in errs][:3])
+        assert [x[1] for x in mon.bounds] == (["P"] if kind == "stop" else ["Sr"]), (tag, mon.bounds)
+        val, q2 = mon.bounds[0][2], 2 * max(qa, qb)
+        if kind == "stop":
+            assert val >= max(sa.t_buf, sb.t_buf) and val >= q2, (tag, val)
+            dut._log.info(f"rate change {tag} on the RTL: bus free time {val} clocks (UM10204 {max(sa.t_buf, sb.t_buf)}, 2 max QD {q2})")
+        else:
+            su, hd = mon.seen["su_sta"][0], mon.seen["hd_sta:sr"][0]
+            assert val >= max(sa.t_low, sb.t_low) and val >= q2, (tag, val)
+            assert su >= max(sa.t_su_sta, sb.t_su_sta) and su >= max(ha, hb) + 3, (tag, su)
+            assert hd >= max(sa.t_hd_sta, sb.t_hd_sta) and hd >= q2, (tag, hd)
+            dut._log.info(f"rate change {tag} on the RTL: SCL low {val}, tSU;STA {su}, tHD;STA {hd} clocks (UM10204 "
+                          f"{max(sa.t_low, sb.t_low)} / {max(sa.t_su_sta, sb.t_su_sta)} / {max(sa.t_hd_sta, sb.t_hd_sta)})")
+        task.cancel()
         jt.cancel()
 
 

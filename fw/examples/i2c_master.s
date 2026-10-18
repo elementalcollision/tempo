@@ -25,6 +25,13 @@
 ; observed 3 clocks later (WAITP, ISA.md 4.6); SCL falls again at (observed + HH).  So: tLOW = 2QD, tHIGH = HH + 3,
 ; tSU;DAT = tHD;DAT = QD, tHD;STA = 2QD, tSU;STA = tSU;STO = HH + 3, tBUF >= 2QD.  UM10204 minima (Table 11): Sm 4.7 / 4.0 us
 ; (235 / 200 clocks), Fm 1.3 / 0.6 us (65 / 30), Fm+ 0.5 / 0.26 us (25 / 13); the three presets meet them with margin.
+; Rate changes between descriptors (each descriptor has its own rate).  LQD remembers the QD of the rate that last left the bus (a STOP
+; or a held bus), LHH the HH of the held one.  tBUF = tLOW in every mode (4.7 / 1.3 / 0.5 us), so the START after a STOP comes at least
+; 2 max(QD old, QD new) after it: i2c_stop leaves the cursor 2QD(old) after the STOP and bus_free adds 2 (QD new - QD old) when the next
+; rate is the slower one (a Fm -> Sm change leaves >= 250 clocks, not the 70 of Fm).  A repeated START follows a held bus: its SCL low
+; phase, tSU;STA and tHD;STA meet the SLOWER of the two rates, 2 max(QD), max(HH) + 3 and 2 max(QD) -- a held 100 kHz transaction
+; keeps its 250-clock tLOW (the design value; UM10204 asks 235) before a 400 kHz repeated START, and a 100 kHz one after a held
+; 400 kHz transaction gets its own.  A sequence at ONE rate is unchanged (the max of equal values, a delta of zero).
 ; Registers: r1 data, r2 bit counter / temp, r3 time cursor ("SCL falls at r3"), r4 timestamps / NACK flag,
 ; r5 = QD, r6 = HH, r7 link.  Subroutines clobber r1, r2, r4; main keeps its state in memory.
 .include "fw/lib/tempo.inc"
@@ -38,12 +45,16 @@
 .equ NREM, 0x0FF0
 .equ DESC, 0x0FF4
 .equ HELD, 0x0FF8                      ; 1 = the previous transaction left the bus held (NOSTOP)
+.equ LQD, 0x0FE8                       ; QD of the rate that last left the bus (STOP or held); -1 before the first
+.equ LHH, 0x0FE4                       ; HH of the rate that holds the bus (valid while HELD)
 .equ W_SCL_HIGH, W_EN|(W_HIGH<<5)|SCL
 
         setp    SCL_M|SDA_M            ; value high BEFORE enabling open drain: no glitch
         li      r1, (SCL_M|SDA_M) << 8 ; open-drain on SCL/SDA (OD bits [15:8])
         pincfg  r1                     ; both lines now released (pulled up)
         sw      r0, [r0 + HELD]
+        li      r1, -1
+        sw      r1, [r0 + LQD]         ; no rate has left the bus yet: nothing to wait for
         rdtime  r3
         addi    r3, r3, MARGIN
 main:   pop     r1
@@ -70,6 +81,7 @@ m_set:  andi    r5, r2, 0xFF           ; QD
         call    i2c_rstart
         b       m_addr
 m_fresh:
+        call    bus_free               ; a slower rate than the one that STOPped needs a longer bus free time
         call    i2c_start
 m_addr: lw      r1, [r0 + DESC]
         andi    r1, r1, 0xFF
@@ -108,6 +120,8 @@ finish_ok:
         b       f_status
 f_hold: li      r1, 1
         sw      r1, [r0 + HELD]
+        sw      r5, [r0 + LQD]         ; the rate that holds the bus: the repeated START must meet it too
+        sw      r6, [r0 + LHH]
 f_status:
         li      r4, 0
         b       status
@@ -156,6 +170,17 @@ rs_cmp: sub     r2, r3, r4
         mov     r3, r4
 rs_ok:  ret
 
+; ---- bus free time.  Precondition: r3 is the earliest START the rate that STOPped allows (i2c_stop: STOP + 2QD(old)), r5 is the QD
+; of the NEXT transaction.  Postcondition: r3 >= STOP + 2QD(new) as well (tBUF = tLOW minimum in every mode).  The cursor may have
+; moved later since the STOP (a slow host), then the START only comes later still.
+bus_free:
+        lw      r2, [r0 + LQD]
+        bgeu    r2, r5, bf_ok          ; the old rate's 2QD is enough
+        sub     r2, r5, r2
+        add     r3, r3, r2
+        add     r3, r3, r2             ; + 2 (QD new - QD old)
+bf_ok:  ret
+
 ; ---- START condition.  Precondition: bus idle (both high), r3 in the future.  Postcondition: SCL driven low at r3.
 i2c_start:
         clrpt   r3, SDA_M              ; SDA falls while SCL high
@@ -165,19 +190,26 @@ i2c_start:
         ret
 
 ; ---- repeated START.  Precondition: SCL low at r3 (a transaction left the bus held).  Postcondition: SCL low at r3.
+; The held rate (LQD, LHH) and this one (r5, r6): the low phase and tHD;STA are 2 max(QD), tSU;STA is max(HH) + 3.
 i2c_rstart:
-        add     r3, r3, r5
+        lw      r1, [r0 + LQD]
+        lw      r2, [r0 + LHH]
+        bgeu    r1, r5, rs_qd
+        mov     r1, r5                 ; r1 = max(QD held, QD new)
+rs_qd:  bgeu    r2, r6, rs_hh
+        mov     r2, r6                 ; r2 = max(HH held, HH new)
+rs_hh:  add     r3, r3, r1
         setpt   r3, SDA_M              ; SDA high while SCL low
-        add     r3, r3, r5
+        add     r3, r3, r1
         setpt   r3, SCL_M              ; release SCL
         li      r4, TMO
         add     r4, r4, r3             ; timeout = cursor + TMO
         waitp   r4, r4, W_SCL_HIGH     ; r4 = time SCL observed high
         bto     stretch_err
-        add     r3, r4, r6             ; tSU;STA = HH + 3
+        add     r3, r4, r2             ; tSU;STA = max(HH) + 3
         clrpt   r3, SDA_M              ; SDA falls while SCL high
-        add     r3, r3, r5
-        add     r3, r3, r5             ; tHD;STA = 2QD
+        add     r3, r3, r1
+        add     r3, r3, r1             ; tHD;STA = 2 max(QD)
         clrpt   r3, SCL_M
         ret
 
@@ -193,6 +225,7 @@ i2c_stop:
         bto     stretch_err
         add     r3, r4, r6             ; tSU;STO = HH + 3
         setpt   r3, SDA_M              ; SDA rises while SCL high = STOP
+        sw      r5, [r0 + LQD]         ; the rate of this STOP, for bus_free
         add     r3, r3, r5
         add     r3, r3, r5             ; bus free time before the next START (>= tLOW)
         ret

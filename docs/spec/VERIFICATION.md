@@ -407,7 +407,7 @@ one regex), `test_fw_can` 9/9 (the PS/2, 1-Wire and CAN gate-level runs
 also need `NO_DUMP=yes`).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(2838 tests total; every push runs 1987 of them (1983 run, 4 skip by design), and the 851 on-demand
+(2935 tests total; every push runs 2084 of them (2080 run, 4 skip by design), and the 851 on-demand
 sweep cases, 287 of them SPI, 116 I2C, 102 UART, 107 bridge and 67 LIN, marked slow run with `--runslow` or the manual `tempo-slow`
 workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
@@ -598,8 +598,12 @@ digital-only Fm+ preset, repeated START and mixed-rate chains, clock
 stretching, address and data NACK, page-write wrap, sequential and random
 reads, ACK polling, the target's SDA delay and its ceilings, and the old
 controller's three defects pinned on a frozen copy
-(`tests/data/i2c_master_v1.s`). 163 checks run per push, including the 28
-target and 22 controller mutants; 116 sweeps run with `--runslow`.
+(`tests/data/i2c_master_v1.s`), and a rate change between two descriptors judged by
+`I2cRateAwareMonitor` (every segment by its own mode, the stricter of the two at
+the bus free time and at a repeated START; every ordered pair of Sm, Fm, Fm+ and a
+custom word; the previous controller, `tests/data/i2c_master_v2.s`, fails it). 260
+checks run per push, including the 28 target and 22 + 11 controller mutants; 116
+sweeps run with `--runslow`.
 `test/system/test_fw_i2c.py` runs both programs in the RTL under Icarus
 (five tests: target, controller, target corners, controller corners, host
 traffic), and `test_i2c_model.py` self-tests the models and the monitor.

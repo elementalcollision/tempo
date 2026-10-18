@@ -22,11 +22,23 @@ P* run on every push; S* only with --runslow (or TEMPO_RUN_SLOW=1, or the manual
   MP13 mutants of the firmware (22) must all be killed by their designated checks
   MS01 chip-to-chip custom-word sweep   MS02 50 seeded random descriptor streams   MS03 the v1 defects, pinned and fixed
   MS04 the full kill matrix
+  XR  rate changes between descriptors, judged by tempo_tb.models.i2c.I2cRateAwareMonitor (every segment by the mode it runs
+      in, the stricter of the two modes at a boundary: tBUF after a STOP; tLOW before, tSU;STA and tHD;STA of a repeated START):
+  XR00 the monitor on synthetic waveforms   XR01 every ordered pair of Sm / Fm / Fm+ / custom word, 4 kinds (write -> STOP ->
+       read, address NACK -> write, held write -> Sr -> read, held read -> Sr -> write): data, LATE, monitor, bus free time,
+       low phase, tSU;STA and tHD;STA against the UM10204 minimum and the design value   XR02 slow host between the descriptors
+  XR03 the bus free time is exact when the descriptor is queued   XR04 a sequence at one rate puts the identical edges on the pad
+       as the frozen firmware of 80204d4 (tests/data/i2c_master_v2.s), except the host-latency gaps (STOP -> START, the low phase
+       of a repeated START: longer by at most 8 clocks), and its first START comes as many clocks after the first descriptor
+       XR13 the frozen 80204d4 firmware fails both defect checks; 11 mutants of the two fixes and of the power-on value are all
+       killed
 
 Run: pytest test/tempo_tb/tests/test_i2c_master_iss.py -q [-s to see the numbers] [--runslow]
 """
 from __future__ import annotations
 
+import functools
+import pathlib
 import random
 
 import pytest
@@ -34,7 +46,7 @@ import pytest
 from i2c_iss_rig import (A, ALL, FM, FMP, MASTER_FW, NOPER, SCL, SDA, SM, TARGET_FW, V1_FW, Rig, c2c_run, desc, feed,
                          file_words, go, idle_cycles, mbench, text_words, wait_tokens)
 from tempo_tb.models.eeprom24 import Eeprom24C02
-from tempo_tb.models.i2c import I2cScriptedSlave, I2cSlaveModel, I2cTiming
+from tempo_tb.models.i2c import I2cRateAwareMonitor, I2cScriptedSlave, I2cSlaveModel, I2cTiming, I2cTimingMonitor
 
 RATES = [(0, SM, "100k"), (1, FM, "400k"), (2, FMP, "1M")]
 WANT_PERIOD = {0: 503, 1: 125, 2: 50}
@@ -461,9 +473,10 @@ def _problems(check, words):
 # Per-push rows
 # ---------------------------------------------------------------------------------------------------------------------
 
-def test_firmware_image_is_202_instructions_and_3_preset_words():
-    """820 bytes: 202 instruction words and the three rate-preset words (the v1 firmware was 143 words, 572 bytes)."""
-    assert len(master_words()) == 205 and len(v1_words()) == 143
+def test_firmware_image_is_220_instructions_and_3_preset_words():
+    """892 bytes: 220 instruction words and the three rate-preset words (the v1 firmware was 143 words, 572 bytes; the controller
+    before the rate-change fixes XR was 202 + 3 = 205 words, 820 bytes: data/i2c_master_v2.s)."""
+    assert len(master_words()) == 223 and len(v1_words()) == 143 and len(v2_words()) == 205
 
 
 @pytest.mark.parametrize("rate", [0, 1, 2], ids=["100k", "400k", "1M"])
@@ -553,6 +566,433 @@ def test_mp13_mutant_is_killed(name):
     for killer in row[2]:
         probs = _problems(KILLERS[killer], words)
         print(f"MP13 {name}: {killer} -> {'KILLED: ' + probs[0] if probs else 'SURVIVED'}")
+        assert probs, f"{name} survives {killer}"
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Rate changes between descriptors (XR*): a STOP, or a held bus, with the NEXT descriptor at another rate
+# ---------------------------------------------------------------------------------------------------------------------
+# I2cRateAwareMonitor judges every bus segment against the UM10204 mode it runs in, and what straddles a boundary against the
+# STRICTER of the two modes: the bus free time (tBUF) after a STOP, and at a repeated START tLOW (the low phase before it),
+# tSU;STA and tHD;STA.  The pairs are every ordered pair of Sm, Fm, Fm+ (the presets) and a custom word (QD 60, HH 70: low
+# 120, high 73 clocks, Fm class).  The next descriptor is queued behind the first, so only the firmware's own bookkeeping
+# (not a slow host) holds the START back.
+
+XCU = 60 | (70 << 8)
+# name, descriptor rate code, custom timing word, the UM10204 mode it runs in, QD, HH
+XRATES = [("Sm", 0, None, SM, 125, 250), ("Fm", 1, None, FM, 35, 52), ("Fm+", 2, None, FMP, 14, 19),
+          ("cu", 3, XCU, FM, 60, 70)]
+XROW = {r[0]: r for r in XRATES}
+XPAIRS = [(a[0], b[0]) for a in XRATES for b in XRATES]
+XKINDS = ("stop", "nack", "sr_w", "sr_r")
+V2_FW = pathlib.Path(__file__).resolve().parent / "data" / "i2c_master_v2.s"      # the controller of 80204d4, before XR
+
+
+def v2_words():
+    return file_words(str(V2_FW))
+
+
+def _xd(r, n=0, read=False, nostop=False, addr=A):
+    """The descriptor word at rate row `r` (plus its custom timing word)."""
+    return [desc(addr, n, read=read, nostop=nostop, rate=r[1])] + ([r[2]] if r[2] is not None else [])
+
+
+def x_job(kind, a, b):
+    """(first descriptor's H2C words, second's, all C2H words, C2H words of the first) of a rate change from row a to row b:
+         stop   write 2 bytes at a, STOP, read 1 byte at b                    (the bus free time after a STOP)
+         nack   address NACK at a (its STOP follows the address), write 1 byte at b          (... after a NACK's STOP)
+         sr_w   write 1 byte at a held (NOSTOP), repeated START, read 2 bytes at b       (the Sr after a held write)
+         sr_r   read 2 bytes at a held (NOSTOP), repeated START, write 1 byte at b       (the Sr after a held read)"""
+    if kind == "stop":
+        return _xd(a, 2) + [0x10, 0xAA], _xd(b, 1, read=True), [0, 0xA5, 0], 1
+    if kind == "nack":
+        return _xd(a, 1, addr=0x33) + [0x00], _xd(b, 1) + [0x40], [0x100, 0], 1
+    if kind == "sr_w":
+        return _xd(a, 1, nostop=True) + [0x10], _xd(b, 2, read=True), [0, 0xA5, 0x5A, 0], 1
+    return _xd(a, 2, read=True, nostop=True), _xd(b, 1) + [0x42], [0xA5, 0x5A, 0, 0], 3
+
+
+class XRun:
+    """What one rate-change run left: tokens, the monitor (rate-aware, errors in `errs`), the target, LATE."""
+
+
+def xr_run(words, kind, a, b, time0=0, host_gap=0):
+    """Run the scenario; `host_gap` clocks of idle bus after the first descriptor's result, before the second one is pushed
+    (a slow host); 0: both are queued at once."""
+    rig = Rig(words, boot=100, time0=time0)
+    errs = []
+    sl = I2cScriptedSlave(rig.jbus().view("slave"), SCL, SDA, A)
+    mon = I2cRateAwareMonitor(rig.jbus(), [a[3], b[3]], errs, ALL)
+    rig.add(sl.run())
+    h1, h2, want, n1 = x_job(kind, a, b)
+
+    async def body():
+        if host_gap:
+            await feed(rig, h1)
+            await wait_tokens(rig, n1)
+            await idle_cycles(rig, host_gap)
+            await feed(rig, h2)
+        else:
+            await feed(rig, h1 + h2)
+        await wait_tokens(rig, len(want))
+        await idle_cycles(rig, 700)
+    r = XRun()
+    r.ok, r.rig, r.errs, r.mon, r.sl, r.want = go(rig, body), rig, errs, mon, sl, want
+    r.tokens, r.late = list(rig.tokens), rig.m.threads[0].late
+    return r
+
+
+def xr_check(words, kind, a, b, time0=0, host_gap=0):
+    """One rate change on the ISS; problems (empty: it holds).  Data, status and LATE exact; the rate-aware monitor clean; and
+    the number that matters measured against the right minimum -- the bus free time (stop, nack) or the low phase, tSU;STA and
+    tHD;STA of the repeated START (sr_*) -- against the stricter UM10204 minimum AND against the design value of the header:
+    2 max(QD of the two rates) (tSU;STA max(HH) + 3)."""
+    tag = f"XR {kind} {a[0]}->{b[0]}"
+    r = xr_run(words, kind, a, b, time0, host_gap)
+    if not r.ok:
+        return [f"{tag}: hang, tokens {[hex(t) for t in r.tokens]}"]
+    out = []
+    if r.tokens != r.want:
+        out.append(f"{tag}: tokens {[hex(t) for t in r.tokens]} != {[hex(t) for t in r.want]}")
+    if r.late:
+        out.append(f"{tag}: LATE")
+    if r.errs:
+        out.append(f"{tag}: monitor {len(r.errs)} errors, first {r.errs[0]}")
+    want = "Sr" if kind.startswith("sr_") else "P"
+    if [x[1] for x in r.mon.bounds] != [want]:
+        return out + [f"{tag}: boundaries {r.mon.bounds}"]
+    val = r.mon.bounds[0][2]
+    qd2 = 2 * max(a[4], b[4])
+    if want == "P":
+        need = max(a[3].t_buf, b[3].t_buf)
+        if val < need or val < qd2:
+            out.append(f"{tag}: bus free time {val} clocks (UM10204 {need}, design {qd2})")
+    else:
+        need = max(a[3].t_low, b[3].t_low)
+        su, hd = r.mon.seen["su_sta"][0], r.mon.seen["hd_sta:sr"][0]
+        if val < need or val < qd2:
+            out.append(f"{tag}: SCL low before the repeated START {val} clocks (UM10204 {need}, design {qd2})")
+        if su < max(a[3].t_su_sta, b[3].t_su_sta) or su < max(a[5], b[5]) + 3:
+            out.append(f"{tag}: tSU;STA {su} clocks (UM10204 {max(a[3].t_su_sta, b[3].t_su_sta)}, design {max(a[5], b[5]) + 3})")
+        if hd < max(a[3].t_hd_sta, b[3].t_hd_sta) or hd < qd2:
+            out.append(f"{tag}: tHD;STA {hd} clocks (UM10204 {max(a[3].t_hd_sta, b[3].t_hd_sta)}, design {qd2})")
+    return out
+
+
+def XR_pairs(words, kinds=XKINDS, pairs=XPAIRS, **kw):
+    out = []
+    for kind in kinds:
+        for an, bn in pairs:
+            out += xr_check(words, kind, XROW[an], XROW[bn], **kw)
+    return out
+
+
+# The designated killers of the XR mutants: the pairs where the fix matters (a slower next rate after a STOP; a different rate on
+# either side of a held bus), every kind that reaches the code.
+def XR_stop(words):
+    return XR_pairs(words, ("stop", "nack"), [("Fm", "Sm"), ("Fm+", "Sm"), ("cu", "Sm"), ("Fm", "cu"), ("Fm+", "Fm")])
+
+
+def XR_sr(words):
+    return XR_pairs(words, ("sr_w", "sr_r"), [("Sm", "Fm"), ("Sm", "Fm+"), ("Fm", "Sm"), ("Fm", "Fm+"), ("cu", "Fm+")])
+
+
+XR_KILLERS = {"XR_stop": XR_stop, "XR_sr": XR_sr}
+
+
+@functools.lru_cache(maxsize=None)
+def _first_lead_v2(rate):
+    return x_edges(v2_words(), _xd(XRATES[rate], 1) + [0x10], 1)[2]
+
+
+def XR_first(words):
+    """A guard, not a defect killer (the frozen firmware passes it by construction): after power-on nothing has left the bus, so
+    the first START comes as many clocks after the first descriptor as the frozen firmware's, at every rate.  A start value of
+    the remembered rate (LQD) other than "no rate yet" (-1, all ones as an unsigned QD) makes bus_free wait for a STOP that never
+    was: 2 QD of the new rate too long."""
+    out = []
+    for rate, r in enumerate(XRATES):
+        lead = x_edges(words, _xd(r, 1) + [0x10], 1)[2]
+        if lead != _first_lead_v2(rate):
+            out.append(f"XR first START at rate {r[0]}: {lead} clocks after the descriptor, the frozen firmware's {_first_lead_v2(rate)}")
+    return out
+
+
+XR_GUARDS = {"XR_first": XR_first}
+XR_CHECKS = {**XR_KILLERS, **XR_GUARDS}
+
+# name, [(find, replace)], designated killers
+XR_MUTANTS = [
+    # defect 1: the bus free time of the rate that STOPped only (the firmware of 80204d4)
+    ("xr_bus_free_old", [("        call    bus_free               ; a slower rate", "        nop                    ; a slower rate")],
+     ("XR_stop",)),
+    ("xr_bus_free_delta_once", [("        add     r3, r3, r2\n        add     r3, r3, r2             ; + 2 (QD new - QD old)",
+                                 "        add     r3, r3, r2             ; + 2 (QD new - QD old)")], ("XR_stop",)),
+    ("xr_bus_free_rate_not_saved", [("        sw      r5, [r0 + LQD]         ; the rate of this STOP, for bus_free",
+                                     "        nop                            ; the rate of this STOP, for bus_free")], ("XR_stop",)),
+    ("xr_bus_free_compare_inverted", [("        bgeu    r2, r5, bf_ok", "        bgeu    r5, r2, bf_ok")], ("XR_stop",)),
+    # defect 2: the repeated START from the new rate only
+    ("xr_sr_low_from_new_qd",
+     [("rs_hh:  add     r3, r3, r1\n        setpt   r3, SDA_M              ; SDA high while SCL low\n        add     r3, r3, r1\n",
+       "rs_hh:  add     r3, r3, r5\n        setpt   r3, SDA_M              ; SDA high while SCL low\n        add     r3, r3, r5\n")],
+     ("XR_sr",)),
+    ("xr_sr_hd_sta_from_new_qd",
+     [("        add     r3, r3, r1\n        add     r3, r3, r1             ; tHD;STA = 2 max(QD)",
+       "        add     r3, r3, r5\n        add     r3, r3, r5             ; tHD;STA = 2 max(QD)")], ("XR_sr",)),
+    ("xr_sr_su_sta_from_new_hh", [("        add     r3, r4, r2             ; tSU;STA = max(HH) + 3",
+                                   "        add     r3, r4, r6             ; tSU;STA = max(HH) + 3")], ("XR_sr",)),
+    ("xr_sr_max_is_min", [("        bgeu    r1, r5, rs_qd", "        bgeu    r5, r1, rs_qd")], ("XR_sr",)),
+    ("xr_sr_held_qd_not_saved", [("        sw      r5, [r0 + LQD]         ; the rate that holds the bus",
+                                  "        sw      r0, [r0 + LQD]         ; the rate that holds the bus")], ("XR_sr",)),
+    ("xr_sr_held_hh_not_saved", [("        sw      r6, [r0 + LHH]", "        sw      r0, [r0 + LHH]")], ("XR_sr",)),
+    # the power-on value of the remembered rate: "no rate has left the bus" (-1) and not 0, which delays the first START by 2 QD
+    ("xr_lqd_starts_at_zero", [("        li      r1, -1\n        sw      r1, [r0 + LQD]", "        li      r1, 0\n        sw      r1, [r0 + LQD]")],
+     ("XR_first",)),
+]
+
+
+def xr_mutant_words(name):
+    row = next(m for m in XR_MUTANTS if m[0] == name)
+    return text_words(_mutate(MASTER_FW, row[1]))
+
+
+# -- XR tests -------------------------------------------------------------------------------------------------------------
+
+def _synth(mon, edges, end):
+    """Feed a synthetic waveform to a monitor: edges = [(cycle, "SCL"|"SDA", level)]; both lines start high."""
+    state = {"SCL": 1, "SDA": 1}
+    by = {}
+    for c, n, v in edges:
+        by.setdefault(c, []).append((n, v))
+    for c in range(end):
+        for n, v in by.get(c, ()):
+            state[n] = v
+        mon.sample(c, state["SCL"], state["SDA"])
+
+
+def _segment(t0, hd, low, su_sto=None, *, stop=False):
+    """START at t0, SCL falls `hd` later, one clock (low, then rise) and either a STOP `su_sto` after the rise or nothing."""
+    e = [(t0, "SDA", 0), (t0 + hd, "SCL", 0), (t0 + hd + low, "SCL", 1)]
+    if stop:
+        e.append((t0 + hd + low + su_sto, "SDA", 1))
+    return e
+
+
+def test_xr00_the_rate_aware_monitor_takes_the_stricter_rate_at_a_boundary_and_each_rate_elsewhere():
+    """The monitor itself, on synthetic waveforms (no firmware): a repeated START between two rates is judged on the low phase
+    before it, tSU;STA and tHD;STA by the stricter of the two modes (the low phase by the held one at its rise, by the new one at
+    the START); a START after a STOP on tBUF by the stricter mode and on tHD;STA by the new mode only; a clean pair is clean; the
+    plain I2cTimingMonitor, one mode for the whole bus, cannot tell the difference."""
+    def run(specs, edges, end):
+        errs = []
+        m = I2cRateAwareMonitor(None, specs, errs, ALL)
+        _synth(m, edges, end)
+        return m, {(e.param, e.limit) for e in errs if hasattr(e, "param")}
+
+    def sr(held, low, su, hd):
+        """A segment at the held rate (hd0, low0, high0 clocks), then the repeated START: `low` clocks of SCL low, `su` clocks of
+        SCL high before SDA falls, `hd` clocks of hold."""
+        hd0, low0, high0 = held
+        fall = 100 + hd0 + low0 + high0
+        return ([(100, "SDA", 0), (100 + hd0, "SCL", 0), (100 + hd0 + low0, "SCL", 1), (fall, "SCL", 0),
+                 (fall + low - 40, "SDA", 1), (fall + low, "SCL", 1), (fall + low + su, "SDA", 0), (fall + low + su + hd, "SCL", 0)],
+                fall + low + su + hd + 50)
+    SM_W, FM_W, FMP_W = (250, 250, 253), (70, 70, 55), (28, 28, 22)
+    # -- Sm held -> Fm repeated START with Fm's numbers (low 195, tSU;STA 55, tHD;STA 70): legal at Fm, not for the held Sm
+    e, end = sr(SM_W, 195, 55, 70)
+    m, got = run([SM, FM], e, end)
+    assert {("low", SM.t_low), ("su_sta", SM.t_su_sta), ("hd_sta:sr", SM.t_hd_sta)} <= got, got
+    assert m.bounds == [(1, "Sr", 195)] and m.seen["su_sta"][0] == 55 and m.seen["hd_sta:sr"][0] == 70
+    e, end = sr(SM_W, 250, 253, 250)
+    m, got = run([SM, FM], e, end)
+    assert got == set(), got
+    # -- Fm held -> Sm repeated START with Fm's numbers: the held mode is happy, the NEW mode is not (low judged at the START)
+    e, end = sr(FM_W, 100, 253, 250)
+    m, got = run([FM, SM], e, end)
+    assert got == {("low:sr", SM.t_low)}, got
+    e, end = sr(FM_W, 100, 100, 100)
+    m, got = run([FM, SM], e, end)
+    assert {("low:sr", SM.t_low), ("su_sta", SM.t_su_sta), ("hd_sta:sr", SM.t_hd_sta)} <= got, got
+    # -- Fm held -> Fm+ repeated START with the Fm+ preset's tSU;STA 22 and tHD;STA 28: Fm+-legal, below Fm's 30 / 30
+    e, end = sr(FM_W, 70, 22, 28)
+    m, got = run([FM, FMP], e, end)
+    assert got == {("su_sta", FM.t_su_sta), ("hd_sta:sr", FM.t_hd_sta)}, got
+    e, end = sr(FM_W, 70, 55, 70)
+    m, got = run([FM, FMP], e, end)
+    assert got == set(), got
+
+    def stop_start(seg, gap, hd2):
+        """A segment (hd, low, su_sto clocks) with a STOP su_sto after the clock's rise, a START `gap` later, SCL falling `hd2`
+        after it."""
+        hd, low, su_sto = seg
+        e = _segment(100, hd, low, su_sto, stop=True)
+        t_stop = 100 + hd + low + su_sto
+        return e + [(t_stop + gap, "SDA", 0), (t_stop + gap + hd2, "SCL", 0)], t_stop + gap + hd2 + 50
+    # -- STOP -> START: Fm then Sm 123 later (Sm's tBUF); Sm then Fm 100 later (the OLD mode is the stricter one); Fm, Fm 70 later
+    e, end = stop_start((70, 70, 60), 123, 250)
+    m, got = run([FM, SM], e, end)
+    assert got == {("buf", SM.t_buf)} and m.bounds == [(1, "P", 123)], (got, m.bounds)
+    e, end = stop_start((250, 250, 253), 100, 70)
+    m, got = run([SM, FM], e, end)
+    assert got == {("buf", SM.t_buf)}, got                  # and tHD;STA 70 after the STOP is judged by Fm only: not an error
+    e, end = stop_start((70, 70, 60), 70, 70)
+    m, got = run([FM, FM], e, end)
+    assert got == set() and m.bounds == [(1, "P", 70)], (got, m.bounds)
+    e, end = stop_start((70, 70, 60), 64, 70)
+    m, got = run([FM, FM], e, end)
+    assert got == {("buf", FM.t_buf)}, got
+    # -- one Sm monitor over the Fm-legal repeated START, or one Fm monitor over the Sm one, passes what the rate-aware one flags
+    plain = []
+    e, end = sr(SM_W, 195, 55, 70)
+    _synth(I2cTimingMonitor(None, FM, plain, ALL), e, end)
+    assert not [x for x in plain if x.param != "period"], plain
+
+
+@pytest.mark.parametrize("kind", XKINDS)
+@pytest.mark.parametrize("pair", XPAIRS, ids=[f"{a}-{b}" for a, b in XPAIRS])
+def test_xr01_every_ordered_pair_of_rates(kind, pair):
+    """STOP -> START (stop, nack) and repeated START (sr_w, sr_r) between every ordered pair of Sm / Fm / Fm+ / custom: data,
+    status and LATE exact, the rate-aware monitor clean, and the bus free time / low phase / tSU;STA / tHD;STA at the stricter
+    of the two UM10204 minima and at the header's design value."""
+    probs = xr_check(master_words(), kind, XROW[pair[0]], XROW[pair[1]])
+    assert probs == [], probs
+
+
+@pytest.mark.parametrize("kind,pair", [("stop", ("Fm", "Sm")), ("nack", ("Fm+", "Sm")), ("sr_w", ("Sm", "Fm")),
+                                       ("sr_r", ("Sm", "Fm+")), ("sr_w", ("Fm", "Sm"))],
+                         ids=lambda v: v if isinstance(v, str) else "-".join(v))
+def test_xr02_a_slow_host_between_the_descriptors_changes_nothing_but_the_gap(kind, pair):
+    """The second descriptor pushed 20000 clocks after the first one's result: the held bus waits (legal, SCL low), the idle bus
+    waits; the rate-aware monitor is clean and the numbers are at least the minima."""
+    probs = xr_check(master_words(), kind, XROW[pair[0]], XROW[pair[1]], host_gap=20000)
+    assert probs == [], probs
+
+
+def test_xr03_the_bus_free_time_is_what_the_design_says_for_a_queued_descriptor():
+    """The numbers behind the header (STOP -> START with the next descriptor already queued): after Sm any next rate starts
+    exactly 250 clocks (the old rate's 2QD; a faster next rate adds nothing, the cursor is what limits it); a custom word into
+    itself 120 (2 QD, the code path is shorter than that); into Sm from a faster rate at least 2 max(QD) = 250."""
+    def gap(a, b, kind="stop"):
+        r = xr_run(master_words(), kind, XROW[a], XROW[b])
+        assert r.ok and r.mon.bounds[0][1] == "P", (a, b)
+        return r.mon.bounds[0][2]
+    assert gap("Sm", "Sm") == gap("Sm", "Fm") == gap("Sm", "Fm+") == gap("Sm", "cu") == 250
+    assert gap("cu", "cu") == 120                                   # 2 QD, the code path is shorter than that
+    assert gap("Fm", "Sm") >= 250 and gap("Fm+", "Sm") >= 250 and gap("cu", "Sm") >= 250
+
+
+@pytest.mark.parametrize("rate", [0, 1, 2, 3], ids=["Sm", "Fm", "Fm+", "cu"])
+@pytest.mark.parametrize("seq", ["chain", "held", "nack"])
+def test_xr04_a_sequence_at_one_rate_has_the_pad_edges_of_the_frozen_firmware(rate, seq):
+    """Same rate, same pad: the fixed controller and the frozen one of 80204d4 put the SAME edge list on the pad, edge for edge
+    (names, levels, and every interval) for a STOP chain, a held chain (write held, read held, write) and a NACK followed by a
+    write -- except the two intervals that are set by the host's latency rather than by the schedule: the gap from a STOP to the
+    next START and the low phase of a repeated START, which the extra bookkeeping instructions can only lengthen, by at most 8."""
+    r = XRATES[rate]
+    if seq == "chain":
+        d = _xd(r, 2) + [0x10, 0xAA] + _xd(r, 1, read=True) + _xd(r, 1) + [0x20]
+        want = [0, 0xA5, 0, 0]
+    elif seq == "held":
+        d = _xd(r, 1, nostop=True) + [0x10] + _xd(r, 2, read=True, nostop=True) + _xd(r, 1) + [0x30]
+        want = [0, 0xA5, 0x5A, 0, 0]
+    else:
+        d = _xd(r, 1, addr=0x33) + [0x00] + _xd(r, 1) + [0x40]
+        want = [0x100, 0]
+    e_old, t_old, lead_old = x_edges(v2_words(), d, len(want))
+    e_new, t_new, lead_new = x_edges(master_words(), d, len(want))
+    assert t_old == t_new == want, (t_old, t_new)
+    assert lead_old == lead_new, f"the first START comes {lead_new} clocks after the first descriptor, the frozen firmware's {lead_old}"
+    assert [(n, v) for _, n, v, _ in e_old] == [(n, v) for _, n, v, _ in e_new]
+    grew = 0
+    for (d0, n, v, gap0), (d1, _, _, gap1) in zip(e_old, e_new):
+        if gap0 or gap1:
+            assert gap0 == gap1 and 0 <= d1 - d0 <= 8, (n, v, d0, d1)
+            grew += d1 != d0
+        else:
+            assert d0 == d1, (n, v, d0, d1)
+    print(f"XR04 rate {r[0]} {seq}: first START {lead_new} clocks after the descriptor (as before), {len(e_new)} edges identical "
+          f"apart from {sum(1 for x in e_new if x[3])} gap intervals ({grew} grew)")
+
+
+def x_edges(words, descs, ntok):
+    """([(interval to the previous edge, "SCL"|"SDA", level, in_gap)] of the pad edges from the first START on, the C2H tokens,
+    the lead: clocks from the first descriptor's push to the first START).  `in_gap` marks the intervals the host's latency
+    sets: STOP -> START, and everything between the last SCL fall of a held transaction and the repeated START's SDA fall minus
+    the START itself (the low phase before the Sr and its SDA release).  The lead is the one interval nothing else in the list
+    carries (the list starts at the first START): it is where a wrong power-on value of the remembered rate (LQD) shows."""
+    rig, sl, mon, errs = mbench(words, SM, "script", check=("glitch",))
+    pushed = []
+
+    async def body():
+        pushed.append(rig.bus.cycle)
+        await feed(rig, descs)
+        await wait_tokens(rig, ntok)
+        await idle_cycles(rig, 1500)
+    assert go(rig, body)
+    tr = rig.bus.trace
+    t0 = next(c for c, n, v in tr if n == "SDA" and v == 0)
+    tr = [(c, n, v) for c, n, v in tr if c >= t0]
+    scl = sda = 1
+    kinds = []                                           # "start" | "stop" | "" per edge
+    for c, n, v in tr:
+        k = ""
+        if n == "SCL":
+            scl = v
+        else:
+            if scl == 1 and v == 0:
+                k = "start"
+            elif scl == 1 and v == 1:
+                k = "stop"
+            sda = v
+        kinds.append(k)
+    out = []
+    for i, (c, n, v) in enumerate(tr):
+        gap = False
+        if i and kinds[i] == "start" and kinds[i - 1] == "stop":
+            gap = True                                   # STOP -> START
+        # the low phase of a repeated START: edges between a SCL fall and the SCL rise that precedes an Sr's SDA fall
+        if i >= 1 and n == "SCL" and v == 1 and i + 1 < len(tr) and kinds[i + 1] == "start" and kinds[i - 1] != "stop":
+            gap = True                                   # SCL rise -> back to the (SDA rise or SCL fall) before it
+        if i >= 2 and n == "SDA" and v == 1 and i + 2 < len(tr) and tr[i + 1][1] == "SCL" and tr[i + 1][2] == 1 \
+                and kinds[i + 2] == "start" and kinds[i] != "stop":
+            gap = True                                   # SCL fall -> the SDA release inside the low phase
+        out.append((c - tr[i - 1][0] if i else 0, n, v, gap))
+    return out, list(rig.tokens), t0 - pushed[0]
+
+
+# -- XR13: mutants of the two fixes -------------------------------------------------------------------------------------------
+
+def test_xr13_the_frozen_80204d4_firmware_fails_the_rate_change_checks():
+    """The firmware before the fixes (data/i2c_master_v2.s) is killed by BOTH designated checks: a bus free time of 123 clocks for
+    Fm -> Sm (Sm tBUF 235) and a repeated-START low phase of 128 / 195 clocks for a held Sm -> Fm (Sm tLOW 235)."""
+    for name, killer in XR_KILLERS.items():
+        probs = killer(v2_words())
+        print(f"XR13 firmware of 80204d4: {name} -> {len(probs)} problems, first: {probs[0] if probs else None}")
+        assert probs, name
+
+
+def test_xr13_every_xr_mutant_builds_and_differs():
+    base = master_words()
+    seen = set()
+    for name, *_ in XR_MUTANTS:
+        w = xr_mutant_words(name)
+        assert w != base and w not in seen, name
+        seen.add(w)
+    assert len(XR_MUTANTS) == 11 and len({m[0] for m in XR_MUTANTS}) == 11
+
+
+def test_xr13_unmutated_passes_every_xr_killer():
+    for name, killer in XR_CHECKS.items():
+        assert killer(master_words()) == [], name
+
+
+@pytest.mark.parametrize("name", [m[0] for m in XR_MUTANTS])
+def test_xr13_mutant_is_killed(name):
+    row = next(m for m in XR_MUTANTS if m[0] == name)
+    words = xr_mutant_words(name)
+    for killer in row[2]:
+        probs = _problems(XR_CHECKS[killer], words)
+        print(f"XR13 {name}: {killer} -> {'KILLED: ' + probs[0] if probs else 'SURVIVED'}")
         assert probs, f"{name} survives {killer}"
 
 

@@ -59,6 +59,7 @@ __all__ = [
     "I2cBus",
     "I2cBusView",
     "I2cTimingMonitor",
+    "I2cRateAwareMonitor",
     "I2cMasterModel",
     "I2cScriptedSlave",
 ]
@@ -294,6 +295,67 @@ class I2cTimingMonitor:
                     if sp.t_vd and cyc not in self.own_sda:
                         self._meas("vd", cyc, cyc - self.t_fall, sp.t_vd, "max")
         self.last_scl, self.last_sda = scl, sda
+
+
+class I2cRateAwareMonitor(I2cTimingMonitor):
+    """I2cTimingMonitor for a controller whose rate changes from one bus segment to the next (i2c_master.s takes a rate per
+    descriptor).  `specs[k]` is the I2cTiming in force in segment k; segment k runs from the k-th START or repeated START
+    (SDA falls while SCL is high) to the next one or to a STOP, and the last spec stays in force after the last START.
+
+    Every measurement is judged against the spec of the segment it falls in.  The four that straddle a boundary must meet the
+    STRICTER (larger) of the two segments' minima, the one on either side:
+      * tBUF       STOP -> START: the segment the STOP ended and the one the START opens.            seen["buf"]
+      * tLOW       the SCL low phase before a repeated START (judged at its rise against the held segment, again at the
+                   START against the new one).                                                       seen["low:sr"]
+      * tSU;STA    of a repeated START: SCL rise -> SDA fall.                                         seen["su_sta"]
+      * tHD;STA    of a repeated START: SDA fall -> SCL fall.                                         seen["hd_sta:sr"]
+    A target is mid-transaction at the old rate when a repeated START comes and the next one is addressed at the new rate, so
+    both must see a legal START; after a STOP the bus has been idle, so a START after a STOP is held for the NEW rate's tHD;STA
+    only (seen["hd_sta"]).  A rule is switched off by leaving it out of `check` (the "low:sr" / "hd_sta:sr" names answer to
+    "low" / "hd_sta").  `bounds` = [(segment, "P"|"Sr", measured)] for every boundary seen, in order: "P" = the bus free time of the
+    START that opens `segment`, "Sr" = the low phase before it."""
+
+    def __init__(self, bus, specs, errors=None, check=None):
+        specs = list(specs)
+        super().__init__(bus, specs[0], errors, check)
+        self.specs = specs
+        self.seg = -1                       # index of the segment in force (-1: before the first START)
+        self._xlim: dict[str, int] = {}     # the OTHER side's minima for the boundary measurement(s) still to come
+        self._last_low = None
+        self.bounds: list[tuple[int, str, int]] = []
+
+    def _meas(self, name, cyc, value, limit=None, kind="min"):
+        if name == "low":
+            self._last_low = value
+        if limit is not None and name in self._xlim:
+            limit = max(limit, self._xlim[name])
+            if name == "hd_sta":
+                name = "hd_sta:sr"
+        super()._meas(name, cyc, value, limit, kind)
+
+    def sample(self, cyc, scl, sda):
+        start = (self.last_scl is not None and self.last_scl == 1 and scl == 1 and self.last_sda == 1 and sda == 0)
+        if not start:
+            super().sample(cyc, scl, sda)
+            return
+        old = self.spec if self.seg >= 0 else None
+        gap = cyc - self.t_stop if (self.after_stop and self.t_stop is not None) else None
+        repeated = self.seg >= 0 and not self.after_stop
+        low = self._last_low
+        self.seg += 1
+        self.spec = self.specs[min(self.seg, len(self.specs) - 1)]
+        self._xlim = {}
+        if old is not None and gap is not None:
+            self._xlim = {"buf": old.t_buf}
+            self.bounds.append((self.seg, "P", gap))
+        elif old is not None and repeated:
+            self._xlim = {"su_sta": old.t_su_sta, "hd_sta": old.t_hd_sta}
+        super().sample(cyc, scl, sda)          # tBUF / tSU;STA against the new spec and the old one
+        self._xlim.pop("buf", None)
+        self._xlim.pop("su_sta", None)
+        if old is not None and repeated and low is not None:
+            self._meas("low:sr", cyc, low, self.spec.t_low)        # the old spec judged it at the rise
+            self.bounds.append((self.seg, "Sr", low))
 
 
 class I2cSlaveModel:

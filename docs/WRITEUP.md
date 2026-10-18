@@ -182,13 +182,13 @@ Verification is layered so that no layer is the only evidence for anything impor
 | Unit tests | each block in isolation, cocotb on Icarus | 168/168: core 23, timed I/O 46, serializer 27, FIFO 8, CRC 12, sys 19, host 33 |
 | System tests | full chip through the SPI host port | 6/6 |
 | Firmware vs. peer models | the real firmware binaries on the real RTL against Python models of the other end | 104 tests across 12 modules (11 + 10 + 8 + 13 + 3 + 10 + 9 + 7 + 5 + 11 + 10 + 7) |
-| Peer-model self-tests | the models themselves, no simulator, including negative tests | 2838 tests: 1987 per push, 851 on demand (2736 pass; 98 are strict expected-failure rows pinning the replaced SPI master; 4 cases skip by design) |
+| Peer-model self-tests | the models themselves, no simulator, including negative tests | 2935 tests: 2084 per push, 851 on demand (2833 pass; 98 are strict expected-failure rows pinning the replaced SPI master; 4 cases skip by design) |
 | Toolchain | assembler, disassembler, simulator, host library | 1324 tests; all 25 examples assemble (a CI step assembles every `fw/examples/*.s`) |
 | ISS-vs-RTL co-simulation | independent cycle-accurate simulator vs. RTL on constrained-random two-thread programs, every pad edge compared | 280 seeds on the final tree, 296/296 two-thread seeds, 272 seeds with all 35,434 pad edges identical |
 | Lane-parallel co-simulation (`lanes/`) | the same comparison against the gate-level netlist at scale, on CPU (numpy) or Apple GPU (one generated Metal kernel) | 1,200,000 programs: identical compared state on the generic, `v0.3-signoff` and RETRACE-extracted netlists, all matching the ISS; multi-million-seed sweeps beyond that with every mismatch classified |
 | Formal (SymbiYosys) | arbiter proven unboundedly (k-induction); FIFO ordering BMC depth 20; timed-output exactness BMC depth 40; riscv-formal-style per-instruction checks against a spec model written from ISA.md, BMC depth 30 with 21/21 covers; cycle-exact instruction cost whatever the other thread runs, depth 26; the traced core proven equivalent to the production core by Yosys | 10/10 planted ISA bugs caught |
 | Mutation testing | 46 faults planted one at a time across all 14 modules, every suite run on each ([`MUTATION.md`](MUTATION.md)) | **44 of 45 non-equivalent mutants killed (98 %)**; by suite: unit 93 %, formal 100 % of the 18 it covers, firmware 29 %, system 16 %, co-simulation 16 %; the campaign exposed 3 test gaps and 2 gaps in the arbiter proof, all closed; 1 accepted survivor (reset-release timing, an STA matter); 1 mutant proven equivalent by Yosys. At scale the lane co-simulation kills 33 of the 45 mutants that change the netlist |
-| Firmware mutation | planted text faults in the 2026-10 firmware, each required to fail its check while the unmutated text passes | SPI: all 34 caught (`test_spi_target_iss.py`); I2C: 28 + 22, all killed (`test_i2c_target_iss.py`, `test_i2c_master_iss.py`, per `80204d4`); 10BASE-T receive: 7 killed (`b63cf39`); UART at any baud rate: all 35 killed (`test_uart_baud_iss.py`); UART-to-I2C bridge: all 42 killed (`test_bridge_iss.py`); LIN responder: all 53 killed, none called equivalent (`test_lin_iss.py`) |
+| Firmware mutation | planted text faults in the 2026-10 firmware, each required to fail its check while the unmutated text passes | SPI: all 34 caught (`test_spi_target_iss.py`); I2C: 28 + 22 + 11, all killed (`test_i2c_target_iss.py`, `test_i2c_master_iss.py`; the 28 and 22 per `80204d4`, the 11 are the mutants of the rate-change fixes and of the remembered rate's power-on value); 10BASE-T receive: 7 killed (`b63cf39`); UART at any baud rate: all 35 killed (`test_uart_baud_iss.py`); UART-to-I2C bridge: all 42 killed (`test_bridge_iss.py`); LIN responder: all 53 killed, none called equivalent (`test_lin_iss.py`) |
 | Stuck-at faults | 4,096 stuck-at faults on random gate outputs of the `v0.3-signoff` netlist, 256 programs per fault | 76.4 % detected (in the earlier generic-netlist run the undetected faults sat mostly in the host port, whose read path no lane compares, and in the serializers) |
 | Gate level | routed `v0.3-signoff` netlist (with SRAM model) | 6/6 system tests, 11/11 firmware tests (measured before the 2026-10 SPI and I2C rewrites; the UART, bridge and LIN modules have not been run at gate level), and the stretch suites in section 3; Yosys proves the netlist equivalent to the earlier sprint-6h signoff netlist (3,046 of 3,046 compare points) |
 | Independent LVS | RETRACE, an extractor written separately from LibreLane's Magic/Netgen, on the signoff GDS | clean, and 6 faults planted in a copy of the GDS are each caught where planted; Netgen LVS also clean; Tiny Tapeout precheck 9/9 |
@@ -291,7 +291,7 @@ From a clean checkout (the README "Quick start" has the full list):
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
 python -m pytest tools/tempo/tests -q                    # toolchain (1324 tests)
-python -m pytest test/tempo_tb/tests -q                  # peer-model self-tests, no simulator (1987 per push)
+python -m pytest test/tempo_tb/tests -q                  # peer-model self-tests, no simulator (2084 per push)
 make unit                                                # 168 unit tests on Icarus
 make -C test                                             # 6 system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # UART/SPI/I2C firmware vs. peer models (11 tests)
@@ -306,7 +306,7 @@ Other suites follow the same pattern: `test_fw_usb`, `test_fw_eth`, `test_fw_jta
 `COCOTB_TEST_MODULES`), and `cosim.test_cosim` for the ISS-vs-RTL comparison. The formal checks
 are `(cd formal/isa && sby -f isa.sby bmc cover cost)` and `yosys -q formal/isa/equiv.ys`
 (OSS CAD Suite). Long runs: the mutation campaign (`python3 test/mutation/campaign.py`) takes about
-90 minutes, the peer-model sweep with the on-demand cases 65 to 71 minutes per quarter with four shards at once on the Mac mini (2026-10-18), and hardening
+90 minutes, the peer-model sweep with the on-demand cases 65 to 67 minutes per quarter with four shards at once on the Mac mini (2026-10-18), and hardening
 (`./tt/tt_tool.py --harden --ihp`, Docker) about two hours. Run gate-level tests with `GATES=yes`
 (see `test/README.md` for the extra flags the stretch suites need).
 
