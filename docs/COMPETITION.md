@@ -56,8 +56,11 @@ docs only.
 ## Open owner items
 
 1. **GDS artifact expiry, 2026-12-20.** The GitHub Actions artifacts of
-   the `v0.3-signoff` run (2026-09-21) expire on that date (default 90-day
-   retention). Before then, download the
+   the `v0.3-signoff` run (2026-09-21) expire on that date (they were made
+   under the old 90-day retention). The repository's retention was raised to
+   400 days, the maximum for a private repository, on 2026-10-18. That covers
+   runs made from then on, not this run; a public repository is limited to
+   90 days. Before 2026-12-20, download the
    GDS, LEF, netlist, precheck and LVS logs and attach them to a GitHub
    Release (item 3) so they outlive Actions retention.
 2. **Final GDS run in January.** Re-run the full `gds` workflow (hardening,
