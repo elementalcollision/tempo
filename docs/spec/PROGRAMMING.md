@@ -332,3 +332,42 @@ dedicated capture unit. Bit stuffing/destuffing and the CRC-15 (via the
 per-thread CRC unit, `docs/spec/ISA.md`'s CRC ops) both run inline in the
 same per-bit loop that also drives TX and samples RX, the same discipline
 `usb_ls_device.s`'s software NRZI decode uses on its own per-bit loop.
+
+**A bit rate that is data (UART at any baud, LIN).** `uart_baud.s` takes its
+period from the first H2C word, `round(50e6 * 256 / baud)`, and writes it to
+`SPER` as it is: the 24.8 format needs no divider and keeps 9600 baud's
+5208.33 clocks exact on average. The receiver is the `uart_rx.s` pattern
+tightened until the loop is the limit: `WATCH` (persistent falling edge) +
+`WAITE` for the start bit, `SSTART` at `stamp + period/2`, one `SIN` for the
+whole frame, `WATCH` again as the first thing after `SIN` returns (the stop bit
+is still on the line, and a start bit that follows it at once is latched while
+the frame is decoded), and a `PUSHNB` so the decode never blocks. The slots
+from one `SIN` to the next set the gapless floor (11 slots, 25 clocks per bit).
+The parity bit is the CRC unit used as a 1-bit XOR (width 1, polynomial 1).
+A restart without a chip reset must `SSTOP` both serializers and zero the
+counters itself, and must remember that the FIFOs and the signal flags survive
+a thread reset. `lin_node.s` goes one step further and measures the rate
+instead of being told it: the sync byte 0x55 has five falling edges eight bit
+times apart, so `S = t5 - t1` is eight bit times in clocks and `32 * S` is
+exactly one bit time in the 24.8 format. That goes into `SPER` of both
+serializers with no divider and no rounding, so the response leaves at the
+master's bit time to 0.02 %; half a bit (`S >> 4`) anchors the sample points
+and the break threshold of the next header is `floor(11 S / 8)`, eleven bit
+times of the rate just measured. The node's own transmission is read back by
+the second serializer (the byte receiver) from the RXD pin, which sees the bus,
+and compared byte by byte, which is how LIN's bit-error rule is met without a
+dedicated unit.
+
+**Two protocols on two threads (`uart_i2c_bridge.s`).** Thread 0 is a UART,
+thread 1 an I2C controller, and a job ring and a reply ring in SRAM connect
+them. The rules that made it work: `PINCFG` is global, so the whole image
+contains exactly one, in the thread that owns the open-drain pins; each shared
+mailbox word has one writer, and the head and tail counters free-run so a full
+ring and an empty one cannot be confused; thread 0 initialises the mailboxes
+and releases thread 1 with a signal flag; each thread keeps its own scratch
+memory; and the faster side is paced by the ring, not by a delay (when the
+reply ring is full the I2C thread holds SCL low, which the bus allows). Because
+every instruction has a fixed cost and the threads alternate slots, neither
+protocol's edges move when the other is busy: the I2C pad minima and the UART
+bit grid are the same with both directions of the UART at line rate as with
+the bus idle.

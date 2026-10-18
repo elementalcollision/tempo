@@ -1,6 +1,6 @@
 # Competition checklist
 
-Current as of 2026-10-16 (repo at `80204d4`, branch `judging-writeups`).
+Current as of 2026-10-18 (repo at `c9023c3` plus the 2026-10-18 work of branch `open-items`: the UART at any baud rate, the UART-to-I2C bridge, the LIN responder and the repository clean-up).
 Sources: the Jane Street announcement
 (<https://blog.janestreet.com/protocol-emulator-asic-competition/>, read
 2026-09-15) and the organisers' FAQ email of 2026-10-10 (the email itself is
@@ -24,15 +24,16 @@ The design is 6x4 tiles and is frozen: the RTL signed off as tag
 `v0.3-signoff` (`42399f0`, 2026-09-21), and `git diff v0.3-signoff HEAD --
 src info.yaml macro` is empty (checked 2026-10-16). Everything added since
 (USB, 10BASE-T, JTAG/SWD, PS/2, 1-Wire and CAN firmware, the SPI target and
-register device, the I2C controller and EEPROM target) is firmware, tests and
+register device, the I2C controller and EEPROM target, the UART at any baud
+rate, the UART-to-I2C bridge and the LIN responder) is firmware, tests and
 docs only.
 
 ## Judging criteria (FAQ order) and where each is answered
 
 | # | Criterion | Evidence in this repo |
 |---|---|---|
-| 1 | **Flexibility**: can the chip be reprogrammed for protocols it was not designed for | the hardware only knows pins, time and bits; the RTL has not changed since signoff while USB, 10BASE-T, JTAG/SWD, PS/2, 1-Wire, CAN and more were added as firmware (`docs/info.md`, [`docs/WRITEUP.md`](WRITEUP.md), `docs/spec/PROGRAMMING.md`, `fw/README.md`) |
-| 2 | **Which protocols are demonstrated** | UART, SPI (controller; CS-aware target; nRF24L01-style register device), I2C (100/400 kHz controller with repeated START; 24C02-style target), USB 1.1 low-speed device, 10BASE-T transmit and receive, JTAG, SWD, PS/2 keyboard, 1-Wire master, CAN 2.0A node, plus a protocol-aware trigger and a logic analyser; each against an independent Python peer model in simulation (`fw/README.md`, `README.md` test table, `docs/STATUS.md`). No silicon, no real USB host, PS/2 controller, 1-Wire device or CAN transceiver |
+| 1 | **Flexibility**: can the chip be reprogrammed for protocols it was not designed for | the hardware only knows pins, time and bits; the RTL has not changed since signoff while USB, 10BASE-T, JTAG/SWD, PS/2, 1-Wire, CAN, LIN and more were added as firmware (`docs/info.md`, [`docs/WRITEUP.md`](WRITEUP.md), `docs/spec/PROGRAMMING.md`, `fw/README.md`) |
+| 2 | **Which protocols are demonstrated** | UART (115200, and 300 baud to 1 Mbaud with six frame formats), UART-to-I2C bridge (both protocols at once), SPI (controller; CS-aware target; nRF24L01-style register device), I2C (100/400 kHz controller with repeated START; 24C02-style target), USB 1.1 low-speed device, 10BASE-T transmit and receive, JTAG, SWD, PS/2 keyboard, 1-Wire master, CAN 2.0A node, LIN 2.x responder (a protocol not in the PRD), plus a protocol-aware trigger and a logic analyser; each against an independent Python peer model in simulation (`fw/README.md`, `README.md` test table, `docs/STATUS.md`). No silicon, no real USB host, PS/2 controller, 1-Wire device, CAN or LIN transceiver |
 | 3 | **Anything unique the architecture enables** | time as an operand: timestamped pin writes and samples, a persistent edge watcher with cycle stamps, anchored serializers, 2-way barrel threading with fixed instruction cost (`README.md`, `docs/spec/ISA.md`, `docs/spec/ARCH.md`; `fw/examples/trigger.s`, `fw/examples/la.s`) |
 | 4 | **How it was designed and verified**, including AI tool use | spec first, ISS vs RTL co-simulation, formal proofs, independent protocol peer models, a 46-fault mutation campaign, gate-level runs of the signed-off netlist (`docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`); AI use in [`docs/AI_USAGE.md`](AI_USAGE.md) |
 
@@ -81,7 +82,15 @@ docs only.
    and manual dispatch only, no `pull_request` triggers).
 5. **Make the repository public** (Apache-2.0, already licensed) after the
    runner is gone and the Release is published; before 2027-01-18. Check the
-   README links and the badges resolve for an outside reader.
+   README links and the badges resolve for an outside reader. Run the
+   publish-safety check first: the tracked tree must name no home directory,
+   no build-host address or login and no secret. It is clean except `lanes/`
+   (frozen during this work): `lanes/fleet.py` and `lanes/remote.sh` default to
+   the tailnet address and login of the build host, `lanes/netlist.py` to a
+   home-directory PDK path and `lanes/retrace_netlist.py` to a home-relative
+   repo path (`docs/STATUS.md`, "Repository hygiene"). The scripts elsewhere
+   read their settings from the untracked `scripts/local.env`. Publishing also
+   publishes the whole git history, with its one author identity.
 6. **Submit** through the form the organisers send, and through the Tiny
    Tapeout portal if that turns out to be required.
 7. **Finish the judge-facing docs** and have the owner read them:

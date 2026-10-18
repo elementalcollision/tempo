@@ -8,7 +8,8 @@ exactly, so that UART, SPI and I2C (and, demonstrated in simulation as stretch
 goals, a low-speed USB device that enumerates against a USB host model, a
 10BASE-T Ethernet transmitter and receiver, a JTAG/SWD debug probe, a PS/2
 keyboard device, a 1-Wire bus master and a CAN 2.0A node) are implemented
-in firmware loaded after fabrication. The hardware only knows about pins,
+in firmware loaded after fabrication; so are a UART at any baud rate from 300
+to 1 Mbaud, a UART-to-I2C bridge and a LIN 2.x responder. The hardware only knows about pins,
 time and bits. Every result quoted here is from simulation (RTL, and for
 part of the suite the routed `v0.3-signoff` gate-level netlist); the chip
 has not been fabricated, and no silicon result is claimed.
@@ -17,8 +18,11 @@ has not been fabricated, and no silicon result is claimed.
 2026-09-21 and has not changed since (`src/`, `macro/` and `info.yaml` are
 identical at HEAD). The USB, 10BASE-T, JTAG/SWD, PS/2, 1-Wire and CAN firmware,
 10BASE-T receive clock recovery, the CS-aware SPI target and nRF24L01-style
-register device, and the I2C 400 kHz controller with repeated START and the
-24C02-style EEPROM target were all written after that date, as firmware only.
+register device, the I2C 400 kHz controller with repeated START and the
+24C02-style EEPROM target, a UART with a host-selected baud rate and frame
+format, a UART-to-I2C bridge that runs both protocols at once (one per
+hardware thread) and a LIN 2.x responder that learns the bus bit rate from the
+sync field were all written after that date, as firmware only.
 
 ![Block diagram of TEMPO: two hardware threads and the core's unit bus fan
 out to the TIME/pin unit (tempo_tio), two serializer units, a per-thread
@@ -240,9 +244,10 @@ feed the 7-segment display and the OUTPUT Pmod. The bidirectional Pmod
 
 ### Firmware in the repository
 
-UART TX/RX and echo, SPI controller and a CS-aware SPI target (plus an
-nRF24L01-style register device), I2C controller and target (24C02-style
-EEPROM), a USB low-speed device, 10BASE-T transmit/receive, JTAG/SWD debug
+UART TX/RX and echo (fixed 115200, or at a host-selected baud rate and
+frame format), a UART-to-I2C bridge, SPI controller and a CS-aware SPI target
+(plus an nRF24L01-style register device), I2C controller and target
+(24C02-style EEPROM), a LIN 2.x responder, a USB low-speed device, 10BASE-T transmit/receive, JTAG/SWD debug
 probes, a PS/2 keyboard device, a 1-Wire bus master and a CAN 2.0A node
 (`fw/`, pin table in `fw/README.md`); an assembler and cycle-accurate
 simulator (`tools/tempo/`); and the MicroPython host driver and board demo
@@ -258,7 +263,8 @@ are TEMPO pin-space (0-7 = `uio[0..7]`, 10-15 = `uo_out[2..7]`, 19-23 =
 
 | Protocol (firmware) | Pins | External parts, as documented |
 |---|---|---|
-| UART (`uart_echo.s`, `uart_tx_ser.s`, `uart_rx.s`) | TX 10, RX 19 | none (3.3 V UART) |
+| UART (`uart_echo.s`, `uart_tx_ser.s`, `uart_rx.s`, `uart_baud.s`) | TX 10, RX 19 | none (3.3 V UART) |
+| UART-to-I2C bridge (`uart_i2c_bridge.s`) | UART TX 10, RX 19; SCL 2, SDA 3 (open drain) | a 3.3 V UART adapter on the host side; pull-ups on SCL and SDA (the repo gives no value) |
 | SPI controller (`spi_master.s`) | CS 0, MOSI 1, MISO 2, SCK 3 | none |
 | SPI target, nRF24L01-style device (`spi_slave.s`, `spi_regdev.s`) | CS 0, MOSI 1, MISO 2, SCK 3; pin 15 (`uo_out[7]`) | none. The firmware uses `uo_out[7]` internally as a park clock: leave it unconnected |
 | I2C controller, 24C02-style target (`i2c_master.s`, `i2c_target.s`) | SCL 2, SDA 3 (open drain) | pull-ups on SCL and SDA (the repo gives no value) |
@@ -268,6 +274,7 @@ are TEMPO pin-space (0-7 = `uio[0..7]`, 10-15 = `uo_out[2..7]`, 19-23 =
 | PS/2 keyboard (`ps2_keyboard.s`) | CLK 0, DATA 1 (open drain), LEDs 10-12 | a PC host pulls CLK/DATA up to 5 V: bidirectional open-drain level shifting on each line |
 | 1-Wire master (`onewire_master.s`) | DQ 4 (open drain) | external pull-up on DQ (value per the device datasheet; the repo gives none) |
 | CAN 2.0A (`can_node.s`) | TX 0 (push-pull, recessive 1), RX 19 | an external CAN transceiver forms the bus |
+| LIN 2.x responder (`lin_node.s`) | TXD 0 (push-pull, recessive 1), RXD 19 | an external LIN transceiver forms the bus (its 12 V side, pull-up and wake-up pin are its own). The firmware reads its own transmission back, so RXD must show the bus level including the node's own TXD |
 
 Host SPI port and IRQ (all protocols): `ui_in[0]` SCK, `ui_in[1]` CS_n,
 `ui_in[2]` MOSI, `uo_out[0]` MISO, `uo_out[1]` IRQ.

@@ -7,8 +7,11 @@ an open-source, general-purpose protocol emulator on IHP's 130 nm SG13CMOS5L
 process through Tiny Tapeout (6x4 tiles, ~0.9 mm²). UART, SPI and I2C are
 firmware; so, demonstrated in simulation as stretch goals, are a USB 1.1
 low-speed device, a 10BASE-T transmitter/receiver, a JTAG/SWD debug probe, a
-PS/2 keyboard device, a 1-Wire bus master and a CAN 2.0A node.
-The hardware only knows about pins, time and bits.
+PS/2 keyboard device, a 1-Wire bus master and a CAN 2.0A node. Firmware
+written after the RTL froze adds a UART at any baud rate from 300 to 1 Mbaud, a
+UART-to-I2C bridge that runs both protocols at once, and a LIN 2.x responder
+that learns the bus bit rate from every header. The hardware only knows about
+pins, time and bits.
 
 **For judges:** Start with [docs/WRITEUP.md](docs/WRITEUP.md) (architecture, flexibility evidence, protocol matrix, verification) and [docs/AI_USAGE.md](docs/AI_USAGE.md) (how AI tools were used).
 
@@ -92,14 +95,14 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `docs/info.md` | the Tiny Tapeout datasheet source (how it works, how to test), with the images above |
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, MicroPython host driver for the Tiny Tapeout demo board and its demo script (tools/tempo/rp2040_host.py, tools/tempo/board/; tested against the RTL in simulation, not yet run on hardware) |
-| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, SPI master (to clk/6), CS-aware SPI target (to clk/8), nRF24L01-style SPI register device, I2C controller (100/400 kHz and 1 MHz, repeated START) and I2C target (24C02-style EEPROM), WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive (receive with clock recovery), JTAG and SWD debug-probe masters, PS/2 keyboard device, 1-Wire bus master, CAN 2.0A node |
-| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 65 more (10 USB, 8 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN, 7 SPI target, register device and master, 5 I2C (controller and target)) against their own peer models, 2095 simulator-free peer-model self-tests (1520 per push, 575 on demand) (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire, CAN and clock-recovery sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`/`test_eth10_rx_iss.py`), ISS-vs-RTL co-simulation |
-| `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD, PS/2 (`ps2.py`), 1-Wire (`onewire.py`), CAN (`can.py`) — each with its own self-test file in `test/tempo_tb/tests/` |
+| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, UART at a host-selected baud rate and frame format (300 baud to 1 Mbaud, six formats), UART-to-I2C bridge (two protocols at once, one per thread), SPI master (to clk/6), CS-aware SPI target (to clk/8), nRF24L01-style SPI register device, I2C controller (100/400 kHz and 1 MHz, repeated START) and I2C target (24C02-style EEPROM), WS2812, protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive (receive with clock recovery), JTAG and SWD debug-probe masters, PS/2 keyboard device, 1-Wire bus master, CAN 2.0A node, LIN 2.x responder with automatic bit-rate detection |
+| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 93 more (10 USB, 8 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN, 7 SPI target, register device and master, 5 I2C (controller and target), 11 UART at any baud rate, 10 UART-to-I2C bridge, 7 LIN) against their own peer models, 2838 simulator-free peer-model self-tests (1987 per push, 851 on demand) (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire, CAN, clock-recovery, UART, bridge and LIN sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`/`test_eth10_rx_iss.py`/`test_uart_baud_iss.py`/`test_bridge_iss.py`/`test_lin_iss.py`), ISS-vs-RTL co-simulation |
+| `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD, PS/2 (`ps2.py`), 1-Wire (`onewire.py`), CAN (`can.py`), LIN (`lin.py`) and the UART-to-I2C bridge's reference (`bridge.py`) — each with its own self-test file in `test/tempo_tb/tests/` |
 | `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
 | `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
 | `scripts/layout_check/` | netlist-equivalence and GDS-hash-normalisation checks used to verify LibreLane flow-variant candidates against the current signoff |
 | `scripts/docs_images/` | generates the datasheet images (block diagram, timing, GDS render, pinout) from the frozen RTL and the signoff GDS |
-| `.github/workflows/` | `tempo-ci` (on every push that touches anything it tests (pushes touching only docs, markdown, `lanes/`, `test/cosim/` or `scripts/` other than `scripts/sim_equiv/` start no run), as parallel jobs: lint, unit and system tests on Icarus; the firmware suites, the full 1-Wire module included, under Verilator; an Icarus-vs-Verilator parity check on `test_firmware`; and the peer-model self-tests without the on-demand sweep cases, in four shards. A newer push cancels a run still in progress, and a commit already tested on another branch is not re-tested), `tempo-slow` (manual dispatch only: the full peer-model sweeps including the cases marked slow, and every RTL module under Icarus), `test` (the TT template's original system-only workflow), `docs` (the TT datasheet build), `gds` (hardening on the self-hosted runner, then independent LVS, gate-level tests, precheck and the layout viewer, on tags or manual dispatch), `lvs` (the independent RETRACE LVS, also runnable standalone), `fpga` (an on-demand ICE40UP5K FPGA bitstream build via TT's action, workflow_dispatch only) |
+| `.github/workflows/` | `tempo-ci` (on every push that touches anything it tests (pushes touching only docs, markdown, `lanes/`, `test/cosim/` or `scripts/` other than `scripts/sim_equiv/` start no run), as parallel jobs: lint, assembling every firmware example, unit and system tests on Icarus; the firmware suites, the full 1-Wire module included, under Verilator; an Icarus-vs-Verilator parity check on `test_firmware`; and the peer-model self-tests without the on-demand sweep cases, in six shards. A newer push cancels a run still in progress, and a commit already tested on another branch is not re-tested), `tempo-slow` (manual dispatch only: the full peer-model sweeps including the cases marked slow, and every RTL module under Icarus), `test` (the TT template's original system-only workflow), `docs` (the TT datasheet build), `gds` (hardening on the self-hosted runner, then independent LVS, gate-level tests, precheck and the layout viewer, on tags or manual dispatch), `lvs` (the independent RETRACE LVS, also runnable standalone), `fpga` (an on-demand ICE40UP5K FPGA bitstream build via TT's action, workflow_dispatch only) |
 
 ## Verification, in one paragraph
 
@@ -108,7 +111,8 @@ and each block was implemented from the contract by a different agent than
 the one that wrote the golden model, so the instruction-set simulator and
 the RTL are independent implementations checked against each other with
 constrained-random programs. Protocol peer models (UART with ±3 % timing
-checks, SPI in all four modes, I2C controller and target models with UM10204 timing checks, clock stretching and NACK injection)
+checks, SPI in all four modes, I2C controller and target models with UM10204 timing checks, clock stretching and NACK injection,
+a LIN master and bus with the LIN 2.2A timing checks)
 were written from the standards, not from the firmware. SymbiYosys proves
 the memory arbiter unboundedly and checks the FIFO ordering and the
 timed-output exactness contract to depth 20–40. The core carries a
@@ -172,6 +176,23 @@ it checks placements, net partitioning, pin geometry and electrical sanity
 against the design's own DEF, netlist and LEF, and six deliberately planted
 faults are each caught where they were planted.
 
+Three more firmware programs were written on 2026-10-18, after the freeze and
+with no change to the RTL: `uart_baud.s` (a UART whose baud rate, 300 baud to
+1 Mbaud, and frame format the host chooses with the first H2C word; the
+transmitter's pad edges are exactly on the 24.8 fixed-point grid and the
+receiver's floors and sender-clock windows are published and checked from both
+sides), `uart_i2c_bridge.s` (a UART command protocol on one hardware thread
+driving an I2C controller on the other, with a job ring and a reply ring in
+SRAM between them; the I2C timing at the pad and the UART bit grid are both
+unchanged by the other's load) and `lin_node.s` (a LIN 2.x responder that
+measures the sync field with the watcher and loads `32 x (t5 - t1)` straight
+into the serializers' period: the response leaves at the master's bit rate to
+0.02 %). Each has a peer model written from its standard (or the standard's
+own tables), an ISS test module with per-push checks and on-demand sweeps,
+planted firmware faults (35, 42 and 53) each of which a designated check must
+catch, and an RTL module (`test_fw_uart`, `test_fw_bridge`, `test_fw_lin`); the
+measured limits are in the file headers and `docs/STATUS.md`.
+
 A separate lane-parallel co-simulator (`lanes/`) re-runs the ISS-vs-netlist
 comparison at scale — one random two-thread program per lane, tens of
 thousands to millions per sweep, on the CPU (numpy) or the Apple GPU (one
@@ -218,10 +239,10 @@ protocol firmware and each checked against its own peer model in
 
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
-source scripts/env.sh
+source scripts/env.sh                                    # PATH, PDK_ROOT; machine-specific locations (tools, PDK, the remote build host) go in the untracked scripts/local.env (copy scripts/local.env.example); defaults are ~/ttsetup/{oss-cad-suite,pdk}
 python -m pytest tools/tempo/tests -q                    # toolchain (1324 tests)
-python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (1520 per push)
-python -m pytest test/tempo_tb/tests -q --runslow        # ... plus the 575 on-demand sweep cases (2095 tests: 1997 pass and 98 strict-xfail rows pin the replaced SPI master; 57 min on the Mac mini, 2026-10)
+python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (1987 per push: 1983 run and 4 skip by design; 36 min on the Mac mini with other jobs running)
+python -m pytest test/tempo_tb/tests -q --runslow        # ... plus the 851 on-demand sweep cases (2838 tests: 2736 pass, 98 strict-xfail rows pin the replaced SPI master and 4 cases skip by design; 65 to 71 min per quarter with four shards at once on the Mac mini, 2026-10-18)
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks
 make -C test                                             # system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # UART/SPI/I2C firmware vs. protocol peer models (11 tests)
@@ -234,6 +255,9 @@ make -C test SIM=verilator COCOTB_TEST_MODULES=test_fw_can  # any RTL module, ab
 make -C test COCOTB_TEST_MODULES=test_fw_can             # CAN 2.0A node, stretch (9 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_spi             # SPI target, nRF24L01-style register device, fast SPI master (7 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_i2c             # I2C controller (100/400 kHz, 1 MHz) and 24C02-style target (5 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_uart            # UART at a host-selected baud rate (9600 baud to 1 Mbaud) and frame format (11 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_bridge          # UART-to-I2C bridge, two protocols at once (10 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_lin             # LIN 2.x responder with automatic bit-rate detection (7 tests)
 make -C test COCOTB_TEST_MODULES=cosim.test_cosim        # ISS-vs-RTL co-simulation (COSIM_SEEDS, COSIM_OPS)
 python -m lanes.run --seeds 1-10000 --lanes 4096         # lane-parallel ISS-vs-netlist co-simulation, at scale
 (cd formal/isa && sby -f isa.sby bmc cover cost)         # formal ISA checks (OSS CAD Suite)
@@ -247,4 +271,4 @@ git clone -b ihp-sg13cmos5l https://github.com/TinyTapeout/tt-support-tools tt  
 
 ## License
 
-Apache-2.0. Built in public.
+Apache-2.0.

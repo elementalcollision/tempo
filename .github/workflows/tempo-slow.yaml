@@ -2,7 +2,7 @@ name: tempo-slow
 # On demand only (Actions tab -> tempo-slow -> Run workflow):
 #   slow-sweeps   every peer-model self-test, including the sweep cases marked
 #                 slow that the per-push tempo-ci run skips
-#                 (test/tempo_tb/tests/conftest.py), in four shards
+#                 (test/tempo_tb/tests/conftest.py), in eight shards
 #   icarus        every RTL system and firmware module under Icarus (tempo-ci
 #                 runs only test_system and the test_firmware parity check
 #                 there), the full 1-Wire module included
@@ -15,13 +15,15 @@ permissions:
 jobs:
   slow-sweeps:
     runs-on: ubuntu-24.04
-    # A quarter of the ~54-minute full run each; past 60 minutes is hung.
-    timeout-minutes: 60
+    # An eighth of the full run each. In four shards the full run (2838 tests)
+    # took 65 to 71 minutes per shard on the Mac mini (2026-10-18), so an
+    # eighth is about half of that there; past 2 hours is hung.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
-    name: slow-sweeps (${{ matrix.shard }}/4)
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    name: slow-sweeps (${{ matrix.shard }}/8)
     steps:
       - uses: actions/checkout@v6
         with:
@@ -32,17 +34,19 @@ jobs:
       - name: Python deps
         run: pip install -r test/requirements.txt
       - name: Peer-model self-tests, full sweeps
-        run: python -m pytest test/tempo_tb/tests -q --runslow --shard ${{ matrix.shard }}/4
+        run: python -m pytest test/tempo_tb/tests -q --runslow --shard ${{ matrix.shard }}/8
 
   icarus:
     runs-on: ubuntu-24.04
-    # The full 1-Wire module is the long one under Icarus (~20 minutes on a
-    # fast local machine); past 2 hours it is hung, past 1 hour any other is.
-    timeout-minutes: ${{ matrix.module == 'test_fw_onewire' && 120 || 60 }}
+    # The full 1-Wire module and the LIN module are the long ones under Icarus
+    # (~20 minutes each on a fast local machine: LIN 19.6 minutes on the Mac mini,
+    # 2026-10-18); past 2 hours the 1-Wire one is hung, past 90 minutes the LIN
+    # one, past 1 hour any other.
+    timeout-minutes: ${{ matrix.module == 'test_fw_onewire' && 120 || matrix.module == 'test_fw_lin' && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:
-        module: [test_system, test_firmware, test_fw_usb, test_fw_eth, test_fw_jtag_swd, test_fw_ps2, test_fw_can, test_fw_onewire, test_fw_spi, test_fw_i2c, test_rp2040_host_rtl]
+        module: [test_system, test_firmware, test_fw_usb, test_fw_eth, test_fw_jtag_swd, test_fw_ps2, test_fw_can, test_fw_onewire, test_fw_spi, test_fw_i2c, test_fw_uart, test_fw_bridge, test_fw_lin, test_rp2040_host_rtl]
     name: icarus (${{ matrix.module }})
     steps:
       - uses: actions/checkout@v6

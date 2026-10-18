@@ -6,7 +6,7 @@
 **Process / vehicle:** IHP SG13CMOS5L (130 nm) via Tiny Tapeout, 6x4 tiles
 **Deadline:** design submission 2027-01-18; target shuttle March 2027 CMOS5L
 **Status:** v0.1 — architecture frozen for first implementation pass (2026-09-15)
-**License:** Apache-2.0 (open source, built in public)
+**License:** Apache-2.0 (open source)
 
 ---
 
@@ -96,6 +96,15 @@ G1. Implement UART (TX and RX, 300 baud to 1 Mbaud), SPI master and slave
     Measured in simulation (ISS and RTL), 2026-10: SPI master full duplex to
     clk/6, target to clk/8 (5 MHz recommended); clk/4 not reached for read data
     (3-cycle SCK-to-MISO path).
+    Measured in simulation, 2026-10-18 (`fw/examples/uart_baud.s`, baud rate and
+    frame format chosen by the host with the first H2C word): the transmitter's
+    pad edges lie exactly on the 24.8 fixed-point grid from 9600 baud to
+    1 Mbaud on the RTL (9600, 115200, 921600, 1 Mbaud) and on the ISS (nine
+    rates, and 300 baud), fractional periods included (9600 baud = 5208.33
+    clocks); the receiver is exact from 25 clocks per bit (2 Mbaud; 37 clocks with
+    parity), takes a sender within -4.0 % .. +5.6 % of the programmed rate at
+    1 Mbaud (8N1, gapless), and handles 8N1, 8N2, 8E1, 8O1, 8E2 and 8O2. 300 baud
+    is proven on the ISS only. The fixed 115200 programs are unchanged.
 G2. Deterministic timing: any output edge scheduled with a timestamp lands on
     the pad in the specified clock cycle (formally verified on the RTL).
 G3. Fit in 6x4 tiles with margin (<= 70% of the logic area after the SRAM),
@@ -237,7 +246,7 @@ S5. 4 hardware threads and/or 8 KB SRAM if area permits after first P&R.
 |---|---|
 | P1 | 50 MHz core clock with positive slack at slow corner (1.08 V, 125 C); goal 66 MHz typ |
 | P2 | Timed output resolution 1 cycle (20 ns); scheduling window +-2^31 cycles |
-| P3 | Per-thread throughput 25 MIPS at 50 MHz; UART 1 Mbaud, SPI 12.5 MHz (serializer), I2C 400 kHz. Measured in simulation (ISS and RTL), 2026-10: SPI master full duplex to clk/6, target to clk/8 (5 MHz recommended); clk/4 not reached for read data (3-cycle SCK-to-MISO path); I2C 400 kHz: controller period 125 clocks with Fm timing, target exact at 400 kHz (ISS and RTL) |
+| P3 | Per-thread throughput 25 MIPS at 50 MHz; UART 1 Mbaud, SPI 12.5 MHz (serializer), I2C 400 kHz. Measured in simulation (ISS and RTL), 2026-10: UART 1 Mbaud (50 clocks per bit) in both directions at the same time with the transmitter exactly on the 24.8 grid, receiver floor 25 clocks per bit (2 Mbaud; 37 with parity), a good frame's C2H word pushed at most 19 clocks (31 with parity) after the centre of the stop bit (ISS); SPI master full duplex to clk/6, target to clk/8 (5 MHz recommended); clk/4 not reached for read data (3-cycle SCK-to-MISO path); I2C 400 kHz: controller period 125 clocks with Fm timing, target exact at 400 kHz (ISS and RTL) |
 | P4 | Host SPI SCK up to clk/6 |
 
 ### 7.3 Physical

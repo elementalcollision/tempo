@@ -39,7 +39,7 @@ boundary recorder in `test/tb.v` (`make REC=yes`) and
 | L0 Lint | every RTL file | `verilator --lint-only -Wall`, yosys `read_verilog` | `make lint` |
 | L1 Unit | each module in isolation | cocotb directed + constrained-random | `test/unit/<module>/` |
 | L2 Core co-sim | `tempo_core` + generic memory vs. Python ISS | random instruction streams (ALU/branch/memory subset), lock-step compare of PC, regs, memory after each retired instruction; thread-isolation check by running the same program on thread 0 with thread 1 idle vs. busy | `test/cosim/` |
-| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, SPI master peer with on-edge sampling, set-up/hold checks and CS timing (`SpiMasterPeer`), nRF24L01 register oracle, I2C slave (register model, opt-in UM10204 timing checks), scripted I2C target (NACK injection, per-bit stretching), I2C controller (`I2cMasterModel`), UM10204 timing monitor, 24C02 oracle (`eeprom24.py`), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`) | `test/system/` |
+| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, SPI master peer with on-edge sampling, set-up/hold checks and CS timing (`SpiMasterPeer`), nRF24L01 register oracle, I2C slave (register model, opt-in UM10204 timing checks), scripted I2C target (NACK injection, per-bit stretching), I2C controller (`I2cMasterModel`), UM10204 timing monitor, 24C02 oracle (`eeprom24.py`), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`), UART at exact fractional bit periods (`UartMonitor(resync=True)`, `UartDriver.send_exact`), UART-to-I2C bridge references and per-command UM10204 monitors (`bridge.py`), LIN master, bus and reference slave (`lin.py`) | `test/system/` |
 | L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
 | L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile); the flops are X-initialised during reset and the cell models get a 50 ps clock-to-Q (test/README.md) |
 | L5b Independent LVS | the sign-off GDS against its own DEF, netlist and LEF, with an extractor independent of LibreLane's Magic/Netgen | RETRACE (`github.com/elementalcollision/retrace`, pinned commit): placements, net partition vs DEF and vs `nl.v`, pin names and pin geometry vs LEF, electrical sanity (one driver per net; every POWER pin on one net and every GROUND pin on another), cell geometry vs the PDK, and a second (KLayout) extractor; six faults planted in a copy of the GDS (via open, mirrored cell, Metal2 bridge, swapped SRAM labels, VDD-VSS short, rail cut off from the grid) must each be reported where they were planted | `.github/workflows/lvs.yaml`, called by `gds.yaml` after the gds job; runnable by hand against an earlier run; on failure it draws the findings on the die (`lvs_where.png`); a manual run with `drill` plants the six faults and draws them |
@@ -351,8 +351,8 @@ fix of A1 (2026-09-25) the same three sweeps match on every seed:
 
 Independent implementations in Python, written from the protocol
 standards, not from the firmware, under `test/tempo_tb/models/`:
-`uart.py` (arbitrary baud, ±3% tolerance checks, framing errors), `spi.py`
-(all four modes, master and slave; `SpiMasterPeer`, an on-edge master peer with set-up/hold and CS-timing checks, and a `mosi_delay` option; `nrf24.py`, the nRF24L01 register oracle), `i2c.py` (slave device with registers and clock stretching, opt-in UM10204 Table 11 timing checks; I2cScriptedSlave with NACK injection; I2cMasterModel; I2cTimingMonitor; I2cBus wired-AND joiner), `eeprom24.py` (24C02 oracle), `usb.py` (a low-speed USB host:
+`uart.py` (arbitrary baud, ±3% tolerance checks, framing errors; two opt-in modes for exact-timing proofs, 2026-10-18: `UartMonitor(resync=True)` times every frame of a gapless stream from its own start edge, and `UartDriver.send_exact` places every bit boundary at `round(t0 + k * T * scale)` with no per-bit drift, so fractional bit periods and a sender whose clock is off by a chosen fraction are exact), `spi.py`
+(all four modes, master and slave; `SpiMasterPeer`, an on-edge master peer with set-up/hold and CS-timing checks, and a `mosi_delay` option; `nrf24.py`, the nRF24L01 register oracle), `i2c.py` (slave device with registers and clock stretching, opt-in UM10204 Table 11 timing checks; I2cScriptedSlave with NACK injection; I2cMasterModel; I2cTimingMonitor; I2cBus wired-AND joiner), `eeprom24.py` (24C02 oracle), `bridge.py` (the UART-to-I2C bridge's command builders and reply parser, an exact 8N1 decoder that measures every bit edge against the ideal grid, a register-file reference for the expected replies, pad-trace window and bus-free-time helpers, and UM10204 monitors that judge each command at its own rate), `lin.py` (written from the LIN Specification Package 2.2A: master waveform generator, wired-AND bus with a transceiver's TXD and RXD delays, response decoder with the standard's timing checks, the reference slave `SlaveRef` of Figure 2.14), `usb.py` (a low-speed USB host:
 enumeration, NAK/retry, bus-reset/keep-alive discrimination; every packet
 scheduled from the SE0-to-J transition that ended the previous one's own
 EOP, USB 2.0 7.1.18.1, at a configurable +/-0.25% bit rate and EOP width.
@@ -407,8 +407,8 @@ one regex), `test_fw_can` 9/9 (the PS/2, 1-Wire and CAN gate-level runs
 also need `NO_DUMP=yes`).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(2095 tests total; every push runs 1520 of them, and the 575 on-demand
-sweep cases, 287 of them SPI and 116 I2C, marked slow run with `--runslow` or the manual `tempo-slow`
+(2838 tests total; every push runs 1987 of them (1983 run, 4 skip by design), and the 851 on-demand
+sweep cases, 287 of them SPI, 116 I2C, 102 UART, 107 bridge and 67 LIN, marked slow run with `--runslow` or the manual `tempo-slow`
 workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
 regenerate-and-decode check of every precomputed USB packet record
@@ -603,6 +603,83 @@ target and 22 controller mutants; 116 sweeps run with `--runslow`.
 `test/system/test_fw_i2c.py` runs both programs in the RTL under Icarus
 (five tests: target, controller, target corners, controller corners, host
 traffic), and `test_i2c_model.py` self-tests the models and the monitor.
+
+The UART at a host-selected baud rate (`uart_baud.s`, 2026-10-18) is checked
+on the ISS and on the RTL, with the numbers of the file header asserted from
+both sides (holds AT the published number, fails a little beyond it).
+`test/tempo_tb/tests/test_uart_baud_iss.py` runs it against
+`UartMonitor(resync=True)` and `UartDriver.send_exact`: duplex streams at nine
+rates from 9600 baud to 1 Mbaud with the transmitter's pad edges on the 24.8
+grid exactly (fractional periods included), spaced frames, loopback, the
+sender-clock windows in 0.1 % steps at their edges and one step beyond and
++-2 % in every format, the six formats, the error paths (low stop bit, start
+glitch, break, wrong parity, C2H full with the drops counted), the period
+floors (25 clocks per bit, 37 with parity) and the guard that refuses a period
+below them, the word-0 fields, restarts at another rate or format also in the
+middle of a frame, a stale signal flag and both FIFOs surviving a thread reset,
+a TIME wrap in the middle of a run, the recovery after a dropped frame or a
+parity error (exact from 33 and 45 clocks per bit and not one clock below), and
+the latency of a good frame's C2H word over eight start phases. Its 35 firmware
+mutants (U09) are each killed by a designated check; a first attempt at the
+stale-flag mutant that replaced the lines with NOPs survived, because the NOPs
+let thread 0's `SIGCLR` win the race, so the mutant deletes the lines instead.
+188 cases are collected per push, of which 184 run (four parametrized cases
+skip by design: a parity format below the parity floor), and 102 sweeps run
+with `--runslow` (300 baud duplex over 4,167,367 cycles, the windows at every
+rate, random fractional periods, every format at every rate, the floors in
+1/8-clock steps, the latency at every rate). `test/system/test_fw_uart.py` runs
+the program in the RTL (eleven tests: rates, loopback, formats, errors,
+windows, floors, spaced floors, error recovery, restart, restart survivors,
+host traffic); it is the gate for the
+contract numbers, and its floors and window edges equal the ISS ones to the
+clock. `test_uart_models.py` self-tests the two new modes of the peer.
+
+The UART-to-I2C bridge (`uart_i2c_bridge.s`, 2026-10-18) is the test of the
+architecture's two-thread claim: both protocols are on the pads in every test.
+`test_bridge_iss.py` runs it on the ISS with the stock `UartDriver` as the host,
+`bridge.UartDecoder` on the bridge's TX pad, an `I2cSlaveModel` (or
+`I2cScriptedSlave` for NACK and stretching) on the bus and
+`bridge.JobTiming` judging every command against UM10204 Table 11 at that
+command's own rate; the expected replies come from `bridge.RegRef`, written from
+the register model and the command protocol, not from the firmware. The checks
+(B0-B17) cover six commands back to back at both rates, a 60-byte read and a
+60-byte write while that reply goes out, reply-ring back-pressure, NACK paths,
+repeated START chains across a rate change, rejected commands, resynchronisation
+after a cut command, a bad stop bit and glitches, four commands in flight and
+the fifth swallowed, the host's baud tolerance from both sides, clock stretching
+and the 1 ms timeout, dirty SRAM and thread 1 started first, a TIME wrap, the
+overlap of the two protocols (the share of I2C clock edges inside a UART frame),
+the resource rules on the assembled image (one `PINCFG`), the slack of the paths
+between gapless bytes, the command-to-bus and command-to-echo latency, and a
+chip-to-chip case in which the I2C target is a second TEMPO running
+`i2c_target.s`, judged by the `Eeprom24C02` oracle. The 42 firmware mutants of
+the file are killed by designated checks, and a mutant-against-check matrix
+(BS04) shows which of the other checks also catch each. 69 checks run per push
+and 107 sweeps with `--runslow` (BS01-BS06: every whole clock per bit, ten
+seeded random streams, every length, the whole 256-byte EEPROM over the UART,
+the echo latency at every host phase).
+`test/system/test_fw_bridge.py` runs it in the RTL (ten tests, listed in the
+file).
+
+The LIN 2.x responder (`lin_node.s`, 2026-10-18) is a protocol the architecture
+was not designed around (it is in none of the design documents), and the peer
+model `lin.py` is written from the LIN Specification Package 2.2A.
+`test_lin_model.py` first pins the model to the standard's own numbers (the
+64-entry protected-identifier table 2.4, the checksum example of 2.8.3, frame
+geometry, the 6.4.2 sync-edge spacing, the byte-field decode of a master).
+`test_lin_iss.py` then checks the firmware against `SlaveRef` and the timing
+rules: reference frames, identifier parity for all 256 PID bytes, checksums,
+automatic baud detection (4.8 to 20 kbit/s per push, 1 to 20.8 kbit/s in the
+sweep), the break threshold and the delimiter exactly (K - 1 cycles is not a break, K is), the unsynchronised
+tolerance, the sync-interval rule at its bound, readback, a new break inside a
+response, framing errors, response and inter-byte spaces, the master's bit-time
+deviation after the sync field, the sample window, wake up, rate hops, TIME near
+2^31 and 2^32, the inter-frame space, host table changes, a random sequence
+against the reference slave, and a transceiver's 6 us loop delay. The 53
+firmware mutants are all killed and none is called equivalent. 169 checks run
+per push and 67 sweeps with `--runslow` (S1-S13).
+`test/system/test_fw_lin.py` runs it in the RTL (seven tests: reference,
+autobaud, errors, limits, idle time, wake up, host traffic).
 
 ## 4b. Mutation testing
 
@@ -848,7 +925,7 @@ with everything enabled: **24 two-thread and 16 single-thread seeds on the
 Mac, 160 in the mini's VM (94,064 instruction words, 18,789 pad edges) and
 80 natively on the mini with 80-step programs (48,770 words, 10,692 pad
 edges), all matching.** Sweeps run on the mini with
-`scripts/remote_cosim.sh` (docs/RUNNER.md), in its VM or natively.
+`scripts/remote_cosim.sh` (docs/RUNNER.md), in its VM or natively (needs `REMOTE_HOST`; see docs/RUNNER.md "Settings for the scripts").
 
 ### Findings of the lane-parallel sweeps (`lanes/`, 2026-09-18)
 

@@ -4,7 +4,8 @@ name: tempo-ci
 # or restores the cached Verilator), so the wall-clock is the slowest job
 # rather than the sum of all of them.
 #
-#   quick         toolchain tests, lint, unit tests, system tests (Icarus)
+#   quick         toolchain tests, assembling every fw/examples/*.s, lint, unit
+#                 tests, system tests (Icarus)
 #   verilator     builds (or restores from cache) the Verilator the RTL jobs use
 #   rtl           the firmware suites under Verilator, against their peer models
 #   parity        test_firmware under both Icarus and Verilator, recorded
@@ -87,6 +88,16 @@ jobs:
         run: pip install -r test/requirements.txt
       - name: Toolchain tests
         run: python -m pytest tools/tempo/tests -q
+      - name: Firmware examples assemble
+        # every example, not only the ones a test loads; any assembler error fails the job
+        run: |
+          mkdir -p build
+          n=0
+          for f in fw/examples/*.s; do
+            python -m tools.tempo.asm "$f" -o "build/$(basename "$f" .s).bin" || { echo "assembly failed: $f"; exit 1; }
+            n=$((n + 1))
+          done
+          echo "$n examples assembled"
       - name: Lint
         run: make lint
       - name: Unit tests
@@ -150,6 +161,12 @@ jobs:
             modules: test_fw_spi
           - name: i2c
             modules: test_fw_i2c
+          - name: uart
+            modules: test_fw_uart
+          - name: bridge
+            modules: test_fw_bridge
+          - name: lin
+            modules: test_fw_lin
     name: rtl (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v6
@@ -259,8 +276,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
-    name: peer-models (${{ matrix.shard }}/4)
+        shard: [0, 1, 2, 3, 4, 5]
+    name: peer-models (${{ matrix.shard }}/6)
     steps:
       - uses: actions/checkout@v6
         with:
@@ -272,4 +289,4 @@ jobs:
         run: pip install -r test/requirements.txt
       - name: Peer-model self-tests (no simulator)
         # the per-push cases; the on-demand sweep cases run in tempo-slow
-        run: python -m pytest test/tempo_tb/tests -q --shard ${{ matrix.shard }}/4
+        run: python -m pytest test/tempo_tb/tests -q --shard ${{ matrix.shard }}/6

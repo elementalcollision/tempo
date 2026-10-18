@@ -13,11 +13,16 @@ the full layer map, L0-L6):
 ## Setup
 
 ```bash
-export PATH=/Users/dave/Claude_Primary/Jane_Street_ASIC/.venv/bin:/opt/homebrew/bin:$PATH
+source scripts/env.sh     # from the repo root
 ```
 
-This puts the project's cocotb 2.0.1 virtualenv and Icarus Verilog 13 on
-`PATH`. Verify with `cocotb-config --version` and `iverilog -V`.
+This puts the project's cocotb 2.0.1 virtualenv (`.venv/bin`), Homebrew's
+Icarus Verilog 13 and Verilator, and the OSS CAD Suite on `PATH` and sets
+`PDK_ROOT`. Machine-specific locations (where the tools and the PDK live, the
+remote build host) go in the untracked `scripts/local.env`; copy
+`scripts/local.env.example`. Without it the defaults are
+`~/ttsetup/{oss-cad-suite,pdk}`. Verify with `cocotb-config --version` and
+`iverilog -V`.
 
 ## Running the system tests
 
@@ -38,6 +43,25 @@ test/tb.gtkw` or `surfer test/tb.fst`), and
 `test/sim_build/{rtl,gl}{,_nodump}/` for compiled simulation artifacts
 (a separate directory per `NO_DUMP` setting -- see the `NO_DUMP` row
 below).
+
+### Firmware modules
+
+Each firmware module runs one or more programs from `fw/examples/` on the RTL
+against its peer models: `make -C test NO_DUMP=yes
+COCOTB_TEST_MODULES=<module> COCOTB_RESULTS_FILE=results_<module>.xml`.
+`test_firmware` (11 tests: the original UART, SPI, I2C, trigger and
+logic-analyser programs), `test_fw_usb` (10), `test_fw_eth` (8),
+`test_fw_jtag_swd` (13), `test_fw_ps2` (3), `test_fw_onewire` (10),
+`test_fw_can` (9), `test_fw_spi` (7), `test_fw_i2c` (5),
+`test_fw_uart` (11: `uart_baud.s`, a UART at a host-selected baud rate and
+frame format), `test_fw_bridge` (10: `uart_i2c_bridge.s`, UART and I2C at once on
+the two threads) and `test_fw_lin` (7: `lin_node.s`, a LIN 2.x responder). Each
+one has an ISS counterpart in `test/tempo_tb/tests/` that carries the sweeps;
+the RTL module checks the same contract numbers at the boundary points. Under
+Icarus on the Mac mini (2026-10-18, `NO_DUMP=yes`, with up to ten other jobs on the machine): `test_system` 7 s,
+`test_firmware` 34 s, `test_fw_uart` 248 s, `test_fw_bridge`
+882 s, `test_fw_lin` 1,174 s (CI runs the three new ones under
+Verilator as `rtl (uart)`, `rtl (bridge)` and `rtl (lin)`).
 
 ### Variables
 
@@ -193,22 +217,32 @@ the ISS, and the outcomes of the conditional and blocking instructions.
 ```bash
 pytest test/tempo_tb/tests              # the per-push set (what tempo-ci runs)
 pytest test/tempo_tb/tests --runslow    # plus the on-demand sweep cases (or TEMPO_RUN_SLOW=1)
-pytest test/tempo_tb/tests --shard 1/4  # one quarter of either, as CI splits it across jobs
+pytest test/tempo_tb/tests --shard 1/4  # one quarter of either, as CI splits it across jobs (tempo-ci: quarters of the
+                                        # per-push set; tempo-slow: --runslow in eighths, --shard K/8)
 ```
 
 Cases marked `@pytest.mark.slow` are the long ISS sweep points: the 1-Wire
 host-delay, reset-after-read and SEARCH device-count sweeps, the
 temperature round-trip values, the largest 1-Wire model SEARCH/MATCH
-ROM runs, and the 10BASE-T clock-recovery sweeps S1-S5 in
+ROM runs, the 10BASE-T clock-recovery sweeps S1-S5 in
 `test_eth10_rx_iss.py` (ppm x frame length x phase, payload patterns,
-jitter/DCD, random cases, the old firmware's ppm map). Each sweep keeps representative cases in the per-push set,
+jitter/DCD, random cases, the old firmware's ppm map), the UART sweeps S1-S6
+in `test_uart_baud_iss.py` (300 baud duplex, the sender-clock window at every
+rate, random fractional periods, every format at every rate, the floors in
+1/8-clock steps, the receive latency), the bridge sweeps BS01-BS06 in
+`test_bridge_iss.py` (every whole clock per bit, seeded random streams, every
+length, every mutant against every check, the whole 256-byte EEPROM over the
+UART, the echo latency at every host phase) and the LIN sweeps S1-S13 in
+`test_lin_iss.py` (bit rates 1 to 20.8 kbit/s, break, tolerance and sync
+bounds at several rates, random sequences, all 64 identifiers, the shipped
+100 ms idle reset). Each sweep keeps representative cases in the per-push set,
 chosen so the per-push run still fails against every 1-Wire firmware
 defect fixed so far when that defect is put back (`test_onewire_iss.py`'s
 `_per_push`). The rest run with `--runslow` locally and in the manual
 `tempo-slow` CI workflow (`test/tempo_tb/tests/conftest.py`).
 
 These validate `test/tempo_tb/ascii_wave.py` (golden-file rendering) and
-the independent protocol peer models (`test/tempo_tb/models/{uart,spi,i2c}.py`)
+the independent protocol peer models (`test/tempo_tb/models/{uart,spi,i2c,lin,bridge}.py`)
 against each other and against a hand-rolled I2C master stub, using
 `test/tempo_tb/tests/fake_pins.py` -- a pure-Python, cocotb-free
 `PinBus`-shaped stub with a manually driven cycle clock (`FakePinBus`).
@@ -241,7 +275,7 @@ test/
     pins.py             PinBus: TT pin-space <-> DUT boundary port resolution
     spi_host.py         SpiHost: HOST.md SPI master + boot-sequence helpers
     ascii_wave.py       waveform rendering + golden-file expect()
-    models/             independent UART/SPI/I2C peer models, 24C02 oracle
+    models/             independent UART/SPI/I2C/LIN peer models, 24C02 oracle, bridge reference
     tests/              pytest unit tests for everything above (no simulator)
   system/
     test_system.py      the L3 cocotb tests
