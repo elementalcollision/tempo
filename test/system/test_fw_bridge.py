@@ -28,7 +28,9 @@ traffic runs (so the memory arbiter never steals a thread slot).
                                 measured edge) and not 412 / 459
   test_fw_bridge_rate_change    a no-STOP command at one rate with a command at the other rate behind it: SCL low >= 250 before the
                                 repeated START; the bus free time >= 250 (exactly 250 behind a long write) after a STOP before a
-                                100 kHz command
+                                100 kHz command; every ordered pair of the two rates at a repeated START (Sm Sm, Sm Fm, Fm Sm, Fm Fm)
+                                judged by I2cRateAwareMonitor, tHD;STA = 2 max(QD) and tSU;STA = max(HH) + 3 exactly (250 / 253 next
+                                to a 100 kHz command, 70 / 55 at 400 kHz on both sides)
   test_fw_bridge_abort_glitch   the rest of a command cut by a bad stop bit is swallowed (no bus traffic, no reply), a glitch on RX is
                                 no byte, and the limit of how soon a command may follow it
   test_fw_bridge_latency        the I2C START follows the last start bit's falling edge by a fixed number of clocks, the echo is the
@@ -54,8 +56,8 @@ from tempo_tb.clock import start_clock                    # noqa: E402
 from tempo_tb.gl_init import force_flops                  # noqa: E402
 from tempo_tb.models.bridge import (                      # noqa: E402
     BAUD, MAXN, ST_DNACK, ST_OK, ST_TIMEOUT, JobTiming, RegRef, UartDecoder, bus_free_times, cmd_read, cmd_write, edges_inside,
-    i2c_starts, i2c_windows, low_before_start, overlap, reply_length, uart_windows)
-from tempo_tb.models.i2c import I2cBus, I2cScriptedSlave, I2cSlaveModel, I2cTiming  # noqa: E402
+    hd_sta_after, i2c_starts, i2c_windows, low_before_start, overlap, reply_length, su_sta_before, uart_windows)
+from tempo_tb.models.i2c import I2cBus, I2cRateAwareMonitor, I2cScriptedSlave, I2cSlaveModel, I2cTiming  # noqa: E402
 from tempo_tb.models.uart import UartDriver, UartMonitor  # noqa: E402
 
 CLK_NS = 20
@@ -537,12 +539,35 @@ TLOW_SR = 250             # published: SCL low before a repeated START, a 100 kH
 TBUF_MIN = 250            # published: bus free time after a STOP, whatever rate follows (Sm tBUF 235)
 GLITCH_BUSY = 4132        # published: a command's start bit may fall this many clocks after a glitch's falling edge (4,128 loses it)
 
+# (commands, rate of the first, rate of the second): the four ordered pairs of the two rates at a repeated START.  Sm -> Fm is the
+# direction the first version got wrong (tSU;STA 55, tHD;STA 70 against Sm's 235 / 200); the same-rate rows pin what must not move.
 SR_PAIRS = [
-    [cmd_read(A, 30, hold=True), cmd_write(A, [0x20, 1], fast=True)],
-    [cmd_write(A, bytes([0x10]) + bytes(range(29)), hold=True), cmd_read(A, 2, fast=True)],
-    [cmd_write(A, bytes([0x10]) + bytes(range(59)), hold=True, fast=True), cmd_read(A, 2)],
-    [cmd_read(A, 30, hold=True, fast=True), cmd_write(A, [0x20, 1])],
+    ([cmd_read(A, 30, hold=True), cmd_write(A, [0x20, 1], fast=True)], "Sm", "Fm"),
+    ([cmd_write(A, bytes([0x10]) + bytes(range(29)), hold=True), cmd_read(A, 2, fast=True)], "Sm", "Fm"),
+    ([cmd_write(A, bytes([0x10]) + bytes(range(59)), hold=True, fast=True), cmd_read(A, 2)], "Fm", "Sm"),
+    ([cmd_read(A, 30, hold=True, fast=True), cmd_write(A, [0x20, 1])], "Fm", "Sm"),
+    ([cmd_write(A, [0x10], hold=True), cmd_read(A, 2)], "Sm", "Sm"),
+    ([cmd_write(A, [0x10], hold=True, fast=True), cmd_read(A, 2, fast=True)], "Fm", "Fm"),
 ]
+XB = {"Sm": (SM, 125, 250), "Fm": (FM, 35, 52)}        # name: (UM10204 mode, QD, HH): the firmware's rate table
+
+
+def sr_problems(tag, tr, a, b):
+    """The repeated START (the second START of the trace) between rates `a` and `b`: the SCL low phase, tSU;STA and tHD;STA against the
+    stricter UM10204 minimum of the two modes and the design values (tSU;STA = max(HH) + 3 and tHD;STA = 2 max(QD) exactly)."""
+    (sa, qa, ha), (sb, qb, hb) = XB[a], XB[b]
+    low, su, hd = low_before_start(tr, 1), su_sta_before(tr, 1), hd_sta_after(tr, 1)
+    qd2, su_d = 2 * max(qa, qb), max(ha, hb) + 3
+    out = []
+    if low < max(sa.t_low, sb.t_low, qd2):
+        out.append(f"{tag}: SCL low {low} clocks before the repeated START (UM10204 {max(sa.t_low, sb.t_low)}, design >= {qd2})")
+    if su < max(sa.t_su_sta, sb.t_su_sta) or su != su_d:
+        out.append(f"{tag}: tSU;STA {su} clocks (UM10204 {max(sa.t_su_sta, sb.t_su_sta)}, design {su_d})")
+    if hd < max(sa.t_hd_sta, sb.t_hd_sta) or hd != qd2:
+        out.append(f"{tag}: tHD;STA {hd} clocks (UM10204 {max(sa.t_hd_sta, sb.t_hd_sta)}, design {qd2})")
+    return out
+
+
 STOP_CASES = [      # (commands, the bus free time must be exactly TBUF_MIN)
     ([cmd_write(A, bytes([0x10]) + bytes(59), fast=True), cmd_write(A, []), cmd_write(A, [])], True),
     ([cmd_write(A, bytes([0x10]) + bytes(59), fast=True), cmd_write(A, [0x20, 1])], True),
@@ -556,19 +581,29 @@ async def test_fw_bridge_rate_change(dut):
     """A no-STOP command at one rate with the command behind it (already queued) at the other rate: the SCL low phase before the repeated
     START is >= 250 clocks (the engine uses 2 max(QD held, QD new); the first version used the new rate's QD only and gave 195 before a
     400 kHz command behind a 100 kHz one, under the Sm tLOW of 235); and after a STOP the next START of a queued 100 kHz command comes
-    >= 250 clocks later (exactly 250 behind a 60-byte 400 kHz write), judged by UM10204 at each command's rate."""
+    >= 250 clocks later (exactly 250 behind a 60-byte 400 kHz write), judged by UM10204 at each command's rate.  Every ordered pair of the
+    two rates at a repeated START is also judged by I2cRateAwareMonitor (each segment by its own mode, the stricter at the boundary) and
+    its tHD;STA = 2 max(QD) and tSU;STA = max(HH) + 3 are exact: a held 100 kHz command followed by a 400 kHz repeated START took them
+    from the new rate (55 / 70 clocks against Sm's 235 / 200) until the fix."""
     b = Bench(dut)
     await b.session()
     ref = RegRef(bytearray(range(256)), A)
-    allc, lows, gaps = [], [], []
-    for cmds in SR_PAIRS:
+    allc, lows, gaps, srs = [], [], [], []
+    for cmds, ra, rb in SR_PAIRS:
         t0 = b.pins.cycle
+        errs = []
+        mon = I2cRateAwareMonitor(b.jb, [XB[ra][0], XB[rb][0]], errs, ALL)      # every segment by its own mode, the stricter at the Sr
         got = await b.exchange(cmds)
+        b.jb.monitors.remove(mon)
         exp, _ = expect(cmds, ref)
         assert got == exp, (got.hex(), exp.hex())
         tr = [e for e in b.timing.trace() if e[0] >= t0]
         assert len(i2c_starts(tr)) == 2 and len(i2c_windows(tr)) == 1
+        assert errs == [] and [x[1] for x in mon.bounds] == ["Sr"], (ra, rb, errs[:1], mon.bounds)
+        probs = sr_problems(f"Sr {ra}->{rb}", tr, ra, rb)
+        assert not probs, probs
         lows.append(low_before_start(tr, 1))
+        srs.append((ra + "->" + rb, su_sta_before(tr, 1), hd_sta_after(tr, 1)))
         allc += cmds
     for cmds, exact in STOP_CASES:
         t0 = b.pins.cycle
@@ -580,13 +615,16 @@ async def test_fw_bridge_rate_change(dut):
         assert all(x == TBUF_MIN for x in g) if exact else all(x >= TBUF_MIN for x in g), (g, exact)
         gaps += g
         allc += cmds
+    # TLOW_SR holds for every row here because the Fm->Fm row is held and idle (its low phase is thousands of clocks); a queued Fm->Fm
+    # row would be bound by 2 max(QD) = 70, which sr_problems already checks per pair.
     assert all(x >= TLOW_SR for x in lows), lows
     probs, worst = b.common_problems("rate", rates_of(allc))
     mb = await b.mailbox()
     assert mb == {"drop": 0, "ferr": 0, "abrt": 0, "jobs": len(allc)}, mb
     probs += await b.status_problems("rate")
     assert not probs, probs
-    dut._log.info(f"rate changes on the RTL ok: SCL low before the repeated START {lows}, bus free time after a STOP {gaps}")
+    dut._log.info(f"rate changes on the RTL ok: SCL low before the repeated START {lows}, (rate pair, tSU;STA, tHD;STA) of each {srs}, "
+                  f"bus free time after a STOP {gaps}")
     b.end()
 
 

@@ -407,8 +407,8 @@ one regex), `test_fw_can` 9/9 (the PS/2, 1-Wire and CAN gate-level runs
 also need `NO_DUMP=yes`).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(2935 tests total; every push runs 2084 of them (2080 run, 4 skip by design), and the 851 on-demand
-sweep cases, 287 of them SPI, 116 I2C, 102 UART, 107 bridge and 67 LIN, marked slow run with `--runslow` or the manual `tempo-slow`
+(2969 tests total; every push runs 2104 of them (2100 run, 4 skip by design), and the 865 on-demand
+sweep cases, 287 of them SPI, 116 I2C, 102 UART, 121 bridge and 67 LIN, marked slow run with `--runslow` or the manual `tempo-slow`
 workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
 regenerate-and-decode check of every precomputed USB packet record
@@ -656,14 +656,26 @@ overlap of the two protocols (the share of I2C clock edges inside a UART frame),
 the resource rules on the assembled image (one `PINCFG`), the slack of the paths
 between gapless bytes, the command-to-bus and command-to-echo latency, and a
 chip-to-chip case in which the I2C target is a second TEMPO running
-`i2c_target.s`, judged by the `Eeprom24C02` oracle. The 42 firmware mutants of
-the file are killed by designated checks, and a mutant-against-check matrix
-(BS04) shows which of the other checks also catch each. 69 checks run per push
-and 107 sweeps with `--runslow` (BS01-BS06: every whole clock per bit, ten
-seeded random streams, every length, the whole 256-byte EEPROM over the UART,
-the echo latency at every host phase).
+`i2c_target.s`, judged by the `Eeprom24C02` oracle. The repeated START between
+the bridge's two rates is judged a second way (B4d): `JobTiming` judges a START
+against the command that opens it, which let a held 100 kHz command followed
+by a 400 kHz one through with tSU;STA 55 and tHD;STA 70 clocks against Sm's
+235 and 200, so `I2cRateAwareMonitor` (every segment by its own mode, the
+stricter of the two at a boundary) judges every ordered pair of the two rates
+(the bus idle and held, the next command queued behind a read, behind a write,
+a STOP) and the eight chains of three commands, with tHD;STA = 2 max(QD) and
+tSU;STA = max(HH) + 3 exact; the previous bridge,
+`tests/data/uart_i2c_bridge_v1.s`, fails it in exactly the Sm-to-Fm cases (BX02),
+and a sequence at one rate puts the same pad edges on the bus as it does (BX01).
+The 52 firmware mutants of the file are killed by designated checks, and a
+mutant-against-check matrix (BS04) shows which of the other checks also catch
+each. 89 checks run per push and 121 sweeps with `--runslow` (BS01-BS07: every
+whole clock per bit, ten seeded random streams, every length, the whole
+256-byte EEPROM over the UART, the echo latency at every host phase, the next
+command arriving around the end of a held transaction).
 `test/system/test_fw_bridge.py` runs it in the RTL (ten tests, listed in the
-file).
+file; the rate-change one repeats the four ordered pairs at a repeated START
+with the rate-aware monitor).
 
 The LIN 2.x responder (`lin_node.s`, 2026-10-18) is a protocol the architecture
 was not designed around (it is in none of the design documents), and the peer

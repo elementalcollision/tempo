@@ -10,6 +10,8 @@ Pure Python (no simulator): the same code judges the ISS bench (test/tempo_tb/te
   i2c_windows, uart_windows, overlap   activity windows from pad traces, and the time two sets of windows are active at once
   scl_lows, low_before_start, bus_free_times   the SCL low phases, the one before the k-th (repeated) START, and the STOP -> START
                                     bus free times of a pad trace
+  su_sta_before, hd_sta_after       tSU;STA (the last SCL rise -> the SDA fall) and tHD;STA (the SDA fall -> the next SCL fall) of the
+                                    k-th (repeated) START of a pad trace
   JobTiming                         UM10204 monitors for a controller that changes rate per command (one monitor per spec, a
                                     violation counts only inside a command window run at that spec's rate)
 """
@@ -21,7 +23,7 @@ from .i2c import I2cTimingMonitor
 
 __all__ = ["BAUD", "MAXN", "ST_OK", "ST_ANACK", "ST_DNACK", "ST_REJECT", "ST_TIMEOUT", "cmd_write", "cmd_read", "Reply",
            "parse_replies", "RegRef", "Frame", "UartDecoder", "decode_uart", "i2c_starts", "i2c_windows", "scl_lows", "low_before_start",
-           "bus_free_times", "uart_windows", "overlap", "edges_inside", "JobTiming", "reply_length"]
+           "su_sta_before", "hd_sta_after", "bus_free_times", "uart_windows", "overlap", "edges_inside", "JobTiming", "reply_length"]
 
 BAUD = 50_000_000 / 115200                  # 434.03 cycles per UART bit
 MAXN = 60
@@ -232,6 +234,18 @@ def low_before_start(trace, k):
     """The SCL low phase that ends just before the k-th START / repeated START (SDA falls while SCL is high), in clocks."""
     st = i2c_starts(trace)[k]
     return [b - a for a, b in scl_lows(trace) if b < st][-1]
+
+
+def su_sta_before(trace, k):
+    """tSU;STA of the k-th START / repeated START (SDA falls while SCL is high): the last SCL rise before it -> the SDA fall, in clocks."""
+    st = i2c_starts(trace)[k]
+    return st - [c for c, nm, v in trace if nm == "SCL" and v == 1 and c < st][-1]
+
+
+def hd_sta_after(trace, k):
+    """tHD;STA of the k-th START / repeated START: the SDA fall -> the next SCL fall, in clocks."""
+    st = i2c_starts(trace)[k]
+    return next(c for c, nm, v in trace if nm == "SCL" and v == 0 and c > st) - st
 
 
 def bus_free_times(trace):

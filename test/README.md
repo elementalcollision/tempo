@@ -60,7 +60,7 @@ one has an ISS counterpart in `test/tempo_tb/tests/` that carries the sweeps;
 the RTL module checks the same contract numbers at the boundary points. Under
 Icarus on the Mac mini (2026-10-18, `NO_DUMP=yes`, with up to ten other jobs on the machine): `test_system` 7 s,
 `test_firmware` 34 s, `test_fw_uart` 248 s, `test_fw_bridge`
-882 s, `test_fw_lin` 1,174 s (CI runs the three new ones under
+813 s, `test_fw_lin` 1,174 s (CI runs the three new ones under
 Verilator as `rtl (uart)`, `rtl (bridge)` and `rtl (lin)`).
 
 ### Variables
@@ -229,10 +229,11 @@ ROM runs, the 10BASE-T clock-recovery sweeps S1-S5 in
 jitter/DCD, random cases, the old firmware's ppm map), the UART sweeps S1-S6
 in `test_uart_baud_iss.py` (300 baud duplex, the sender-clock window at every
 rate, random fractional periods, every format at every rate, the floors in
-1/8-clock steps, the receive latency), the bridge sweeps BS01-BS06 in
+1/8-clock steps, the receive latency), the bridge sweeps BS01-BS07 in
 `test_bridge_iss.py` (every whole clock per bit, seeded random streams, every
 length, every mutant against every check, the whole 256-byte EEPROM over the
-UART, the echo latency at every host phase) and the LIN sweeps S1-S13 in
+UART, the echo latency at every host phase, the next command arriving around
+the end of a held transaction) and the LIN sweeps S1-S13 in
 `test_lin_iss.py` (bit rates 1 to 20.8 kbit/s, break, tolerance and sync
 bounds at several rates, random sequences, all 64 identifiers, the shipped
 100 ms idle reset). Each sweep keeps representative cases in the per-push set,

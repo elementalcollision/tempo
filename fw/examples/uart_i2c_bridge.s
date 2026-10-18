@@ -84,12 +84,17 @@
 ;        echo) waits for the next boundary of the free-running 434-clock TX bit grid: it starts 40 .. 473 clocks (read) / -55 ..
 ;        378 (write) after the last stop bit ends at 115200, depending on the phase of the host against that grid (at most 480; a
 ;        write's echo may start before the host's stop bit has ended).
-;   Rate changes: the SCL low phase before a repeated START is 2 max(QD held, QD new) -- at least 250 clocks when a 100 kHz command
-;        is on either side (Sm tLOW 235) -- and the bus free time after a STOP is TBUF = 250 clocks (>= 235 whatever rate follows;
-;        exactly 250 when the next command is already queued behind a long write).
+;   Rate changes: a repeated START meets the SLOWER of the held rate and the new one in all three of its intervals: the SCL low phase
+;        before it is 2 max(QD held, QD new), tHD;STA is 2 max(QD held, QD new) and tSU;STA is max(HH held, HH new) + 3.  With a 100 kHz
+;        command on either side that is at least 250 clocks of low phase (Sm tLOW 235; 375 .. 570 measured with the next command queued, the code path adds to it; longer while the bus sits held and idle),
+;        tSU;STA = 253 (Sm 235) and tHD;STA = 250 (Sm 200); 400 kHz on both sides keeps tSU;STA 55 and tHD;STA 70 (Fm 30 / 30).  The bus free
+;        time after a STOP is TBUF = 250 clocks (>= 235 whatever rate follows; exactly 250 when the next command is already queued
+;        behind a long write).  (The first version took tSU;STA and tHD;STA from the NEW command's rate: 55 / 70 clocks for a held
+;        100 kHz command followed by a 400 kHz one.  At one rate the only change is that the SCL low phase before a repeated START
+;        whose command is queued behind the held one grew by 4 clocks at most (the extra store in i_hold); every other pad edge is the same.)
 ;   Concurrency (measured): with three 30-byte reads at 400 kHz in flight 99.8 % of the SCL edges fall inside a UART TX frame,
 ;        26 % inside an RX frame and 26 % inside both; with a mixed 400 / 100 kHz burst 88 % / 71 % / 59 %.
-; ---- Verified by test/tempo_tb/tests/test_bridge_iss.py (ISS, with 42 mutants of this file) and test/system/test_fw_bridge.py (RTL)
+; ---- Verified by test/tempo_tb/tests/test_bridge_iss.py (ISS, with 52 mutants of this file) and test/system/test_fw_bridge.py (RTL)
 .include "fw/lib/tempo.inc"
 
 .equ UART_TXP, PIN_UO2                 ; pin 10
@@ -134,6 +139,7 @@
 .equ I_HELD, 0x0E90                    ; 0, or (the previous job left the bus held, no STOP) the QD of the rate it ran at
 .equ I_POSTED, 0x0E94                  ; data bytes of a read already queued for the host
 .equ I_STAT, 0x0E98
+.equ I_HELDHH, 0x0E9C                  ; the HH of the rate that holds the bus (valid while I_HELD is nonzero)
 
 .equ SCL, PIN_UIO2
 .equ SDA, PIN_UIO3
@@ -341,8 +347,9 @@ u_gbad: lw      r2, [r0 + N_FERR]
 ; thread 1: I2C controller (the engine of i2c_master.s) fed from the job ring
 ; =========================================================================================================================
 ; Registers: r1 data, r2 temp, r3 time cursor ("SCL falls at r3"), r4 timestamps / NACK flag, r5 = QD, r6 = HH, r7 link.
-; Timing: tLOW = 2QD (before a repeated START 2 max(QD held, QD new)), tHIGH = HH + 3, tSU;DAT = tHD;DAT = QD, tHD;STA = 2QD,
-; tSU;STA = tSU;STO = HH + 3, tBUF >= TBUF = 250 (>= the Sm minimum of 235 whatever rate comes next).
+; Timing: tLOW = 2QD (before a repeated START 2 max(QD held, QD new)), tHIGH = HH + 3, tSU;DAT = tHD;DAT = QD, tHD;STA = 2QD (at a
+; repeated START 2 max(QD held, QD new)), tSU;STA = HH + 3 (max(HH held, HH new) + 3), tSU;STO = HH + 3, tBUF >= TBUF = 250
+; (>= the Sm minimum of 235 whatever rate comes next).
 .org 0x200
         waitsigc SIG_READY              ; thread 0 has initialised the mailboxes
         setp    SCL_M|SDA_M             ; value high BEFORE enabling open drain: no glitch
@@ -430,6 +437,7 @@ i_finish_ok:
         sw      r0, [r0 + I_HELD]
         b       i_ok
 i_hold: sw      r5, [r0 + I_HELD]       ; nonzero = held: the QD of the rate that holds it
+        sw      r6, [r0 + I_HELDHH]     ; and its HH: the repeated START must meet it too
 i_ok:   li      r4, ST_OK
         b       i_status
 i_nack_addr:
@@ -512,23 +520,30 @@ i_start:
         ret
 
 ; ---- repeated START.  Precondition: SCL low at r3 (a job left the bus held).  Postcondition: SCL low at r3.
+; The held rate (I_HELD = QD, I_HELDHH = HH) and this command's (r5, r6): the low phase and tHD;STA are 2 max(QD), tSU;STA is
+; max(HH) + 3 -- the slower rate's, whichever side it is on, so a repeated START with a 100 kHz command on either side meets Sm's
+; 4.7 / 4.7 / 4.0 us (tLOW / tSU;STA / tHD;STA).  Both at one rate: the max of equal values, the same edges as before.
 i_rstart:
-        lw      r2, [r0 + I_HELD]       ; QD of the rate the bus was held at
-        bgeu    r2, r5, i_rs_low
-        mov     r2, r5                  ; r2 = max(held QD, this command's QD): the low phase meets both rates' tLOW
-i_rs_low:
-        add     r3, r3, r2
+        lw      r1, [r0 + I_HELD]       ; QD of the rate the bus was held at
+        lw      r2, [r0 + I_HELDHH]     ; HH of the rate the bus was held at
+        bgeu    r1, r5, i_rs_qd
+        mov     r1, r5                  ; r1 = max(held QD, this command's QD)
+i_rs_qd:
+        bgeu    r2, r6, i_rs_hh
+        mov     r2, r6                  ; r2 = max(held HH, this command's HH)
+i_rs_hh:
+        add     r3, r3, r1
         setpt   r3, SDA_M               ; SDA high while SCL low
-        add     r3, r3, r2
+        add     r3, r3, r1
         setpt   r3, SCL_M               ; release SCL
         li      r4, TMO
         add     r4, r4, r3              ; timeout = cursor + TMO
         waitp   r4, r4, W_SCL_HIGH      ; r4 = time SCL observed high
         bto     i_stretch_err
-        add     r3, r4, r6              ; tSU;STA = HH + 3
+        add     r3, r4, r2              ; tSU;STA = max(HH) + 3
         clrpt   r3, SDA_M               ; SDA falls while SCL high
-        add     r3, r3, r5
-        add     r3, r3, r5              ; tHD;STA = 2QD
+        add     r3, r3, r1
+        add     r3, r3, r1              ; tHD;STA = 2 max(QD)
         clrpt   r3, SCL_M
         ret
 

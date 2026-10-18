@@ -18,7 +18,9 @@ Time is in cycles of the 50 MHz clock; a UART frame is 4340.3 clocks.  Published
   command to bus: the I2C START follows the falling edge of a command's last start bit by 4,388 / 4,389 clocks (write) and 4,482 /
            4,483 (read) at any host rate; a command's echo is the first reply byte, -55 .. 378 (write) / 40 .. 473 (read) clocks after
            the last stop bit ends at 115200; the first byte after the start may begin 2 clocks after thread 0 starts
-  rate changes: SCL low before a repeated START >= 250 clocks, bus free time after a STOP >= 250 clocks, whatever rate comes next
+  rate changes: SCL low before a repeated START >= 250 clocks, bus free time after a STOP >= 250 clocks, whatever rate comes next;
+           at a repeated START tHD;STA = 2 max(QD) and tSU;STA = max(HH) + 3 of the held and the new rate (250 / 253 with a 100 kHz
+           command on either side, Sm's minima 200 / 235; 70 / 55 at 400 kHz on both), judged by I2cRateAwareMonitor
   an aborted command's remaining bytes are swallowed until 2 ms of silence; a glitch costs 4,132 clocks of deafness
   4 commands in flight, the 5th is swallowed and counted; a held-low SCL up to ~1 ms is waited out, longer is status 4
 
@@ -28,6 +30,10 @@ the assembled firmware (so the mutant tests run the same ones), named B<n>:
   minima, TX grid, LATE, FIFOs, concurrency   B2 long duplex transfer (60-byte read, 60-byte write while that reply goes out, read back)
   B2b reply-ring back-pressure   B3 NACK paths (address, data, padding with 0xFF, STOP after a NACK)   B4 no-STOP commands (repeated START)
   B4b the repeated START across a rate change (SCL low >= 250)   B4c the bus free time across a rate change (exactly 250 / >= 250)
+  B4d the repeated START (SCL low, tSU;STA, tHD;STA) and the STOP across a rate change judged RATE-AWARE (tempo_tb.models.i2c.
+  I2cRateAwareMonitor: every segment by its own mode, the stricter of the two at a boundary): every ordered pair of the two rates,
+  four kinds (idle bus held / next command queued behind a read / behind a write / STOP) and the eight chains of three commands;
+  tSU;STA and tHD;STA are exact design values
   B5 rejected commands and the N bounds 60 / 61   B6 resynchronisation: a cut command, a bad stop bit and the rest of that command, a bad
   stop bit and glitches between commands, the time a glitch costs   B7 four in flight, the fifth swallowed
   B7w a dropped write swallows its data   B8 UART RX baud tolerance from both sides   B9 stretching and the 1 ms timeout
@@ -37,25 +43,31 @@ the assembled firmware (so the mutant tests run the same ones), named B<n>:
   B16 chip to chip: the target is a second TEMPO running i2c_target.s, judged by the Eeprom24C02 oracle (page wrap, ACK polling, tokens)
   B17 the first byte after the start (a start bit 2 clocks after thread 0 starts is received, one on the first clock is lost)
   BP03 stock UartMonitor agrees   BP10 RX jitter   BP13 labels prefixed
-  BP14 the 42 mutants of the firmware must all be killed by their designated checks (a kill matrix: BS04)
+  BP14 the 52 mutants of the firmware must all be killed by their designated checks (a kill matrix: BS04)
+  BX01 a sequence at ONE rate puts the pad edges of the frozen bridge (data/uart_i2c_bridge_v1.s, 920ccb2) on the bus   BX02 that
+  frozen bridge fails B4d, in exactly the Sm -> Fm cases
   BS01 baud sweep (every whole clock per bit)   BS02 ten seeded random streams   BS03 length sweep 1..60   BS04 every mutant against every check
   BS05 the whole 256-byte EEPROM programmed and read back over the UART   BS06 echo / START latency at every phase of the host (434)
+  BS07 the next command arriving around the end of the held one (queued ... idle): the repeated START numbers do not move
 
 Run: pytest test/tempo_tb/tests/test_bridge_iss.py -q [-s to see the numbers] [--runslow]
 """
 from __future__ import annotations
 
+import functools
+import pathlib
 import random
 
 import pytest
 
 from bridge_iss_rig import (A, BRIDGE_FW, JHEAD, JOBQ, JTAIL, N_ABRT, N_DROP, N_FERR, N_JOBS, RHEAD, RTAIL, RXP, Session,
                             bridge_words, file_words, idle, mutant_words)
-from i2c_iss_rig import HANG, NOPER, SCL, TARGET_FW
+from i2c_iss_rig import ALL, FM, HANG, NOPER, SCL, SM, TARGET_FW
 from tempo_tb.models.bridge import (BAUD, MAXN, ST_ANACK, ST_DNACK, ST_OK, ST_REJECT, ST_TIMEOUT, RegRef, bus_free_times, cmd_read,
-                                    cmd_write, edges_inside, i2c_starts, i2c_windows, low_before_start, overlap, reply_length,
-                                    uart_windows)
+                                    cmd_write, edges_inside, hd_sta_after, i2c_starts, i2c_windows, low_before_start, overlap,
+                                    reply_length, scl_lows, su_sta_before, uart_windows)
 from tempo_tb.models.eeprom24 import Eeprom24C02
+from tempo_tb.models.i2c import I2cRateAwareMonitor
 from tools.tempo import isa
 
 FRAME = 10 * BAUD
@@ -72,10 +84,12 @@ def words():
 # ---------------------------------------------------------------------------------------------------------------------
 
 class Run:
-    """One scenario: the session, the bytes the bridge answered and whether all of them arrived."""
+    """One scenario: the session, the bytes the bridge answered and whether all of them arrived.  `mon` / `errs`: the
+    I2cRateAwareMonitor of a run given `specs` (B4d) and the errors it reported."""
 
     def __init__(self, s, got, complete):
         self.s, self.rig, self.got, self.complete = s, s.rig, bytes(got), complete
+        self.mon, self.errs = getattr(s, "xmon", None), getattr(s, "xerrs", [])
 
 
 def budget(cmds, extra=0):
@@ -86,10 +100,13 @@ def budget(cmds, extra=0):
     return int((rx + tx) * 4340 + i2c * 9 * 503 + 300_000 + extra)
 
 
-def run_cmds(w, cmds, *, gap=0, tail=14_000, nbytes=None, extra=0, jitter=0, **kw):
+def run_cmds(w, cmds, *, gap=0, tail=14_000, nbytes=None, extra=0, jitter=0, specs=None, **kw):
     """Send `cmds` back to back (or `gap` clocks between bytes) and wait for the replies.  A firmware that hangs or answers
-    short gives complete=False instead of raising."""
+    short gives complete=False instead of raising.  `specs` = the UM10204 mode of every START in order: an I2cRateAwareMonitor
+    judges the run (every segment by its own mode, the stricter of the two at a boundary)."""
     s = Session(words=w, **kw)
+    s.xerrs = []
+    s.xmon = I2cRateAwareMonitor(s.jb, specs, s.xerrs, ALL) if specs else None
     n = nbytes if nbytes is not None else sum(reply_length(c) for c in cmds)
     lim = budget(cmds, extra)
 
@@ -345,7 +362,8 @@ def B4b_rate_change_sr(w):
     """A no-STOP command at one rate with the command behind it already queued at the OTHER rate: the SCL low phase before the
     repeated START must meet the slower rate's tLOW (the engine uses 2 max(QD held, QD new)).  Four pairs, both directions, long
     transfers so the next command is certainly waiting; replies exact, UM10204 at each command's rate (the low phase belongs to the
-    FIRST command's window), and the low phase >= 250 clocks (measured 375 .. 539 here: the code path adds to it)."""
+    FIRST command's window), and the low phase >= 250 clocks (measured 375 .. 570 here: the code path adds to it).  B4d judges
+    the same repeated STARTs rate-aware, tSU;STA and tHD;STA included."""
     out = []
     for name, cmds in B4B_PAIRS.items():
         r = run_cmds(w, cmds)
@@ -389,6 +407,124 @@ def B4c_rate_change_stop(w):
             out.append(f"B4c {name}: {len(gaps)} STOP -> START gaps, wanted {len(cmds) - 1}")
         elif (exact and any(g != TBUF_MIN for g in gaps)) or any(g < TBUF_MIN for g in gaps):
             out.append(f"B4c {name}: bus free time {gaps} clocks (want {'exactly' if exact else '>='} {TBUF_MIN})")
+    return out
+
+
+# -- the repeated START and the STOP across a rate change, judged rate-aware (B4d) ---------------------------------------------
+# JobTiming, which every other check here uses, judges a START against the command that OPENS it: a held 100 kHz transaction followed by
+# a 400 kHz repeated START passed it with tSU;STA 55 and tHD;STA 70 clocks against Sm's 235 and 200 (the bridge of 920ccb2 and before).
+# I2cRateAwareMonitor judges every bus segment against the UM10204 mode it runs in and what straddles a boundary against the STRICTER
+# of the two: tBUF after a STOP; tLOW before a repeated START, its tSU;STA and its tHD;STA.  The bridge has two rates, so there are
+# four ordered pairs (Sm Sm, Sm Fm, Fm Sm, Fm Fm).  The design values of the firmware header are exact numbers, pinned as such:
+#   tHD;STA = 2 max(QD of the two rates)   tSU;STA = max(HH) + 3   SCL low before the repeated START >= 2 max(QD)   bus free time >= 250
+# i.e. Sm next to Sm or Fm: 250 / 253 (UM10204 200 / 235), Fm next to Fm: 70 / 55 (30 / 30).
+
+XB_ROWS = {"Sm": (False, SM, 125, 250), "Fm": (True, FM, 35, 52)}     # name: (ADDR bit 7, the UM10204 mode, QD, HH): the rate table
+XB_PAIRS = [(a, b) for a in XB_ROWS for b in XB_ROWS]
+XB_KINDS = ("sr_w", "sr_r", "sr_wq", "stop")
+XB_CHAINS = [(a, b, c) for a in XB_ROWS for b in XB_ROWS for c in XB_ROWS]
+
+
+XB_LONG = {"Sm": 8, "Fm": 30}      # bytes of a transfer long enough (36,000 / 34,000 clocks) for the next command (13,000 .. 22,000 clocks of
+#                                    UART) to be queued behind it
+
+
+def xb_cmds(kind, a, b):
+    """Two commands, the first at rate row `a`, the second at `b`:
+         sr_w   write a pointer, no STOP -> repeated START -> read 2         the bridge is idle with the bus held when the next command arrives
+         sr_r   read 8 / 30, no STOP -> repeated START -> write 2            the next command is queued behind a long read
+         sr_wq  write 8 / 30 bytes, no STOP -> repeated START -> read 2      ... and behind a long write
+         stop   write 2, STOP, read 1                                        the bus free time (no repeated START)"""
+    fa, fb, n = XB_ROWS[a][0], XB_ROWS[b][0], XB_LONG[a]
+    if kind == "sr_w":
+        return [cmd_write(A, [0x10], hold=True, fast=fa), cmd_read(A, 2, fast=fb)]
+    if kind == "sr_r":
+        return [cmd_read(A, n, hold=True, fast=fa), cmd_write(A, [0x20, 1], fast=fb)]
+    if kind == "sr_wq":
+        return [cmd_write(A, bytes([0x10]) + bytes(range(n - 1)), hold=True, fast=fa), cmd_read(A, 2, fast=fb)]
+    return [cmd_write(A, [0x10, 0xAA], fast=fa), cmd_read(A, 1, fast=fb)]
+
+
+def xb_sr(tag, tr, k, x, y):
+    """The k-th START of the pad trace is a repeated START between rate rows x and y: the SCL low phase before it, its tSU;STA and
+    its tHD;STA against the stricter UM10204 minimum of the two modes AND the design values (tSU;STA and tHD;STA exactly)."""
+    low, su, hd = low_before_start(tr, k), su_sta_before(tr, k), hd_sta_after(tr, k)
+    qd2, su_d = 2 * max(x[2], y[2]), max(x[3], y[3]) + 3
+    need = (max(x[1].t_low, y[1].t_low), max(x[1].t_su_sta, y[1].t_su_sta), max(x[1].t_hd_sta, y[1].t_hd_sta))
+    out = []
+    if low < need[0] or low < qd2:
+        out.append(f"{tag}: SCL low {low} clocks before the repeated START (UM10204 {need[0]}, design >= {qd2})")
+    if su < need[1] or su != su_d:
+        out.append(f"{tag}: tSU;STA {su} clocks (UM10204 {need[1]}, design {su_d})")
+    if hd < need[2] or hd != qd2:
+        out.append(f"{tag}: tHD;STA {hd} clocks (UM10204 {need[2]}, design {qd2})")
+    return out
+
+
+def xb_check(w, kind, a, b):
+    """One rate change at a repeated START (or a STOP): exact replies and registers, the usual invariants, the rate-aware monitor
+    clean, and the boundary itself measured on the pad against the stricter minimum and the design value."""
+    ra, rb = XB_ROWS[a], XB_ROWS[b]
+    tag = f"B4d {kind} {a}->{b}"
+    cmds = xb_cmds(kind, a, b)
+    r = run_cmds(w, cmds, specs=[ra[1], rb[1]])
+    exp, ref = expect(cmds)
+    if not r.complete or r.got != exp:
+        return [f"{tag}: replies {r.got.hex()} != {exp.hex()}"]
+    out = common_problems(r, tag, rates_of(cmds), jobs=2)
+    if r.s.slave.registers != ref.regs:
+        out.append(f"{tag}: register file differs")
+    if r.errs:
+        out.append(f"{tag}: rate-aware monitor {len(r.errs)} errors, first {r.errs[0]}")
+    tr = r.rig.bus.trace
+    want = "P" if kind == "stop" else "Sr"
+    if [x[1] for x in r.mon.bounds] != [want] or len(i2c_starts(tr)) != 2:
+        return out + [f"{tag}: boundaries {r.mon.bounds}, {len(i2c_starts(tr))} STARTs"]
+    if kind == "stop":
+        gap = r.mon.bounds[0][2]
+        if gap < max(ra[1].t_buf, rb[1].t_buf) or gap < TBUF_MIN:
+            out.append(f"{tag}: bus free time {gap} clocks (UM10204 {max(ra[1].t_buf, rb[1].t_buf)}, design >= {TBUF_MIN})")
+        return out
+    low = low_before_start(tr, 1)
+    if (kind == "sr_w" and low <= 3000) or (kind != "sr_w" and low > 2000):      # the scenario is what its name says
+        out.append(f"{tag}: SCL low {low} clocks: not the scenario ({'bus held and idle' if kind == 'sr_w' else 'next command queued'})")
+    return out + xb_sr(tag, tr, 1, ra, rb)
+
+
+def xb_chain_check(w, a, b, c):
+    """Three commands, the first two without STOP: write a pointer at `a`, read 2 at `b`, write 2 at `c`: two repeated STARTs, each
+    between the held rate of the command before it and the new one (the held rate is the LAST no-STOP command's)."""
+    rows = [XB_ROWS[n] for n in (a, b, c)]
+    tag = f"B4d chain {a},{b},{c}"
+    cmds = [cmd_write(A, [0x10], hold=True, fast=rows[0][0]), cmd_read(A, 2, hold=True, fast=rows[1][0]),
+            cmd_write(A, [0x20, 1], fast=rows[2][0])]
+    r = run_cmds(w, cmds, specs=[x[1] for x in rows])
+    exp, ref = expect(cmds)
+    if not r.complete or r.got != exp:
+        return [f"{tag}: replies {r.got.hex()} != {exp.hex()}"]
+    out = common_problems(r, tag, rates_of(cmds), jobs=3)
+    if r.s.slave.registers != ref.regs:
+        out.append(f"{tag}: register file differs")
+    if r.errs:
+        out.append(f"{tag}: rate-aware monitor {len(r.errs)} errors, first {r.errs[0]}")
+    tr = r.rig.bus.trace
+    if [x[1] for x in r.mon.bounds] != ["Sr", "Sr"] or len(i2c_starts(tr)) != 3:
+        return out + [f"{tag}: boundaries {r.mon.bounds}, {len(i2c_starts(tr))} STARTs"]
+    return out + xb_sr(tag + " 1st Sr", tr, 1, rows[0], rows[1]) + xb_sr(tag + " 2nd Sr", tr, 2, rows[1], rows[2])
+
+
+def B4d_rate_aware_sr(w):
+    """Every ordered pair of the bridge's two rates at a repeated START (held write, then read; held 30-byte read and held 30-byte write
+    with the next command queued behind them) and at a STOP, and the eight chains of three commands (two repeated STARTs, so the held
+    rate must be the latest no-STOP command's): replies and registers exact, I2cRateAwareMonitor clean, tHD;STA = 2 max(QD) and
+    tSU;STA = max(HH) + 3 exactly, the SCL low phase before the repeated START >= 2 max(QD), the bus free time >= 250.  The bridge of
+    920ccb2 fails the Sm -> Fm ones (tSU;STA 55, tHD;STA 70 against Sm's 235 / 200)."""
+    out = []
+    for kind in XB_KINDS:
+        for a, b in XB_PAIRS:
+            out += xb_check(w, kind, a, b)
+    for chain in XB_CHAINS:
+        out += xb_chain_check(w, *chain)
     return out
 
 
@@ -961,7 +1097,7 @@ def test_bp13_labels_are_prefixed():
 # ---------------------------------------------------------------------------------------------------------------------
 
 CHECKS = {"B0": B0_smoke, "B1": B1_function, "B12": B12_overlap, "B2": B2_long, "B2b": B2b_backpressure, "B3": B3_nack, "B4": B4_hold,
-          "B4b": B4b_rate_change_sr, "B4c": B4c_rate_change_stop, "B5": B5_reject, "B6": B6_resync, "B7": B7_depth, "B7w": B7w_dropped_write,
+          "B4b": B4b_rate_change_sr, "B4c": B4c_rate_change_stop, "B4d": B4d_rate_aware_sr, "B5": B5_reject, "B6": B6_resync, "B7": B7_depth, "B7w": B7w_dropped_write,
           "B8": B8_rxtol, "B9": B9_stretch, "B10": B10_dirty, "B11": B11_wrap, "B13": B13_static, "B14": B14_margin, "B15": B15_latency,
           "B16": B16_eeprom, "B17": B17_first_byte}
 
@@ -1010,6 +1146,65 @@ def test_bp10_rx_jitter():
             await idle(rig.bus, 60_000)
         s.run(main(), maxc=1_000_000)
         assert bytes(s.slave.registers[0x40:0x40 + len(RXPAT)]) == bytes(RXPAT) and rig.tx_bytes() == bytes([0x57, 0]), seed
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The bridge of 920ccb2, frozen (data/uart_i2c_bridge_v1.s: byte for byte the firmware before the tSU;STA / tHD;STA fix)
+# ---------------------------------------------------------------------------------------------------------------------
+
+V1_FW = pathlib.Path(__file__).resolve().parent / "data" / "uart_i2c_bridge_v1.s"
+
+
+@functools.lru_cache(maxsize=None)
+def v1_words():
+    return file_words(str(V1_FW))
+
+
+# the same-rate sequences whose pad edges must not move: a held transaction and a repeated START at ONE rate, the bus idle or the next
+# command queued, and a chain of two repeated STARTs
+BX_SAME = {
+    "Sm idle": [cmd_write(A, [0x10], hold=True), cmd_read(A, 2)],
+    "Fm idle": [cmd_write(A, [0x10], hold=True, fast=True), cmd_read(A, 2, fast=True)],
+    "Sm queued read": [cmd_read(A, 30, hold=True), cmd_write(A, [0x20, 1])],
+    "Fm queued read": [cmd_read(A, 30, hold=True, fast=True), cmd_write(A, [0x20, 1], fast=True)],
+    "Sm queued write": [cmd_write(A, bytes([0x10]) + bytes(range(29)), hold=True), cmd_read(A, 2)],
+    "Fm queued write": [cmd_write(A, bytes([0x10]) + bytes(range(29)), hold=True, fast=True), cmd_read(A, 2, fast=True)],
+    "Sm chain": [cmd_write(A, [0x10], hold=True), cmd_read(A, 2, hold=True), cmd_write(A, [0x20, 1])],
+    "Fm chain": [cmd_write(A, [0x10], hold=True, fast=True), cmd_read(A, 2, hold=True, fast=True), cmd_write(A, [0x20, 1], fast=True)],
+}
+
+
+@pytest.mark.parametrize("name", list(BX_SAME))
+def test_bx01_a_sequence_at_one_rate_has_the_pad_edges_of_the_frozen_bridge(name):
+    """At ONE rate the fix is the max of equal values: the SCL / SDA pad edges of the bridge are the frozen bridge's edge for edge (same
+    conditions, same levels, same cycles), except that when the next command is queued the extra store in i_hold (the held HH) can
+    lengthen the SCL low phase before the repeated START by 4 clocks (the low phase is the code path after the last bit, the cursor
+    being re-synced to the clock), and everything behind that edge moves with it."""
+    cmds = BX_SAME[name]
+    old = run_cmds(v1_words(), cmds)
+    new = run_cmds(words(), cmds)
+    assert old.complete and new.complete and old.got == new.got
+    eo, en = list(old.rig.bus.trace), list(new.rig.bus.trace)
+    assert [e[1:] for e in eo] == [e[1:] for e in en], "the pad edges differ in kind"
+    d = [b[0] - a[0] for a, b in zip(eo, en)]
+    steps = [(i, x) for i, x in enumerate(d) if i == 0 or x != d[i - 1]]
+    print(f"BX01 {name}: {len(eo)} pad edges, shift steps (edge, clocks) {steps}")
+    assert set(d) <= {0, 4} and d == sorted(d), steps
+
+
+def test_bx02_the_frozen_bridge_fails_the_rate_aware_check():
+    """The bridge of 920ccb2 fails B4d, and exactly where the defect is: every repeated START from a held 100 kHz command into a
+    400 kHz one (tSU;STA 55 and tHD;STA 70 against Sm's 235 / 200, design 253 / 250), alone or in a chain; the other three ordered
+    pairs and every STOP pass on it, and the fixed bridge passes all of it."""
+    probs = B4d_rate_aware_sr(v1_words())
+    bad = sorted({p.split(": ")[0].replace(" 1st Sr", "").replace(" 2nd Sr", "") for p in probs})
+    print(f"BX02 frozen bridge: {len(probs)} problems in {len(bad)} cases; first: {probs[0]}")
+    for p in probs:
+        if "tSU;STA" in p or "tHD;STA" in p:
+            print(f"BX02   {p}")
+    assert bad == ["B4d chain Fm,Sm,Fm", "B4d chain Sm,Fm,Fm", "B4d chain Sm,Fm,Sm", "B4d chain Sm,Sm,Fm",
+                   "B4d sr_r Sm->Fm", "B4d sr_w Sm->Fm", "B4d sr_wq Sm->Fm"], bad
+    assert B4d_rate_aware_sr(words()) == []
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1091,8 +1286,31 @@ MUTANTS = [
     ("no_stop_ignored", [("        bbs     r1, 26, i_hold          ; no-STOP command: leave the bus held", "        nop")], ("B4",)),
     ("held_flag_never_set", [("i_hold: sw      r5, [r0 + I_HELD]", "i_hold: sw      r0, [r0 + I_HELD]")], ("B4",)),
     ("rstart_uses_new_qd_only",
-     [("        bgeu    r2, r5, i_rs_low\n        mov     r2, r5                  ; r2 = max(held QD, this command's QD): the low phase meets both rates' tLOW\n",
-       "        mov     r2, r5\n")], ("B4b",)),
+     [("        bgeu    r1, r5, i_rs_qd\n        mov     r1, r5                  ; r1 = max(held QD, this command's QD)\n",
+       "        mov     r1, r5\n")], ("B4b", "B4d")),
+    # the repeated START across a rate change: tSU;STA = max(HH) + 3, tHD;STA = 2 max(QD), the held rate remembered (B4d)
+    ("rstart_hd_sta_from_new_qd",
+     [("        add     r3, r3, r1\n        add     r3, r3, r1              ; tHD;STA = 2 max(QD)\n",
+       "        add     r3, r3, r5\n        add     r3, r3, r5              ; tHD;STA = 2 max(QD)\n")], ("B4d",)),
+    ("rstart_hd_sta_one_qd", [("        add     r3, r3, r1\n        add     r3, r3, r1              ; tHD;STA = 2 max(QD)\n",
+                               "        add     r3, r3, r1              ; tHD;STA = 2 max(QD)\n")], ("B4d",)),
+    ("rstart_su_sta_from_new_hh", [("        add     r3, r4, r2              ; tSU;STA = max(HH) + 3\n",
+                                    "        add     r3, r4, r6              ; tSU;STA = max(HH) + 3\n")], ("B4d",)),
+    ("rstart_su_sta_one_clock_long", [("        add     r3, r4, r2              ; tSU;STA = max(HH) + 3\n",
+                                       "        add     r3, r4, r2              ; tSU;STA = max(HH) + 3\n        addi    r3, r3, 1\n")], ("B4d",)),
+    ("rstart_hh_max_is_min", [("        bgeu    r2, r6, i_rs_hh\n", "        bgeu    r6, r2, i_rs_hh\n")], ("B4d",)),
+    ("rstart_qd_max_is_min", [("        bgeu    r1, r5, i_rs_qd\n", "        bgeu    r5, r1, i_rs_qd\n")], ("B4d",)),
+    ("hold_hh_not_saved", [("        sw      r6, [r0 + I_HELDHH]     ; and its HH: the repeated START must meet it too\n",
+                            "        sw      r0, [r0 + I_HELDHH]\n")], ("B4d",)),
+    ("hold_saves_qd_as_hh", [("        sw      r6, [r0 + I_HELDHH]     ; and its HH: the repeated START must meet it too\n",
+                              "        sw      r5, [r0 + I_HELDHH]\n")], ("B4d",)),
+    ("rstart_reads_held_qd_as_hh", [("        lw      r2, [r0 + I_HELDHH]     ; HH of the rate the bus was held at\n",
+                                     "        lw      r2, [r0 + I_HELD]\n")], ("B4d",)),
+    ("second_hold_keeps_first_rate",
+     [("i_hold: sw      r5, [r0 + I_HELD]       ; nonzero = held: the QD of the rate that holds it\n"
+       "        sw      r6, [r0 + I_HELDHH]     ; and its HH: the repeated START must meet it too\n",
+       "i_hold: lw      r2, [r0 + I_HELD]\n        bnz     r2, i_ok                ; already held: keep the first rate\n"
+       "        sw      r5, [r0 + I_HELD]\n        sw      r6, [r0 + I_HELDHH]\n")], ("B4d",)),
     ("bus_free_time_short", [(".equ TBUF, 250", ".equ TBUF, 70"), (".equ MARGIN, 100", ".equ MARGIN, 60")], ("B4c",)),
     ("bus_free_time_240", [(".equ TBUF, 250", ".equ TBUF, 240")], ("B4c",)),         # still over the Sm minimum of 235, under the published 250
     ("fm_low_short", [("        .word   35 | (52 << 8)", "        .word   31 | (52 << 8)")], ("B1",)),
@@ -1258,6 +1476,59 @@ def test_bs03_length_sweep(n):
     probs = common_problems(r, f"BS03/{n}", rates_of(cmds), jobs=6)
     pm = r.s.timing.pad_minima(rates_of(cmds))
     assert probs == [] and pm == PRESET_MIN, (probs, pm)
+
+
+def bs07_run(w, a, b, d):
+    """A held 8 / 30-byte read at rate row `a`, then (`d` clocks after the host's last byte of it) a 2-byte write at `b`: the second command
+    reaches the bridge while the first is still on the bus (d small), around the moment it ends, or long after (the bus held, idle)."""
+    ra, rb = XB_ROWS[a], XB_ROWS[b]
+    cmds = [cmd_read(A, XB_LONG[a], hold=True, fast=ra[0]), cmd_write(A, [0x20, 1], fast=rb[0])]
+    s = Session(words=w)
+    rig = s.rig
+    errs = []
+    I2cRateAwareMonitor(s.jb, [ra[1], rb[1]], errs, ALL)
+    end1 = []
+
+    async def main():
+        await rig.host.send(cmds[0])
+        end1.append(rig.bus.cycle)
+        await idle(rig.bus, d)
+        await rig.host.send(cmds[1])
+        await rig.wait_reply_bytes(sum(reply_length(c) for c in cmds), limit=1_000_000)
+        await idle(rig.bus, 14_000)
+    s.run(main(), maxc=6_000_000)
+    return s, cmds, errs, end1[0]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("pair", XB_PAIRS, ids=lambda p: f"{p[0]}-{p[1]}")
+def test_bs07_the_next_command_arriving_around_the_end_of_the_held_one(pair):
+    """When the next command reaches the bridge decides the SCL low phase before the repeated START (its minimum while the command is queued
+    behind the held transaction, growing clock for clock once the bus sits idle and held) but not tSU;STA and tHD;STA.  The second
+    command's arrival is swept (every 35 clocks) from before the end of the first to about 500 clocks after it, the end found by a calibration
+    run (the second command long after).  At every arrival tSU;STA = max(HH) + 3 and tHD;STA = 2 max(QD) exactly, the low phase is
+    >= the stricter minimum, the replies are exact and the rate-aware monitor is clean."""
+    a, b = pair
+    ra, rb = XB_ROWS[a], XB_ROWS[b]
+    w = words()
+    s, cmds, errs, end1 = bs07_run(w, a, b, 45_000)
+    tr = s.rig.bus.trace
+    done = [f for f, r in scl_lows(tr) if r < i2c_starts(tr)[1]][-1]                   # the last SCL fall of the held command
+    knee = done - end1 - len(cmds[1]) * 10 * BAUD                                      # the second command's last stop bit at that moment
+    lows = []
+    for delta in range(-100, 521, 35):
+        s, cmds, errs, _ = bs07_run(w, a, b, int(knee + delta))
+        tag = f"BS07 {a}->{b} delta {delta}"
+        exp, ref = expect(cmds)
+        r = Run(s, s.rig.tx_bytes(), True)
+        assert r.got == exp, (tag, r.got.hex(), exp.hex())
+        assert common_problems(r, tag, rates_of(cmds), jobs=2) == [] and errs == [], (tag, errs[:1])
+        tr = s.rig.bus.trace
+        assert len(i2c_starts(tr)) == 2, tag
+        assert xb_sr(tag, tr, 1, ra, rb) == [], xb_sr(tag, tr, 1, ra, rb)
+        lows.append(low_before_start(tr, 1))
+    print(f"BS07 {a}->{b}: SCL low before the repeated START over the sweep {lows}")
+    assert min(lows) < 700 and max(lows) >= min(lows) + 100, lows       # the sweep did cross from queued to idle
 
 
 @pytest.mark.slow
