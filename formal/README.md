@@ -1,6 +1,6 @@
 # Formal verification (SymbiYosys)
 
-Tools: OSS CAD Suite (`/Users/dave/ttsetup/oss-cad-suite/bin`: `sby`, `yosys-smtbmc`,
+Tools: OSS CAD Suite (`$OSS_CAD_SUITE_BIN`, default `~/ttsetup/oss-cad-suite/bin`: `sby`, `yosys-smtbmc`,
 `boolector`, `yices`, `z3`, `abc`). Run `source scripts/env.sh` first.
 
 Each directory holds a `*.sby` job and a Verilog wrapper with `assume`/`assert`
@@ -53,3 +53,6 @@ claimed for the production core.
 
 Run notes: sby copies `[files]` into the work directory, so `[script]` must
 reference them by basename; `-I.` for the include.
+sby's work directories (`fifo/fifo_bmc/`, `arb/arb/`, `tio/outt_exact_bmc/`, `isa/isa_*/`, ...) are
+generated next to the `.sby` files and are not tracked (`.gitignore`); they hold absolute paths of the
+machine they ran on. The Status table above is the record; re-run the job to regenerate them.

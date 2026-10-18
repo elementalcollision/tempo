@@ -1,9 +1,0 @@
-# running in fifo_bmc/src/
-read_verilog -formal fifo_props.v
-read_verilog -formal tempo_fifo.v
-prep -top fifo_props
-
-hierarchy -smtcheck
-rename -witness
-write_jny -no-connections ../model/design.json
-write_rtlil ../model/design.il

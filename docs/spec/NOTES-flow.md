@@ -3,7 +3,7 @@
 * 2026-09-15: local LibreLane 3.1.0.dev3 (`--dockerized`, image
   `ghcr.io/librelane/librelane:3.1.0.dev3`, arm64) hardened the stock
   cmos5l template (1x1) in 38 s using `tt/tt_tool.py --harden --ihp` with
-  `PDK_ROOT=/Users/dave/ttsetup/pdk` (IHP-Open-PDK `2bbec755`, the revision
+  `PDK_ROOT=$HOME/ttsetup/pdk` (IHP-Open-PDK `2bbec755`, the revision
   pinned by `tt-gds-action@ihp-cmos5l`). Outputs in `runs/wokwi/final/{gds,lef,nl,...}`.
 * `tt-support-tools` (branch `ihp-sg13cmos5l`) needs Homebrew cairo:
   `export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` (see `scripts/env.sh`).

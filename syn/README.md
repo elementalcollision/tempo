@@ -24,18 +24,21 @@ there yet.
 ## Tool versions / paths this was built against
 
 - Yosys 0.69 at `/opt/homebrew/bin/yosys` (Homebrew) - used for ASIC synthesis.
-- OSS CAD Suite at `/Users/dave/ttsetup/oss-cad-suite/bin` (`nextpnr-ice40`,
-  `icepack`, its own bundled `yosys`, `sby`, ...) - used for the FPGA flow,
-  since nextpnr only ships there.
-- PDK at `/Users/dave/ttsetup/pdk/ihp-sg13cmos5l`: liberty
+- OSS CAD Suite at `$HOME/ttsetup/oss-cad-suite/bin`, i.e. `$OSS_CAD_SUITE_BIN`
+  (`nextpnr-ice40`, `icepack`, its own bundled `yosys`, `sby`, ...) - used for
+  the FPGA flow, since nextpnr only ships there.
+- PDK at `$HOME/ttsetup/pdk/ihp-sg13cmos5l`, i.e. `$PDK_ROOT/ihp-sg13cmos5l`: liberty
   `libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib`
   (84 cells), LibreLane synthesis hints under
   `libs.tech/librelane/sg13cmos5l_stdcell/`.
 - Verilator 5.052 at `/opt/homebrew/bin/verilator`.
-- Python: `/Users/dave/Claude_Primary/Jane_Street_ASIC/.venv/bin/python`
+- Python: the checkout's `.venv/bin/python`
   (needs PyYAML; already present in that venv).
 
-All of these are the defaults baked into the scripts; every one is
+All of these are the defaults baked into the scripts (`~/ttsetup` is where
+`scripts/env.sh` expects the tools and the PDK as well; set `TTSETUP`, or
+`OSS_CAD_SUITE_BIN` and `PDK_ROOT` individually, in the environment or in the
+untracked `scripts/local.env`, if yours live elsewhere); every one is
 overridable by an environment variable (see each section below) without
 editing the scripts.
 

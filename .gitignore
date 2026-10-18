@@ -26,3 +26,13 @@ formal/isa/isa/
 # co-simulation: programs of mismatching seeds are written here for triage
 test/cosim/fail_seed*.s
 src/variant-*.json
+
+# machine-specific settings (tool/PDK locations, remote build host): copy scripts/local.env.example
+scripts/local.env
+
+# SymbiYosys work directories (sby -f writes <job>/ or <job>_<task>/ next to the .sby file)
+formal/arb/arb/
+formal/fifo/fifo/
+formal/fifo/fifo_*/
+formal/tio/outt_exact/
+formal/tio/outt_exact_*/

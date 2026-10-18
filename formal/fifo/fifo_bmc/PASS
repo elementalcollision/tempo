@@ -1,4 +1,0 @@
-Elapsed clock time [H:MM:SS (secs)]: 0:02:30 (150)
-Elapsed process time [H:MM:SS (secs)]: 0:03:11 (191)
-engine_0 (smtbmc boolector) returned pass
-engine_0 did not produce any traces

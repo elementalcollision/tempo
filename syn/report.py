@@ -16,15 +16,16 @@ See syn/README.md for the full option list and the budget numbers used here.
 import argparse
 import datetime
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
-DEFAULT_LIBERTY = (
-    "/Users/dave/ttsetup/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/"
-    "lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib"
+DEFAULT_LIBERTY = os.path.join(
+    os.environ.get("PDK_ROOT") or os.path.expanduser("~/ttsetup/pdk"),
+    "ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib",
 )
 
 # TEMPO / Tiny Tapeout 6x4 floorplan facts (see syn/README.md for how these
@@ -385,7 +386,6 @@ def parse_args(argv):
     ap.add_argument("--top-n-cells", type=int, default=DEFAULT_TOP_N_CELLS)
     args = ap.parse_args(argv)
     if args.liberty is None:
-        import os
         args.liberty = os.environ.get("LIB", DEFAULT_LIBERTY)
     if args.out is None:
         args.out = args.stat_json.parent / "area.md"

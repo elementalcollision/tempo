@@ -11,7 +11,7 @@ hardening artifacts and stay on GitHub-hosted runners.
 
 | Item | Value |
 |---|---|
-| Host | M4 Mac mini (12 cores, 24 GB), Tailscale `100.127.197.66`, user `davidgraham` |
+| Host | M4 Mac mini (12 cores, 24 GB), reached over Tailscale with key-based ssh as `$REMOTE_HOST` (`user@host`, see "Settings for the scripts" below) |
 | VM | OrbStack machine `tt-runner`, Ubuntu 24.04 arm64, Docker Engine 29 inside the VM |
 | Runner | `mini-orb-tt`, labels `self-hosted, Linux, ARM64, tt-harden`, installed as a systemd service, runs as user `runner` |
 | Runner files | `/home/runner/actions-runner` (`_work/` holds the checkouts and `runs/wokwi`) |
@@ -46,7 +46,7 @@ wake-on-LAN on); the VM and the runner service start with OrbStack.
 From the Mac (all through the mini):
 
 ```bash
-ssh davidgraham@100.127.197.66 '~/.orbstack/bin/orb -m tt-runner -u runner bash -c "cd ~/actions-runner && sudo ./svc.sh status"'
+ssh "$REMOTE_HOST" '~/.orbstack/bin/orb -m tt-runner -u runner bash -c "cd ~/actions-runner && sudo ./svc.sh status"'
 ```
 
 | Task | Command inside the VM (`orb -m tt-runner -u runner`) |
@@ -118,6 +118,24 @@ updated (2026-09-18) the mini also runs the simulation natively (Icarus 13
 and Python 3.12 from Homebrew, venv `~/tempo-venv`, the synced checkout):
 `scripts/remote_cosim.sh native 461 80 80` starts such a sweep, `nstatus` /
 `nlog` follow it; native and VM sweeps can run at the same time.
+
+## Settings for the scripts
+
+`scripts/remote_cosim.sh` and `scripts/remote_harden.sh` (and `lanes/remote.sh`
+and `lanes/fleet.py`, which read the same variable) reach the mini with
+`REMOTE_HOST=user@host`. The two `scripts/` have no default for it: they stop
+with `REMOTE_HOST: set REMOTE_HOST ...` when it is unset. Export it, or put it in
+`scripts/local.env`, which `scripts/env.sh` and the two scripts source if it
+exists (copy `scripts/local.env.example`; the file is untracked and in
+`.gitignore`). An exported variable wins over the file.
+
+On the mini the scripts put this checkout (and the PDK) at the same path
+relative to `$HOME` as on the machine they run on (the mini's `$HOME` is read
+over ssh once per run); `REMOTE_REPO` and `REMOTE_PDK` override that, and
+`MAC_REPO` (the checkout as the VM sees it, default `/mnt/mac$REMOTE_REPO`),
+`ORB_MACHINE` and `ORB_USER` (default `tt-runner`, `runner`) name the VM
+side. The local PDK is `$PDK_ROOT` (default `~/ttsetup/pdk`, as in
+`scripts/env.sh`).
 
 ## Security note
 

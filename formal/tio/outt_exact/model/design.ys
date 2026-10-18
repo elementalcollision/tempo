@@ -1,9 +1,0 @@
-# running in outt_exact/src/
-read_verilog -formal -I. outt_props.v
-read_verilog -formal -I. tempo_tio.v
-prep -top outt_props
-
-hierarchy -smtcheck
-rename -witness
-write_jny -no-connections ../model/design.json
-write_rtlil ../model/design.il

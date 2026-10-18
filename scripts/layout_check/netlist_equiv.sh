@@ -18,7 +18,7 @@ gold=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 gate=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 work=${3:-$(mktemp -d)}
 mkdir -p "$work"
-lib=${PDK_ROOT:-/Users/dave/ttsetup/pdk}/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib
+lib=${PDK_ROOT:-$HOME/ttsetup/pdk}/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib
 cat > "$work/eq.ys" <<EOF
 read_liberty -ignore_miss_func -ignore_miss_dir $lib
 read_verilog $here/sram_standin.v

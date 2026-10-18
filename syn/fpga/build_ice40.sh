@@ -44,7 +44,7 @@ if [ ! -x "$PYTHON" ]; then PYTHON="python3"; fi
 # JSON feeds nextpnr directly, so use the suite's yosys for it too (paired,
 # version-matched build) rather than the Homebrew yosys used for ASIC
 # synthesis in syn/synth_cmos5l.sh.
-OSS_BIN="${OSS_CAD_SUITE_BIN:-/Users/dave/ttsetup/oss-cad-suite/bin}"
+OSS_BIN="${OSS_CAD_SUITE_BIN:-$HOME/ttsetup/oss-cad-suite/bin}"
 YOSYS="${YOSYS_FPGA:-$OSS_BIN/yosys}"
 NEXTPNR="${NEXTPNR:-$OSS_BIN/nextpnr-ice40}"
 ICEPACK="${ICEPACK:-$OSS_BIN/icepack}"

@@ -10,7 +10,7 @@ sections below are the log in date order.
 da63c99) run on the sprint-0 GDS on 2026-09-16, with KLayout 0.30.9 from the
 LibreLane container (the Mac has only the Python module; a wrapper script
 `klayout` that runs the container's binary is enough because every path the
-precheck passes is under `/Users/dave`).
+precheck passes is under the home directory).
 
 | Check | Result |
 |---|---|

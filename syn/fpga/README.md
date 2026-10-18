@@ -56,7 +56,7 @@ a few seconds.
 | `SRC_DIR` | `src/` | where info.yaml's `source_files` are resolved from |
 | `INFO_YAML` | `info.yaml` | project metadata file |
 | `OUT_DIR` | `syn/fpga/build/` | where build products go |
-| `OSS_CAD_SUITE_BIN` | `/Users/dave/ttsetup/oss-cad-suite/bin` | where `yosys`/`nextpnr-ice40`/`icepack` are found |
+| `OSS_CAD_SUITE_BIN` | `$HOME/ttsetup/oss-cad-suite/bin` | where `yosys`/`nextpnr-ice40`/`icepack` are found |
 | `YOSYS_FPGA`, `NEXTPNR`, `ICEPACK` | resolved from `OSS_CAD_SUITE_BIN`, falling back to `PATH` | override individual tool paths |
 | `TT_FPGA_SEED` | `10` | nextpnr placer seed (matches `tt_fpga.py`'s default) |
 | `TT_FPGA_FREQ` | `12` | nextpnr target frequency in MHz (matches `tt_fpga.py`'s default) |
@@ -88,7 +88,7 @@ an iCEBreaker) instead of the real TT FPGA board, the pin mapping in
 itself can be flashed with the OSS CAD Suite's generic programmer:
 
 ```sh
-/Users/dave/ttsetup/oss-cad-suite/bin/iceprog syn/fpga/build/<top>.bin
+"$OSS_CAD_SUITE_BIN"/iceprog syn/fpga/build/<top>.bin    # after `source scripts/env.sh`; or plain `iceprog` if the suite is on PATH
 ```
 
 only if your board is wired to match `tt/fpga/tt_fpga_top.pcf` (or you

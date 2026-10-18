@@ -40,7 +40,7 @@ import time
 from dataclasses import dataclass, field
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OSS_CAD = pathlib.Path("/Users/dave/ttsetup/oss-cad-suite/bin")
+OSS_CAD = pathlib.Path(os.environ.get("OSS_CAD_SUITE_BIN") or pathlib.Path.home() / "ttsetup" / "oss-cad-suite" / "bin")
 
 
 @dataclass(frozen=True)

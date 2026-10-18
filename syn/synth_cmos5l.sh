@@ -33,8 +33,8 @@ if [ ! -x "$PYTHON" ]; then PYTHON="python3"; fi
 YOSYS="${YOSYS:-/opt/homebrew/bin/yosys}"
 if ! command -v "$YOSYS" >/dev/null 2>&1; then YOSYS="yosys"; fi
 
-LIB="${LIB:-/Users/dave/ttsetup/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib}"
-PDK_HINT_DIR="${PDK_HINT_DIR:-/Users/dave/ttsetup/pdk/ihp-sg13cmos5l/libs.tech/librelane/sg13cmos5l_stdcell}"
+LIB="${LIB:-${PDK_ROOT:-$HOME/ttsetup/pdk}/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib}"
+PDK_HINT_DIR="${PDK_HINT_DIR:-${PDK_ROOT:-$HOME/ttsetup/pdk}/ihp-sg13cmos5l/libs.tech/librelane/sg13cmos5l_stdcell}"
 SYNTH_EXCLUDE_CELLS="${SYNTH_EXCLUDE_CELLS:-$PDK_HINT_DIR/synth_exclude.cells}"
 LATCH_MAP="${LATCH_MAP:-$PDK_HINT_DIR/latch_map.v}"
 MUX2_MAP="${MUX2_MAP:-$PDK_HINT_DIR/mux2_map.v}"
