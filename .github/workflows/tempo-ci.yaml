@@ -272,7 +272,7 @@ jobs:
     needs: dedup
     if: needs.dedup.outputs.tested != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45   # per-push shards reached 22 min on GitHub (2026-10-18)
     strategy:
       fail-fast: false
       matrix:
