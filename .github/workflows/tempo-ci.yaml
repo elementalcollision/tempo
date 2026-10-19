@@ -11,7 +11,7 @@ name: tempo-ci
 #   parity        test_firmware under both Icarus and Verilator, recorded
 #                 (test/tb.v REC=yes) and compared edge by edge, so a
 #                 simulator difference cannot hide behind Verilator's speed
-#   peer-models   the simulator-free peer-model self-tests, in four shards
+#   peer-models   the simulator-free peer-model self-tests, in six shards
 #
 # The on-demand sweeps and the full Icarus RTL set run in tempo-slow.
 on:
@@ -167,6 +167,8 @@ jobs:
             modules: test_fw_bridge
           - name: lin
             modules: test_fw_lin
+          - name: ws2812
+            modules: test_fw_ws2812
     name: rtl (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v6
