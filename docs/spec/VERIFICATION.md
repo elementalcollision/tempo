@@ -12,16 +12,18 @@ about 6x faster in simulation), loading each test's image straight into the
 RTL memory array (`SpiHost(backdoor=True)`) instead of over SPI. Three
 properties keep that honest, checked with the boundary recorder in
 `test/tb.v` (`make REC=yes`) and `scripts/sim_equiv/compare.py`
-(test/README.md), Icarus 13 / Verilator 5.052, on thirteen RTL modules (below):
+(test/README.md), Icarus 13 / Verilator 5.052, on fourteen test modules run on the RTL (below):
 - Runs with and without the harness's per-cycle shortcuts (GPI clock, GPI
   log filter, skipped no-op writes, no RTL settle wait; `make SHORTCUTS=no`
   puts all four back) see the same inputs at every clock edge and produce
   byte-identical output logs (`compare.py sampled`, and the .out.log files
-  compared byte for byte): 7 of 7 modules recorded on 2026-10-19.
+  compared byte for byte): 8 of 8 modules recorded on 2026-10-19
+  (`test_fw_ws2812` as a whole module, all 10 tests including `time_wrap`).
   At gate level, where only the log filter and the skipped writes apply,
   the recordings are byte-identical outright (`test_fw_eth` on its current
-  clock-recovery firmware, all 8 tests, one recording per test,
-  `compare.py exact`).
+  clock-recovery firmware, all 8 tests, one recording per test; and
+  `test_fw_ws2812`, its 9 tests recorded as one module, `time_wrap` being
+  skipped there; `compare.py exact`).
 - A backdoor-loaded run goes through the same sequence of output states,
   MISO masked, as an SPI-loaded one (`compare.py sequence`); only the load
   gaps change length, plus, for CAN, gaps around peer frames, whose bit
@@ -30,31 +32,39 @@ properties keep that honest, checked with the boundary recorder in
   changed length were 7 of 8,845 (`test_firmware`, 8,846 states), 3 of 5,398
   (`test_fw_eth`, 5,399), 132 of 8,576 (`test_fw_spi`, 8,577), 19 of 2,520
   (`test_fw_i2c`, 2,521), 24 of 31,215 (`test_fw_bridge`, 31,216), 28 of 460
-  (`test_fw_lin`, 461) and 308 of 1,145 (`test_fw_uart`, 1,146; it boots once
-  per sweep point). SPI loading adds about 11.5 ms of simulated time per boot,
+  (`test_fw_lin`, 461), 25 of 6,941 (`test_fw_ws2812`, 6,942, whole module)
+  and 308 of 1,145 (`test_fw_uart`, 1,146; it boots once
+  per sweep point). SPI loading adds about 11.5 ms of simulated time per boot
+  (the 172-byte `ws2812.s` image loads in about 0.2 ms, so
+  `test_fw_ws2812.py`'s 30 ms timeout needs no scaling),
   and `test_fw_uart_window` boots once per window point (26 ms become more
   than 400 ms), so `test_fw_uart.py` multiplies its timeout by 4 whenever the
   backdoor is off.
 - Verilator and Icarus see the same inputs at every clock edge and produce
-  the same output hash (`compare.py sampled`): 7 of 7 modules recorded on
-  2026-10-19. CI re-checks this on `test_firmware` in every tempo-ci run
-  (the `parity` job). Separately it
+  the same output hash (`compare.py sampled`): 8 of 8 modules recorded on
+  2026-10-19. `test_fw_ws2812_time_wrap` deposits the TIME register, so it
+  runs on Icarus RTL only and Verilator skips it: that comparison is on the
+  other nine tests, the Icarus side recorded with those nine selected
+  (`COCOTB_TESTCASE`). CI re-checks this on `test_firmware` in every
+  tempo-ci run (the `parity` job). Separately it
   runs `test_firmware` under Verilator from a seeded random power-on state
   (pass/fail), and `tempo-slow` runs the full RTL set under Icarus on
   demand (pass/fail, not compared).
 
 The recorded comparison covers the eight modules of 2026-10-02
 (`test_system`, `test_firmware`, `test_fw_usb`, `test_fw_eth`,
-`test_fw_jtag_swd`, `test_fw_ps2`, `test_fw_onewire`, `test_fw_can`) and the
+`test_fw_jtag_swd`, `test_fw_ps2`, `test_fw_onewire`, `test_fw_can`), the
 five October modules (`test_fw_spi`, `test_fw_i2c`, `test_fw_uart`,
-`test_fw_bridge`, `test_fw_lin`). On 2026-10-19 `test_firmware`, `test_fw_eth`
-(now on its clock-recovery firmware) and the five October modules were
-recorded, every test passing in every run; `test_fw_ws2812` and
-`test_rp2040_host_rtl` (a host driver that does not use the backdoor) are not
-in it. `test_firmware` is recorded with `COCOTB_RANDOM_SEED=12345`, as the
+`test_fw_bridge`, `test_fw_lin`) and `test_fw_ws2812`. On 2026-10-19
+`test_firmware`, `test_fw_eth` (now on its clock-recovery firmware), the five
+October modules and `test_fw_ws2812` were recorded, every test passing in every
+run; `test_rp2040_host_rtl` (a host driver that does not use the backdoor) is
+not in it. `test_firmware` is recorded with `COCOTB_RANDOM_SEED=12345`, as the
 `parity` job does: its UART RX test draws jitter from cocotb's seeded random,
-so unseeded runs differ from each other (the other six recorded modules are
-deterministic). `make SHORTCUTS=no` and `make SPI_LOAD=yes` (test/Makefile)
+so unseeded runs differ from each other (the other seven recorded modules are
+deterministic; `test_fw_ws2812` draws its random words from
+`random.Random(7)` and `random.Random(11)`). `make SHORTCUTS=no` and
+`make SPI_LOAD=yes` (test/Makefile)
 change only the Python side, so the same build serves both; `SHORTCUTS=no`
 restores exactly the four shortcuts of `3d3ec56`, and `test_firmware` recorded
 with and without it gives the same result as the evidence of 2026-10-02.
@@ -74,24 +84,63 @@ with and without it gives the same result as the evidence of 2026-10-02.
 
 ## 2. Formal properties (priority order)
 
-1. **Timed output exactness** (`tempo_tio`): assume an `OUTT` with time `t`
-   is accepted when `signed(TIME - t) < 0`; assert `POUT` bits under mask
-   equal `val` in the cycle after `TIME == t` and are unchanged by that
-   entry before. Unbounded via k-induction with a free `t` and an
-   auxiliary counter.
-2. **Thread isolation** (`tempo_core`): two copies of the core with thread
-   1 running arbitrary instructions vs. `NOP`s; thread 0's PC/regs
-   sequence identical cycle by cycle (memory port granted identically).
-   Bounded (k = 40) initially.
-3. **FIFO** (`tempo_fifo`): no overflow/underflow, ordering, level
-   correctness (unbounded).
+1. **Timed output exactness** (`tempo_tio`, `formal/tio/outt_exact.sby`):
+   assume an `OUTT` with time `t` is accepted when `signed(TIME - t) < 0`;
+   assert `POUT` bits under mask equal `val` in the cycle after
+   `TIME == t` and are unchanged by that entry before, and (added) that bits
+   outside the mask never move. Proven unbounded (2026-10-19, task `prove`):
+   k-induction with a free `t`, value and mask, 1-inductive, with asserted
+   invariants over the contents of the timed-output queue (Yosys `expose`
+   makes them visible; `src/` is untouched and `expose_equiv.ys` proves the
+   exposed module equivalent, up to `expose` and the port wiring: the
+   `memory_map` step is applied on both sides and has no separate
+   cross-check for `tempo_tio`), 12/12 covers; the `bmc` task (depth 40) is
+   kept. The environment is the original wrapper's: thread 0 only, ops
+   `OUTT`/`RDTIME`/`INP`, one pin write, no TIME restart, thread reset or
+   serializer override, inputs low, so "for ever" means inside it.
+   "Unchanged" is stated through cycle `t`: the literal
+   `signed(TIME - t) <= 0` is false 2^31 cycles after `t`, so the `prove`
+   build guards it with a ghost "deadline passed" flag (the `bmc` build keeps
+   the original text). `tio_reached_late` and `tio_fire_empty` fail the
+   proof; the other `tempo_tio` mutants of section 4b are outside this
+   property.
+2. **Thread isolation** (`tempo_core`, `formal/isa/iso_props.v`): two copies
+   of the core with thread 1 running arbitrary instructions vs. `NOP`s;
+   thread 0's PC/regs sequence identical cycle by cycle (memory port granted
+   identically). Proven unbounded (2026-10-19), not bounded (k = 40) as
+   planned, and for both threads: two copies of the production core (no
+   `TEMPO_FORMAL`); the other thread is free in each copy (any program, run,
+   step, resume, thread reset, so `NOP`s are a special case); the observed
+   thread sees the same free grant (stalls included), SRAM words and unit
+   answers in both, and its PC, registers, halted/haltcode/`TO`, commit
+   pulse and everything it drives to the SRAM and the units in its slot are
+   identical every cycle (`iso_pdr`: thread 0, `iso1_pdr`: thread 1, ABC PDR;
+   `iso_prove`: thread 0, k-induction with asserted invariants; 7/7 covers
+   each). This is core-level isolation: the observed thread is given
+   identical SRAM and unit answers, so coupling through the shared SRAM
+   contents (thread 1's stores changing what thread 0 reads) and through the
+   shared units is outside it. Five planted cross-thread leaks (operand read
+   from the other thread, `BTO` on the other thread's `TO`, `LB` lane from
+   the other thread's address) fail the proof of the thread they leak into.
+3. **FIFO** (`tempo_fifo`, `formal/fifo/fifo.sby`): no overflow/underflow,
+   ordering, level correctness. Proven unbounded (2026-10-19): tasks `prove`
+   (WIDTH 8) and `prove32` (WIDTH 32, the width `tempo_sys` uses), DEPTH 4,
+   k-induction, 1-inductive, with seven asserted invariants relating the
+   two-token ordering scoreboard to the storage (tail = head + level, which
+   slot holds which token); 18/18 covers at each width; the `bmc` task
+   (depth 20) is kept. The proof runs on the flip-flop form of the storage
+   array that `memory_map` produces; that step is cross-checked only by a
+   bounded miter (depth 26, `fifo_memmap_eq.sby`). `fifo_full_early`,
+   `fifo_pop_empty`, `fifo_no_rescue` and five planted ordering faults fail
+   the proof; `fifo_tail_nowrap` passes (equivalent for DEPTH 4).
 4. **Arbiter**: host never waits more than STEAL+1 cycles; core never loses
    a granted request; mutual exclusion (unbounded).
 5. **SPI slave**: given a byte-level SPI protocol assumption, the parser
    never issues a memory write with a partial word; `WRITE_MEM` writes
-   the exact bytes in order (bounded).
+   the exact bytes in order (bounded). Not written yet.
 6. **Watcher**: an edge while enabled always results in `pending` with
-   `evt_time` equal to the cycle of the edge (unbounded).
+   `evt_time` equal to the cycle of the edge (unbounded). Not written yet
+   (`formal/tio/watcher.sby` is planned).
 7. **ISA checks (riscv-formal style)** (`tempo_core`, `formal/isa/`): a
    trace interface (TFI, `ifdef TEMPO_FORMAL`) reports every retired
    instruction; `tempo_isa_spec.v` restates ISA.md sections 3-4 for the
@@ -100,9 +149,18 @@ with and without it gives the same result as the evidence of 2026-10-02.
    consistency, r0, order, HALT/`illegal`; covers make each instruction
    class retire. `equiv.ys` proves the traced core equivalent to the
    production core.
-8. **Fixed cost and isolation** (`formal/isa/cost_props.v`): the ISA.md
-   1.1 cost table holds cycle-exactly for a thread whatever the other
-   thread executes (bounded). Replaces the two-copy formulation of item 2.
+8. **Fixed cost** (`formal/isa/cost_props.v`): the ISA.md 1.1 cost table
+   holds cycle-exactly for a thread whatever the other thread executes:
+   with the port always granted and units never stalling, its next
+   instruction runs exactly 1 slot (2 cycles) after the previous one, 2 slots
+   after `LW`/`LB`/`SW`/`SB`. Proven unbounded (2026-10-19): `cost_pdr` (ABC
+   PDR on the unchanged `cost` wrapper, no hand-written invariant) and
+   `cost_prove` (k-induction, 13 asserted per-thread pipeline-stage
+   invariants; 30/30 covers); the `cost` task (BMC depth 26) is kept. One
+   copy of the core with the other thread unconstrained, so it is separate
+   from item 2. Not covered: a thread's first instruction, stalled units
+   (`u_done` = 0), a stolen grant (`arb.sby`'s job), `HALT` in the cost
+   environment. The five planted timing mutants fail it.
 
 ## 3. Random co-simulation (L2)
 
@@ -804,15 +862,47 @@ places (the model's docstring carries the disputes).
 RTL (a catalogue of 46: off-by-one timestamp compares, inverted watcher and
 branch conditions, swapped operands and lanes, dropped guards and flags,
 wrong reset values, a bypassed synchronizer) and runs the unit, system,
-firmware, co-simulation and formal suites against each, in a scratch copy of
+firmware, protocols (added 2026-10-19, below), co-simulation and formal
+suites against each, in a scratch copy of
 the repo. Mutants no suite kills are checked for equivalence with the
 original module by Yosys, so a survivor is either a redundant expression or
 a hole in the tests. The kill matrix and the survivors are in
 `docs/MUTATION.md`; each survivor that is not equivalent is a test to write.
 First campaign (2026-09-16): 44 of 45 non-equivalent mutants killed; unit
-tests 93%, formal 100% of the modules they cover, firmware 29%, system 16%,
-co-simulation 16%; three unit tests and two arbiter properties were added
-to close the gaps it found; the one survivor is reset-release timing.
+tests 93%, formal 100% of the modules they cover, firmware (`test_firmware`
+alone, 11 tests) 29%, system 16%, co-simulation 16%; three unit tests and
+two arbiter properties were added to close the gaps it found; the one
+survivor is reset-release timing.
+
+The `protocols` suite (2026-10-19) runs the twelve protocol firmware modules
+against their peer models (`test_fw_ws2812`, `test_fw_eth`,
+`test_fw_jtag_swd`, `test_fw_ps2`, `test_fw_can`, `test_fw_usb`,
+`test_fw_onewire`, `test_fw_i2c`, `test_fw_spi`, `test_fw_uart`,
+`test_fw_bridge`, `test_fw_lin`; shortest first under Icarus, the first
+module that fails kills the mutant), so the 29% above is that of one 11-test
+module, not of the firmware's whole reach. The RTL is the same as in the
+2026-09-16 run (only `src/config.json` and `src/pdn_cfg.tcl` changed since),
+so the column was added to the same results (`--suites protocols --merge
+--no-equiv`; 46 mutants, 10 at a time on the Mac mini; no wall-clock timeout
+and no harness error; a survivor runs all twelve modules, 3,536 to 4,230 s).
+**33 of the 45 non-equivalent mutants are killed (73%)**, against 29% for
+`test_firmware`, and every mutant `test_firmware` kills is killed too (first
+module to fail: `test_fw_eth` for 13 mutants, `test_fw_ws2812` 9,
+`test_fw_usb` 3, `test_fw_can`, `test_fw_jtag_swd` and `test_fw_spi` 2 each,
+`test_fw_i2c` and `test_fw_bridge` 1 each). **17 of them no other simulation
+suite kills** (only the unit tests or the formal properties did before): all
+four CRC mutants (the 10BASE-T FCS), five serializer mutants (10BASE-T, USB,
+the SPI target, JTAG/SWD), `tio_int_stale` (USB), `tio_sync_short` (I2C),
+`fifo_full_early` and `sys_h2c_ovf_never` (WS2812), `fifo_no_rescue` (CAN),
+`sys_popnb_flag_inv` (10BASE-T), `sys_waitsigc_noclear` (the bridge) and
+`core_sra_as_srl` (10BASE-T). The 12 survivors are classes the firmware
+cannot see by construction: formal-only (`core_to_on_all`,
+`core_r0_written`), flags no protocol program reads (`tio_late_never`,
+`tio_overrun_on_level`), host activity during a run (seven mutants:
+`fifo_pop_empty`, the three arbiter mutants, `sys_irq_no_c2h`,
+`host_pc1_default`, `host_ctrl_swap`) and the reset-synchronizer bypass
+`top_rst_unsynced`. The "any suite" rate stays at 44 of 45 (98%): the
+protocol suites add a second, independent detection, not a new one.
 
 At scale (`lanes/mutation.py`, 2026-09-18): the same catalogue against the
 lane-parallel co-simulation (section 3). Each mutant is synthesized to its
@@ -868,7 +958,7 @@ repository and CI publishes no coverage report. What exists instead:
 
 * Mutation testing of the RTL (section 4b, `test/mutation/campaign.py`,
   `docs/MUTATION.md`): it measures how well the unit, system, firmware,
-  co-simulation and formal suites detect planted faults, which is the
+  protocols, co-simulation and formal suites detect planted faults, which is the
   question a coverage model would only approximate.
 * Stimulus coverage on the ISS side, `test/cosim/coverage.py` (section 3):
   for a seed range, which mnemonics the random programs contain and retire

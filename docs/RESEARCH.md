@@ -73,7 +73,7 @@ Effort is in agent-hours on the current infrastructure; area is against the
 
 ### 2b. Verification (the judges' stated emphasis)
 
-1. **Formal ISA checking in the riscv-formal style.** *Done 2026-09-16: `formal/isa/` (TFI trace, spec model, BMC-30 checks, covers, fixed-cost/isolation check, equivalence proof, 10 planted bugs caught).* Add a trace interface
+1. **Formal ISA checking in the riscv-formal style.** *Done 2026-09-16: `formal/isa/` (TFI trace, spec model, BMC-30 checks, covers, fixed-cost check, equivalence proof, 10 planted bugs caught).* Add a trace interface
    to the core (one retire channel: order, instruction word, PC before and
    after, rs/rt values read, rd written, memory address/data/mask, TIME),
    write one bounded check per instruction against the ISA.md semantics,
@@ -86,7 +86,7 @@ Effort is in agent-hours on the current infrastructure; area is against the
    per-instruction expectations. Effort: 2-3 agent days; the payoff is a
    custom-ISA core with machine-checked instruction semantics, which is rare
    in this space.
-2. **Mutation testing of the regression.** *Done 2026-09-16: `test/mutation/campaign.py`, `docs/MUTATION.md` (46 faults, 98% killed, 5 gaps closed).* Inject representative RTL faults
+2. **Mutation testing of the regression.** *Done 2026-09-16: `test/mutation/campaign.py`, `docs/MUTATION.md` (46 faults, 98% killed, 5 gaps closed; suite `protocols`, the twelve protocol modules against their peer models, added 2026-10-19: 73% killed against `test_firmware`'s 29%).* Inject representative RTL faults
    (off-by-one in a timestamp compare, swapped thread select, stuck FIFO
    pointer) and record the kill rate of unit, system, firmware and co-sim
    suites; publish the catalogue (as in
@@ -102,10 +102,20 @@ Effort is in agent-hours on the current infrastructure; area is against the
    [Hardcaml paper](https://arxiv.org/html/2312.15035v1)). Two independent
    implementations proven equal is a stronger verification artefact than a
    port alone, and it speaks the judges' language.
-4. **Finish the unbounded proofs**: FIFO ordering and timed-output exactness
-   are BMC-only today; the missing pieces are invariants for k-induction,
-   plus a thread-isolation property (thread 1's activity cannot change
-   thread 0's timing) which is TEMPO's central architectural claim.
+4. **Finish the unbounded proofs.** *Done 2026-10-19 (`formal/README.md`):
+   FIFO ordering (DEPTH 4 at WIDTH 8 and 32) and timed-output exactness
+   (inside the environment the proof states) are proven unbounded by
+   k-induction with asserted invariants, fixed instruction cost is proven
+   unbounded (with the memory port always granted and the units never
+   stalling; a thread's first instruction, stalled units and stolen grants
+   are not covered), and so is core-level thread isolation.* FIFO ordering and
+   timed-output exactness were BMC-only (depth 20 and 40); the missing pieces
+   were invariants for k-induction, plus a thread-isolation property (thread
+   1's activity cannot change thread 0's timing) which is TEMPO's central
+   architectural claim. The isolation proof is core-level: thread 0's PC,
+   registers and what it drives to the SRAM and the units do not depend on
+   thread 1, and the reverse, given identical SRAM and unit answers; shared
+   SRAM contents and the shared units are outside it.
 5. **AI-assisted verification, documented as such.** The post says the
    organisers expect it; the record of this project already contains the
    evidence: eight parallel agents writing spec-first tests, an independent

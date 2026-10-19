@@ -169,7 +169,20 @@ python3 scripts/sim_equiv/compare.py sequence /tmp/on /tmp/spi
 `sim_build` directory of the default run. `test_firmware` must be recorded with
 `COCOTB_RANDOM_SEED=12345` on every one of these runs (as CI's `parity` job
 does): its UART RX test draws jitter from cocotb's seeded random, so unseeded
-runs differ from each other. The other firmware modules are deterministic.
+runs differ from each other. The other firmware modules are deterministic
+(`test_fw_ws2812` takes its random words from `random.Random(7)` and
+`random.Random(11)`).
+
+`test_fw_ws2812_time_wrap` deposits the TIME register, so it runs on Icarus RTL
+only and Verilator skips it. Steps 1 and 3 record the whole module (10 tests);
+for step 2 record the Icarus side with the other nine tests selected, so that
+both recordings hold the same tests:
+
+```bash
+make -C test NO_DUMP=yes REC=yes REC_PREFIX=/tmp/on9 COCOTB_TEST_MODULES=test_fw_ws2812 \
+  COCOTB_TESTCASE=test_fw_ws2812_reference,test_fw_ws2812_stream,test_fw_ws2812_limits,test_fw_ws2812_words,test_fw_ws2812_restart,test_fw_ws2812_host_traffic,test_fw_ws2812_overflow,test_fw_ws2812_neighbour,test_fw_ws2812_legacy_build
+python3 scripts/sim_equiv/compare.py sampled /tmp/on9 /tmp/vlt     # /tmp/vlt as in step 2
+```
 
 At gate level (Icarus only) the shortcut check is `exact`, recorded one test per
 run with its own `REC_PREFIX`:
@@ -180,7 +193,11 @@ make -C test GATES=yes NO_DUMP=yes REC=yes REC_PREFIX=/tmp/gl_off COCOTB_TEST_MO
 python3 scripts/sim_equiv/compare.py exact /tmp/gl_on /tmp/gl_off
 ```
 
-The modules recorded this way on 2026-10-19 and their results are in
+`test_fw_ws2812` was recorded at gate level as the whole module in one run per
+setting (its 9 tests; `time_wrap` is skipped there), without `COCOTB_TESTCASE`.
+
+The modules recorded this way on 2026-10-19 (eight, `test_fw_ws2812` among
+them) and their results are in
 docs/spec/VERIFICATION.md ("Simulators and equivalence"); a `test_fw_uart`
 SPI-load run took 2,318 s on the Mac mini.
 
@@ -335,6 +352,27 @@ import tempo_tb, tempo_tb.models.uart, tempo_tb.models.spi, tempo_tb.models.i2c
 import test_system, enc_min
 "
 ```
+
+## Running the mutation campaign
+
+`python3 test/mutation/campaign.py` plants one RTL fault at a time in a scratch
+copy of the repo and records which suites kill it (`unit`, `system`, `firmware`,
+`protocols`, `cosim`, `formal`); the matrix is `docs/MUTATION.md`, the verdicts
+`test/mutation/results.json` (docs/spec/VERIFICATION.md section 4b). One suite
+can be added to the existing results without re-running the others; the other
+suites' verdicts stay the earlier run's, so do this only when the RTL has not
+changed (the `protocols` column was added on 2026-10-19 this way):
+
+```bash
+python3 test/mutation/campaign.py --suites protocols --merge --no-equiv --jobs 10
+```
+
+`--no-equiv` keeps the earlier Yosys equivalence verdicts. `protocols` runs the
+twelve protocol modules of "Firmware modules" above under Icarus
+(`NO_DUMP=yes`), shortest first, and the first module that fails kills the
+mutant, so a survivor runs all twelve: about an hour under Icarus (3,536 to
+4,230 s each on the Mac mini, 10 mutants at a time). A module with no result
+after 5,400 s counts as a kill and is named in the detail.
 
 ## Layout
 

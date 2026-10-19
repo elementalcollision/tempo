@@ -47,8 +47,9 @@ Dedicated hardware honours every timestamp to the cycle, so the CPU can be
 slow, simple and formally verifiable — and it can run ahead of the wire. That
 makes a **2-way barrel-threaded core** natural: two hardware threads alternate
 cycles, so there are no pipeline hazards, every instruction has a fixed cost,
-and two protocols (or TX and RX of one) run concurrently with zero
-interference. A full-duplex UART echo is a 50-line program with one thread per
+and two protocols (or TX and RX of one) run concurrently without
+interfering through the core (the proofs and their limits are under
+Verification below). A full-duplex UART echo is a 50-line program with one thread per
 direction.
 
 | | RP2040 PIO | TI PRU | TEMPO |
@@ -114,18 +115,24 @@ constrained-random programs. Protocol peer models (UART with ±3 % timing
 checks, SPI in all four modes, I2C controller and target models with UM10204 timing checks, clock stretching and NACK injection,
 a LIN master and bus with the LIN 2.2A timing checks)
 were written from the standards, not from the firmware. SymbiYosys proves
-the memory arbiter unboundedly and checks the FIFO ordering and the
-timed-output exactness contract to depth 20–40. The core carries a
-riscv-formal-style trace interface (`ifdef TEMPO_FORMAL`): every retired
-instruction is checked against a spec model written from ISA.md (operands,
-result, next PC, memory, HALT, illegal; PC chaining; register consistency)
-to depth 30, the ISA cost table is proven cycle-exact whatever the other
-thread runs, the traced core is proven equivalent to the production core,
-and ten planted bugs are all caught. A mutation campaign then planted 46
-representative faults across every module and ran all suites against each:
+the memory arbiter, the FIFO ordering and the timed-output exactness
+contract unboundedly (the last inside a stated environment). The core
+carries a riscv-formal-style trace interface (`ifdef TEMPO_FORMAL`): every
+retired instruction is checked against a spec model written from ISA.md
+(operands, result, next PC, memory, HALT, illegal; PC chaining; register
+consistency) to depth 30; the ISA cost table is proven cycle-exact whatever
+the other thread runs (for every instruction after a thread's first, with the
+memory port always granted and the units never stalling) and each thread's PC, registers and requests to the SRAM and
+the units are proven independent of the other thread, both unboundedly (the
+second at core level: shared SRAM contents and the shared units are outside
+it); the traced core is proven equivalent to the production core, and ten
+planted bugs are all caught. A mutation campaign then planted 46
+representative faults across 13 of the 14 RTL modules (all but `tempo_top`)
+and ran all suites against each:
 44 of the 45 non-equivalent mutants are killed (unit tests alone 93%, the
-formal properties 100% of the modules they cover, firmware 29%, system 16%,
-co-simulation 16%); it found and closed three test gaps and two gaps in the
+formal properties 100% of the modules they cover, the twelve protocol
+firmware modules against their peer models 73%, `test_firmware` alone 29%,
+system 16%, co-simulation 16%); it found and closed three test gaps and two gaps in the
 arbiter proof, and its one survivor is the reset synchronizer's release
 timing, which only static timing can see.
 
@@ -266,7 +273,7 @@ make -C test COCOTB_TEST_MODULES=cosim.test_cosim        # ISS-vs-RTL co-simulat
 python -m lanes.run --seeds 1-10000 --lanes 4096         # lane-parallel ISS-vs-netlist co-simulation, at scale
 (cd formal/isa && sby -f isa.sby bmc cover cost)         # formal ISA checks (OSS CAD Suite)
 yosys -q formal/isa/equiv.ys && python3 formal/isa/mutants.py   # equivalence proof, planted bugs
-python3 test/mutation/campaign.py                        # mutation campaign (all suites, ~90 min)
+python3 test/mutation/campaign.py                        # mutation campaign (all suites; `protocols` alone takes 3,536-4,230 s per surviving mutant, `--suites` selects)
 python -m tools.tempo.asm fw/examples/blink.s -o build/blink.bin
 python -m tools.tempo.iss build/blink.bin --pin-log      # exact pad edge log
 git clone -b ihp-sg13cmos5l https://github.com/TinyTapeout/tt-support-tools tt   # once: TT's tools (tt/ is gitignored)

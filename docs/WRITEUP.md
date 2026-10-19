@@ -52,7 +52,8 @@ Dedicated hardware honours each timestamp to the cycle, so the CPU can be slow a
 simple (and so formally checkable) and can run ahead of the wire. That in turn makes
 a two-way barrel thread schedule natural: the threads alternate cycles, there are no
 pipeline hazards, every instruction has a fixed cost, and two protocols (or the two
-directions of one) run concurrently without interfering. The ISA was frozen as v0.1
+directions of one) run concurrently without interfering through the core (the proofs
+and their limits are in section 4). The ISA was frozen as v0.1
 on 2026-09-15. v0.1.1 and v0.1.2 (also 2026-09-15, before the RTL froze) fixed the opcode
 encoding and added the broadcast forms `OUTPB`/`OUTTB`; v0.1.3 (2026-09-25) and v0.1.4
 (2026-10-15) only write down behaviour the RTL always had
@@ -171,7 +172,7 @@ In the RTL columns the per-push CI configuration runs these same modules under V
 commit after the signoff tag. The UART, bridge and LIN modules were run under Verilator 5.052 on the
 laptop with the CI command before they were added (11/11, 10/10, 7/7). The SPI, I2C, UART, bridge and LIN
 modules, `test_firmware` and `test_fw_eth` also passed every test under Verilator 5.052 on the laptop in the
-2026-10-19 equivalence re-record (section 4); `test_fw_ws2812` ran under Verilator 5.052 as 9 pass and 1 skip.
+2026-10-19 equivalence re-record (section 4), as did `test_fw_ws2812` (9 pass and 1 skip).
 
 ## 4. How it was verified
 
@@ -188,17 +189,17 @@ Verification is layered so that no layer is the only evidence for anything impor
 | Toolchain | assembler, disassembler, simulator, host library | 1324 tests; all 25 examples assemble (a CI step assembles every `fw/examples/*.s`) |
 | ISS-vs-RTL co-simulation | independent cycle-accurate simulator vs. RTL on constrained-random two-thread programs, every pad edge compared | 280 seeds on the final tree, 296/296 two-thread seeds, 272 seeds with all 35,434 pad edges identical |
 | Lane-parallel co-simulation (`lanes/`) | the same comparison against the gate-level netlist at scale, on CPU (numpy) or Apple GPU (one generated Metal kernel) | 1,200,000 programs: identical compared state on the generic, `v0.3-signoff` and RETRACE-extracted netlists, all matching the ISS; multi-million-seed sweeps beyond that with every mismatch classified |
-| Formal (SymbiYosys) | arbiter proven unboundedly (k-induction); FIFO ordering BMC depth 20; timed-output exactness BMC depth 40; riscv-formal-style per-instruction checks against a spec model written from ISA.md, BMC depth 30 with 21/21 covers; cycle-exact instruction cost whatever the other thread runs, depth 26; the traced core proven equivalent to the production core by Yosys | 10/10 planted ISA bugs caught |
-| Mutation testing | 46 faults planted one at a time across all 14 modules, every suite run on each ([`MUTATION.md`](MUTATION.md)) | **44 of 45 non-equivalent mutants killed (98 %)**; by suite: unit 93 %, formal 100 % of the 18 it covers, firmware 29 %, system 16 %, co-simulation 16 %; the campaign exposed 3 test gaps and 2 gaps in the arbiter proof, all closed; 1 accepted survivor (reset-release timing, an STA matter); 1 mutant proven equivalent by Yosys. At scale the lane co-simulation kills 33 of the 45 mutants that change the netlist |
+| Formal (SymbiYosys) | arbiter proven unboundedly (k-induction); since 2026-10-19 also unbounded (k-induction): the FIFO (depth 4, widths 8 and 32; level, full/empty and two-token ordering; 18/18 covers) and timed-output exactness (an `OUTT`/`OUTTB` accepted before its deadline T leaves the masked pin bits unchanged through cycle T and sets them exactly from T+1, inside a fixed environment: thread 0 only, one pin write, no `TIME` restart or thread reset, inputs low; the "unchanged" clause is stated through cycle T with a ghost flag, because the literal signed-difference formula is false 2^31 cycles after T; 12/12 covers), the bounded runs (BMC depth 20 and 40) kept; riscv-formal-style per-instruction checks against a spec model written from ISA.md, BMC depth 30 with 21/21 covers; cycle-exact instruction cost whatever the other thread runs, unbounded (k-induction and ABC PDR, the BMC depth-26 run kept) with the memory port always granted and the units never stalling (a thread's first instruction, stalled units and a grant taken by the host are outside it); core-level thread isolation, unbounded for both threads: in two copies of the core the observed thread's PC, registers, flags and everything it drives to the SRAM and the units are identical whatever the other thread does, given the same SRAM and unit answers in both copies (shared SRAM contents and the shared units are outside it); the traced core proven equivalent to the production core by Yosys | 10/10 planted ISA bugs caught; the FIFO proof rejects 3 campaign mutants and 5 order faults, the timed-output proof 2 campaign mutants, the cost proofs 5 timing mutants and the isolation proofs 5 cross-thread leak mutants ([`../formal/README.md`](../formal/README.md), which also records the limits) |
+| Mutation testing | 46 faults planted one at a time across 13 of the 14 RTL modules (all but `tempo_top`), every suite run on each ([`MUTATION.md`](MUTATION.md)) | **44 of 45 non-equivalent mutants killed (98 %)**; by suite: unit 93 %, formal 100 % of the 18 it covers, protocols 73 % (33 of 45: the twelve protocol firmware modules against their peer models, added on 2026-10-19 to the 2026-09-16 results, same RTL), firmware 29 % (`test_firmware` alone), system 16 %, co-simulation 16 %; the protocols suite kills 17 mutants that no other simulation suite kills (all four CRC mutants among them), and its 12 survivors are formal-only (2), flags no protocol program reads (2), host activity during a run (7) and the reset synchronizer (1), so the any-suite rate is unchanged; the campaign exposed 3 test gaps and 2 gaps in the arbiter proof, all closed; 1 accepted survivor (reset-release timing, an STA matter); 1 mutant proven equivalent by Yosys. At scale the lane co-simulation kills 33 of the 45 mutants that change the netlist |
 | Firmware mutation | planted text faults in the 2026-10 firmware, each required to fail its check while the unmutated text passes | SPI: all 34 caught (`test_spi_target_iss.py`); I2C: 28 + 22 + 11, all killed (`test_i2c_target_iss.py`, `test_i2c_master_iss.py`; the 28 and 22 per `80204d4`, the 11 are the mutants of the rate-change fixes and of the remembered rate's power-on value); 10BASE-T receive: 7 killed (`b63cf39`); UART at any baud rate: all 35 killed (`test_uart_baud_iss.py`); UART-to-I2C bridge: all 52 killed (`test_bridge_iss.py`); LIN responder: all 53 killed, none called equivalent (`test_lin_iss.py`); WS2812 driver: all 85 killed, each by its designated check, and 4 further text changes that are equivalent to the shipped file survive every check, as the test asserts (`test_ws2812_iss.py`) |
 | Stuck-at faults | 4,096 stuck-at faults on random gate outputs of the `v0.3-signoff` netlist, 256 programs per fault | 76.4 % detected (in the earlier generic-netlist run the undetected faults sat mostly in the host port, whose read path no lane compares, and in the serializers) |
 | Gate level | routed `v0.3-signoff` netlist (with SRAM model) | 6/6 system tests, 11/11 firmware tests (`test_firmware`, run again on 2026-10-19 with the 2026-10 SPI and I2C controller firmware), and the stretch suites in section 3. On 2026-10-19 the October modules were run at gate level on the same netlist (byte-identical to `tt_submission/` and so to the tag run's; Icarus 13, each test its own job except `test_fw_ws2812`, which ran as one module): `test_fw_spi` 7/7, `test_fw_i2c` 5/5, `test_fw_uart` 11/11, `test_fw_bridge` 10/10, `test_fw_lin` 7/7, `test_fw_ws2812` 9 pass and 1 skip, and `test_fw_eth` 8/8 again on its clock-recovery firmware. The host driver against the RTL (`test_rp2040_host_rtl`) is not run at gate level. Yosys proves the netlist equivalent to the earlier sprint-6h signoff netlist (3,046 of 3,046 compare points) |
 | Independent LVS | RETRACE, an extractor written separately from LibreLane's Magic/Netgen, on the signoff GDS | clean, and 6 faults planted in a copy of the GDS are each caught where planted; Netgen LVS also clean; Tiny Tapeout precheck 9/9 |
-| Icarus/Verilator parity | per-push CI runs the firmware suites under Verilator (about 6x faster) | a `parity` job records both simulators on `test_firmware` and requires the same inputs and the same output hash at every clock edge; the harness shortcuts (`make SHORTCUTS=no` restores the slow path) and the backdoor program load (`make SPI_LOAD=yes` loads every image over SPI) were each compared against the slow path ([`spec/VERIFICATION.md`](spec/VERIFICATION.md) header). The recorded comparison covers the eight modules that existed on 2026-10-02 and the five October modules (`test_fw_spi`, `test_fw_i2c`, `test_fw_uart`, `test_fw_bridge`, `test_fw_lin`), with `test_firmware` and `test_fw_eth` re-recorded on 2026-10-19 on their current firmware; `test_fw_ws2812` and `test_rp2040_host_rtl` are not in it. On 2026-10-19 the seven re-recorded modules passed every test in every run and gave: shortcuts on and off sampled-equivalent with byte-identical output logs, 7/7; Icarus and Verilator 5.052 sampled-equivalent, 7/7; backdoor and SPI load the same sequence of output states, 7/7, with some gaps changing length (308 of 1,145 in `test_fw_uart`, which boots once per sweep point, and 7 of 8,845 in `test_firmware`); at gate level `test_fw_eth` byte-identical with and without the shortcuts for all 8 tests |
+| Icarus/Verilator parity | per-push CI runs the firmware suites under Verilator (about 6x faster) | a `parity` job records both simulators on `test_firmware` and requires the same inputs and the same output hash at every clock edge; the harness shortcuts (`make SHORTCUTS=no` restores the slow path) and the backdoor program load (`make SPI_LOAD=yes` loads every image over SPI) were each compared against the slow path ([`spec/VERIFICATION.md`](spec/VERIFICATION.md) header). The recorded comparison covers fourteen modules: the eight that existed on 2026-10-02, the five October modules (`test_fw_spi`, `test_fw_i2c`, `test_fw_uart`, `test_fw_bridge`, `test_fw_lin`) and `test_fw_ws2812`, with `test_firmware` and `test_fw_eth` re-recorded on 2026-10-19 on their current firmware and `test_fw_ws2812` recorded for the first time that day; only `test_rp2040_host_rtl` is not in it. On 2026-10-19 the eight re-recorded modules passed every test in every run and gave: shortcuts on and off sampled-equivalent with byte-identical output logs, 8/8; Icarus and Verilator 5.052 sampled-equivalent, 8/8; backdoor and SPI load the same sequence of output states, 8/8, with some gaps changing length (308 of 1,145 in `test_fw_uart`, which boots once per sweep point, 7 of 8,845 in `test_firmware` and 25 of 6,941 in `test_fw_ws2812`); at gate level `test_fw_eth` (8 tests) and `test_fw_ws2812` (9 tests) byte-identical with and without the shortcuts, the exact check, with the same final output hash for `test_fw_ws2812`. `test_fw_ws2812_time_wrap` deposits the TIME register, which only the Icarus RTL can do: Verilator and the gate level skip it, so the Icarus-versus-Verilator comparison of `test_fw_ws2812` is over its other nine tests (the shortcuts comparison on Icarus includes it) |
 
 **Coverage that exists.** We report what is measured: mutation kill rates (above), the
 stuck-at figure (76.4 % of a 4,096-fault sample, not of all gates), formal cover
-goals (21/21 for the ISA checks), and instruction coverage of the random programs (the
+goals (21/21 for the ISA checks, 18/18 for the FIFO at each width, 12/12 for timed output, 30/30 for cost and 7/7 for each isolation job), and instruction coverage of the random programs (the
 generated programs retire every mnemonic of the ISA, with both outcomes of every branch,
 wait and non-blocking FIFO op; ISS-side report, `test/cosim/coverage.py`).
 [`spec/VERIFICATION.md`](spec/VERIFICATION.md) section 5 describes functional coverage
@@ -237,8 +238,10 @@ cycle by cycle and withdrawn, because it was a firmware bug (`SSTOP` clears `tx_
   link integrity. The hardware has no clock-recovery block; it has a writable period.
 * **One CRC engine, five protocols.** The same programmable unit does the USB CRC5 and CRC16,
   the Ethernet CRC-32 FCS, the CAN CRC-15, the 1-Wire CRC-8/MAXIM and SWD's parity bit.
-* **Deterministic two-thread interleave.** Instruction cost is fixed and checked cycle-exact
-  (bounded model checking, depth 26) whatever the other thread executes. Used in `uart_echo.s` (RX on one thread, TX
+* **Deterministic two-thread interleave.** Instruction cost is fixed and proven cycle-exact for
+  every run length (k-induction and ABC PDR; the bounded run to depth 26 is kept) whatever the other thread
+  executes, with the memory port granted and the units not stalling (a thread's first instruction,
+  stalled units and a grant taken by the host are outside the proof). Used in `uart_echo.s` (RX on one thread, TX
   on the other), `can_node.s` (bit engine and frame builder), `eth10_rx.s` (link state
   machine and frame receive), the trigger test and `uart_i2c_bridge.s`, which runs a UART on one
   thread and an I2C controller on the other. The SPI target and the I2C EEPROM target each
@@ -253,7 +256,12 @@ cycle by cycle and withdrawn, because it was a firmware bug (`SSTOP` clears `tx_
 * **Two protocols, two threads, no interference.** In `uart_i2c_bridge.s` the I2C pad minima
   (UM10204 Table 11 at 100 and 400 kHz) and the UART TX bit grid (within 1 clock of the ideal) are the
   same with both UART directions at line rate and the bus busy as with the other side idle, which
-  is what fixed instruction cost and alternating thread slots promise.
+  is what fixed instruction cost and alternating thread slots promise. The core's side of that is
+  proven, unbounded, for both threads: in two copies of the core the observed thread's PC, registers,
+  flags and everything it drives to the SRAM and the units are identical whatever the other thread
+  runs. The proof is core-level: it gives both copies the same SRAM and unit answers, so shared SRAM
+  contents (thread 1's stores changing what thread 0 reads) and the shared units are outside it, and
+  the pad-level result above is a test of the bridge, not a proof.
 * **An I2C target that never stretches.** `i2c_target.s` answers a 24C02-style address,
   page write, random and sequential read, and ACK polling at 100 and 400 kHz on one thread
   without ever holding SCL low. It is built from the edge watcher and timed outputs alone, and
@@ -272,13 +280,25 @@ cycle by cycle and withdrawn, because it was a firmware bug (`SSTOP` clears `tx_
   not been done.
 * **Rate limits that come from the hardware.** SPI to clk/6 (controller) and clk/8 (target),
   not the clk/4 goal; JTAG TCK >= 5 cycles; SWD >= 24; I2C 1 MHz is timing only.
-* **Weak spots in verification.** Alone, the firmware, system and co-simulation suites kill only
-  29 %, 16 % and 16 % of the planted RTL faults, so the unit tests and the formal properties carry
-  most of that evidence; the stuck-at figure is 76.4 % on a sample; the co-simulation does not yet
+* **Weak spots in verification.** Alone, `test_firmware`, the system tests and the co-simulation kill
+  only 29 %, 16 % and 16 % of the planted RTL faults; the twelve protocol firmware modules together
+  kill 73 % (33 of 45, 2026-10-19), 17 of them that no other simulation suite kills, but they leave 12
+  survivors in classes firmware cannot see by construction (two that only the formal properties catch,
+  flags no protocol program reads, host activity during a run, the reset-synchronizer bypass), so the
+  unit tests and the formal properties still carry that evidence; the stuck-at figure is 76.4 % on a sample; the co-simulation does not yet
   exercise host activity during a run (so the blocking FIFO operations never actually block there;
   the FIFO-echo firmware test covers that); functional coverage is not implemented; at gate level
   `test_fw_onewire` runs 3 of its 10 tests, the two 10BASE-T clock-recovery tests skip their 1518-byte
   frames, `test_fw_ws2812_time_wrap` is skipped and `test_rp2040_host_rtl` is not run.
+* **Scope of the formal proofs.** Unbounded means inside the stated environment. Timed output:
+  thread 0, one pin write, no `TIME` restart or thread reset (the host can do both), inputs low.
+  Cost: memory port always granted, units never stalling, nothing said of a thread's first
+  instruction. Isolation: core-level, with the same SRAM and unit answers given to both copies of the
+  core, so shared SRAM contents and the shared units are outside it. FIFO: depth 4. The k-induction
+  jobs for the FIFO, timed output, cost and isolation read the RTL through Yosys `expose` (`src/` is
+  untouched, and `expose_equiv.ys` proves the exposed module equal to the plain one), but that check
+  leaves out the `memory_map` step, which has its own cross-check only for the FIFO (a bounded miter,
+  depth 26). The edge watcher has no formal property: `tio/watcher.sby` is planned and not written.
 * **Known protocol gaps** are listed per row in section 3 (300 baud on the ISS only, no LIN master,
   no bus clear in the bridge, USB false-SYNC cases, no CAN fault confinement,
   standard-speed 1-Wire only).
@@ -308,8 +328,12 @@ Other suites follow the same pattern: `test_fw_usb`, `test_fw_eth`, `test_fw_jta
 `test_fw_bridge`, `test_fw_lin`, `test_fw_ws2812` (module names for
 `COCOTB_TEST_MODULES`), and `cosim.test_cosim` for the ISS-vs-RTL comparison. The formal checks
 are `(cd formal/isa && sby -f isa.sby bmc cover cost)` and `yosys -q formal/isa/equiv.ys`
-(OSS CAD Suite). Long runs: the mutation campaign (`python3 test/mutation/campaign.py`) takes about
-90 minutes, the peer-model sweep with the on-demand cases 65 to 67 minutes per quarter with four shards at once on the Mac mini (2026-10-18), and hardening
+(OSS CAD Suite); the unbounded proofs are `(cd formal/fifo && sby -f fifo.sby prove prove32)`,
+`(cd formal/tio && sby -f outt_exact.sby prove)` and `(cd formal/isa && sby -f isa.sby cost_prove cost_pdr iso_prove iso_pdr iso1_pdr)`
+(seconds each, except `cost_pdr` and the `iso*_pdr` jobs at 0.5 to 3 minutes; `formal/README.md` lists the rest). Long runs: the mutation
+campaign (`python3 test/mutation/campaign.py`) took about 90 minutes with its first five suites (the `protocols` suite is added to
+the results with `--suites protocols --merge --no-equiv`, 10 mutants at a time on the Mac mini, a surviving mutant running
+all twelve modules for 3,536 to 4,230 s), the peer-model sweep with the on-demand cases 65 to 67 minutes per quarter with four shards at once on the Mac mini (2026-10-18), and hardening
 (`./tt/tt_tool.py --harden --ihp`, Docker) about two hours. Run gate-level tests with `GATES=yes`
 (see `test/README.md` for the extra flags the stretch suites need). The simulator and harness equivalence of
 section 4 is re-recorded with `make REC=yes`, adding `SHORTCUTS=no` for the harness without its shortcuts or
