@@ -41,7 +41,9 @@ every simulation suite passed with the bug in place.
   is a 0.007% baud error, inside any UART's tolerance and the peer model's
   ±3%; only the serializer unit tests, which check the fractional accumulator
   exactly, see it. That is the right outcome: the models test protocol
-  conformance, the unit tests test the contract.
+  conformance, the unit tests test the contract. (Since 2026-10-19 the
+  `protocols` suite kills it too: `test_fw_eth`'s clock recovery trims the
+  fractional period, 0x4FF/0x500/0x501, and loses frames without it.)
 * **Co-simulation coverage.** Six random programs of 60 instructions catch
   half of the core mutants; `core_sra_as_srl` (needs a negative operand),
   `core_lb_lane_swap` (needs a byte load from lane 1) and `core_halt_no_code`
@@ -50,3 +52,45 @@ every simulation suite passed with the bug in place.
 * **Equivalent mutant.** `fifo_tail_nowrap` drops the tail-pointer wrap; for
   the instantiated depth of 4 the 2-bit pointer wraps by itself, and Yosys
   proves the module equivalent. Not a gap.
+
+## The protocols suite (2026-10-19)
+
+The `firmware` column is `test_firmware` alone (11 tests). The `protocols`
+column runs the twelve protocol modules against their peer models, shortest
+first under Icarus, and stops at the first module that fails (`test_fw_ws2812`,
+`test_fw_eth`, `test_fw_jtag_swd`, `test_fw_ps2`, `test_fw_can`, `test_fw_usb`,
+`test_fw_onewire`, `test_fw_i2c`, `test_fw_spi`, `test_fw_uart`,
+`test_fw_bridge`, `test_fw_lin`); the detail column of `results.json` names the
+module that killed each mutant. The RTL is the same as in the 2026-09-16 run
+(only `src/config.json` and `src/pdn_cfg.tcl` changed since), so the column was
+added to the same results with `--suites protocols --merge --no-equiv`
+(46 mutants, 10 at a time, on the Mac mini; no wall-clock timeout and no
+harness error; a survivor runs all twelve modules, 3,536 to 4,230 s).
+
+* **33 of the 45 non-equivalent mutants killed (73%)**, against 29% for
+  `test_firmware`; every mutant `test_firmware` kills, the protocol suites kill
+  too. The first module to fail: `test_fw_eth` 13, `test_fw_ws2812` 9,
+  `test_fw_usb` 3, `test_fw_can`, `test_fw_jtag_swd` and `test_fw_spi` 2 each,
+  `test_fw_i2c` and `test_fw_bridge` 1 each (a count of the first failure,
+  not of every module that would fail).
+* **17 mutants that no other simulation suite kills** (only the unit tests or
+  the formal properties did before): all four CRC mutants (`crc_fb_no_input`,
+  `crc_shift_right`, `crc_width_off`, `crcblk_refin_t0`: the 10BASE-T FCS),
+  five serializer mutants (`ser_frac_dropped`, `ser_half_quarter`: 10BASE-T;
+  `ser_nrzi_inverted`: USB; `ser_lead_polarity`: the SPI target;
+  `serblk_unit1_lost`: JTAG/SWD), `tio_int_stale` (USB), `tio_sync_short`
+  (I2C), `fifo_full_early` and `sys_h2c_ovf_never` (WS2812: its H2C overflow
+  test), `fifo_no_rescue` (CAN), `sys_popnb_flag_inv` (10BASE-T),
+  `sys_waitsigc_noclear` (the bridge) and `core_sra_as_srl` (10BASE-T). The
+  co-simulation's three core misses are all killed here (`core_sra_as_srl`
+  and `core_lb_lane_swap` by `test_fw_eth`, `core_halt_no_code` by
+  `test_fw_ws2812`, whose HALT 1 the tests read back).
+* **12 survivors**, the classes the firmware cannot see by construction:
+  `core_to_on_all` and `core_r0_written` (formal only, above); `tio_late_never`
+  and `tio_overrun_on_level` (flags no protocol program reads); host activity
+  during a run (`fifo_pop_empty`, `arb_steal_never`, `arb_steal_early`,
+  `arb_rvalid_on_write`, `sys_irq_no_c2h`, `host_pc1_default`,
+  `host_ctrl_swap`); and the reset-synchronizer bypass `top_rst_unsynced`.
+  The "any suite" rate is unchanged at 98% (44 of 45): the protocol suites
+  add a second, independent detection, not a new one.
+

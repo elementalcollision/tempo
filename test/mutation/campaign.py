@@ -11,6 +11,10 @@ the selected suites against it and records which suites kill it:
     unit      the module's cocotb unit tests (test/unit/<module>)
     system    the system tests through the SPI host port (test_system)
     firmware  fw/examples vs. the protocol peer models (test_firmware)
+    protocols the protocol firmware modules vs. their peer models (USB,
+              10BASE-T, JTAG/SWD, PS/2, 1-Wire, CAN, SPI, I2C, UART, the
+              bridge, LIN, WS2812), shortest first, stopping at the first
+              module that fails
     cosim     ISS-vs-RTL co-simulation (COSIM_SEEDS random programs)
     formal    the SymbiYosys job that covers the module (formal/)
 
@@ -22,6 +26,8 @@ Run from the repo root (needs the venv, Icarus and, for `formal`, sby):
     python3 test/mutation/campaign.py                  # everything, 4 in parallel
     python3 test/mutation/campaign.py --only tio_ --suites unit,formal
     python3 test/mutation/campaign.py --list
+    python3 test/mutation/campaign.py --suites protocols --merge --no-equiv --jobs 10
+                                  # one suite added to the existing results
 Writes docs/MUTATION.md and test/mutation/results.json.
 """
 from __future__ import annotations
@@ -179,7 +185,13 @@ CATALOGUE: list[Mutant] = [
            "wire rst = ~rst_n;   // assert immediately, release synchronously", None, None),
 ]
 
-SUITES = ("unit", "system", "firmware", "cosim", "formal")
+SUITES = ("unit", "system", "firmware", "protocols", "cosim", "formal")
+
+# The protocols suite, roughly shortest first (Icarus wall time), so that a mutant one of the
+# short modules kills does not pay for the long ones; the first module that fails decides.
+PROTOCOL_MODULES = ("test_fw_ws2812", "test_fw_eth", "test_fw_jtag_swd", "test_fw_ps2", "test_fw_can", "test_fw_usb",
+                    "test_fw_onewire", "test_fw_i2c", "test_fw_spi", "test_fw_uart", "test_fw_bridge", "test_fw_lin")
+PROTOCOL_TIMEOUT = 5400   # s per module; test_fw_lin takes about 1,800 s under Icarus on a loaded Mac mini
 EXCLUDE = ["--exclude", ".git", "--exclude", ".venv", "--exclude", "runs", "--exclude", "tt", "--exclude", "tt_submission",
            "--exclude", "macro", "--exclude", "docs", "--exclude", "sim_build", "--exclude", "*.fst", "--exclude", "*.xml",
            "--exclude", "__pycache__", "--exclude", "syn/out", "--exclude", "build", "--exclude", "test/mutation",
@@ -256,6 +268,19 @@ def run_suite(suite: str, m: Mutant, ws: pathlib.Path, env: dict, cosim_seeds: i
     if suite == "firmware":
         rc, out = run(["make", "-C", str(ws / "test"), "COCOTB_TEST_MODULES=test_firmware"], ws, env)
         return cocotb_verdict(rc, out)
+    if suite == "protocols":
+        times = []
+        for mod in PROTOCOL_MODULES:
+            t1 = time.time()
+            rc, out = run(["make", "-C", str(ws / "test"), "NO_DUMP=yes", f"COCOTB_TEST_MODULES={mod}"], ws, env,
+                          timeout=PROTOCOL_TIMEOUT)
+            times.append(f"{mod[8:]} {time.time() - t1:.0f}s")
+            if out.endswith("TIMEOUT"):
+                return "killed", f"{mod}: no result within {PROTOCOL_TIMEOUT} s (wall-clock timeout); " + ", ".join(times)
+            verdict, detail = cocotb_verdict(rc, out)
+            if verdict != "survived":
+                return verdict, f"{mod}: {detail}; " + ", ".join(times)
+        return "survived", f"all {len(PROTOCOL_MODULES)} modules pass; " + ", ".join(times)
     if suite == "cosim":
         rc, out = run(["make", "-C", str(ws / "test"), "COCOTB_TEST_MODULES=cosim.test_cosim", f"COSIM_SEEDS={cosim_seeds}"], ws, env)
         return cocotb_verdict(rc, out)
@@ -326,7 +351,7 @@ equiv_status
     return None
 
 
-def run_mutant(m: Mutant, suites: tuple[str, ...], cosim_seeds: int, keep: bool) -> Result:
+def run_mutant(m: Mutant, suites: tuple[str, ...], cosim_seeds: int, keep: bool, equiv: bool = True) -> Result:
     t0 = time.time()
     res = Result(m.name)
     tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"mut_{m.name}_"))
@@ -350,10 +375,11 @@ def run_mutant(m: Mutant, suites: tuple[str, ...], cosim_seeds: int, keep: bool)
                 verdict, detail = "error", f"{type(e).__name__}: {e}"
             res.results[s] = verdict
             res.detail[s] = f"{detail} ({time.time() - t1:.0f}s)"
-        try:
-            res.equivalent = equivalence(m, ws, env)
-        except Exception:                               # noqa: BLE001
-            res.equivalent = None
+        if equiv:
+            try:
+                res.equivalent = equivalence(m, ws, env)
+            except Exception:                           # noqa: BLE001
+                res.equivalent = None
     finally:
         res.seconds = time.time() - t0
         if not keep:
@@ -361,13 +387,14 @@ def run_mutant(m: Mutant, suites: tuple[str, ...], cosim_seeds: int, keep: bool)
     return res
 
 
-def write_report(results: list[Result], suites: tuple[str, ...], cosim_seeds: int, out_md: pathlib.Path, out_json: pathlib.Path) -> None:
+def write_report(results: list[Result], suites: tuple[str, ...], cosim_seeds: int, out_md: pathlib.Path, out_json: pathlib.Path,
+                 header: str | None = None) -> None:
     by = {m.name: m for m in CATALOGUE}
     out_json.write_text(json.dumps([r.__dict__ for r in results], indent=1))
     sym = {"killed": "killed", "survived": "**survived**", "skipped": "n/a", "error": "error"}
-    lines = ["# Mutation testing campaign", "",
-             f"Generated by `test/mutation/campaign.py` on {time.strftime('%Y-%m-%d')} "
-             f"(suites: {', '.join(suites)}; cosim with {cosim_seeds} seeds).", "",
+    header = header or (f"Generated by `test/mutation/campaign.py` on {time.strftime('%Y-%m-%d')} "
+                        f"(suites: {', '.join(suites)}; cosim with {cosim_seeds} seeds).")
+    lines = ["# Mutation testing campaign", "", header, "",
              "Each row plants one fault in the RTL and reports which suites fail against it. "
              "\"n/a\": the suite does not cover that module. \"equivalent\": Yosys (equiv_simple + "
              "equiv_induct on the module alone) proves the mutated module equal to the original, so no "
@@ -426,6 +453,10 @@ def main() -> int:
     ap.add_argument("--json", default=str(ROOT / "test" / "mutation" / "results.json"))
     ap.add_argument("--report-only", action="store_true", help="rewrite the markdown from the JSON results")
     ap.add_argument("--equiv-only", action="store_true", help="recompute missing equivalence verdicts in the JSON, then the markdown")
+    ap.add_argument("--merge", action="store_true",
+                    help="update the existing JSON with the suites run now (other suites and the equivalence verdicts kept); "
+                         "the report then shows every suite in the JSON")
+    ap.add_argument("--no-equiv", action="store_true", help="skip the Yosys equivalence check (with --merge: keep the old verdict)")
     a = ap.parse_args()
     suites = tuple(s for s in a.suites.split(",") if s)
     if a.equiv_only:
@@ -451,7 +482,10 @@ def main() -> int:
         results = [Result(d["name"], d["results"], d["detail"], d["equivalent"], d["seconds"]) for d in data]
         order = {m.name: i for i, m in enumerate(CATALOGUE)}
         results.sort(key=lambda r: order.get(r.name, 999))
-        write_report(results, suites, a.cosim_seeds, pathlib.Path(a.out), pathlib.Path(a.json))
+        suites = tuple(s for s in SUITES if any(s in r.results for r in results))
+        prev = pathlib.Path(a.out).read_text().splitlines() if pathlib.Path(a.out).exists() else []
+        header = next((ln for ln in prev if ln.startswith("Generated by")), None)   # keep the run's own record
+        write_report(results, suites, a.cosim_seeds, pathlib.Path(a.out), pathlib.Path(a.json), header)
         print(f"report: {a.out}")
         return 0
     mutants = [m for m in CATALOGUE if not a.only or a.only in m.name]
@@ -462,15 +496,34 @@ def main() -> int:
     print(f"{len(mutants)} mutants, suites {suites}, {a.jobs} parallel", flush=True)
     results: list[Result] = []
     with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
-        futs = {ex.submit(run_mutant, m, suites, a.cosim_seeds, a.keep): m for m in mutants}
+        futs = {ex.submit(run_mutant, m, suites, a.cosim_seeds, a.keep, not a.no_equiv): m for m in mutants}
         for f in cf.as_completed(futs):
             r = f.result()
             results.append(r)
             print(f"{r.name:22s} " + " ".join(f"{s}={r.results.get(s, '-')}" for s in suites)
                   + f" equiv={r.equivalent} ({r.seconds:.0f}s)", flush=True)
     order = {m.name: i for i, m in enumerate(CATALOGUE)}
-    results.sort(key=lambda r: order[r.name])
-    write_report(results, suites, a.cosim_seeds, pathlib.Path(a.out), pathlib.Path(a.json))
+    if a.merge:
+        old = {d["name"]: d for d in json.loads(pathlib.Path(a.json).read_text())}
+        for r in results:
+            d = old.setdefault(r.name, {"name": r.name, "results": {}, "detail": {}, "equivalent": None, "seconds": 0.0})
+            d["results"].update(r.results)
+            d["detail"].update(r.detail)
+            if not a.no_equiv:
+                d["equivalent"] = r.equivalent
+            d["seconds"] = d.get("seconds", 0.0) + r.seconds
+        results = [Result(d["name"], d["results"], d["detail"], d["equivalent"], d["seconds"]) for d in old.values()]
+        added = ", ".join(f"`{s}`" for s in suites)
+        suites = tuple(s for s in SUITES if any(s in r.results for r in results))
+        # keep the first run's line and say what was added to it, and when
+        prev = pathlib.Path(a.out).read_text().splitlines() if pathlib.Path(a.out).exists() else []
+        first = next((ln for ln in prev if ln.startswith("Generated by")), "").split("; suite")[0].rstrip(".")
+        header = (f"{first}; suite {added} added on {time.strftime('%Y-%m-%d')} to the same JSON "
+                  f"(`--merge`; the other suites' verdicts are the earlier run's).") if first else None
+    else:
+        header = None
+    results.sort(key=lambda r: order.get(r.name, 999))
+    write_report(results, suites, a.cosim_seeds, pathlib.Path(a.out), pathlib.Path(a.json), header)
     print(f"report: {a.out}")
     return 0
 
