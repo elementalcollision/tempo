@@ -10,27 +10,54 @@ and the only one the gate-level flow runs on). Per-push CI runs the RTL
 firmware suites under Verilator (`make -C test SIM=verilator`, 2-state,
 about 6x faster in simulation), loading each test's image straight into the
 RTL memory array (`SpiHost(backdoor=True)`) instead of over SPI. Three
-properties keep that honest, all checked on all eight RTL modules (`test_fw_eth`
-before its clock-recovery firmware and tests, not yet re-recorded) with the
-boundary recorder in `test/tb.v` (`make REC=yes`) and
-`scripts/sim_equiv/compare.py` (test/README.md), Icarus 13 / Verilator 5.052:
+properties keep that honest, checked with the boundary recorder in
+`test/tb.v` (`make REC=yes`) and `scripts/sim_equiv/compare.py`
+(test/README.md), Icarus 13 / Verilator 5.052, on thirteen RTL modules (below):
 - Runs with and without the harness's per-cycle shortcuts (GPI clock, GPI
-  log filter, skipped no-op writes, no RTL settle wait) see the same inputs
-  at every clock edge and produce byte-identical output logs
-  (`compare.py sampled`, and the .out.log files compared byte for byte).
+  log filter, skipped no-op writes, no RTL settle wait; `make SHORTCUTS=no`
+  puts all four back) see the same inputs at every clock edge and produce
+  byte-identical output logs (`compare.py sampled`, and the .out.log files
+  compared byte for byte): 7 of 7 modules recorded on 2026-10-19.
   At gate level, where only the log filter and the skipped writes apply,
-  the recordings are byte-identical outright (`test_fw_eth`, measured before the clock-recovery firmware and to be re-run on it,
+  the recordings are byte-identical outright (`test_fw_eth` on its current
+  clock-recovery firmware, all 8 tests, one recording per test,
   `compare.py exact`).
 - A backdoor-loaded run goes through the same sequence of output states,
   MISO masked, as an SPI-loaded one (`compare.py sequence`); only the load
   gaps change length, plus, for CAN, gaps around peer frames, whose bit
   timing is anchored to `CanBusModel.start()`, which runs before the load.
+  On 2026-10-19 (`make SPI_LOAD=yes` turns the backdoor off) the gaps that
+  changed length were 7 of 8,845 (`test_firmware`, 8,846 states), 3 of 5,398
+  (`test_fw_eth`, 5,399), 132 of 8,576 (`test_fw_spi`, 8,577), 19 of 2,520
+  (`test_fw_i2c`, 2,521), 24 of 31,215 (`test_fw_bridge`, 31,216), 28 of 460
+  (`test_fw_lin`, 461) and 308 of 1,145 (`test_fw_uart`, 1,146; it boots once
+  per sweep point). SPI loading adds about 11.5 ms of simulated time per boot,
+  and `test_fw_uart_window` boots once per window point (26 ms become more
+  than 400 ms), so `test_fw_uart.py` multiplies its timeout by 4 whenever the
+  backdoor is off.
 - Verilator and Icarus see the same inputs at every clock edge and produce
-  the same output hash (`compare.py sampled`). CI re-checks this on
-  `test_firmware` in every tempo-ci run (the `parity` job). Separately it
+  the same output hash (`compare.py sampled`): 7 of 7 modules recorded on
+  2026-10-19. CI re-checks this on `test_firmware` in every tempo-ci run
+  (the `parity` job). Separately it
   runs `test_firmware` under Verilator from a seeded random power-on state
   (pass/fail), and `tempo-slow` runs the full RTL set under Icarus on
   demand (pass/fail, not compared).
+
+The recorded comparison covers the eight modules of 2026-10-02
+(`test_system`, `test_firmware`, `test_fw_usb`, `test_fw_eth`,
+`test_fw_jtag_swd`, `test_fw_ps2`, `test_fw_onewire`, `test_fw_can`) and the
+five October modules (`test_fw_spi`, `test_fw_i2c`, `test_fw_uart`,
+`test_fw_bridge`, `test_fw_lin`). On 2026-10-19 `test_firmware`, `test_fw_eth`
+(now on its clock-recovery firmware) and the five October modules were
+recorded, every test passing in every run; `test_fw_ws2812` and
+`test_rp2040_host_rtl` (a host driver that does not use the backdoor) are not
+in it. `test_firmware` is recorded with `COCOTB_RANDOM_SEED=12345`, as the
+`parity` job does: its UART RX test draws jitter from cocotb's seeded random,
+so unseeded runs differ from each other (the other six recorded modules are
+deterministic). `make SHORTCUTS=no` and `make SPI_LOAD=yes` (test/Makefile)
+change only the Python side, so the same build serves both; `SHORTCUTS=no`
+restores exactly the four shortcuts of `3d3ec56`, and `test_firmware` recorded
+with and without it gives the same result as the evidence of 2026-10-02.
 
 ## 1. Layers
 
@@ -39,7 +66,7 @@ boundary recorder in `test/tb.v` (`make REC=yes`) and
 | L0 Lint | every RTL file | `verilator --lint-only -Wall`, yosys `read_verilog` | `make lint` |
 | L1 Unit | each module in isolation | cocotb directed + constrained-random | `test/unit/<module>/` |
 | L2 Core co-sim | `tempo_core` + generic memory vs. Python ISS | random instruction streams (ALU/branch/memory subset), lock-step compare of PC, regs, memory after each retired instruction; thread-isolation check by running the same program on thread 0 with thread 1 idle vs. busy | `test/cosim/` |
-| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, SPI master peer with on-edge sampling, set-up/hold checks and CS timing (`SpiMasterPeer`), nRF24L01 register oracle, I2C slave (register model, opt-in UM10204 timing checks), scripted I2C target (NACK injection, per-bit stretching), I2C controller (`I2cMasterModel`), UM10204 timing monitor, 24C02 oracle (`eeprom24.py`), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`), UART at exact fractional bit periods (`UartMonitor(resync=True)`, `UartDriver.send_exact`), UART-to-I2C bridge references and per-command UM10204 monitors (`bridge.py`), LIN master, bus and reference slave (`lin.py`) | `test/system/` |
+| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, SPI master peer with on-edge sampling, set-up/hold checks and CS timing (`SpiMasterPeer`), nRF24L01 register oracle, I2C slave (register model, opt-in UM10204 timing checks), scripted I2C target (NACK injection, per-bit stretching), I2C controller (`I2cMasterModel`), UM10204 timing monitor, 24C02 oracle (`eeprom24.py`), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`), UART at exact fractional bit periods (`UartMonitor(resync=True)`, `UartDriver.send_exact`), UART-to-I2C bridge references and per-command UM10204 monitors (`bridge.py`), LIN master, bus and reference slave (`lin.py`), WS2812-family LED data-line receiver (`ws2812.py`) | `test/system/` |
 | L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
 | L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile); the flops are X-initialised during reset and the cell models get a 50 ps clock-to-Q (test/README.md) |
 | L5b Independent LVS | the sign-off GDS against its own DEF, netlist and LEF, with an extractor independent of LibreLane's Magic/Netgen | RETRACE (`github.com/elementalcollision/retrace`, pinned commit): placements, net partition vs DEF and vs `nl.v`, pin names and pin geometry vs LEF, electrical sanity (one driver per net; every POWER pin on one net and every GROUND pin on another), cell geometry vs the PDK, and a second (KLayout) extractor; six faults planted in a copy of the GDS (via open, mirrored cell, Metal2 bridge, swapped SRAM labels, VDD-VSS short, rail cut off from the grid) must each be reported where they were planted | `.github/workflows/lvs.yaml`, called by `gds.yaml` after the gds job; runnable by hand against an earlier run; on failure it draws the findings on the die (`lvs_where.png`); a manual run with `drill` plants the six faults and draws them |
@@ -352,7 +379,7 @@ fix of A1 (2026-09-25) the same three sweeps match on every seed:
 Independent implementations in Python, written from the protocol
 standards, not from the firmware, under `test/tempo_tb/models/`:
 `uart.py` (arbitrary baud, ±3% tolerance checks, framing errors; two opt-in modes for exact-timing proofs, 2026-10-18: `UartMonitor(resync=True)` times every frame of a gapless stream from its own start edge, and `UartDriver.send_exact` places every bit boundary at `round(t0 + k * T * scale)` with no per-bit drift, so fractional bit periods and a sender whose clock is off by a chosen fraction are exact), `spi.py`
-(all four modes, master and slave; `SpiMasterPeer`, an on-edge master peer with set-up/hold and CS-timing checks, and a `mosi_delay` option; `nrf24.py`, the nRF24L01 register oracle), `i2c.py` (slave device with registers and clock stretching, opt-in UM10204 Table 11 timing checks; I2cScriptedSlave with NACK injection; I2cMasterModel; I2cTimingMonitor; I2cBus wired-AND joiner), `eeprom24.py` (24C02 oracle), `bridge.py` (the UART-to-I2C bridge's command builders and reply parser, an exact 8N1 decoder that measures every bit edge against the ideal grid, a register-file reference for the expected replies, pad-trace window and bus-free-time helpers, and UM10204 monitors that judge each command at its own rate), `lin.py` (written from the LIN Specification Package 2.2A: master waveform generator, wired-AND bus with a transceiver's TXD and RXD delays, response decoder with the standard's timing checks, the reference slave `SlaveRef` of Figure 2.14), `usb.py` (a low-speed USB host:
+(all four modes, master and slave; `SpiMasterPeer`, an on-edge master peer with set-up/hold and CS-timing checks, and a `mosi_delay` option; `nrf24.py`, the nRF24L01 register oracle), `i2c.py` (slave device with registers and clock stretching, opt-in UM10204 Table 11 timing checks; I2cScriptedSlave with NACK injection; I2cMasterModel; I2cTimingMonitor; I2cBus wired-AND joiner), `eeprom24.py` (24C02 oracle), `bridge.py` (the UART-to-I2C bridge's command builders and reply parser, an exact 8N1 decoder that measures every bit edge against the ideal grid, a register-file reference for the expected replies, pad-trace window and bus-free-time helpers, and UM10204 monitors that judge each command at its own rate), `lin.py` (written from the LIN Specification Package 2.2A: master waveform generator, wired-AND bus with a transceiver's TXD and RXD delays, response decoder with the standard's timing checks, the reference slave `SlaveRef` of Figure 2.14), `ws2812.py` (written from fourteen third-party copies of the WS2812, WS2812B, WS2812B-V5/V6 and SK6812 datasheets, not from the firmware: a passive receiver that turns the edges on one data pin into bits, pixels, frames, datasheet-window violations and margins, with seven profiles (WS2812, WS2812B, the WS2812B table of 0.35/0.9/0.9/0.35 us, the Worldsemi March 2017 table, WS2812B-V5, WS2812B-V6, SK6812), inclusive bounds, and a reset that must be strictly longer than the printed value), `usb.py` (a low-speed USB host:
 enumeration, NAK/retry, bus-reset/keep-alive discrimination; every packet
 scheduled from the SE0-to-J transition that ended the previous one's own
 EOP, USB 2.0 7.1.18.1, at a configurable +/-0.25% bit rate and EOP width.
@@ -398,17 +425,34 @@ and at gate level (`GATES=yes`, the
 `v0.3-signoff` netlist) against `test/gate_level_netlist.v`:
 `test_fw_usb` 10/10 (the original 4 plus the robustness-round and
 post-round acceptance tests, `docs/USB_BRINGUP.md`; needs `NO_DUMP=yes`
-too, test/Makefile's own note), `test_fw_eth` 8/8 (the two clock-recovery tests skip their 1518-byte frames here by design; their 72-byte -600/+500 ppm cases, the 60-byte reject and the reference frame run), `test_fw_jtag_swd`
+too, test/Makefile's own note), `test_fw_eth` 8/8 (the two clock-recovery tests skip their 1518-byte frames here by design; their 72-byte -600/+500 ppm cases, the 60-byte reject and the reference frame run; 8/8 again on 2026-10-19 on the current clock-recovery receive firmware), `test_fw_jtag_swd`
 13/13, `test_fw_ps2` 3/3, `test_fw_onewire` 3 of 10
 (`test_fw_onewire_reset_presence`, `test_fw_onewire_search_two_devices`,
 `test_fw_onewire_convert_and_readsp` — `COCOTB_TESTCASE`, not a
 comma-separated `COCOTB_TEST_FILTER`, since cocotb 2.0.1 treats that as
 one regex), `test_fw_can` 9/9 (the PS/2, 1-Wire and CAN gate-level runs
-also need `NO_DUMP=yes`).
+also need `NO_DUMP=yes`). The October firmware was run at gate level on
+2026-10-19 on the netlist of the September runs (`test/gate_level_netlist.v`,
+sha256 `6db88c1a024d8fbbb4cc...`, identical to
+`tt_submission/tt_um_elementalcollision_tempo.v` from the `v0.3-signoff` tag
+run), each test as its own job (`COCOTB_TESTCASE`), up to 13 at once:
+`test_firmware` 11/11 with the 2026-10 `spi_master.s` and `i2c_master.s` (the
+only two of its programs that changed since 2026-09-29), `test_fw_spi` 7/7,
+`test_fw_i2c` 5/5, `test_fw_uart` 11/11, `test_fw_bridge` 10/10 and
+`test_fw_lin` 7/7; `test_fw_ws2812` was run as one whole module (265 s), not per
+test, and passed 9 of 10 (`test_fw_ws2812_time_wrap` deposits the TIME
+register, so it runs on Icarus RTL only and is skipped under Verilator and at
+gate level). The other firmware images (`usb_ls_device`,
+`eth10_tx`, `jtag_probe`, `swd_probe`, `ps2_keyboard`, `onewire_master`,
+`can_node`, `blink`, `fifo_echo`, `uart_tx_bitbang`, `uart_tx_ser`, `uart_rx`,
+`uart_echo`, `trigger`, `la`) assemble byte-identical at HEAD and at `03cf3db`
+(2026-09-29), so their September gate-level results stand.
+`test_rp2040_host_rtl` was not run at gate level, and `test_fw_onewire` is
+still 3 of 10 (not re-run).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(2969 tests total; every push runs 2104 of them (2100 run, 4 skip by design), and the 865 on-demand
-sweep cases, 287 of them SPI, 116 I2C, 102 UART, 121 bridge and 67 LIN, marked slow run with `--runslow` or the manual `tempo-slow`
+(3321 tests total; every push runs 2366 of them (2362 run, 4 skip by design), and the 955 on-demand
+sweep cases, 287 of them SPI, 116 I2C, 102 UART, 121 bridge, 67 LIN and 90 WS2812, marked slow run with `--runslow` or the manual `tempo-slow`
 workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
 regenerate-and-decode check of every precomputed USB packet record
@@ -422,7 +466,7 @@ glitch/sync_glitch/hs_fault/miss_dev_hs), each checked against a
 `FakePinBus` bus trace in isolation; IEEE 1149.1 TAP walks with
 setup/hold checks; SW-DP WAIT/FAULT/parity/RESEND behaviour with
 DPIDR-first after line reset; and the existing UART/SPI/I2C and 10BASE-T
-(Manchester/NLP/FCS) model checks, the independent-clock edge-schedule, driver and frame-builder checks in `test_eth10_model.py`, and the static firmware checks of `eth10_rx.s` thread 1 (slot budget, WAITE arm point, SPER slots, CRC-lag initialisation, and the three mutants those checks must catch) in `test_eth10_rx_static.py`.
+(Manchester/NLP/FCS) model checks, the independent-clock edge-schedule, driver and frame-builder checks in `test_eth10_model.py`, the WS2812 receiver's pinning to the printed datasheet numbers and its 59 model mutants in `test_ws2812_model.py`, and the static firmware checks of `eth10_rx.s` thread 1 (slot budget, WAITE arm point, SPER slots, CRC-lag initialisation, and the three mutants those checks must catch) in `test_eth10_rx_static.py`.
 `test/tempo_tb/tests/test_usb_robustness_iss.py` (370 tests, pure ISS, no
 simulator) is the wider robustness-round acceptance sweep the RTL/GL
 `test_fw_usb` cases above are representative samples of — see
@@ -696,6 +740,63 @@ firmware mutants are all killed and none is called equivalent. 169 checks run
 per push and 67 sweeps with `--runslow` (S1-S13).
 `test/system/test_fw_lin.py` runs it in the RTL (seven tests: reference,
 autobaud, errors, limits, idle time, wake up, host traffic).
+
+The WS2812 LED driver (`ws2812.s`, rewritten and verified 2026-10-19) was a
+30-line file that had been assembled and never run against a receiver. It drives
+WS2812B-V5, WS2812B-V6, WS2812 and SK6812 (RGB) strips from thread 0 on pin 10,
+every pulse edge a timed `SETPT`/`CLRPT`: highs of 360 and 640 ns and lows of
+920 and 640 ns on a 1,280 ns bit (781.25 kbit/s, 30.72 us per LED), and the line
+stays low for 16,000 cycles (320 us) after the last bit, so that HALT, 16,036
+(last bit 1) or 16,050 (last bit 0) cycles after the last fall, means
+"latched" for every printed reset (50, 80, 280 and 300 us). The peer model
+`ws2812.py` is written from the datasheets, not from the firmware, and judges
+every pad edge the firmware makes. `test_ws2812_model.py` (17 tests, 15 per
+push) first pins the model to the printed numbers: known-bad waveforms built
+from the datasheet figures (112 bound probes) and 59 model mutants (14
+required, 45 extra), each killed by its check. `test_ws2812_iss.py` (335 tests,
+247 per push and 88 with `--runslow`) then runs the firmware on the ISS:
+reference frames, the word format (24-bit GRB words, `0xFFFFFFFF` ends the
+frame), the exact widths, the datasheet matrix over the seven profiles, the
+latch, the first word (no deadline), the feed boundary (a later word that is in
+H2C 37 cycles before its first pulse is sent, 36 is not), the cut contract, a
+late terminator, the TIME wrap and a host silence, restart, abort, a neighbour
+thread, H2C overflow, a sustained feed, the second build and that `LATE` is
+never set by a timely run. The 85 firmware mutants are each killed by a
+designated check (11 checks, all passing on the unmutated file); 4 more text
+changes are equivalent to the shipped file and survive every check, as the
+file asserts.
+
+The default build meets every printed window of WS2812B-V5, WS2812B-V6, WS2812
+and SK6812 with at least 20 ns (one cycle) to every bound, reset included. It
+does not meet the legacy WS2812B sheets, the 0.35/0.9/0.9/0.35 table or the
+Worldsemi March 2017 table, and no single waveform meets those and V5/V6 with
+margin, so legacy parts are a second build (edit `.equ T1H, 39` and
+`.equ PER, 63`: highs of 360 and 780 ns, lows of 900 and 480 ns, a 1,260 ns
+bit), which meets WS2812, WS2812B, the 0.35/0.9/0.9/0.35 table and SK6812 and
+not V5/V6. A word that is not in H2C 37 cycles before its first pulse is not
+sent at all: that LED and every one after it are dropped, the rest of the frame
+is consumed, HALT is 1 and r5 is the number of LEDs sent, because a mis-timed
+pulse would be read as another colour or as a reset. The old file's six defects
+are fixed: a waveform outside WS2812 and V5/V6, a 60 us latch that met only the
+50 us parts, the first deadline taken before the first POP, a late host word
+that was never resynchronised (mangled pulses with HALT 0), a wedge of up to
+43 s after a host silence of about 2^31 cycles, and about 1,000 NOPs run first
+by a bare `CTRL.run` after HALT. A 30 fps strip fits 1,074 LEDs per frame
+(first rise to HALT 33.313 ms).
+`test/system/test_fw_ws2812.py` runs it in the RTL (ten tests: reference,
+stream, limits, words, restart, host traffic, overflow, neighbour, legacy
+build, time wrap; Icarus 10/10, Verilator 9 with one skip) and at gate level (9
+with one skip); it asserts the feed boundary to the cycle (sent at 37, cut at
+36), the latch figures and the datasheet windows, and the 144 pad edges of its
+reference and neighbour tests equal the ISS's. Run through the RTL module alone
+on Verilator, the 85 firmware mutants are killed except four (`done_keep_always`,
+`SPAN_126`, `SPAN_130`, `SPAN_32000`: TIME-wrap and alias-band cases that the
+ISS file covers; `time_wrap` kills `done_keep_always` and `SPAN_32000` under
+Icarus). Limits: simulation only, never driven to a real LED; the 3.3 V pad
+level against a 5 V part's input-high threshold is a board matter and is not
+modelled; SK6812 RGBW (32-bit) is not supported; the datasheets are third-party
+copies, none checked against a Worldsemi master file, and they disagree in
+places (the model's docstring carries the disputes).
 
 ## 4b. Mutation testing
 

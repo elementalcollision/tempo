@@ -89,6 +89,7 @@ Firmware written **after** the freeze, in date order:
 | 2026-10-18 | branch `open-items` | UART with a host-selected baud rate and frame format (`uart_baud.s`) | the bit period is data: the first host word goes to `SPER` as it is, so one image serves 300 baud to 1 Mbaud and six frame formats; transmitter edges exactly on the 24.8 grid, receiver exact down to 25 clocks per bit | the range is PRD G1 (300 baud to 1 Mbaud); the fixed 115200 programs were all that existed |
 | 2026-10-18 | branch `open-items` | UART-to-I2C bridge (`uart_i2c_bridge.s`) | two protocols at once, one per hardware thread, a job ring and a reply ring in SRAM; the I2C timing at the pad and the UART bit grid are the same with the other side at full load | yes, as a use case: PRD section 5 names a protocol bridge (thread 0 protocol A, thread 1 protocol B, shared memory as the buffer, "e.g. UART to I2C"); this is its first implementation |
 | 2026-10-18 | branch `open-items` | LIN 2.x responder with automatic bit-rate detection (`lin_node.s`) | a protocol none of the design documents mention; the bus rate is measured from the sync field and loaded into the serializers' 24.8 period as `32 x (t5 - t1)`, the wake-up pulse is two timed writes | no |
+| 2026-10-19 | branch `verify/gl-oct-ws2812` | WS2812 driver rewritten (`ws2812.s`) | every pulse edge a timed `SETPT`/`CLRPT`, widths and latch inside the printed windows of WS2812B-V5/V6, WS2812 and SK6812 (RGB) with at least 20 ns to each bound; a host word that arrives late is not sent (HALT 1) instead of sent as a mis-timed pulse; the first version (2026-09-15) had six defects, among them a waveform outside the WS2812 and V5/V6 windows and a 60 us latch that met only the 50 us parts | yes, S3 (the first version; the rewrite adds no protocol) |
 
 (`8f9c00d`, 2026-10-15, only clarifies ISA.md: `SIN` does not write the `TO` flag.)
 
@@ -98,14 +99,14 @@ stretch goals S1 and S2, and lists JTAG/SWD, PS/2, WS2812, 1-Wire and CAN as str
 goal S3 (section 1 of the PRD calls JTAG, SWD, PS/2 and CAN "also interesting"). So the
 hardware was designed knowing that list: the differential serializer mode, Manchester
 coding, the programmable CRC, open-drain pin control and the watcher exist because those
-protocols were on the horizon. WS2812 was written before the freeze (2026-09-15), as were
+protocols were on the horizon. WS2812 was written before the freeze (2026-09-15, and rewritten on 2026-10-19, last row of the table), as were
 the trigger and logic-analyser demos (2026-09-16). What the post-freeze table shows is that
 none of the listed protocols needed a hardware change once the freeze came, and the last
 rows show things that were **not** on that list: tracking another device's clock in
 software, two named third-party devices (an nRF24L01-style register device and a 24C02-style
-EEPROM), an I2C target role, reworks of the SPI and I2C firmware, and, on 2026-10-18, a LIN
+EEPROM), an I2C target role, reworks of the SPI, I2C and WS2812 firmware, and, on 2026-10-18, a LIN
 responder that measures an unknown bit rate from the bus. (The UART-to-I2C bridge of the same
-date was anticipated: it is the PRD's own section-5 use case.) The 2026-10-18 rows name the branch they were written on rather than a commit (they were committed after this page; `git log --oneline -- fw/examples/lin_node.s` gives the hash).
+date was anticipated: it is the PRD's own section-5 use case.) The 2026-10-18 and 2026-10-19 rows name the branch they were written on rather than a commit (they were committed after this page; `git log --oneline -- fw/examples/lin_node.s` and `-- fw/examples/ws2812.s` give the hashes).
 Where the hardware did limit us it is recorded too: the PRD goal of SPI at clk/4 is not met for
 read data, because the SCK-to-MISO path costs three cycles (a two-flop input synchroniser
 plus a registered output), so the master runs full duplex to clk/6 and the target to clk/8
@@ -138,7 +139,7 @@ CRC engine.
 | 1-Wire master | standard speed; reset and presence timed by the watcher | thread 0; CRC-8/MAXIM on the CRC unit | `onewire_master.s` |
 | CAN 2.0A node | 500 kbit/s default; 250 and 125 kbit/s as build-time profiles | thread 0 bit engine, thread 1 frame builder; CRC-15 on the CRC unit | `can_node.s` |
 | LIN 2.x responder (slave node) | any bus bit time from 2400 to 52500 clocks (20.83 kbit/s .. 952 bit/s) learned from the sync field; response bit time within 0.02 % of the master's; classic and enhanced checksums; publish and subscribe; wake up | thread 0; SER0 response, SER1 byte receiver and readback; thread 1 free | `lin_node.s` |
-| WS2812 driver | 800 kHz pulse train | thread 0, one pin, timed writes | `ws2812.s` |
+| WS2812 driver | 781.25 kbit/s (1,280 ns bit, highs of 360 and 640 ns), 30.72 us per LED, 24-bit GRB; the printed windows of WS2812B-V5, WS2812B-V6, WS2812 and SK6812 (RGB) met with at least 20 ns to every bound; the legacy WS2812B sheets need a second build (two `.equ` lines); 320 us latch | thread 0, DIN on pin 10, every edge a timed `SETPT`/`CLRPT`; no serializer, thread 1 unused | `ws2812.s` |
 | Protocol-aware trigger / glitch scheduler | places a pulse a chosen number of cycles after a matched UART byte sequence | edge watcher plus timed output | `trigger.s` |
 | Two-channel timestamped logic analyser | every edge with a 20 ns timestamp and a 24-pin snapshot, streamed over SPI | edge watcher plus SRAM rings | `la.s` (decoders in `tools/tempo/la.py`) |
 
@@ -148,28 +149,29 @@ cocotb tests unless stated.
 
 | Protocol | RTL test module (Icarus) | Simulator-free ISS tests | Gate level (`v0.3-signoff` netlist) | Gaps, stated honestly |
 |---|---|---|---|---|
-| UART | `test_firmware`, 4 UART tests of its 11, vs. `UartMonitor`/`UartDriver` (+/-3 % timing checks); `test_fw_uart`, 11 tests of `uart_baud.s` at 9600 baud to 1 Mbaud and six formats, vs. the same peers in their exact-timing modes (1-clock edge tolerance, no per-bit drift) | `test_uart_models.py`; `test_uart_baud_iss.py` (188 per push, 102 on demand; 35 planted faults, all caught) | `test_firmware` yes; `test_fw_uart` not run | the fixed-rate programs are tested at 115200 only; `uart_baud.s` is tested on the RTL from 9600 baud and at 300 baud on the ISS only; the senders are ideal Python senders with a chosen clock error, not a real UART; the gapless floors (25 clocks per bit, 37 with parity) rise to 33 and 45 for the frame after a parity error or a dropped frame |
-| UART-to-I2C bridge | `test_fw_bridge`, 10 tests, both protocols on the pads in every test, vs. a host `UartDriver`, an exact 8N1 decoder on the bridge's TX pad, a register target with UM10204 monitors that judge each command at its own rate (and a rate-aware monitor at every repeated START between the two rates), and a register-file reference | `test_bridge_iss.py` (89 per push, 121 on demand; 52 planted faults, all caught) | not run | no bus clear (a target left holding SDA low by an abandoned byte is not freed); UART at 115200 only; the I2C side has the electrical limits of `i2c_master.s` |
-| LIN 2.x responder | `test_fw_lin`, 7 tests, vs. a LIN master, wired-AND bus with a transceiver's delays and a reference slave written from LIN 2.2A | `test_lin_model.py` (35, against the standard's tables), `test_lin_iss.py` (169 per push, 67 on demand; 53 planted faults, all caught) | not run | not in the PRD; slave node only (no master, sporadic or event-triggered frames, sleep state machine or diagnostic transport); a faster step beyond +18 % needs 100 ms of idle bus; ideal digital pins, no transceiver electrical model |
-| SPI controller | `test_firmware` (all four modes, period 200) and `test_fw_spi` (7 tests shared with the target and register device; RTL checks periods 6, 8, 12, 24, 44, 100) | `test_spi_target_iss.py` (includes 3 planted-fault checks on `spi_master.s`) | measured with the original `spi_master.s`; the rewrite has not been run at gate level | clk/4 not reached for read data (hardware path, above) |
-| SPI target, register device | `test_fw_spi` (7), vs. a master peer with set-up/hold and CS timing checks and an nRF24L01 register oracle | same file; 34 planted firmware faults all caught (21 target, 10 register device, 3 controller) | not run | not run at gate level; first Verilator run is in CI |
-| I2C controller | `test_firmware` (1 test) and `test_fw_i2c` (5 tests with the target), vs. a UM10204 timing monitor | `test_i2c_master_iss.py`, `test_i2c_model.py` | measured with the first `i2c_master.s`; the 2026-10 rewrite has not been run at gate level | 1 MHz is digital timing only: rise time, 50 ns spike filter and sink current are not modelled |
-| I2C target | `test_fw_i2c`, vs. a 24C02 oracle (`eeprom24.py`) and the timing monitor | `test_i2c_target_iss.py` | not run | 100 and 400 kHz only: 1 MHz (Fm+) is not supported, and the target reports it instead of failing silently |
+| UART | `test_firmware`, 4 UART tests of its 11, vs. `UartMonitor`/`UartDriver` (+/-3 % timing checks); `test_fw_uart`, 11 tests of `uart_baud.s` at 9600 baud to 1 Mbaud and six formats, vs. the same peers in their exact-timing modes (1-clock edge tolerance, no per-bit drift) | `test_uart_models.py`; `test_uart_baud_iss.py` (188 per push, 102 on demand; 35 planted faults, all caught) | `test_firmware` yes; `test_fw_uart` 11/11 | the fixed-rate programs are tested at 115200 only; `uart_baud.s` is tested on the RTL from 9600 baud and at 300 baud on the ISS only; the senders are ideal Python senders with a chosen clock error, not a real UART; the gapless floors (25 clocks per bit, 37 with parity) rise to 33 and 45 for the frame after a parity error or a dropped frame |
+| UART-to-I2C bridge | `test_fw_bridge`, 10 tests, both protocols on the pads in every test, vs. a host `UartDriver`, an exact 8N1 decoder on the bridge's TX pad, a register target with UM10204 monitors that judge each command at its own rate (and a rate-aware monitor at every repeated START between the two rates), and a register-file reference | `test_bridge_iss.py` (89 per push, 121 on demand; 52 planted faults, all caught) | 10/10 | no bus clear (a target left holding SDA low by an abandoned byte is not freed); UART at 115200 only; the I2C side has the electrical limits of `i2c_master.s` |
+| LIN 2.x responder | `test_fw_lin`, 7 tests, vs. a LIN master, wired-AND bus with a transceiver's delays and a reference slave written from LIN 2.2A | `test_lin_model.py` (35, against the standard's tables), `test_lin_iss.py` (169 per push, 67 on demand; 53 planted faults, all caught) | 7/7 | not in the PRD; slave node only (no master, sporadic or event-triggered frames, sleep state machine or diagnostic transport); a faster step beyond +18 % needs 100 ms of idle bus; ideal digital pins, no transceiver electrical model |
+| SPI controller | `test_firmware` (all four modes, period 200) and `test_fw_spi` (7 tests shared with the target and register device; RTL checks periods 6, 8, 12, 24, 44, 100) | `test_spi_target_iss.py` (includes 3 planted-fault checks on `spi_master.s`) | `test_fw_spi` 7/7 and `test_firmware` 11/11, both with the 2026-10 `spi_master.s` | clk/4 not reached for read data (hardware path, above) |
+| SPI target, register device | `test_fw_spi` (7), vs. a master peer with set-up/hold and CS timing checks and an nRF24L01 register oracle | same file; 34 planted firmware faults all caught (21 target, 10 register device, 3 controller) | 7/7 (`test_fw_spi`) | register device SCK limit 1.56 MHz (modes 0/2) and 0.96 MHz (modes 1/3); the nRF24L01 side is a Python oracle, not a real chip |
+| I2C controller | `test_firmware` (1 test) and `test_fw_i2c` (5 tests with the target), vs. a UM10204 timing monitor | `test_i2c_master_iss.py`, `test_i2c_model.py` | `test_fw_i2c` 5/5 and `test_firmware` 11/11, both with the 2026-10 `i2c_master.s` | 1 MHz is digital timing only: rise time, 50 ns spike filter and sink current are not modelled |
+| I2C target | `test_fw_i2c`, vs. a 24C02 oracle (`eeprom24.py`) and the timing monitor | `test_i2c_target_iss.py` | 5/5 (`test_fw_i2c`) | 100 and 400 kHz only: 1 MHz (Fm+) is not supported, and the target reports it instead of failing silently |
 | USB low-speed | `test_fw_usb`, 10 tests, vs. a Python USB host (`usb.py`, `ImpairedHost`) | 370-case robustness sweep (`test_usb_robustness_iss.py`) | 10/10 | host model only (no real host, hub or cable); transmit packets are NRZI-encoded, bit-stuffed and CRC'd off-chip by `usb_pktgen.py` because the responses are fixed at build time, while receive-side CRC, NRZI decode and destuffing run on chip; a K-shaped line disturbance repeated at a fixed phase before every packet can stop a control transfer completing ([`USB_BRINGUP.md`](USB_BRINGUP.md)) |
 | 10BASE-T | `test_fw_eth`, 8 tests (transmit; link integrity; frame receive; clock recovery; runt and corrupt-FCS rejects) | `test_eth10_rx_iss.py`; static checks of the assembled receive image in `test_eth10_rx_static.py` | 8/8 (the 1518-byte clock-recovery frames are skipped at gate level by design) | 10 Mb/s Manchester is a 20 MHz edge rate, at the edge of what the PRD expects of the pads; Python monitor only |
 | JTAG, SWD | `test_fw_jtag_swd`, 13 tests, vs. a JTAG TAP chain and an ADIv5 SW-DP model | `test_jtag_model.py`, `test_swd_model.py` | 13/13 | models only; SWD at period 24 is the smallest value measured free of late writes |
 | PS/2 | `test_fw_ps2`, 3 tests, vs. a keyboard-controller model | `test_ps2_iss.py` (19 cases) | 3/3 | an inhibit in the last 18 cycles before the 11th clock fall is not told apart from an abort; a real PC needs 5 V open-drain level shifting |
 | 1-Wire | `test_fw_onewire`, 10 tests, vs. DS18B20 and ROM-only device models that log any master timing violation | `test_onewire_iss.py` (133 cases) | 3 of 10 tests | standard speed only; slow in simulation; 5 firmware defects were found by these tests and fixed (`STATUS.md` item 6) |
 | CAN 2.0A | `test_fw_can`, 9 tests, vs. a CAN node and bus model (stuff, form and CRC faults injected) | `test_can_iss.py` (10 cases) | 9/9 | standard frames only; no fault confinement (an unacknowledged frame is retried forever); needs an external transceiver; at an opposite-sign +/-1.1 % oscillator corner the peer model occasionally mis-samples and a retransmission recovers it |
-| WS2812 | none | none | none | **assembled only: the repo has no behavioural test for it**; treat it as an unverified bonus |
+| WS2812 | `test_fw_ws2812`, 10 tests, vs. a passive datasheet receiver (`ws2812.py`, seven part profiles, written from the datasheets and not from the firmware): reference frames, word format, latch time, the feed boundary to the cycle (a word 37 cycles ahead of its pulse is sent, 36 is cut), late words, restart and abort, a neighbour thread, H2C overflow, the second build; `time_wrap` deposits the TIME register and runs on Icarus RTL only | `test_ws2812_model.py` (17: 15 per push, 2 on demand; 112 bound probes, 59 planted model faults, all caught); `test_ws2812_iss.py` (335: 247 per push, 88 on demand; 85 planted firmware faults, all caught) | 9 pass, 1 skipped by design (`time_wrap`) | simulation only, never driven to real LEDs; the datasheets are third-party copies that disagree in places, none checked against a Worldsemi master; the default build does not meet the legacy WS2812B sheets or the 0.35/0.9 table, a second build does but then fails V5/V6, and neither meets the Worldsemi Mar-2017 table; SK6812 RGBW (32 bits) is not supported; a later word in H2C less than 37 cycles before its first pulse is not sent (HALT 1; the first word has no deadline); a 5 V part's input threshold against the 3.3 V pad is a board matter, not modelled |
 | Trigger, logic analyser | `test_firmware` (trigger over 6 trials with a noise thread running; 2 logic-analyser tests) | `tools/tempo/tests/test_la.py` | yes | the analyser is two channels |
 
 In the RTL columns the per-push CI configuration runs these same modules under Verilator
 (`.github/workflows/tempo-ci.yaml`, jobs `rtl (firmware)`, `rtl (onewire)`, `rtl (spi)`,
-`rtl (i2c)`, `rtl (uart)`, `rtl (bridge)`, `rtl (lin)`); this page does not assert a CI result for any
-commit after the signoff tag. For the SPI and I2C modules, [`STATUS.md`](STATUS.md) records that CI is
-their first Verilator run; the UART, bridge and LIN modules were also run under Verilator 5.052 on the
-laptop with the CI command before they were added (11/11, 10/10, 7/7).
+`rtl (i2c)`, `rtl (uart)`, `rtl (bridge)`, `rtl (lin)`, `rtl (ws2812)`); this page does not assert a CI result for any
+commit after the signoff tag. The UART, bridge and LIN modules were run under Verilator 5.052 on the
+laptop with the CI command before they were added (11/11, 10/10, 7/7). The SPI, I2C, UART, bridge and LIN
+modules, `test_firmware` and `test_fw_eth` also passed every test under Verilator 5.052 on the laptop in the
+2026-10-19 equivalence re-record (section 4); `test_fw_ws2812` ran under Verilator 5.052 as 9 pass and 1 skip.
 
 ## 4. How it was verified
 
@@ -181,18 +183,18 @@ Verification is layered so that no layer is the only evidence for anything impor
 | Lint, synthesis | Verilator `-Wall` over the full hierarchy; Yosys | clean (`STATUS.md`) |
 | Unit tests | each block in isolation, cocotb on Icarus | 168/168: core 23, timed I/O 46, serializer 27, FIFO 8, CRC 12, sys 19, host 33 |
 | System tests | full chip through the SPI host port | 6/6 |
-| Firmware vs. peer models | the real firmware binaries on the real RTL against Python models of the other end | 104 tests across 12 modules (11 + 10 + 8 + 13 + 3 + 10 + 9 + 7 + 5 + 11 + 10 + 7) |
-| Peer-model self-tests | the models themselves, no simulator, including negative tests | 2969 tests: 2104 per push, 865 on demand (2867 pass; 98 are strict expected-failure rows pinning the replaced SPI master; 4 cases skip by design) |
+| Firmware vs. peer models | the real firmware binaries on the real RTL against Python models of the other end | 114 tests across 13 modules (11 + 10 + 8 + 13 + 3 + 10 + 9 + 7 + 5 + 11 + 10 + 7 + 10) |
+| Peer-model self-tests | the models themselves, no simulator, including negative tests | 3321 tests: 2366 per push, 955 on demand (3219 pass, derived from the 2026-10-18 count and the WS2812 tests' own runs, not one whole-suite run; 98 are strict expected-failure rows pinning the replaced SPI master; 4 cases skip by design) |
 | Toolchain | assembler, disassembler, simulator, host library | 1324 tests; all 25 examples assemble (a CI step assembles every `fw/examples/*.s`) |
 | ISS-vs-RTL co-simulation | independent cycle-accurate simulator vs. RTL on constrained-random two-thread programs, every pad edge compared | 280 seeds on the final tree, 296/296 two-thread seeds, 272 seeds with all 35,434 pad edges identical |
 | Lane-parallel co-simulation (`lanes/`) | the same comparison against the gate-level netlist at scale, on CPU (numpy) or Apple GPU (one generated Metal kernel) | 1,200,000 programs: identical compared state on the generic, `v0.3-signoff` and RETRACE-extracted netlists, all matching the ISS; multi-million-seed sweeps beyond that with every mismatch classified |
 | Formal (SymbiYosys) | arbiter proven unboundedly (k-induction); FIFO ordering BMC depth 20; timed-output exactness BMC depth 40; riscv-formal-style per-instruction checks against a spec model written from ISA.md, BMC depth 30 with 21/21 covers; cycle-exact instruction cost whatever the other thread runs, depth 26; the traced core proven equivalent to the production core by Yosys | 10/10 planted ISA bugs caught |
 | Mutation testing | 46 faults planted one at a time across all 14 modules, every suite run on each ([`MUTATION.md`](MUTATION.md)) | **44 of 45 non-equivalent mutants killed (98 %)**; by suite: unit 93 %, formal 100 % of the 18 it covers, firmware 29 %, system 16 %, co-simulation 16 %; the campaign exposed 3 test gaps and 2 gaps in the arbiter proof, all closed; 1 accepted survivor (reset-release timing, an STA matter); 1 mutant proven equivalent by Yosys. At scale the lane co-simulation kills 33 of the 45 mutants that change the netlist |
-| Firmware mutation | planted text faults in the 2026-10 firmware, each required to fail its check while the unmutated text passes | SPI: all 34 caught (`test_spi_target_iss.py`); I2C: 28 + 22 + 11, all killed (`test_i2c_target_iss.py`, `test_i2c_master_iss.py`; the 28 and 22 per `80204d4`, the 11 are the mutants of the rate-change fixes and of the remembered rate's power-on value); 10BASE-T receive: 7 killed (`b63cf39`); UART at any baud rate: all 35 killed (`test_uart_baud_iss.py`); UART-to-I2C bridge: all 52 killed (`test_bridge_iss.py`); LIN responder: all 53 killed, none called equivalent (`test_lin_iss.py`) |
+| Firmware mutation | planted text faults in the 2026-10 firmware, each required to fail its check while the unmutated text passes | SPI: all 34 caught (`test_spi_target_iss.py`); I2C: 28 + 22 + 11, all killed (`test_i2c_target_iss.py`, `test_i2c_master_iss.py`; the 28 and 22 per `80204d4`, the 11 are the mutants of the rate-change fixes and of the remembered rate's power-on value); 10BASE-T receive: 7 killed (`b63cf39`); UART at any baud rate: all 35 killed (`test_uart_baud_iss.py`); UART-to-I2C bridge: all 52 killed (`test_bridge_iss.py`); LIN responder: all 53 killed, none called equivalent (`test_lin_iss.py`); WS2812 driver: all 85 killed, each by its designated check, and 4 further text changes that are equivalent to the shipped file survive every check, as the test asserts (`test_ws2812_iss.py`) |
 | Stuck-at faults | 4,096 stuck-at faults on random gate outputs of the `v0.3-signoff` netlist, 256 programs per fault | 76.4 % detected (in the earlier generic-netlist run the undetected faults sat mostly in the host port, whose read path no lane compares, and in the serializers) |
-| Gate level | routed `v0.3-signoff` netlist (with SRAM model) | 6/6 system tests, 11/11 firmware tests (measured before the 2026-10 SPI and I2C rewrites; the UART, bridge and LIN modules have not been run at gate level), and the stretch suites in section 3; Yosys proves the netlist equivalent to the earlier sprint-6h signoff netlist (3,046 of 3,046 compare points) |
+| Gate level | routed `v0.3-signoff` netlist (with SRAM model) | 6/6 system tests, 11/11 firmware tests (`test_firmware`, run again on 2026-10-19 with the 2026-10 SPI and I2C controller firmware), and the stretch suites in section 3. On 2026-10-19 the October modules were run at gate level on the same netlist (byte-identical to `tt_submission/` and so to the tag run's; Icarus 13, each test its own job except `test_fw_ws2812`, which ran as one module): `test_fw_spi` 7/7, `test_fw_i2c` 5/5, `test_fw_uart` 11/11, `test_fw_bridge` 10/10, `test_fw_lin` 7/7, `test_fw_ws2812` 9 pass and 1 skip, and `test_fw_eth` 8/8 again on its clock-recovery firmware. The host driver against the RTL (`test_rp2040_host_rtl`) is not run at gate level. Yosys proves the netlist equivalent to the earlier sprint-6h signoff netlist (3,046 of 3,046 compare points) |
 | Independent LVS | RETRACE, an extractor written separately from LibreLane's Magic/Netgen, on the signoff GDS | clean, and 6 faults planted in a copy of the GDS are each caught where planted; Netgen LVS also clean; Tiny Tapeout precheck 9/9 |
-| Icarus/Verilator parity | per-push CI runs the firmware suites under Verilator (about 6x faster) | a `parity` job records both simulators on `test_firmware` and requires the same inputs and the same output hash at every clock edge; the harness shortcuts and the backdoor program load were each compared against the slow path ([`spec/VERIFICATION.md`](spec/VERIFICATION.md) header; the recorded comparison covers the eight modules that existed on 2026-10-02, and `test_fw_eth`'s record predates its clock-recovery firmware) |
+| Icarus/Verilator parity | per-push CI runs the firmware suites under Verilator (about 6x faster) | a `parity` job records both simulators on `test_firmware` and requires the same inputs and the same output hash at every clock edge; the harness shortcuts (`make SHORTCUTS=no` restores the slow path) and the backdoor program load (`make SPI_LOAD=yes` loads every image over SPI) were each compared against the slow path ([`spec/VERIFICATION.md`](spec/VERIFICATION.md) header). The recorded comparison covers the eight modules that existed on 2026-10-02 and the five October modules (`test_fw_spi`, `test_fw_i2c`, `test_fw_uart`, `test_fw_bridge`, `test_fw_lin`), with `test_firmware` and `test_fw_eth` re-recorded on 2026-10-19 on their current firmware; `test_fw_ws2812` and `test_rp2040_host_rtl` are not in it. On 2026-10-19 the seven re-recorded modules passed every test in every run and gave: shortcuts on and off sampled-equivalent with byte-identical output logs, 7/7; Icarus and Verilator 5.052 sampled-equivalent, 7/7; backdoor and SPI load the same sequence of output states, 7/7, with some gaps changing length (308 of 1,145 in `test_fw_uart`, which boots once per sweep point, and 7 of 8,845 in `test_firmware`); at gate level `test_fw_eth` byte-identical with and without the shortcuts for all 8 tests |
 
 **Coverage that exists.** We report what is measured: mutation kill rates (above), the
 stuck-at figure (76.4 % of a 4,096-fault sample, not of all gates), formal cover
@@ -206,11 +208,11 @@ collection in cocotb; that is a plan which was never implemented, so we do not c
 any RTL. Each block was implemented from its contract by a different agent than the one
 that wrote the golden model, so the instruction-set simulator and the RTL are two
 independent readings of the same spec that are then forced to agree. The protocol peer
-models (UART, SPI, I2C, USB, 10BASE-T, JTAG, SWD, PS/2, 1-Wire, CAN, LIN) were written from the
+models (UART, SPI, I2C, USB, 10BASE-T, JTAG, SWD, PS/2, 1-Wire, CAN, LIN, WS2812) were written from the
 standards (USB 2.0, IEEE 802.3 clause 14, IEEE 1149.1, ADIv5, the IBM PS/2 reference, the
-DS18B20 datasheet with Maxim AN187, ISO 11898-1, UM10204, the LIN Specification Package 2.2A), not from the firmware, and each
+DS18B20 datasheet with Maxim AN187, ISO 11898-1, UM10204, the LIN Specification Package 2.2A, and for WS2812 the WS2812, WS2812B and SK6812 datasheets as hosted by third parties), not from the firmware, and each
 has negative tests of its own (bad CRC5/CRC16, stuffing violations, a corrupted FCS, parity
-errors, out-of-spec presence pulses). The comparison pays off in the direction you would
+errors, out-of-spec presence pulses, pulses outside a datasheet window). The comparison pays off in the direction you would
 want: co-simulation and then the lane-parallel sweeps recorded 26 ISS-vs-RTL differences
 (`spec/VERIFICATION.md` section 8, entries 1-26: ISS modelling errors, one of them a spec
 inaccuracy, and one, entry 23, a reserved configuration recorded and left as it is), **none in the frozen RTL**; the later ones were each confirmed on the RTL
@@ -227,7 +229,7 @@ cycle by cycle and withdrawn, because it was a firmware bug (`SSTOP` clears `tx_
   resynchronisation and the 1-Wire presence classification all rely on the same stamp.
 * **Timed outputs.** `OUTT` lets the CPU queue pin changes ahead of the wire. The I2C
   controller's asymmetric 400 kHz clock (70 low / 55 high cycles to meet UM10204 at the pad)
-  and WS2812's 20-cycle and 40-cycle pulses are placed the same way, with no delay loops.
+  and WS2812's 18-cycle and 32-cycle pulses are placed the same way, with no delay loops.
 * **A software PLL.** The serializer period is a run-time 24.8 fixed-point register.
   `eth10_rx.s` uses it to recover the clock of an independently clocked 10BASE-T sender by
   decision-directed edge timing, trimming the period by one least-significant bit per four
@@ -261,10 +263,10 @@ cycle by cycle and withdrawn, because it was a firmware bug (`SSTOP` clears `tx_
 
 * **Simulation only.** No silicon, no FPGA bring-up claimed. Every protocol is demonstrated
   against a Python model written by this project, not against a real USB host, PC keyboard
-  controller, CAN or LIN transceiver, DS18B20, nRF24L01 or EEPROM. The models are independent of the
+  controller, CAN or LIN transceiver, DS18B20, nRF24L01, WS2812 LED or EEPROM. The models are independent of the
   firmware but are not independent of us.
 * **Electrical effects are not modelled.** Simulation sees ideal digital pins. Pad slew,
-  the Tiny Tapeout mux latency (about 10-20 ns), rise times, glitch filters, 5 V levels (PS/2),
+  the Tiny Tapeout mux latency (about 10-20 ns), rise times, glitch filters, 5 V levels (PS/2, and a WS2812 part's input threshold against the 3.3 V pad),
   CAN transceivers and USB/Ethernet termination are outside the model, and the PRD's risk table
   already flags 10 Mb/s Manchester as at the edge of pad capability. Pad characterisation has
   not been done.
@@ -274,10 +276,11 @@ cycle by cycle and withdrawn, because it was a firmware bug (`SSTOP` clears `tx_
   29 %, 16 % and 16 % of the planted RTL faults, so the unit tests and the formal properties carry
   most of that evidence; the stuck-at figure is 76.4 % on a sample; the co-simulation does not yet
   exercise host activity during a run (so the blocking FIFO operations never actually block there;
-  the FIFO-echo firmware test covers that); functional coverage is not implemented; the newest SPI, I2C,
-  UART, bridge and LIN firmware has not been run at gate level.
+  the FIFO-echo firmware test covers that); functional coverage is not implemented; at gate level
+  `test_fw_onewire` runs 3 of its 10 tests, the two 10BASE-T clock-recovery tests skip their 1518-byte
+  frames, `test_fw_ws2812_time_wrap` is skipped and `test_rp2040_host_rtl` is not run.
 * **Known protocol gaps** are listed per row in section 3 (300 baud on the ISS only, no LIN master,
-  no bus clear in the bridge, WS2812 untested, USB false-SYNC cases, no CAN fault confinement,
+  no bus clear in the bridge, USB false-SYNC cases, no CAN fault confinement,
   standard-speed 1-Wire only).
 * **Process.** The signoff, the GDS workflow and the precheck are green at `v0.3-signoff`.
   Submitting through the Tiny Tapeout portal and making the repository public (deadline
@@ -291,7 +294,7 @@ From a clean checkout (the README "Quick start" has the full list):
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh
 python -m pytest tools/tempo/tests -q                    # toolchain (1324 tests)
-python -m pytest test/tempo_tb/tests -q                  # peer-model self-tests, no simulator (2104 per push)
+python -m pytest test/tempo_tb/tests -q                  # peer-model self-tests, no simulator (2366 per push)
 make unit                                                # 168 unit tests on Icarus
 make -C test                                             # 6 system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_firmware           # UART/SPI/I2C firmware vs. peer models (11 tests)
@@ -302,13 +305,15 @@ python -m tools.tempo.iss build/blink.bin --pin-log      # exact pad edge log
 
 Other suites follow the same pattern: `test_fw_usb`, `test_fw_eth`, `test_fw_jtag_swd`,
 `test_fw_ps2`, `test_fw_onewire`, `test_fw_can`, `test_fw_spi`, `test_fw_i2c`, `test_fw_uart`,
-`test_fw_bridge`, `test_fw_lin` (module names for
+`test_fw_bridge`, `test_fw_lin`, `test_fw_ws2812` (module names for
 `COCOTB_TEST_MODULES`), and `cosim.test_cosim` for the ISS-vs-RTL comparison. The formal checks
 are `(cd formal/isa && sby -f isa.sby bmc cover cost)` and `yosys -q formal/isa/equiv.ys`
 (OSS CAD Suite). Long runs: the mutation campaign (`python3 test/mutation/campaign.py`) takes about
 90 minutes, the peer-model sweep with the on-demand cases 65 to 67 minutes per quarter with four shards at once on the Mac mini (2026-10-18), and hardening
 (`./tt/tt_tool.py --harden --ihp`, Docker) about two hours. Run gate-level tests with `GATES=yes`
-(see `test/README.md` for the extra flags the stretch suites need).
+(see `test/README.md` for the extra flags the stretch suites need). The simulator and harness equivalence of
+section 4 is re-recorded with `make REC=yes`, adding `SHORTCUTS=no` for the harness without its shortcuts or
+`SPI_LOAD=yes` to load every image over SPI, and compared with `scripts/sim_equiv/compare.py`.
 
 ## 8. How AI tools were used
 

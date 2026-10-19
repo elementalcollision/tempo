@@ -89,3 +89,9 @@ Unlisted indices read 0 and ignore writes.
 Firmware signals success with `HALT 0` and failure with `HALT n` (n ≠ 0).
 cocotb tests load a program, run, wait for `halted`, and assert
 `HALTCODE == 0`, in addition to protocol-level checks.
+
+A program may give a nonzero code a meaning of its own. `ws2812.s` halts with
+`HALT 1` for "degraded, data not sent": a host word arrived too late to be
+sent on time, so that LED and the ones after it were not sent and the rest of
+the frame was consumed; `r5` (`T0_R5`, valid after the halt) is the number of
+LEDs sent. Its tests assert `HALTCODE == 1` and `r5` for a late word.

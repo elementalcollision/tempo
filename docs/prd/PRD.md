@@ -161,14 +161,16 @@ S2. 10BASE-T Ethernet transmit (Manchester, 10 Mb/s) of a fixed UDP frame
     `test/system/test_fw_eth.py`). Receive with clock recovery (64-1518-byte
     frames from an independently clocked sender) is done in simulation: the ISS cases
     pass at +/-200 ppm on 64-1518-byte frames and at -600/+500 ppm on the
-    72-byte frame, and `test_fw_eth` passes 8/8 on RTL (Icarus; not yet run
-    under Verilator, which per-push CI uses) and 8/8 at gate level (the two clock-recovery tests skip
+    72-byte frame, and `test_fw_eth` passes 8/8 on RTL (Icarus and
+    Verilator 5.052, which per-push CI uses) and 8/8 at gate level (the two clock-recovery tests skip
     their 1518-byte frames there by design).
 S3. JTAG/SWD probe, PS/2, WS2812, 1-Wire, CAN bit timing — each as a firmware
     example with a peer model.
     **Status: done in simulation** — JTAG and SWD
     (`fw/examples/jtag_probe.s`/`swd_probe.s`,
-    `test/system/test_fw_jtag_swd.py`), WS2812 (`fw/examples/ws2812.s`),
+    `test/system/test_fw_jtag_swd.py`), WS2812 (`fw/examples/ws2812.s`,
+    `test/system/test_fw_ws2812.py` on RTL and at gate level,
+    `test/tempo_tb/tests/test_ws2812_iss.py` on the ISS),
     PS/2 as a keyboard device (`fw/examples/ps2_keyboard.s`,
     `test/system/test_fw_ps2.py`), 1-Wire as a bus master for
     DS18B20-class devices (`fw/examples/onewire_master.s`,

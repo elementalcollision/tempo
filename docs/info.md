@@ -7,7 +7,8 @@ instruction set is built for reading pins, writing pins and hitting timing
 exactly, so that UART, SPI and I2C (and, demonstrated in simulation as stretch
 goals, a low-speed USB device that enumerates against a USB host model, a
 10BASE-T Ethernet transmitter and receiver, a JTAG/SWD debug probe, a PS/2
-keyboard device, a 1-Wire bus master and a CAN 2.0A node) are implemented
+keyboard device, a 1-Wire bus master, a CAN 2.0A node and a WS2812 / SK6812
+LED driver) are implemented
 in firmware loaded after fabrication; so are a UART at any baud rate from 300
 to 1 Mbaud, a UART-to-I2C bridge and a LIN 2.x responder. The hardware only knows about pins,
 time and bits. Every result quoted here is from simulation (RTL, and for
@@ -275,6 +276,7 @@ are TEMPO pin-space (0-7 = `uio[0..7]`, 10-15 = `uo_out[2..7]`, 19-23 =
 | 1-Wire master (`onewire_master.s`) | DQ 4 (open drain) | external pull-up on DQ (value per the device datasheet; the repo gives none) |
 | CAN 2.0A (`can_node.s`) | TX 0 (push-pull, recessive 1), RX 19 | an external CAN transceiver forms the bus |
 | LIN 2.x responder (`lin_node.s`) | TXD 0 (push-pull, recessive 1), RXD 19 | an external LIN transceiver forms the bus (its 12 V side, pull-up and wake-up pin are its own). The firmware reads its own transmission back, so RXD must show the bus level including the node's own TXD |
+| WS2812 / SK6812 LED driver (`ws2812.s`) | DIN 10 | the LED strip's data input. Whether a 3.3 V pad meets a 5 V part's input-high threshold (legacy 0.7 VDD, V5 2.7 V, V6 0.55 VDD) is a board matter, not modelled |
 
 Host SPI port and IRQ (all protocols): `ui_in[0]` SCK, `ui_in[1]` CS_n,
 `ui_in[2]` MOSI, `uo_out[0]` MISO, `uo_out[1]` IRQ.

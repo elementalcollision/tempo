@@ -18,6 +18,26 @@ FIFO (2 entries per thread) absorbs the difference. Rules:
   move the cursor *backwards* past writes already queued: the timed-output
   FIFO fires in order, so an earlier time behind a later head waits
   (`i2c_master.s`'s `resync` keeps the cursor while 0 <= cursor - (TIME + margin) < 2^20 and replaces it otherwise, so a stale cursor or a TIME wrap can never schedule into the past).
+* The canonical case is the blocking `pop`, and the order matters: `pop`
+  first, `rdtime` after it. A cursor taken before the `pop` is stale by
+  however long the host took (`ws2812.s` takes its first deadline after its
+  first `pop`; an earlier version took it before and corrupted LED 0 when the
+  host pushed after starting the thread).
+* When a late edge is worse than a missing one, test a window instead of
+  re-syncing: `rdtime r2; sub r2, r3, r2; addi r2, r2, -LEAD; sltiu r2, r2,
+  SPAN` leaves 1 only if 0 <= cursor - TIME - LEAD < SPAN, both sides in one
+  compare (a late cursor is negative and one far ahead, after a TIME wrap or
+  a silence of about 2^31 cycles, is large; both are huge unsigned numbers).
+  The cursor is compared with `TIME` only as a difference, so the 32-bit wrap
+  is harmless. `ws2812.s` (LEAD 32, SPAN 128) sends no pulse at all for a
+  late word and halts with code 1, because a mis-timed pulse would be read as
+  another colour or a reset.
+* A cursor kept across a long wait gets a stale check too: `rdtime r2; sub
+  r2, r3, r2; slti r2, r2, SPAN` (signed) is 0 only when the cursor appears
+  SPAN or more cycles ahead of `TIME`, which is what a cursor left behind by
+  a silence of about 2^31 cycles looks like; `rdtime r3` replaces it then,
+  otherwise it is kept. `ws2812.s` does this before it adds its 16000-cycle
+  latch time.
 * Never queue more than two timed writes before something that blocks
   until they fire (`WAITT`, `WAITP`, `INT`), or the third write blocks the
   thread — harmless, but it makes the program's own timing depend on the

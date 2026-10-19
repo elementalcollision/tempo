@@ -55,13 +55,23 @@ logic-analyser programs), `test_fw_usb` (10), `test_fw_eth` (8),
 `test_fw_can` (9), `test_fw_spi` (7), `test_fw_i2c` (5),
 `test_fw_uart` (11: `uart_baud.s`, a UART at a host-selected baud rate and
 frame format), `test_fw_bridge` (10: `uart_i2c_bridge.s`, UART and I2C at once on
-the two threads) and `test_fw_lin` (7: `lin_node.s`, a LIN 2.x responder). Each
-one has an ISS counterpart in `test/tempo_tb/tests/` that carries the sweeps;
-the RTL module checks the same contract numbers at the boundary points. Under
-Icarus on the Mac mini (2026-10-18, `NO_DUMP=yes`, with up to ten other jobs on the machine): `test_system` 7 s,
-`test_firmware` 34 s, `test_fw_uart` 248 s, `test_fw_bridge`
-813 s, `test_fw_lin` 1,174 s (CI runs the three new ones under
-Verilator as `rtl (uart)`, `rtl (bridge)` and `rtl (lin)`).
+the two threads), `test_fw_lin` (7: `lin_node.s`, a LIN 2.x responder) and
+`test_fw_ws2812` (10: `ws2812.s`, a WS2812B-V5 / V6, WS2812 and SK6812 LED
+driver on pin 10, judged by the datasheet receiver `models/ws2812.py`; its
+TIME-wrap test deposits the TIME register, so it runs on Icarus RTL only and is
+skipped under Verilator and at gate level). Each one has an ISS counterpart in
+`test/tempo_tb/tests/` that carries the sweeps; the RTL module checks the same
+contract numbers at the boundary points. Whole modules under Icarus on the Mac
+mini (2026-10-19, default harness, with up to 13 jobs sharing the machine):
+`test_firmware` 56 s, `test_fw_eth` 46 s, `test_fw_spi` 123 s, `test_fw_i2c`
+102 s, `test_fw_uart` 383 s, `test_fw_bridge` 1,326 s, `test_fw_lin` 1,779 s
+(`test_system` was 7 s on 2026-10-18); `test_fw_ws2812` took 58 s, with no claim
+about the load on the machine. Under Verilator on the laptop (`REC=yes`):
+`test_firmware` 12 s, `test_fw_eth` 6 s, `test_fw_spi` 20 s, `test_fw_i2c` 21 s,
+`test_fw_uart` 56 s, `test_fw_bridge` 162 s, `test_fw_lin` 168 s; `test_fw_ws2812` takes 8 s under Verilator 5.052 (9 pass,
+1 skip). CI runs the four newest under Verilator as `rtl (uart)`,
+`rtl (bridge)`, `rtl (lin)` and `rtl (ws2812)`, and `tempo-slow` runs
+`test_fw_ws2812` under Icarus with the others.
 
 ### Variables
 
@@ -77,10 +87,12 @@ Verilator as `rtl (uart)`, `rtl (bridge)` and `rtl (lin)`).
 | `NO_DUMP` | unset | `yes` skips `tb.v`'s `$dumpvars` (`-DNO_DUMP`) -- needed for `test_fw_usb` at gate level, whose longer multi-control-transfer tests grow an unbounded FST (`docs/USB_BRINGUP.md`). cocotb's Icarus makefile only rebuilds `sim.vvp` when a Verilog source changes, never on `COMPILE_ARGS`, so `test/Makefile` gives each `NO_DUMP` setting its own `sim_build/{rtl,gl}{,_nodump}` directory instead of silently reusing a binary built with the other setting |
 | `REC` | unset | `yes` compiles `tb.v`'s equivalence recorder in (its own `sim_build`); see "Proving a harness or simulator change" below |
 | `REC_PREFIX` | `test/rec` | where `REC=yes` writes `<prefix>.in.log` and `<prefix>.out.log`; give parallel runs distinct absolute prefixes |
+| `SHORTCUTS` | unset | `no` runs the harness as it was before the speed-ups of `3d3ec56`: cocotb's Python clock instead of the GPI clock (`tempo_tb/clock.py`), no GPI log filter (`GPI_LOG_LEVEL` unexported), every `uio_in` write made even when unchanged (`tempo_tb/pins.py`), and the 1 ns settle wait in RTL as well as at gate level. Sets `TEMPO_TB_NO_SHORTCUTS`. Changes only the Python side, so it shares the build directory (no rebuild); it exists to re-record the equivalence evidence, see "Proving a harness or simulator change" |
+| `SPI_LOAD` | unset | `yes` makes `SpiHost(backdoor=True)` load over SPI too (sets `TEMPO_SPI_LOAD`, `tempo_tb/spi_host.py`), as the gate-level flow and `MEM=ihp` already do. Python side only, no rebuild. Loading costs about 11.5 ms of simulated time per boot, so `test_fw_uart.py` multiplies its `TIMEOUT` by 4 whenever the backdoor is off (`SPI_LOAD=yes`, `GATES=yes` or `MEM=ihp`) |
 | `VLT_SEED` | unset | `SIM=verilator` only: randomise the power-on state of every flop with this seed instead of zeroing it (`tempo_mem`'s array keeps its simulation zero-fill, `src/tempo_mem.v`) |
 | `VLT_PUBLIC` | `tb` | `SIM=verilator` only: `tb` publishes just the testbench ports and the preloaded memory array (`test/verilator.vlt`); `all` keeps cocotb's `--public-flat-rw` for code that reaches deeper into `dut.user_project` (then add `VLT_WARN=-Wno-fatal`) |
 | `VLT_ARGS`, `VLT_BUILD`, `VLT_WARN` | unset | extra Verilator arguments, C++ build arguments (e.g. `-j4`), and warning flags |
-| `GPI_LOG_LEVEL` | `INFO` | cocotb's native log level, exported by `test/Makefile`: set, it filters GPI debug messages before they reach Python (about 5-9% of an Icarus run's instructions) without changing the log |
+| `GPI_LOG_LEVEL` | `INFO` | cocotb's native log level, exported by `test/Makefile`: set, it filters GPI debug messages before they reach Python (about 5-9% of an Icarus run's instructions) without changing the log; `SHORTCUTS=no` unexports it |
 
 `test/Makefile` sets `COCOTB_TOPLEVEL=tb`, `COCOTB_TEST_MODULES=test_system`,
 and exports `PYTHONPATH` so `test/tempo_tb` and `test/system` (hence
@@ -109,11 +121,13 @@ with the core halted. The firmware modules construct `SpiHost(dut,
 backdoor=True)`, which writes the image (and `preload_mem` setup data)
 straight into `tempo_mem`'s RTL array instead and takes no simulated time;
 it switches itself off against the gate-level netlist and `MEM=ihp`, where
-only the SPI path is meaningful. `test_system` keeps the SPI path, because
-it tests the loader itself. A backdoor-loaded run starts the firmware
-earlier, so it is not cycle-identical to an SPI-loaded one; it does go
-through the same sequence of output states, MISO masked
-(`scripts/sim_equiv/compare.py sequence`).
+only the SPI path is meaningful, and under `SPI_LOAD=yes`. `test_system` keeps
+the SPI path, because it tests the loader itself. A backdoor-loaded run starts
+the firmware earlier, so it is not cycle-identical to an SPI-loaded one; it
+does go through the same sequence of output states, MISO masked
+(`scripts/sim_equiv/compare.py sequence`). SPI loading adds about 11.5 ms of
+simulated time per boot; `test_fw_uart_window` boots once per window point (26 ms
+become 464 ms), so `test_fw_uart.py` multiplies its `TIMEOUT` by 4 when the backdoor is off.
 
 ### Proving a harness or simulator change
 
@@ -132,6 +146,43 @@ python3 scripts/sim_equiv/compare.py sampled /tmp/before /tmp/after
 rising clock edge plus the same output hash (writes may move within a
 cycle), and `sequence` the same order of output states regardless of
 timing, MISO masked.
+
+The three properties of docs/spec/VERIFICATION.md ("Simulators and
+equivalence") are re-recorded per firmware module `M` (all with `REC=yes`,
+each recording under its own absolute `REC_PREFIX`):
+
+```bash
+M=test_fw_spi
+make -C test NO_DUMP=yes REC=yes REC_PREFIX=/tmp/on COCOTB_TEST_MODULES=$M     # the default harness, Icarus
+# 1. the harness's shortcuts off (SHORTCUTS=no): same inputs at every edge, byte-identical output log
+make -C test NO_DUMP=yes REC=yes REC_PREFIX=/tmp/off COCOTB_TEST_MODULES=$M SHORTCUTS=no
+python3 scripts/sim_equiv/compare.py sampled /tmp/on /tmp/off && cmp /tmp/on.out.log /tmp/off.out.log
+# 2. Icarus against Verilator
+make -C test SIM=verilator REC=yes REC_PREFIX=/tmp/vlt COCOTB_TEST_MODULES=$M
+python3 scripts/sim_equiv/compare.py sampled /tmp/on /tmp/vlt
+# 3. backdoor load against SPI load (SPI_LOAD=yes)
+make -C test NO_DUMP=yes REC=yes REC_PREFIX=/tmp/spi COCOTB_TEST_MODULES=$M SPI_LOAD=yes
+python3 scripts/sim_equiv/compare.py sequence /tmp/on /tmp/spi
+```
+
+`SHORTCUTS=no` and `SPI_LOAD=yes` change only the Python side, so they reuse the
+`sim_build` directory of the default run. `test_firmware` must be recorded with
+`COCOTB_RANDOM_SEED=12345` on every one of these runs (as CI's `parity` job
+does): its UART RX test draws jitter from cocotb's seeded random, so unseeded
+runs differ from each other. The other firmware modules are deterministic.
+
+At gate level (Icarus only) the shortcut check is `exact`, recorded one test per
+run with its own `REC_PREFIX`:
+
+```bash
+make -C test GATES=yes NO_DUMP=yes REC=yes REC_PREFIX=/tmp/gl_on COCOTB_TEST_MODULES=test_fw_eth COCOTB_TESTCASE=<test>
+make -C test GATES=yes NO_DUMP=yes REC=yes REC_PREFIX=/tmp/gl_off COCOTB_TEST_MODULES=test_fw_eth COCOTB_TESTCASE=<test> SHORTCUTS=no
+python3 scripts/sim_equiv/compare.py exact /tmp/gl_on /tmp/gl_off
+```
+
+The modules recorded this way on 2026-10-19 and their results are in
+docs/spec/VERIFICATION.md ("Simulators and equivalence"); a `test_fw_uart`
+SPI-load run took 2,318 s on the Mac mini.
 
 ### Regenerating a waveform golden file
 
@@ -163,6 +214,22 @@ bit of `uo_out` used to make an integer conversion of the whole vector fail
 and MISO read as 0. SDF back-annotation of the flow's `final/sdf/` was tried
 first and would be the better cure, but Icarus 13 aborts in `vpi_scan` on
 this netlist's SDF (even with the interconnect entries removed).
+
+The long firmware suites run at gate level one test per job
+(`COCOTB_TESTCASE=<test>`, `GATES=yes NO_DUMP=yes`), all in parallel: on
+2026-10-19, up to 13 jobs at once on the 12-core Mac mini (Icarus 13, cocotb
+2.0.1, the `v0.3-signoff` netlist). Per test: `test_fw_spi` 172 to 1,370 s,
+`test_fw_i2c` 182 to 408 s, `test_fw_uart` 172 to 7,203 s, `test_fw_bridge` 545
+to 2,810 s, `test_fw_lin` 618 to 5,254 s, `test_firmware` 9 to 205 s,
+`test_fw_eth` 44 to 126 s; `test_fw_ws2812` ran as one module in 265 s. The
+longest single tests were `test_fw_uart_window` 7,203 s, `test_fw_lin_limits`
+5,254 s, `test_fw_lin_autobaud` 3,832 s, `test_fw_uart_spaced_floor` 3,702 s and
+`test_fw_uart_error_recovery` 3,257 s. Results: `test_fw_spi` 7/7,
+`test_fw_i2c` 5/5, `test_fw_uart` 11/11, `test_fw_bridge` 10/10, `test_fw_lin`
+7/7, `test_firmware` 11/11, `test_fw_eth` 8/8 (its two clock-recovery tests skip
+their 1518-byte frames there by design) and `test_fw_ws2812` 9 of 10 (the
+TIME-wrap test is Icarus RTL only); `test_rp2040_host_rtl` was not run at gate
+level.
 
 ## Running the unit tests (L1)
 
@@ -217,8 +284,8 @@ the ISS, and the outcomes of the conditional and blocking instructions.
 ```bash
 pytest test/tempo_tb/tests              # the per-push set (what tempo-ci runs)
 pytest test/tempo_tb/tests --runslow    # plus the on-demand sweep cases (or TEMPO_RUN_SLOW=1)
-pytest test/tempo_tb/tests --shard 1/4  # one quarter of either, as CI splits it across jobs (tempo-ci: quarters of the
-                                        # per-push set; tempo-slow: --runslow in eighths, --shard K/8)
+pytest test/tempo_tb/tests --shard 1/6  # one sixth of either, as CI splits it across jobs (tempo-ci: sixths of the
+                                        # per-push set, --shard K/6; tempo-slow: --runslow in eighths, --shard K/8)
 ```
 
 Cases marked `@pytest.mark.slow` are the long ISS sweep points: the 1-Wire
@@ -236,14 +303,20 @@ UART, the echo latency at every host phase, the next command arriving around
 the end of a held transaction) and the LIN sweeps S1-S13 in
 `test_lin_iss.py` (bit rates 1 to 20.8 kbit/s, break, tolerance and sync
 bounds at several rates, random sequences, all 64 identifiers, the shipped
-100 ms idle reset). Each sweep keeps representative cases in the per-push set,
+100 ms idle reset), the WS2812 sweeps S01-S13 in `test_ws2812_iss.py` (ramps,
+random sessions, the arrival, first-word and stall sweeps, the rate grid, the 30 fps
+law, the latch at the 50, 80, 280 and 300 us resets, the waveform grid over every
+datasheet bound, the straddle and alias-band scans, neighbour workloads and the
+killer x mutant cross matrix) and the two long checks of `test_ws2812_model.py`.
+The two WS2812 files together are 262 tests per push (133 s on the Mac mini) and
+90 slow ones (14.5 minutes there). Each sweep keeps representative cases in the per-push set,
 chosen so the per-push run still fails against every 1-Wire firmware
 defect fixed so far when that defect is put back (`test_onewire_iss.py`'s
 `_per_push`). The rest run with `--runslow` locally and in the manual
 `tempo-slow` CI workflow (`test/tempo_tb/tests/conftest.py`).
 
 These validate `test/tempo_tb/ascii_wave.py` (golden-file rendering) and
-the independent protocol peer models (`test/tempo_tb/models/{uart,spi,i2c,lin,bridge}.py`)
+the independent protocol peer models (`test/tempo_tb/models/{uart,spi,i2c,lin,bridge,ws2812}.py`)
 against each other and against a hand-rolled I2C master stub, using
 `test/tempo_tb/tests/fake_pins.py` -- a pure-Python, cocotb-free
 `PinBus`-shaped stub with a manually driven cycle clock (`FakePinBus`).
@@ -276,7 +349,7 @@ test/
     pins.py             PinBus: TT pin-space <-> DUT boundary port resolution
     spi_host.py         SpiHost: HOST.md SPI master + boot-sequence helpers
     ascii_wave.py       waveform rendering + golden-file expect()
-    models/             independent UART/SPI/I2C/LIN peer models, 24C02 oracle, bridge reference
+    models/             independent UART/SPI/I2C/LIN/WS2812 peer models, 24C02 oracle, bridge reference
     tests/              pytest unit tests for everything above (no simulator)
   system/
     test_system.py      the L3 cocotb tests

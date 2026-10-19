@@ -57,7 +57,7 @@ only the squashed result is in the history.
 | Specification drafting | The PRD, ISA, microarchitecture, host protocol, verification plan and programming guide are the first commits (2026-09-15, `7d7515e`, `af65a33`, `189501a`); the ISA was written before any RTL. |
 | Per-block RTL | Core, FIFO, CRC, system, timed-I/O, serializer and host blocks were each implemented from the contract with their own cocotb unit tests (commits of 2026-09-15; `docs/RESEARCH.md` §2b records "eight parallel agents writing spec-first tests"). `docs/spec/CHANGELOG.md` v0.1.1 credits "the sys-block implementer" with finding the opcode-encoding overflow. |
 | ISS and toolchain | The cycle-accurate instruction-set simulator `tools/tempo/iss.py`, assembler, disassembler, host library and RP2040 driver (`dac7fb4`, 2026-09-15), later ported to a vectorised ISS and a C ISS for the lane-parallel sweeps. |
-| Peer models | UART, SPI, I2C, USB, 10BASE-T, JTAG, SWD, PS/2, 1-Wire and CAN models in `test/tempo_tb/models/`, written from the standards (see section 3). |
+| Peer models | UART, SPI, I2C, USB, 10BASE-T, JTAG, SWD, PS/2, 1-Wire, CAN, LIN and WS2812 models in `test/tempo_tb/models/`, written from the standards and datasheets (see section 3). |
 | Firmware | All 22 examples in `fw/examples/`, from `blink.s` to the USB, 10BASE-T, CAN and I2C/SPI target firmware. |
 | Tests and formal | Unit, system and firmware tests; the constrained-random co-simulation generator; the SymbiYosys properties, derived from the contract sentences in `ARCH.md` §6. |
 | Mutation and sweeps | The RTL mutation campaign (`test/mutation/campaign.py`), the lane-parallel gate-level co-simulation (`lanes/`, scoped by `docs/lane-parallel-cosim-prompt.md`: goal, milestones with acceptance checks, pitfalls, working agreements) and its million-seed sweeps. |
@@ -200,9 +200,10 @@ paragraph in VERIFICATION was corrected after review (`7e7c278`).
   simulator) or Verilator (per-push CI, with equivalence checks against
   Icarus, VERIFICATION top matter); gate-level runs use the routed
   `v0.3-signoff` netlist, and `docs/STATUS.md` says suite by suite what ran
-  there (for example the 2026-10 I2C controller and `test_fw_i2c` have not been
-  run at gate level). Protocols are shown against Python peer models, not real
-  USB hosts, keyboards, 1-Wire devices or CAN transceivers. No silicon.
+  there (for example `test_fw_onewire` runs 3 of its 10 tests at gate level and
+  `test_rp2040_host_rtl` is not run there). Protocols are shown against Python
+  peer models, not real USB hosts, keyboards, 1-Wire devices, LED strips or CAN
+  transceivers. No silicon.
 * **Humans decided merges.** Agents worked on local branches and in sessions;
   what entered the history was committed by Dave Graham, sometimes squashed
   to drop unreliable intermediate claims.
