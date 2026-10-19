@@ -28,6 +28,21 @@ COCOTB_TEST_MODULES = test_system
 # about 5-9% of the instructions out of an Icarus run.
 export GPI_LOG_LEVEL ?= INFO
 
+# make SHORTCUTS=no runs the harness as it was before the speed-ups of
+# 3d3ec56: cocotb's Python clock, no GPI log filter, every uio_in write
+# made even when unchanged, and the 1 ns settle wait in RTL as well as at
+# gate level. make SPI_LOAD=yes makes SpiHost(backdoor=True) load over SPI
+# as well. Both exist to re-record the equivalence evidence (test/README.md,
+# "Proving a harness or simulator change") and change only the Python side,
+# so they share the build directory.
+ifeq ($(SHORTCUTS),no)
+unexport GPI_LOG_LEVEL
+export TEMPO_TB_NO_SHORTCUTS := 1
+endif
+ifeq ($(SPI_LOAD),yes)
+export TEMPO_SPI_LOAD := 1
+endif
+
 # Mirrors info.yaml's source_files, minus RM_IHPSG13_1P_1024x32_c2_bm_bist.v:
 # that blackbox stub is synthesis-only ("(* blackbox *)", see its header) and
 # is not simulatable; the MEM=ihp variant below substitutes the behavioural

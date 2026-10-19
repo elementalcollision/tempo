@@ -116,8 +116,10 @@ def _backdoor_array(dut):
     those cycles. The firmware then starts earlier in absolute time, so the
     run is not cycle-identical to an SPI-loaded one, but the chip goes
     through the same sequence of output states
-    (scripts/sim_equiv/compare.py sequence)."""
-    if os.environ.get("TEMPO_GL_NETLIST") or os.environ.get("TEMPO_MEM_IHP"):
+    (scripts/sim_equiv/compare.py sequence). TEMPO_SPI_LOAD (make
+    SPI_LOAD=yes) turns the backdoor off too, to record that comparison."""
+    if (os.environ.get("TEMPO_GL_NETLIST") or os.environ.get("TEMPO_MEM_IHP")
+            or os.environ.get("TEMPO_SPI_LOAD")):
         return None
     try:
         return dut.user_project.u_top.u_mem.mem

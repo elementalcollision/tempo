@@ -57,7 +57,11 @@ from tempo_tb.gl_init import force_flops                  # noqa: E402
 from tempo_tb.models.uart import UartDriver, UartMonitor  # noqa: E402
 
 CLK_NS = 20
-TIMEOUT = dict(timeout_time=400, timeout_unit="ms")
+# Without SpiHost's backdoor (gate level, MEM=ihp, make SPI_LOAD=yes) each
+# boot loads its image over SPI, about 11.5 ms of simulated time, and
+# test_fw_uart_window boots once per window point: its 26 ms become 464.
+_SPI_LOADED = any(os.environ.get(v) for v in ("TEMPO_GL_NETLIST", "TEMPO_MEM_IHP", "TEMPO_SPI_LOAD"))
+TIMEOUT = dict(timeout_time=400 * (4 if _SPI_LOADED else 1), timeout_unit="ms")
 GL_NETLIST = os.environ.get("TEMPO_GL_NETLIST")
 RX, TX = 19, 10
 CFGW, NFERR, NPERR, NDROP = 0xFE0, 0xFE4, 0xFE8, 0xFEC

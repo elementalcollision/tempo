@@ -51,7 +51,11 @@ __all__ = ["PinBus", "PinContention", "UIO_RANGE", "UO_RANGE", "UI_RANGE"]
 # rising edge, nor anything it outputs (test/tb.v `make REC=yes`, compared
 # with scripts/sim_equiv/compare.py sampled).
 SETTLE_NS = 1
-SETTLE = bool(os.environ.get("TEMPO_GL_NETLIST"))
+# TEMPO_TB_NO_SHORTCUTS (make SHORTCUTS=no) restores the harness as it was
+# before these two shortcuts (the wait in RTL too, and every uio_in write),
+# for re-recording that comparison.
+NO_SHORTCUTS = bool(os.environ.get("TEMPO_TB_NO_SHORTCUTS"))
+SETTLE = bool(os.environ.get("TEMPO_GL_NETLIST")) or NO_SHORTCUTS
 
 UIO_RANGE = range(0, 8)     # uio[7:0]
 UO_HOST = (8, 9)            # uo_out[0], uo_out[1]  (MISO, IRQ)
@@ -271,7 +275,7 @@ class PinBus:
         # PinBus is uio_in's only writer, so an unchanged value needs no
         # write: re-writing it is a no-op in the simulator but still costs a
         # ReadWrite callback and two task resumes.
-        if resolved_uio != self._uio_in_last:
+        if NO_SHORTCUTS or resolved_uio != self._uio_in_last:
             self.dut.uio_in.value = resolved_uio
             self._uio_in_last = resolved_uio
         if getattr(self, "_ui_dirty", False):

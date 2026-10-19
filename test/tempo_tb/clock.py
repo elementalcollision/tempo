@@ -19,7 +19,10 @@ import os
 import cocotb
 from cocotb.clock import Clock
 
-_IMPL = None if os.environ.get("TEMPO_GL_NETLIST") else "gpi"
+# TEMPO_TB_NO_SHORTCUTS (make SHORTCUTS=no) keeps cocotb's default clock in
+# RTL too, as before 3d3ec56, for re-recording that equivalence.
+_IMPL = None if (os.environ.get("TEMPO_GL_NETLIST")
+                 or os.environ.get("TEMPO_TB_NO_SHORTCUTS")) else "gpi"
 
 
 def start_clock(dut, period_ns: float) -> None:
