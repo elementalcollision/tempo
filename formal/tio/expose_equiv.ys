@@ -1,0 +1,41 @@
+# The unbounded timed-output proof (outt_exact.sby, tasks prove and cover) reads the timed-output
+# FIFO registers of tempo_tio by exposing them as output ports with Yosys `expose`.  `expose`
+# only turns existing wires into ports, so tempo_tio after the exposure must equal tempo_tio as
+# the bounded job (task bmc) builds it, on every output the wrapper uses.  This proves it, the
+# way formal/isa/expose_equiv.ys does for the core: gold = tempo_tio as `bmc` reads it (defaults
+# NT = 2, TOQ_DEPTH = 2), gate = the same module after proc / memory_collect / memory_map /
+# expose exactly as in the `proof` script lines of outt_exact.sby.  The exposed ports have no
+# gold counterpart; they are made internal wires again before the comparison.
+# Scope: this covers `expose`, the deleted ports and the elaboration order.  Yosys' own conversion of
+# the queue arrays to flip-flops (memory_map) is applied to gold as well (`memory` includes it unless
+# -nomap is given), so it is not what is compared here; unlike formal/fifo/fifo_memmap_eq.sby there
+# is no separate check of that step for tempo_tio.
+# Run from the repo root:  yosys -q formal/tio/expose_equiv.ys   (no output = proven; it asserts)
+read_verilog -formal -I src src/tempo_tio.v
+hierarchy -top tempo_tio
+proc; flatten; memory; opt_clean
+rename tempo_tio gold
+design -stash gold
+
+read_verilog -formal -I src src/tempo_tio.v
+chparam -set NT 2 -set TOQ_DEPTH 2 tempo_tio
+hierarchy -top tempo_tio
+proc
+memory_collect
+memory_map
+expose tempo_tio/w:thr?0?.toq_cnt_q tempo_tio/w:thr?1?.toq_cnt_q tempo_tio/w:thr?0?.toq_t_q?0? tempo_tio/w:thr?0?.toq_val_q?0? tempo_tio/w:thr?0?.toq_mask_q?0?
+hierarchy -top tempo_tio
+flatten; memory
+delete -output w:thr?0?.toq_cnt_q w:thr?1?.toq_cnt_q w:thr?0?.toq_t_q?0? w:thr?0?.toq_val_q?0? w:thr?0?.toq_mask_q?0?
+opt_clean
+rename tempo_tio gate
+design -stash gate
+
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+equiv_make gold gate equiv
+hierarchy -top equiv
+async2sync
+equiv_simple -seq 4
+equiv_induct -seq 4
+equiv_status -assert

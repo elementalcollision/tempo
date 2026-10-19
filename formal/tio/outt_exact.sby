@@ -1,21 +1,42 @@
 [tasks]
-prove
+prove proof
 bmc
+cover proof
 
 [options]
 prove: mode prove
 prove: depth 20
 bmc: mode bmc
 bmc: depth 40
+cover: mode cover
+cover: depth 30
 
 [engines]
 prove: smtbmc yices
 bmc: smtbmc boolector
+cover: smtbmc boolector
 
 [script]
-read_verilog -formal -I. outt_props.v
-read_verilog -formal -I. tempo_tio.v
-prep -top outt_props
+# bmc: the wrapper as it always was (plain tempo_tio instance, the two exactness assertions).
+bmc: read_verilog -formal -I. outt_props.v
+bmc: read_verilog -formal -I. tempo_tio.v
+bmc: prep -top outt_props
+# prove, cover: the induction invariants talk about the timed-output FIFO inside tempo_tio.
+# Open-source Yosys does not resolve hierarchical references, so tempo_tio is read first, elaborated
+# with its defaults (NT=2, TOQ_DEPTH=2, pinned by chparam), run through proc and memory_map (the
+# FIFO arrays become the registers thr[g].toq_t_q[i] etc.) and `expose` turns the registers we need
+# into extra output ports.  expose only sets the port flag of existing wires: no cell is added,
+# removed or changed, so the logic is exactly src/tempo_tio.v's.  The wrapper (-DOUTT_EXPOSED)
+# instantiates tempo_tio with those ports connected and asserts the invariants.
+proof: read_verilog -formal -I. tempo_tio.v
+proof: chparam -set NT 2 -set TOQ_DEPTH 2 tempo_tio
+proof: hierarchy -top tempo_tio
+proof: proc
+proof: memory_collect
+proof: memory_map
+proof: expose tempo_tio/w:thr?0?.toq_cnt_q tempo_tio/w:thr?1?.toq_cnt_q tempo_tio/w:thr?0?.toq_t_q?0? tempo_tio/w:thr?0?.toq_val_q?0? tempo_tio/w:thr?0?.toq_mask_q?0?
+proof: read_verilog -formal -I. -DOUTT_EXPOSED outt_props.v
+proof: prep -top outt_props
 
 [files]
 outt_props.v

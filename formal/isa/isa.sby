@@ -3,6 +3,14 @@ bmc
 cover
 cost
 cost_cover
+cost_prove
+cost_prove_cover
+cost_pdr
+iso_cover
+iso_pdr
+iso_prove
+iso1_cover
+iso1_pdr
 
 [options]
 bmc: mode bmc
@@ -13,18 +21,48 @@ cost: mode bmc
 cost: depth 26
 cost_cover: mode cover
 cost_cover: depth 26
+cost_prove: mode prove
+cost_prove: depth 12
+cost_prove_cover: mode cover
+cost_prove_cover: depth 24
+cost_pdr: mode prove
+cost_pdr: aigsmt none
+iso_cover: mode cover
+iso_cover: depth 30
+iso_pdr: mode prove
+iso_pdr: aigsmt none
+iso1_cover: mode cover
+iso1_cover: depth 30
+iso1_pdr: mode prove
+iso1_pdr: aigsmt none
+iso_prove: mode prove
+iso_prove: depth 4
 
 [engines]
 bmc: abc bmc3
 cover: smtbmc boolector
 cost: smtbmc boolector
 cost_cover: smtbmc boolector
+cost_prove: smtbmc yices
+cost_prove_cover: smtbmc boolector
+cost_pdr: abc pdr
+iso_cover: smtbmc boolector
+iso_pdr: abc pdr
+iso1_cover: smtbmc boolector
+iso1_pdr: abc pdr
+iso_prove: smtbmc boolector
 
 [script]
+# ---- wrappers (each task reads its own; the untagged lines below read the design) ----
 bmc: read_verilog -formal -I. -DTEMPO_FORMAL isa_props.v
 cover: read_verilog -formal -I. -DTEMPO_FORMAL isa_props.v
 cost: read_verilog -formal -I. -DTEMPO_FORMAL cost_props.v
 cost_cover: read_verilog -formal -I. -DTEMPO_FORMAL cost_props.v
+cost_pdr: read_verilog -formal -I. -DTEMPO_FORMAL cost_props.v
+iso_cover: read_verilog -formal -I. iso_props.v
+iso_pdr: read_verilog -formal -I. iso_props.v
+iso1_cover: read_verilog -formal -I. -DISO_OBS=1 iso_props.v
+iso1_pdr: read_verilog -formal -I. -DISO_OBS=1 iso_props.v
 read_verilog -formal -I. -DTEMPO_FORMAL tempo_isa_spec.v
 read_verilog -formal -I. -DTEMPO_FORMAL tempo_core.v
 read_verilog -formal -I. -DTEMPO_FORMAL tempo_alu.v
@@ -32,10 +70,66 @@ bmc: prep -top isa_props
 cover: prep -top isa_props
 cost: prep -top cost_props
 cost_cover: prep -top cost_props
+# cost_pdr: the SAME wrapper as `cost` (cost_props.v read exactly the same way: no COST_PROVE,
+# no exposed state, no strengthening invariants), proved UNBOUNDED by property-directed
+# reachability: ABC finds the inductive invariant itself, 32-bit cycle counter included.
+cost_pdr: prep -top cost_props
+# iso_cover / iso_pdr / iso1_*: the two-copy thread-isolation check (iso_props.v; thread 0 observed,
+# or thread 1 with -DISO_OBS=1) runs on the PRODUCTION core (no TEMPO_FORMAL, so no trace logic):
+# the untagged read above is replaced by a plain one.
+iso_cover: read_verilog -formal -overwrite -I. tempo_core.v
+iso_pdr: read_verilog -formal -overwrite -I. tempo_core.v
+iso1_cover: read_verilog -formal -overwrite -I. tempo_core.v
+iso1_pdr: read_verilog -formal -overwrite -I. tempo_core.v
+iso_cover: prep -top iso_props
+iso_pdr: prep -top iso_props
+iso1_cover: prep -top iso_props
+iso1_pdr: prep -top iso_props
+
+# ---- cost_prove / cost_prove_cover: the `cost` property proved UNBOUNDED by k-induction ----
+# The invariants that make it inductive talk about registers inside tempo_core, and open-source
+# Yosys does not resolve hierarchical references (u.r becomes an undriven wire), so those
+# registers are made output ports of the module with `expose`. It ONLY adds ports (the same
+# wires, now visible): the logic of the module is unchanged (formal/isa/expose_equiv.ys proves
+# it) and src/ is not edited. The order matters: the module must be processed (proc) and the
+# memory it keeps its load record in flattened (memory_map, only tfi_ld_insn_r; rf and the rest
+# stay memories) before the wires exist by name, and the wrapper is read AFTER the expose so
+# that its instance sees the extra ports. `proc -norom` keeps the opcode decode as logic: with
+# the default, Yosys turns those `case` statements into ROM cells whose contents a k-induction
+# step does not know. chparam sets DEBUG_REGS = 0 as the `cost` job's instance parameter does;
+# the wrapper instantiates the core without parameters under COST_PROVE (an override would
+# re-derive the module from source and lose the ports). Names: Yosys turns the per-thread
+# arrays of tempo_core into scalar registers name[0], name[1].
+cost_prove: chparam -set DEBUG_REGS 0 tempo_core
+cost_prove: proc -norom
+cost_prove: memory_map tempo_core/m:tfi_ld_insn_r
+cost_prove: expose tempo_core/phase tempo_core/x_ir tempo_core/ir_valid_r\[0\] tempo_core/ir_valid_r\[1\] tempo_core/fetch_pending_r\[0\] tempo_core/fetch_pending_r\[1\] tempo_core/data_pending_r\[0\] tempo_core/data_pending_r\[1\] tempo_core/wb_pending_r\[0\] tempo_core/wb_pending_r\[1\] tempo_core/tfi_ld_insn_r\[0\] tempo_core/tfi_ld_insn_r\[1\]
+cost_prove: read_verilog -formal -I. -DTEMPO_FORMAL -DCOST_PROVE cost_props.v
+cost_prove: prep -top cost_props
+cost_prove_cover: chparam -set DEBUG_REGS 0 tempo_core
+cost_prove_cover: proc -norom
+cost_prove_cover: memory_map tempo_core/m:tfi_ld_insn_r
+cost_prove_cover: expose tempo_core/phase tempo_core/x_ir tempo_core/ir_valid_r\[0\] tempo_core/ir_valid_r\[1\] tempo_core/fetch_pending_r\[0\] tempo_core/fetch_pending_r\[1\] tempo_core/data_pending_r\[0\] tempo_core/data_pending_r\[1\] tempo_core/wb_pending_r\[0\] tempo_core/wb_pending_r\[1\] tempo_core/tfi_ld_insn_r\[0\] tempo_core/tfi_ld_insn_r\[1\]
+cost_prove_cover: read_verilog -formal -I. -DTEMPO_FORMAL -DCOST_PROVE cost_props.v
+cost_prove_cover: prep -top cost_props
+
+# ---- iso_prove: the isolation check proved UNBOUNDED by k-induction ----
+# Same technique on the PRODUCTION core (no TEMPO_FORMAL): invariants about thread 0's
+# registers, exposed from the core. The wrapper instantiates the core without parameters here
+# (its defaults NT = 2, AW = 10, DEBUG_REGS = 1 are what the other iso jobs pass); rf is the
+# array that needs memory_map. Here `proc -norom` is essential, not only tidy: two copies of a
+# ROM the induction step does not constrain could hold different tables.
+iso_prove: read_verilog -formal -overwrite -I. tempo_core.v
+iso_prove: proc -norom
+iso_prove: memory_map tempo_core/m:rf
+iso_prove: expose tempo_core/phase tempo_core/x_ir tempo_core/x_a tempo_core/x_b tempo_core/pc_r\[0\] tempo_core/ir_r\[0\] tempo_core/ir_valid_r\[0\] tempo_core/ir_fresh_r\[0\] tempo_core/fetch_pending_r\[0\] tempo_core/data_pending_r\[0\] tempo_core/wb_pending_r\[0\] tempo_core/wb_data_r\[0\] tempo_core/mem_rd_r\[0\] tempo_core/mem_byte_r\[0\] tempo_core/mem_lo_r\[0\] tempo_core/halted_r\[0\] tempo_core/haltcode_r\[0\] tempo_core/to_flag_r\[0\] tempo_core/step_arm_r\[0\] tempo_core/rf\[0\] tempo_core/rf\[1\] tempo_core/rf\[2\] tempo_core/rf\[3\] tempo_core/rf\[4\] tempo_core/rf\[5\] tempo_core/rf\[6\] tempo_core/rf\[7\]
+iso_prove: read_verilog -formal -I. -DISO_PROVE iso_props.v
+iso_prove: prep -top iso_props
 
 [files]
 isa_props.v
 cost_props.v
+iso_props.v
 tempo_isa_spec.v
 ../../src/tempo_core.v
 ../../src/tempo_alu.v

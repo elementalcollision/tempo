@@ -1,21 +1,62 @@
+# tempo_fifo, DEPTH=4, WIDTH=8 (and WIDTH=32, the width tempo_sys instantiates).
+#   bmc      bounded check (BMC depth 20) of the level/full/empty and ordering properties on the
+#            RTL as it is (WIDTH=8).
+#   prove    the same properties, UNBOUNDED (k-induction), together with the strengthening
+#            invariants of fifo_props.v (all asserted, none assumed), WIDTH=8.
+#   cover    the interesting states of the proof (A and B stored in each order and position,
+#            pointer wrap, push-rescue of a full FIFO, stale copies, ...) are reachable, WIDTH=8.
+#   prove32, cover32   the same two jobs with WIDTH=32 (the instances u_c2h_fifo / u_h2c_fifo of
+#            tempo_sys): the unbounded result at the width the SoC actually uses.
+#
+# The prove and cover tasks need the DUT's registers and storage, which open-source Yosys cannot
+# reach by hierarchical reference. So the script elaborates tempo_fifo with the WIDTH of the task
+# and DEPTH=4 as its defaults (hierarchy -chparam), runs proc, turns the memory into flip-flops
+# (memory_map: same behaviour, every word becomes a register named mem[i]) and `expose -dff`, which
+# only ADDS output ports for the flip-flop outputs (head_r, tail_r, level_r, mem[0..3]); the logic
+# is unchanged and src/ is not touched (expose_equiv.ys proves it). fifo_props.v (read after that,
+# with -DEXPOSED) connects the extra ports.
+#
+# WIDTH is written twice per task, in the `hierarchy -chparam` line (the DUT) and in the
+# -DFIFO_WIDTH of the wrapper read: they must be equal. A mismatch used to be only a Yosys warning
+# ("Resizing cell port ... from 6 bits to 8 bits") and the job returned PASS on a wrapper that did
+# not match the DUT. `logger -werror "Resizing cell port"`, placed before the wrapper is read,
+# turns that warning into an error, so a mismatch (of the width, or of the depth: the wrapper is
+# written for DEPTH=4 and its extra ports and the level width would not fit) fails the job.
 [tasks]
-prove
+prove w8
+cover w8
 bmc
+prove32 prove w32
+cover32 cover w32
 
 [options]
 prove: mode prove
 prove: depth 12
+cover: mode cover
+cover: depth 20
 bmc: mode bmc
 bmc: depth 20
 
 [engines]
 prove: smtbmc yices
+cover: smtbmc yices
 bmc: smtbmc boolector
 
 [script]
-read_verilog -formal fifo_props.v
-read_verilog -formal tempo_fifo.v
-prep -top fifo_props
+bmc: read_verilog -formal fifo_props.v
+bmc: read_verilog -formal tempo_fifo.v
+bmc: prep -top fifo_props
+~bmc: read_verilog -formal tempo_fifo.v
+w8:  hierarchy -top tempo_fifo -chparam WIDTH 8 -chparam DEPTH 4
+w32: hierarchy -top tempo_fifo -chparam WIDTH 32 -chparam DEPTH 4
+~bmc: proc
+~bmc: memory_collect
+~bmc: memory_map
+~bmc: expose -dff
+~bmc: logger -werror "Resizing cell port"
+w8:  read_verilog -formal -DEXPOSED -DFIFO_WIDTH=8 fifo_props.v
+w32: read_verilog -formal -DEXPOSED -DFIFO_WIDTH=32 fifo_props.v
+~bmc: prep -top fifo_props
 
 [files]
 fifo_props.v

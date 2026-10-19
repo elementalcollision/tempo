@@ -1,0 +1,70 @@
+# Equivalence of tempo_core with and without the `expose` that two jobs of isa.sby use.
+# The unbounded proofs (isa.sby tasks cost_prove and iso_prove) read registers of
+# tempo_core by exposing them as output ports with Yosys `expose` (and by building the
+# module with `proc -norom` / `memory_map` of one array, the way those jobs do). `expose`
+# only turns existing wires into ports, so the module with the exposure must equal the
+# module without it on every output the wrappers use. This proves it for both jobs, the same
+# way equiv.ys proves the TFI trace harmless: gold = the module as the bounded jobs build it,
+# gate = the module after exactly the commands of the job's script; the exposed ports have
+# no gold counterpart and are made internal wires before the comparison.
+# Scope: this covers `expose`, the deleted ports, `proc -norom` against the default `proc` and the
+# elaboration order.  Yosys' own conversion of the arrays it maps (memory_map: tfi_ld_insn_r, rf) to
+# flip-flops is applied to gold as well (`memory` includes it unless -nomap is given), so it is not
+# what is compared here; unlike formal/fifo/fifo_memmap_eq.sby there is no separate check of that
+# step for tempo_core.
+# Run: yosys -q formal/isa/expose_equiv.ys   (from the repo root; no output = proven; it asserts)
+
+# ---- cost_prove: traced core (TEMPO_FORMAL), DEBUG_REGS = 0
+read_verilog -I src -DTEMPO_FORMAL src/tempo_alu.v src/tempo_core.v
+chparam -set DEBUG_REGS 0 tempo_core
+hierarchy -top tempo_core
+proc; flatten; memory; opt_clean
+rename tempo_core gold
+design -stash gold
+
+read_verilog -I src -DTEMPO_FORMAL src/tempo_alu.v src/tempo_core.v
+chparam -set DEBUG_REGS 0 tempo_core
+proc -norom
+memory_map tempo_core/m:tfi_ld_insn_r
+expose tempo_core/phase tempo_core/x_ir tempo_core/ir_valid_r\[0\] tempo_core/ir_valid_r\[1\] tempo_core/fetch_pending_r\[0\] tempo_core/fetch_pending_r\[1\] tempo_core/data_pending_r\[0\] tempo_core/data_pending_r\[1\] tempo_core/wb_pending_r\[0\] tempo_core/wb_pending_r\[1\] tempo_core/tfi_ld_insn_r\[0\] tempo_core/tfi_ld_insn_r\[1\]
+hierarchy -top tempo_core
+flatten; memory
+delete -output w:phase w:x_ir w:ir_valid_r\[0\] w:ir_valid_r\[1\] w:fetch_pending_r\[0\] w:fetch_pending_r\[1\] w:data_pending_r\[0\] w:data_pending_r\[1\] w:wb_pending_r\[0\] w:wb_pending_r\[1\] w:tfi_ld_insn_r\[0\] w:tfi_ld_insn_r\[1\]
+rename tempo_core gate
+design -stash gate
+
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+equiv_make gold gate equiv
+hierarchy -top equiv
+async2sync
+equiv_simple -seq 4
+equiv_induct -seq 4
+equiv_status -assert
+
+# ---- iso_prove: production core, default parameters
+design -reset
+read_verilog -I src src/tempo_alu.v src/tempo_core.v
+hierarchy -top tempo_core
+proc; flatten; memory; opt_clean
+rename tempo_core gold
+design -stash gold
+
+read_verilog -I src src/tempo_alu.v src/tempo_core.v
+proc -norom
+memory_map tempo_core/m:rf
+expose tempo_core/phase tempo_core/x_ir tempo_core/x_a tempo_core/x_b tempo_core/pc_r\[0\] tempo_core/ir_r\[0\] tempo_core/ir_valid_r\[0\] tempo_core/ir_fresh_r\[0\] tempo_core/fetch_pending_r\[0\] tempo_core/data_pending_r\[0\] tempo_core/wb_pending_r\[0\] tempo_core/wb_data_r\[0\] tempo_core/mem_rd_r\[0\] tempo_core/mem_byte_r\[0\] tempo_core/mem_lo_r\[0\] tempo_core/halted_r\[0\] tempo_core/haltcode_r\[0\] tempo_core/to_flag_r\[0\] tempo_core/step_arm_r\[0\] tempo_core/rf\[0\] tempo_core/rf\[1\] tempo_core/rf\[2\] tempo_core/rf\[3\] tempo_core/rf\[4\] tempo_core/rf\[5\] tempo_core/rf\[6\] tempo_core/rf\[7\]
+hierarchy -top tempo_core
+flatten; memory
+delete -output w:phase w:x_ir w:x_a w:x_b w:pc_r\[0\] w:ir_r\[0\] w:ir_valid_r\[0\] w:ir_fresh_r\[0\] w:fetch_pending_r\[0\] w:data_pending_r\[0\] w:wb_pending_r\[0\] w:wb_data_r\[0\] w:mem_rd_r\[0\] w:mem_byte_r\[0\] w:mem_lo_r\[0\] w:halted_r\[0\] w:haltcode_r\[0\] w:to_flag_r\[0\] w:step_arm_r\[0\] w:rf\[0\] w:rf\[1\] w:rf\[2\] w:rf\[3\] w:rf\[4\] w:rf\[5\] w:rf\[6\] w:rf\[7\]
+rename tempo_core gate
+design -stash gate
+
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+equiv_make gold gate equiv
+hierarchy -top equiv
+async2sync
+equiv_simple -seq 4
+equiv_induct -seq 4
+equiv_status -assert

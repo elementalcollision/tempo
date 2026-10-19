@@ -1,0 +1,41 @@
+# The unbounded FIFO proof (fifo.sby, tasks prove and cover) reads the registers of tempo_fifo by
+# exposing them as output ports with Yosys `expose` (open-source Yosys does not resolve
+# hierarchical references). `expose` only turns existing wires into ports, and the memory is turned
+# into flip-flops first (memory_map), so tempo_fifo after the exposure must equal tempo_fifo as the
+# bounded job (task bmc) builds it, on every output the wrapper uses. This proves it, the way
+# formal/tio/expose_equiv.ys and formal/isa/expose_equiv.ys do: gold = tempo_fifo with WIDTH = 8,
+# DEPTH = 4 as `bmc` instantiates it, gate = the same module after proc / memory_collect /
+# memory_map / expose exactly as in the `prove` script lines of fifo.sby. The exposed ports have no
+# gold counterpart; they are made internal wires again before the comparison.
+# Scope: this covers `expose`, the deleted ports and the elaboration order. Yosys' own conversion of
+# the storage array to flip-flops (memory_map) is applied to gold by `memory` as well, so it is not
+# what is compared here; fifo_memmap_eq.sby checks it with a bounded miter of the plain array form
+# against the flip-flop form (same inputs, free reset, depth 26, level/full/empty/qdata).
+# Run from the repo root:  yosys -q formal/fifo/expose_equiv.ys   (no output = proven; it asserts)
+read_verilog -formal src/tempo_fifo.v
+hierarchy -top tempo_fifo -chparam WIDTH 8 -chparam DEPTH 4
+proc; flatten; memory; opt_clean
+rename tempo_fifo gold
+design -stash gold
+
+read_verilog -formal src/tempo_fifo.v
+hierarchy -top tempo_fifo -chparam WIDTH 8 -chparam DEPTH 4
+proc
+memory_collect
+memory_map
+expose -dff
+hierarchy -top tempo_fifo
+flatten; memory
+delete -output w:head_r w:tail_r w:level_r w:mem\[0\] w:mem\[1\] w:mem\[2\] w:mem\[3\]
+opt_clean
+rename tempo_fifo gate
+design -stash gate
+
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+equiv_make gold gate equiv
+hierarchy -top equiv
+async2sync
+equiv_simple -seq 4
+equiv_induct -seq 4
+equiv_status -assert
