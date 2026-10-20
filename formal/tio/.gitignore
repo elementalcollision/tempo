@@ -1,0 +1,4 @@
+# SymbiYosys work directories of watcher.sby (sby -f writes watcher_<task>/ next to the .sby file; the root
+# .gitignore only lists the outt_exact ones)
+watcher/
+watcher_*/

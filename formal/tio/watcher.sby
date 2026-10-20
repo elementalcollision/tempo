@@ -1,0 +1,157 @@
+# The watcher contract (docs/spec/ISA.md section 4.6, with 1.4 / 1.5 and ARCH.md section 6), proven on the
+# unmodified src/tempo_tio.v (NT = 2, TOQ_DEPTH = 2), for both threads, in two independent formulations.
+#
+#   direct assertions   watcher_props.v        one assertion per ISA sentence over two consecutive cycles, plus a
+#                                              symbolic-cycle formulation of the headline property
+#                                              (tasks prove prove_isa pdr bmc cover cover0 cover1 pad padcover)
+#   reference model     watcher_model_props.v  watcher_ref.v, a model of the watcher written from the ISA text, is
+#                       + watcher_ref.v        clocked next to the RTL and must equal it every cycle; plus the
+#                                              ISA sentences as rules, plus where PINS comes from
+#                                              (tasks model_prove model_prove_isa model_pdr model_cover model_bmc model_bmcx)
+#   INT sampler         watcher_int_props.v    the INT half of the last "Cycle-level rules" bullet of ISA 4.6; one
+#                                              checker per thread, instantiated by BOTH wrappers
+#
+# Run (from this directory, tools from `source scripts/env.sh`):
+#   sby -f watcher.sby prove prove_isa cover cover0 cover1 pad padcover bmc model_prove model_prove_isa model_cover model_bmc model_bmcx model_pdr
+#   sby -f watcher.sby pdr          (unbounded by abc pdr on the direct formulation, about 20 minutes)
+# and from the repo root: yosys -q formal/tio/watcher_expose_equiv.ys, sh formal/tio/watcher_expose_neg.sh,
+# python3 formal/tio/watcher_mutants.py [--bmc] [--pdr]
+#
+# Tasks
+#   prove, model_prove      unbounded: k-induction (smtbmc, yices); both close at k = 2 (the 2-flop synchroniser rule
+#                           needs two cycles of history); the base case looks depth 12 / 16 deep from reset
+#   prove_isa,              the same with -DNO_S5: the group that pins what NOTES-tio.md S5 says about a watcher on pin
+#   model_prove_isa         24..31 (the ISA is silent on it) is compiled out.  What they prove is the ISA rules alone, and
+#                           a hardening change of that choice passes them (watcher_mutants.py: w_pin_oob_*)
+#   pdr                     unbounded: abc pdr on the direct formulation (exposed design, no help from us: -DINT_NOCPL drops
+#                           the INT checker's coupling invariants, an aid of the k-induction that only slows pdr down)
+#   model_pdr               unbounded: abc pdr on the PLAIN RTL (no `expose`): the model equivalence on every port
+#                           (pending, overrun, done, rd, TO), TIME, the PINS composition, the INT answer
+#   bmc, model_bmc          bounded from reset (boolector): direct formulation depth 40 on the exposed design;
+#                           model_bmc depth 30 on the plain RTL
+#   model_bmcx              bounded, reference model on the exposed design, depth 24
+#   cover, cover0, cover1   non-vacuity of the direct formulation; cover0 / cover1 pin the described thread (-DGSEL)
+#   model_cover             non-vacuity of the reference-model formulation (every label, for both threads)
+#   pad, padcover           the direct formulation plus the one property that needs an environment assumption
+#                           (-DPAD): a uio pad the chip drives reads the level it drives, so a POUT write on a
+#                           driven uio pin is stamped c+3
+[tasks]
+prove    exposed dhier
+prove_isa exposed dhier
+pdr      exposed dflat
+bmc      exposed dhier
+cover    exposed dhier
+cover0   exposed dhier
+cover1   exposed dhier
+pad      exposed dhier
+padcover exposed dhier
+model_prove exposed mhier
+model_prove_isa exposed mhier
+model_cover exposed mhier
+model_bmcx  exposed mhier
+model_pdr   plain   mflat
+model_bmc   plain   mhier
+
+[options]
+prove: mode prove
+prove: depth 12
+prove_isa: mode prove
+prove_isa: depth 12
+pdr: mode prove
+pad: mode prove
+pad: depth 12
+padcover: mode cover
+padcover: depth 30
+bmc: mode bmc
+bmc: depth 40
+cover: mode cover
+cover: depth 30
+cover0: mode cover
+cover0: depth 30
+cover1: mode cover
+cover1: depth 30
+model_prove: mode prove
+model_prove: depth 16
+model_prove_isa: mode prove
+model_prove_isa: depth 16
+model_pdr: mode prove
+model_cover: mode cover
+model_cover: depth 40
+model_bmc: mode bmc
+model_bmc: depth 30
+model_bmcx: mode bmc
+model_bmcx: depth 24
+
+[engines]
+prove: smtbmc yices
+prove_isa: smtbmc yices
+pdr: abc pdr
+bmc: smtbmc boolector
+cover: smtbmc boolector
+cover0: smtbmc boolector
+cover1: smtbmc boolector
+pad: smtbmc yices
+padcover: smtbmc boolector
+model_prove: smtbmc yices
+model_prove_isa: smtbmc yices
+model_pdr: abc pdr
+model_cover: smtbmc boolector
+model_bmc: smtbmc boolector
+model_bmcx: smtbmc boolector
+
+[script]
+# exposed tasks: tempo_tio is read first and elaborated with its defaults (NT = 2, TOQ_DEPTH = 2, pinned by
+# chparam), run through proc / memory_map (the timed-output queue arrays become registers), and Yosys `expose`
+# turns the registers the wrappers talk about into extra output ports: per thread the watcher's en, pin, cond
+# and evt_time, the edge-detect register pins_prev, the four input-synchroniser flops, and the count and head
+# entry of each timed-output queue.  Open-source Yosys does not resolve hierarchical references, so this is how a
+# wrapper reads them.  `expose` only sets the port flag of existing wires: no cell is added, removed or changed,
+# so the logic is exactly src/tempo_tio.v's; watcher_expose_equiv.ys proves it (and a negative control,
+# watcher_expose_neg.sh, shows the check rejects a changed gate).  src/ is untouched.
+exposed: read_verilog -formal -I. tempo_tio.v
+exposed: chparam -set NT 2 -set TOQ_DEPTH 2 tempo_tio
+exposed: hierarchy -top tempo_tio
+exposed: proc
+exposed: memory_collect
+exposed: memory_map
+exposed: expose tempo_tio/w:thr?0?.w_en_q tempo_tio/w:thr?1?.w_en_q tempo_tio/w:thr?0?.w_pin_q tempo_tio/w:thr?1?.w_pin_q tempo_tio/w:thr?0?.w_cond_q tempo_tio/w:thr?1?.w_cond_q tempo_tio/w:thr?0?.w_evt_r tempo_tio/w:thr?1?.w_evt_r tempo_tio/w:pins_prev tempo_tio/w:uio_sync0 tempo_tio/w:uio_sync1 tempo_tio/w:ui_sync0 tempo_tio/w:ui_sync1 tempo_tio/w:thr?0?.toq_cnt_q tempo_tio/w:thr?1?.toq_cnt_q tempo_tio/w:thr?0?.toq_t_q?0? tempo_tio/w:thr?1?.toq_t_q?0? tempo_tio/w:thr?0?.toq_val_q?0? tempo_tio/w:thr?1?.toq_val_q?0? tempo_tio/w:thr?0?.toq_mask_q?0? tempo_tio/w:thr?1?.toq_mask_q?0? tempo_tio/w:thr?0?.int_armed_q tempo_tio/w:thr?1?.int_armed_q tempo_tio/w:thr?0?.int_ready_q tempo_tio/w:thr?1?.int_ready_q tempo_tio/w:thr?0?.int_t_q tempo_tio/w:thr?1?.int_t_q tempo_tio/w:thr?0?.int_val_q tempo_tio/w:thr?1?.int_val_q
+exposed: read_verilog -formal -I. watcher_int_props.v
+prove: read_verilog -formal -I. watcher_props.v
+prove_isa: read_verilog -formal -I. -DNO_S5 watcher_props.v
+pdr: read_verilog -formal -I. -DINT_NOCPL watcher_props.v
+bmc: read_verilog -formal -I. watcher_props.v
+cover: read_verilog -formal -I. watcher_props.v
+cover0: read_verilog -formal -I. -DGSEL=0 watcher_props.v
+cover1: read_verilog -formal -I. -DGSEL=1 watcher_props.v
+pad: read_verilog -formal -I. -DPAD watcher_props.v
+padcover: read_verilog -formal -I. -DPAD watcher_props.v
+model_prove: read_verilog -formal -I. watcher_ref.v
+model_prove_isa: read_verilog -formal -I. watcher_ref.v
+model_cover: read_verilog -formal -I. watcher_ref.v
+model_bmcx: read_verilog -formal -I. watcher_ref.v
+model_prove: read_verilog -formal -I. -DWP_EXPOSED watcher_model_props.v
+model_prove_isa: read_verilog -formal -I. -DWP_EXPOSED -DNO_S5 watcher_model_props.v
+model_cover: read_verilog -formal -I. -DWP_EXPOSED watcher_model_props.v
+model_bmcx: read_verilog -formal -I. -DWP_EXPOSED watcher_model_props.v
+# plain tasks: the RTL as it is, no `expose`; the model wrapper then checks the port-level properties only.
+plain: read_verilog -formal -I. watcher_ref.v
+plain: read_verilog -formal -I. tempo_tio.v
+plain: read_verilog -formal -I. watcher_int_props.v
+plain: read_verilog -formal -I. watcher_model_props.v
+# The two abc pdr tasks flatten the design in `prep`.  abc pdr works on the flattened netlist, and when an assertion
+# fails sby replays the witness on the smt2 model of the design: with the hierarchy kept (tempo_tio under the
+# wrapper) the signal names of the witness (dut.time_rst ...) are not found, the replay dies and the job ends in
+# ERROR (rc=16) instead of FAIL, with no trace.  Flat, a failing pdr run ends in a clean FAIL naming the assertion
+# (checked on planted faults, watcher_mutants.py --pdr).  The other tasks keep the hierarchy.
+dhier: prep -top watcher_props
+dflat: prep -flatten -top watcher_props
+mhier: prep -top watcher_model_props
+mflat: prep -flatten -top watcher_model_props
+
+[files]
+watcher_props.v
+watcher_int_props.v
+watcher_model_props.v
+watcher_ref.v
+../../src/tempo_tio.v
+../../src/tempo_defs.vh

@@ -1,0 +1,44 @@
+# The watcher proofs (watcher.sby, every task except the two `plain` ones, model_pdr and model_bmc) read registers of
+# tempo_tio that the ports do not show -- per thread the watcher's en, pin, cond and evt_time, the edge-detect
+# register pins_prev, the four input-synchroniser flops, the count and head entry (slot 0) of each
+# timed-output queue, and the INT sampler (armed, ready, t, val) -- by turning them into output ports with Yosys `expose` (open-source Yosys does not resolve
+# hierarchical references).  `expose` only sets the port flag on existing wires, so tempo_tio after the exposure
+# must equal tempo_tio as the `plain` tasks (and formal/tio/outt_exact.sby task bmc) build it, on every output the
+# wrappers use.  This proves it, the way formal/tio/expose_equiv.ys does for the timed-output proof:
+#   gold = tempo_tio as the plain tasks read it (defaults NT = 2, TOQ_DEPTH = 2), after proc / flatten / memory;
+#   gate = the same module after exactly the `exposed` script lines of watcher.sby (chparam, hierarchy, proc,
+#          memory_collect, memory_map, expose ...).  The exposed ports have no gold counterpart; they are
+#          made internal wires again before the comparison.
+# Scope: `expose`, the deleted ports and the elaboration order.  Yosys' conversion of the queue arrays to flip-flops
+# (memory_map) is applied to gold as well (`memory` includes it), so it is not what is compared here; as for
+# formal/tio/expose_equiv.ys there is no separate check of that step for tempo_tio.
+# Run from the repo root:  yosys -q formal/tio/watcher_expose_equiv.ys   (no output = proven; it asserts)
+# Negative control (a gate whose evt_time capture is off by one must be REJECTED):  sh formal/tio/watcher_expose_neg.sh
+read_verilog -formal -I src src/tempo_tio.v
+hierarchy -top tempo_tio
+proc; flatten; memory; opt_clean
+rename tempo_tio gold
+design -stash gold
+
+read_verilog -formal -I src src/tempo_tio.v
+chparam -set NT 2 -set TOQ_DEPTH 2 tempo_tio
+hierarchy -top tempo_tio
+proc
+memory_collect
+memory_map
+expose tempo_tio/w:thr?0?.w_en_q tempo_tio/w:thr?1?.w_en_q tempo_tio/w:thr?0?.w_pin_q tempo_tio/w:thr?1?.w_pin_q tempo_tio/w:thr?0?.w_cond_q tempo_tio/w:thr?1?.w_cond_q tempo_tio/w:thr?0?.w_evt_r tempo_tio/w:thr?1?.w_evt_r tempo_tio/w:pins_prev tempo_tio/w:uio_sync0 tempo_tio/w:uio_sync1 tempo_tio/w:ui_sync0 tempo_tio/w:ui_sync1 tempo_tio/w:thr?0?.toq_cnt_q tempo_tio/w:thr?1?.toq_cnt_q tempo_tio/w:thr?0?.toq_t_q?0? tempo_tio/w:thr?1?.toq_t_q?0? tempo_tio/w:thr?0?.toq_val_q?0? tempo_tio/w:thr?1?.toq_val_q?0? tempo_tio/w:thr?0?.toq_mask_q?0? tempo_tio/w:thr?1?.toq_mask_q?0? tempo_tio/w:thr?0?.int_armed_q tempo_tio/w:thr?1?.int_armed_q tempo_tio/w:thr?0?.int_ready_q tempo_tio/w:thr?1?.int_ready_q tempo_tio/w:thr?0?.int_t_q tempo_tio/w:thr?1?.int_t_q tempo_tio/w:thr?0?.int_val_q tempo_tio/w:thr?1?.int_val_q
+hierarchy -top tempo_tio
+flatten; memory
+delete -output w:thr?0?.w_en_q w:thr?1?.w_en_q w:thr?0?.w_pin_q w:thr?1?.w_pin_q w:thr?0?.w_cond_q w:thr?1?.w_cond_q w:thr?0?.w_evt_r w:thr?1?.w_evt_r w:pins_prev w:uio_sync0 w:uio_sync1 w:ui_sync0 w:ui_sync1 w:thr?0?.toq_cnt_q w:thr?1?.toq_cnt_q w:thr?0?.toq_t_q?0? w:thr?1?.toq_t_q?0? w:thr?0?.toq_val_q?0? w:thr?1?.toq_val_q?0? w:thr?0?.toq_mask_q?0? w:thr?1?.toq_mask_q?0? w:thr?0?.int_armed_q w:thr?1?.int_armed_q w:thr?0?.int_ready_q w:thr?1?.int_ready_q w:thr?0?.int_t_q w:thr?1?.int_t_q w:thr?0?.int_val_q w:thr?1?.int_val_q
+opt_clean
+rename tempo_tio gate
+design -stash gate
+
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+equiv_make gold gate equiv
+hierarchy -top equiv
+async2sync
+equiv_simple -seq 4
+equiv_induct -seq 4
+equiv_status -assert
