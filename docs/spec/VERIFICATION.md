@@ -138,9 +138,66 @@ with and without it gives the same result as the evidence of 2026-10-02.
 5. **SPI slave**: given a byte-level SPI protocol assumption, the parser
    never issues a memory write with a partial word; `WRITE_MEM` writes
    the exact bytes in order (bounded). Not written yet.
-6. **Watcher**: an edge while enabled always results in `pending` with
-   `evt_time` equal to the cycle of the edge (unbounded). Not written yet
-   (`formal/tio/watcher.sby` is planned).
+6. **Watcher** (`formal/tio/watcher.sby`): an edge while enabled always
+   results in `pending` with `evt_time` equal to the cycle of the edge. That
+   sentence is the symbolic-cycle part (`SC_*`) of a proof of the whole watcher
+   contract of ISA.md 4.6, for both threads, with the other thread's unit ops
+   free: conditions 0..3 on the registered `PINS` vector; a holding condition
+   with `pending` clear sets it and `evt_time = TIME`; with `pending` set an
+   edge sets `overrun` and a level never does; `WATCH` and the arming attempt
+   of `WAITP` install the configuration and clear `pending` and `overrun`, the
+   condition first evaluated the next cycle; a completing `WAITE`/`WAITP`
+   (event or timeout) clears `pending` and does not latch a condition holding
+   in its cycle, a coincident edge on the consumed event sets `overrun`, a level
+   re-triggers the next cycle; events beat timeouts; the `rd` and `TO` results,
+   and `rs = r0` never times out; `WAITP` arms on its first attempt only and
+   clears `en` when it completes; reset and thread reset; the other thread's
+   ops never change this watcher; where `PINS` comes from, and that a `POUT`
+   write in cycle c is stamped c+1 on a `uo` pin; and the `INT` sampler's half
+   of the last bullet (the capture takes the `PINS` vector of its own cycle, so
+   a same-cycle write is not seen).
+   Proven unbounded (2026-10-20), in two formulations written from the ISA text
+   and not from the RTL: direct assertions over two consecutive cycles
+   (`prove`, k-induction, closes at k = 2; `pdr`, ABC PDR) and a reference model
+   of the watcher clocked beside the RTL and compared with it every cycle
+   (`model_prove`, k-induction; `model_pdr`, ABC PDR on the plain RTL, for the
+   properties visible at the ports). The bounded runs (`bmc` depth 40,
+   `model_bmc` depth 30, `model_bmcx` depth 24) are kept, and the covers are
+   reached (66/66 direct, 69/69 with the pad assumption, 92/92 model).
+   Environment: the only assumption is that the first cycle is a reset. Later
+   resets, thread resets, `time_rst`, the pads and the whole unit bus are free,
+   and nothing is assumed about internal state; `src/` is untouched and
+   `watcher_expose_equiv.ys` proves the `expose`d module equal to the plain
+   one (up to `expose` and the port wiring, as in item 1). The `pad` task adds
+   one assumption, that a `uio` pad the chip drives reads the level it drives;
+   it is needed only for the c+3 stamp of a write on a `uio` pin. A watcher on
+   pin 24..31, on which the ISA is silent, is a separate group (the RTL's
+   choice, NOTES-tio S5: it reads constant 0) that the ISA-only tasks
+   `prove_isa` and `model_prove_isa` leave out.
+   `watcher_mutants.py` plants 124 faults on scratch copies of the RTL and
+   every verdict is as expected: the 100 required faults are killed by `prove`
+   and `model_prove`, among them seven of the eight `tempo_tio.v` entries of
+   section 4b (all but `tio_late_never`, the LATE flag). The four controls
+   (changes to what the ISA leaves open) survive on purpose, the two faults in
+   the synchroniser flops' reset values survive as known gaps, and three faults
+   that show only after about 2^k cycles are `no proof` in the induction and
+   pass every bounded run. Eight more faults, on the `POUT` and pad path, are
+   killed by `model_prove` alone (the direct formulation does not claim them),
+   five on the way a watcher on pin 24..31 reads `PINS` by the S5 group alone,
+   and one variant that is equivalent in every reachable state passes. The
+   campaign's formal column (`docs/MUTATION.md`) now runs `tio/watcher.sby`
+   `prove` for the five watcher-related `tempo_tio` entries
+   (`tio_fall_as_rise`, `tio_level_low_inv`, `tio_overrun_on_level`,
+   `tio_int_stale`, `tio_sync_short`; re-run 2026-10-20, all five killed), so
+   the formal suite kills 23 of the 23 mutants it covers; `tio_late_never` has
+   no formal job. Not covered: the
+   serializers' sampling of `PINS` (`tempo_ser`) and the LATE flag of an `INT`;
+   liveness (safety only) and any claim that the core writes `rd`/`TO` from the
+   unit's answer (item 7 covers that side); push, order, full and LATE of the
+   timed-output queues (item 1, thread 0 only); the reset values of the input
+   synchroniser flops, which a `WATCH` or `WAITP` arm in the first cycle after a
+   reset can see; NT or TOQ_DEPTH other than 2; the netlist. The list is in
+   `formal/README.md`.
 7. **ISA checks (riscv-formal style)** (`tempo_core`, `formal/isa/`): a
    trace interface (TFI, `ifdef TEMPO_FORMAL`) reports every retired
    instruction; `tempo_isa_spec.v` restates ISA.md sections 3-4 for the

@@ -115,8 +115,9 @@ constrained-random programs. Protocol peer models (UART with ±3 % timing
 checks, SPI in all four modes, I2C controller and target models with UM10204 timing checks, clock stretching and NACK injection,
 a LIN master and bus with the LIN 2.2A timing checks)
 were written from the standards, not from the firmware. SymbiYosys proves
-the memory arbiter, the FIFO ordering and the timed-output exactness
-contract unboundedly (the last inside a stated environment). The core
+the memory arbiter, the FIFO ordering, the timed-output exactness
+contract and the edge watcher's contract (ISA.md 4.6, both threads)
+unboundedly (the timed-output one inside a stated environment). The core
 carries a riscv-formal-style trace interface (`ifdef TEMPO_FORMAL`): every
 retired instruction is checked against a spec model written from ISA.md
 (operands, result, next PC, memory, HALT, illegal; PC chaining; register
