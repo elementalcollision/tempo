@@ -94,3 +94,13 @@ harness error; a survivor runs all twelve modules, 3,536 to 4,230 s).
   The "any suite" rate is unchanged at 98% (44 of 45): the protocol suites
   add a second, independent detection, not a new one.
 
+## The watcher proof in the formal column (2026-10-20)
+
+`tio/watcher.sby` `prove` (`formal/README.md`, ISA.md 4.6 including the `INT`
+sampler) is now the formal job of the five watcher-related `tempo_tio` entries
+(`tio_fall_as_rise`, `tio_level_low_inv`, `tio_overrun_on_level`,
+`tio_int_stale`, `tio_sync_short`), which had none. Re-run with
+`--only tio_ --suites formal --merge --no-equiv`: all five are killed, so the
+formal column covers 23 mutants and kills all 23. `tio_late_never` (the LATE
+flag) has no formal job; the unit tests kill it.
+

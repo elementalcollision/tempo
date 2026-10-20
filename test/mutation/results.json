@@ -224,11 +224,11 @@
    "system": "(from the campaign log)",
    "firmware": "1/11 failed after asserting the absolute trigger placement",
    "cosim": "(from the campaign log)",
-   "formal": "(from the campaign log)",
+   "formal": "assertion outt_props.v:115 (0s)",
    "protocols": "test_fw_ws2812: 3/10 failed; ws2812 73s (73s)"
   },
   "equivalent": false,
-  "seconds": 212.46183133125305
+  "seconds": 215.85720038414001
  },
  {
   "name": "tio_fall_as_rise",
@@ -237,7 +237,7 @@
    "system": "survived",
    "firmware": "killed",
    "cosim": "survived",
-   "formal": "skipped",
+   "formal": "killed",
    "protocols": "killed"
   },
   "detail": {
@@ -245,11 +245,11 @@
    "system": "(from the campaign log)",
    "firmware": "(from the campaign log)",
    "cosim": "(from the campaign log)",
-   "formal": "(from the campaign log)",
+   "formal": "assertion (1s)",
    "protocols": "test_fw_usb: 10/10 failed; ws2812 75s, eth 33s, jtag_swd 21s, ps2 137s, can 62s, usb 13s (341s)"
   },
   "equivalent": false,
-  "seconds": 465.4078059196472
+  "seconds": 469.20404505729675
  },
  {
   "name": "tio_level_low_inv",
@@ -258,7 +258,7 @@
    "system": "survived",
    "firmware": "killed",
    "cosim": "survived",
-   "formal": "skipped",
+   "formal": "killed",
    "protocols": "killed"
   },
   "detail": {
@@ -266,11 +266,11 @@
    "system": "(from the campaign log)",
    "firmware": "(from the campaign log)",
    "cosim": "(from the campaign log)",
-   "formal": "(from the campaign log)",
+   "formal": "assertion (1s)",
    "protocols": "test_fw_can: 9/9 failed; ws2812 75s, eth 33s, jtag_swd 21s, ps2 137s, can 5006s (5273s)"
   },
   "equivalent": false,
-  "seconds": 5489.01965713501
+  "seconds": 5492.718120098114
  },
  {
   "name": "tio_overrun_on_level",
@@ -279,7 +279,7 @@
    "system": "survived",
    "firmware": "survived",
    "cosim": "survived",
-   "formal": "skipped",
+   "formal": "killed",
    "protocols": "survived"
   },
   "detail": {
@@ -287,11 +287,11 @@
    "system": "(from the campaign log)",
    "firmware": "(from the campaign log)",
    "cosim": "(from the campaign log)",
-   "formal": "(from the campaign log)",
+   "formal": "assertion (1s)",
    "protocols": "all 12 modules pass; ws2812 71s, eth 33s, jtag_swd 21s, ps2 136s, can 62s, usb 159s, onewire 928s, i2c 75s, spi 86s, uart 280s, bridge 1014s, lin 1346s (4210s)"
   },
   "equivalent": false,
-  "seconds": 4354.990159034729
+  "seconds": 4358.783502101898
  },
  {
   "name": "tio_int_stale",
@@ -300,7 +300,7 @@
    "system": "survived",
    "firmware": "survived",
    "cosim": "survived",
-   "formal": "skipped",
+   "formal": "killed",
    "protocols": "killed"
   },
   "detail": {
@@ -308,11 +308,11 @@
    "system": "(from the campaign log)",
    "firmware": "(from the campaign log)",
    "cosim": "(from the campaign log)",
-   "formal": "(from the campaign log)",
+   "formal": "assertion (1s)",
    "protocols": "test_fw_usb: 1/10 failed; ws2812 72s, eth 33s, jtag_swd 21s, ps2 137s, can 62s, usb 154s (478s)"
   },
   "equivalent": false,
-  "seconds": 618.8913338184357
+  "seconds": 622.689240694046
  },
  {
   "name": "tio_fire_empty",
@@ -329,11 +329,11 @@
    "system": "(from the campaign log)",
    "firmware": "(from the campaign log)",
    "cosim": "(from the campaign log)",
-   "formal": "(from the campaign log)",
+   "formal": "assertion outt_props.v:115 (0s)",
    "protocols": "test_fw_ws2812: 10/10 failed; ws2812 34s (34s)"
   },
   "equivalent": false,
-  "seconds": 174.18962931632996
+  "seconds": 177.58609533309937
  },
  {
   "name": "tio_late_never",
@@ -350,11 +350,11 @@
    "system": "(from the campaign log)",
    "firmware": "(from the campaign log)",
    "cosim": "(from the campaign log)",
-   "formal": "(from the campaign log)",
+   "formal": "no formal job for this module (0s)",
    "protocols": "all 12 modules pass; ws2812 69s, eth 32s, jtag_swd 21s, ps2 135s, can 61s, usb 155s, onewire 909s, i2c 73s, spi 84s, uart 272s, bridge 996s, lin 1331s (4139s)"
   },
   "equivalent": false,
-  "seconds": 4273.157996177673
+  "seconds": 4276.132317066193
  },
  {
   "name": "tio_sync_short",
@@ -363,7 +363,7 @@
    "system": "survived",
    "firmware": "survived",
    "cosim": "survived",
-   "formal": "skipped",
+   "formal": "killed",
    "protocols": "killed"
   },
   "detail": {
@@ -371,11 +371,11 @@
    "system": "(from the campaign log)",
    "firmware": "(from the campaign log)",
    "cosim": "(from the campaign log)",
-   "formal": "(from the campaign log)",
+   "formal": "assertion (1s)",
    "protocols": "test_fw_i2c: 3/5 failed; ws2812 70s, eth 33s, jtag_swd 21s, ps2 137s, can 62s, usb 158s, onewire 897s, i2c 60s (1438s)"
   },
   "equivalent": false,
-  "seconds": 1576.0400459766388
+  "seconds": 1579.7384231090546
  },
  {
   "name": "ser_frac_dropped",
