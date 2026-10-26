@@ -4,7 +4,9 @@
 8 vCPU, 16 GB, AMD EPYC 4564P, Iceland, $0.28/h): bootstrap in minutes,
 the `base` control flow complete in 2 h 27 min with 0 routing violations,
 $0.83 in total. Its final metrics were lost to a fetch bug (below), so the
-bit-for-bit comparison with sprint-6h is still owed by the first batch.)*
+bit-for-bit comparison with sprint-6h was still owed by the first batch; that
+batch's `base` control paid it, 215 of 217 metrics identical, "First batch"
+below.)*
 
 ## Why
 
@@ -17,7 +19,8 @@ vCPU, 2 GB RAM per vCPU, 10 to 15 GB disk per vCPU) are the cheap way to do
 that: the console showed 32 vCPU / 64 GB at $1.12/h (the API lists $0.07 per
 vCPU-hour as the "secure" price, the upper bound). One flow at 4 OpenROAD
 threads takes about 2 h on the M4 mini; 8 in parallel on 32 vCPU makes a
-batch of ten variants about $5, x86 speed still to be measured.
+batch of ten variants about $5, x86 speed measured on the trial and the first
+batch (2 h 27 min on the trial pod, about 2 h 15 min per flow on cpu5c).
 
 ## Recipe (`scripts/runpod_flow.sh`)
 
@@ -141,5 +144,6 @@ script: the first `fetch` used rsync filter rules anchored at the transfer
 root and copied nothing, and the pod was deleted before checking, so the
 `base` metrics went with it; `fetch` now copies explicit per-run paths and
 says when no `final/metrics.json` came back, and a pod is only deleted
-after that check. Still open: whether the x86 OpenROAD build reproduces the
-arm64 metrics bit for bit (the `base` variant of the first batch).
+after that check. Whether the x86 OpenROAD build reproduces the arm64 metrics
+bit for bit was open on the trial; the `base` variant of the first batch
+settled it: 215 of 217 metrics identical ("First batch" above).

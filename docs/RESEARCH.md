@@ -54,22 +54,34 @@ Effort is in agent-hours on the current infrastructure; area is against the
    debug bidirectional protocols. Reuses INT/WATCH and the H2C/C2H FIFOs.
 3. **Baud-rate autodetection and I2C bus sniffing** (Glasgow's UART applet
    autodetects baud from frames). Straightforward with edge timestamps.
+   *Partly done 2026-10-18: `fw/examples/lin_node.s` measures the bus bit rate
+   from the LIN sync field (`dc90d87`) and `uart_baud.s` runs at a
+   host-selected baud rate (`f0ccb95`); UART baud detection from frames and
+   I2C sniffing were not built.*
 4. **CAN 2.0A at 500 kbit/s** (the post lists CAN): 100 cycles per bit, bit
    stuffing in firmware, CRC-15 on the CRC unit, arbitration by reading back
    the bus with INT at the sample point. A more convincing stretch than
-   another UART variant.
+   another UART variant. *Done 2026-09-29 (`03cf3db`): `fw/examples/can_node.s`,
+   simulation only.*
 5. **USB low speed (1.5 Mbit/s)**: 33 cycles per bit; NRZI and the serializer
    handle the line code, bit stuffing and CRC5/CRC16 in firmware plus the
    CRC unit. Feasible for device-side enumeration replies; a host-side
-   keep-alive/SOF generator is the easier first demo.
+   keep-alive/SOF generator is the easier first demo. *Done 2026-09-27
+   (`a53a5a7`): `fw/examples/usb_ls_device.s`, simulation only, against a
+   Python host model.*
 6. **10BASE-T** (the other stretch goal) needs 10 Mbit/s Manchester, i.e.
    2.5 cycles per half-bit at 50 MHz: not an integer, so it needs either a
    100 MHz serializer clock or the DDR output stage in 2c below. Flag it as
-   the reason for that RTL item rather than promise it.
+   the reason for that RTL item rather than promise it. *Done 2026-09-27
+   (`a53a5a7`): `fw/examples/eth10_tx.s` and `eth10_rx.s`, simulation only,
+   with no RTL change: at 5.0 cycles per bit the two halves of each bit are 2
+   and 3 cycles (`docs/spec/PROGRAMMING.md` section 10).*
 7. Protocols where "time is an operand" is the whole story: SENT (nibble
    pulse widths), 1-Wire (reset/presence timing), DMX512/DALI (UART-like
    with break timing), PS/2, JTAG/SWD (the post's list). Each is an
-   afternoon of firmware plus a peer model.
+   afternoon of firmware plus a peer model. *Done in part, simulation only:
+   JTAG and SWD 2026-09-27 (`a53a5a7`), PS/2 and 1-Wire 2026-09-29
+   (`03cf3db`); SENT, DMX512 and DALI were not built.*
 
 ### 2b. Verification (the judges' stated emphasis)
 
@@ -108,7 +120,10 @@ Effort is in agent-hours on the current infrastructure; area is against the
    k-induction with asserted invariants, fixed instruction cost is proven
    unbounded (with the memory port always granted and the units never
    stalling; a thread's first instruction, stalled units and stolen grants
-   are not covered), and so is core-level thread isolation.* FIFO ordering and
+   are not covered), and so is core-level thread isolation.* *Done 2026-10-20
+   (`formal/tio/watcher.sby`, `4c99188`): the watcher contract of ISA.md 4.6
+   for both threads, with the `INT` sampler's half of its last bullet, proven
+   unbounded; `formal/README.md` lists what it leaves out.* FIFO ordering and
    timed-output exactness were BMC-only (depth 20 and 40); the missing pieces
    were invariants for k-induction, plus a thread-isolation property (thread
    1's activity cannot change thread 0's timing) which is TEMPO's central
@@ -147,7 +162,8 @@ the physical closure)
    makes two TEMPOs share a timebase, the same PHY-level timestamping idea
    that 10BASE-T1S PTP work relies on ([Microchip AN1847](https://ww1.microchip.com/downloads/aemDocuments/documents/AIS/ApplicationNotes/ApplicationNotes/LAN8650-1-Time-Synch-AN-60001847.pdf)).
    Cheap, and it makes "time is an operand" scale beyond one chip.
-5. **Area diet** (planned): shared CRC datapath, debug read through the
+5. **Area diet** (planned, not done; the RTL has been frozen since
+   `v0.3-signoff`, 2026-09-21): shared CRC datapath, debug read through the
    register-file port, serializer trims; frees room for 1-3 above.
 
 ## 3. What not to chase
@@ -165,5 +181,6 @@ puts its weight.
    proof; mutation campaign. **Done: ISA checks, equivalence, and the mutation campaign over all
    suites (`docs/MUTATION.md`).**
 3. Hardcaml port of one block with equivalence proof.
-4. CAN and USB-LS firmware; DDR output stage and timestamp FIFO in RTL,
-   then re-run the physical flow.
+4. CAN and USB-LS firmware (**done**, 2026-09-29 and 2026-09-27); DDR output
+   stage and timestamp FIFO in RTL, then re-run the physical flow (not done;
+   the RTL has been frozen since `v0.3-signoff`, 2026-09-21).

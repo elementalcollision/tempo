@@ -80,9 +80,10 @@ semantics exactly per HOST.md"), it is exposed as an extra output port,
 `rd_underrun`, documented in `tempo_host.v`'s header. It is sticky until
 chip reset (no CSR-driven clear is defined). With STEAL=16 and SCK<=clk/6 it
 is exercised by `test_write_read_roundtrip_grant17` and asserted never to
-fire; it exists purely for verification/observability. Unconnected in the
-current `tempo_top.v` instantiation (predates this port) -- that is fine,
-it is a diagnostic-only signal with no required consumer.
+fire; it exists purely for verification/observability. The instantiation in
+`tempo_top.v` connects it to `host_rd_underrun`, which nothing reads (it is
+gathered into the `_unused` wire) -- that is fine, it is a diagnostic-only
+signal with no required consumer.
 
 ## 4. Fixed-length CSR transactions: extra clocked bytes are ignored
 

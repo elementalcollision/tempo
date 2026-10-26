@@ -21,12 +21,38 @@ header. The hardware only knows about pins, time and bits.
 against a 17 ns target, with +3.59 ns of slow-corner setup slack re-timed at
 20 ns (TNS 0) and a power grid that passes Tiny Tapeout's Pin check without a
 waiver. Its GDS workflow — CI run
-[35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696) —
-is green end to end: hardening, independent LVS (RETRACE), gate-level tests,
-the Tiny Tapeout precheck (9/9) and the layout viewer all pass. The rendered
-layout is live at <https://elementalcollision.github.io/tempo/>. What
-remains: submitting through the Tiny Tapeout portal, and making the
-repository public at the 2027-01-18 deadline.
+[35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696)
+of 2026-09-21 — is green end to end: hardening, independent LVS (RETRACE),
+gate-level tests, the Tiny Tapeout precheck (9/9) and the layout viewer all
+pass. The run's six artifact zips and `SHA256SUMS.txt` are attached to the
+`v0.3-signoff` pre-release (published 2026-10-18); the run's own Actions
+artifacts expire on 2026-12-20.
+
+The rendered layout was published at <https://elementalcollision.github.io/tempo/>
+by that run's viewer job (2026-09-21); because Pages was then in legacy
+(branch) mode, the next build of `main` (87223d3, 23:54 UTC that day)
+redeployed the branch's files over it. On 2026-10-26 the site was unpublished
+and re-created in GitHub Pages' "GitHub Actions" mode, so only the GDS
+workflow's viewer job publishes to it, and every path returns 404 (checked
+2026-10-26) until a viewer job runs again. The GDS badge above follows the default
+branch, where no GDS run had passed before 2026-10-26 (the green run is the
+tag run). Run 40328753431, dispatched on `main` (9697a2f) on 2026-10-26, is
+the one that can bring the viewer back and turn the badge green: pending.
+
+What remains is the sequence decided on 2026-10-26, in this order: the final
+GDS run on `main` by about 2027-01-08 (and a `v*` tag if wanted), with time
+kept for one rerun; the final GitHub Release with that run's artifacts, the
+viewer link, the precheck log and a pointer to `docs/WRITEUP.md`, because a
+public repository keeps Actions artifacts for 90 days; a tempo-ci dispatch
+on the commit to be judged (pushes touching only docs start no run); the
+self-hosted runner's removal (`docs/RUNNER.md`); a publish-safety scan of the
+tracked tree and a logged-out check of this README's links and badges; then
+making the repository public, about 2027-01-14, before the 2027-01-18
+deadline (no time or timezone is given, so the plan works to 2027-01-17), and
+submitting through the Jane Street form (and the Tiny Tapeout portal, if it is
+required: an open question, `docs/COMPETITION.md`). `git diff v0.3-signoff HEAD -- src
+info.yaml macro` is empty up to 9697a2f and must stay so; `docs/STATUS.md`
+("Open items") holds the checklist.
 
 ## The idea: time is an operand
 
@@ -82,7 +108,7 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | | |
 |---|---|
 | `docs/prd/PRD.md` | requirements, constraints, risks |
-| `docs/spec/ISA.md` | instruction set (normative, v0.1.3; `docs/spec/CHANGELOG.md`) |
+| `docs/spec/ISA.md` | instruction set (normative, v0.1.4; `docs/spec/CHANGELOG.md`) |
 | `docs/spec/ARCH.md` | microarchitecture and module contracts |
 | `docs/spec/HOST.md` | SPI host protocol and CSR map |
 | `docs/spec/PROGRAMMING.md` | how to write a protocol in an afternoon, including the stretch protocols |
@@ -97,7 +123,7 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, MicroPython host driver for the Tiny Tapeout demo board and its demo script (tools/tempo/rp2040_host.py, tools/tempo/board/; tested against the RTL in simulation, not yet run on hardware) |
 | `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, UART at a host-selected baud rate and frame format (300 baud to 1 Mbaud, six formats), UART-to-I2C bridge (two protocols at once, one per thread), SPI master (to clk/6), CS-aware SPI target (to clk/8), nRF24L01-style SPI register device, I2C controller (100/400 kHz and 1 MHz, repeated START) and I2C target (24C02-style EEPROM), WS2812 / SK6812 LED driver (781.25 kbit/s, every printed datasheet window of the WS2812B-V5/V6, WS2812 and SK6812 (RGB) met in simulation, against third-party datasheet copies; the legacy WS2812B sheets need a second build; a late word is not sent), protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive (receive with clock recovery), JTAG and SWD debug-probe masters, PS/2 keyboard device, 1-Wire bus master, CAN 2.0A node, LIN 2.x responder with automatic bit-rate detection |
-| `test/` | cocotb: 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 103 more (10 USB, 8 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN, 7 SPI target, register device and master, 5 I2C (controller and target), 11 UART at any baud rate, 10 UART-to-I2C bridge, 7 LIN, 10 WS2812) against their own peer models, 3321 simulator-free peer-model self-tests (2366 per push, 955 on demand) (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire, CAN, clock-recovery, UART, bridge, LIN and WS2812 sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`/`test_eth10_rx_iss.py`/`test_uart_baud_iss.py`/`test_bridge_iss.py`/`test_lin_iss.py`/`test_ws2812_iss.py`), ISS-vs-RTL co-simulation |
+| `test/` | cocotb (counts up to 9697a2f, 2026-10-20): 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 103 more (10 USB, 8 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN, 7 SPI target, register device and master, 5 I2C (controller and target), 11 UART at any baud rate, 10 UART-to-I2C bridge, 7 LIN, 10 WS2812) against their own peer models, 3321 simulator-free peer-model self-tests (2366 per push, 955 on demand) (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire, CAN, clock-recovery, UART, bridge, LIN and WS2812 sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`/`test_eth10_rx_iss.py`/`test_uart_baud_iss.py`/`test_bridge_iss.py`/`test_lin_iss.py`/`test_ws2812_iss.py`), ISS-vs-RTL co-simulation |
 | `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD, PS/2 (`ps2.py`), 1-Wire (`onewire.py`), CAN (`can.py`), LIN (`lin.py`), WS2812 (`ws2812.py`) and the UART-to-I2C bridge's reference (`bridge.py`) — each with its own self-test file in `test/tempo_tb/tests/` |
 | `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
 | `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
@@ -149,11 +175,12 @@ self-hosted runner on a Mac mini (`docs/RUNNER.md`), because GitHub-hosted
 runners cannot finish it inside their 6-hour job cap; the CI build reproduces
 the local signoff exactly (same timestamp-normalised GDS hash, byte-identical
 netlist and LEF, every shared final metric equal), the CI LVS and gate-level
-test jobs pass, and the CI precheck passes all 9 checks: the GDS workflow is
-green end to end. Two notes for anyone reusing the configuration: LibreLane
-3.1.0.dev3 runs OpenROAD single-threaded unless `OPENROAD_THREADS` is set
-(upstream issue librelane#1039), and Magic's cmos5l DRC deck is switched off
-in favour of the KLayout foundry DRC that the precheck runs.
+test jobs pass, and the CI precheck passes all 9 checks: the GDS workflow of
+the `v0.3-signoff` tag run is green end to end. Two notes for anyone reusing
+the configuration: LibreLane 3.1.0.dev3 runs OpenROAD single-threaded unless
+`OPENROAD_THREADS` is set (upstream issue librelane#1039), and Magic's cmos5l
+DRC deck is switched off in favour of the KLayout foundry DRC that the
+precheck runs.
 
 The seven stretch protocols (PRD S1-S3) get the same treatment as UART/SPI/
 I2C. `usb.py` (written from USB 2.0), `eth10.py` (IEEE 802.3-2008 clause 14; its Manchester transmitter also has an independent-clock mode, with its own ppm offset, sub-cycle phase, DCD, jitter and TP_IDL plateau),
@@ -251,7 +278,7 @@ protocol firmware and each checked against its own peer model in
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
 source scripts/env.sh                                    # PATH, PDK_ROOT; machine-specific locations (tools, PDK, the remote build host) go in the untracked scripts/local.env (copy scripts/local.env.example); defaults are ~/ttsetup/{oss-cad-suite,pdk}
-python -m pytest tools/tempo/tests -q                    # toolchain (1324 tests)
+python -m pytest tools/tempo/tests -q                    # toolchain (1324 tests; this count and the ones below: up to 9697a2f, 2026-10-20)
 python -m pytest test/tempo_tb/tests -q                  # protocol peer-model self-tests, no simulator (2366 per push: 2362 run and 4 skip by design; 35 min on the Mac mini with other jobs running, measured before the 20 bridge tests of the rate-change fix and the 262 WS2812 tests, which take 133 s there)
 python -m pytest test/tempo_tb/tests -q --runslow        # ... plus the 955 on-demand sweep cases (3321 tests: 3219 pass (derived, not one whole-suite run), 98 strict-xfail rows pin the replaced SPI master and 4 cases skip by design; 65 to 67 min per quarter with four shards at once on the Mac mini, 2026-10-18, before the 34 bridge tests of the rate-change fix and the 90 on-demand WS2812 tests, which take 14.5 min there)
 make -C test/unit/core && make -C test/unit/tio          # ... or `make unit` for all blocks

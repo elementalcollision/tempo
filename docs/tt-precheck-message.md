@@ -1,6 +1,6 @@
 # Draft message to Tiny Tapeout — cmos5l precheck and the IHP SRAM macro
 
-*(Drafted 2026-09-17; emailed to Tiny Tapeout on 2026-09-18, awaiting their answer. Point 1 was already fixed upstream on 2026-09-17 by tt-support-tools commit `cfa06ba` (PR #187), which adds both layers to the cmos5l list (`docs/PRECHECK.md`); point 2 is the open one.)*
+*(Drafted 2026-09-17; emailed to Tiny Tapeout on 2026-09-18, awaiting their answer. Point 1 was already fixed upstream on 2026-09-17 by tt-support-tools commit `cfa06ba` (PR #187), which adds both layers to the cmos5l list (`docs/PRECHECK.md`); point 2 was the open one. It stopped blocking the submission on 2026-09-21: option C of `docs/PRECHECK.md`, adopted in `v0.3-signoff`, passes the Pin check without a waiver. No answer is recorded in this repository.)*
 
 **Subject: ihp-sg13cmos5l precheck: two rules vs. the IHP SRAM macro (tt_um_elementalcollision_tempo)**
 

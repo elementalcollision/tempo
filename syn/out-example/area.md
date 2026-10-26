@@ -3,7 +3,7 @@
 > Sample output only: this run is `syn/dummy/dummy_top.v` (see
 > `syn/README.md`), not the real TEMPO design, generated to prove
 > `syn/synth_cmos5l.sh` + `syn/report.py` work end to end. Regenerate with
-> `make -C syn dummy`, or drop `--top`/env overrides once the real RTL exists.
+> `make -C syn dummy`, or drop `--top`/env overrides to report the real design.
 
 Generated 2026-09-15 22:27:35 by `syn/report.py` from `syn/out/stat.json`.
 

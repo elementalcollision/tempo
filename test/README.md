@@ -255,10 +255,12 @@ make unit                         # every test/unit/<module>/ that exists
 make -C test/unit/<module>        # one module
 ```
 
-`make unit` is a no-op until `test/unit/<module>/Makefile` directories
-exist; each such Makefile is expected to follow the same TT-template shape
-as `test/Makefile` (its own `COCOTB_TOPLEVEL`/`COCOTB_TEST_MODULES` for a
-single RTL module in isolation, per docs/spec/VERIFICATION.md L1).
+`make unit` runs every `test/unit/<module>/` that has a Makefile: `core`,
+`crc`, `fifo`, `host`, `ser`, `sys` and `tio` (168 `@cocotb.test` functions up
+to 9697a2f, 2026-10-20). Each Makefile includes cocotb's `Makefile.sim` with its
+own toplevel and test modules (`TOPLEVEL`/`MODULE`; `core` uses
+`COCOTB_TEST_MODULES`) for one RTL module or a small testbench around it
+(`tb_core`, `tb_host`, `tb_ser`), per docs/spec/VERIFICATION.md L1.
 
 ## Running the co-simulation (L2)
 
@@ -333,8 +335,9 @@ defect fixed so far when that defect is put back (`test_onewire_iss.py`'s
 `tempo-slow` CI workflow (`test/tempo_tb/tests/conftest.py`).
 
 These validate `test/tempo_tb/ascii_wave.py` (golden-file rendering) and
-the independent protocol peer models (`test/tempo_tb/models/{uart,spi,i2c,lin,bridge,ws2812}.py`)
-against each other and against a hand-rolled I2C master stub, using
+the independent protocol peer models and oracles in `test/tempo_tb/models/`
+(the Layout tree below lists them) against each other and against a
+hand-rolled I2C master stub, using
 `test/tempo_tb/tests/fake_pins.py` -- a pure-Python, cocotb-free
 `PinBus`-shaped stub with a manually driven cycle clock (`FakePinBus`).
 This is what makes it possible to validate the protocol models before any
@@ -387,10 +390,14 @@ test/
     pins.py             PinBus: TT pin-space <-> DUT boundary port resolution
     spi_host.py         SpiHost: HOST.md SPI master + boot-sequence helpers
     ascii_wave.py       waveform rendering + golden-file expect()
-    models/             independent UART/SPI/I2C/LIN/WS2812 peer models, 24C02 oracle, bridge reference
+    models/             independent peer models: UART, SPI, I2C, USB, 10BASE-T, JTAG, SWD, PS/2,
+                        1-Wire, CAN, LIN, WS2812, plus the nRF24L01 and 24C02 oracles and the bridge reference
     tests/              pytest unit tests for everything above (no simulator)
   system/
     test_system.py      the L3 cocotb tests
+    test_firmware.py, test_fw_*.py  the firmware modules of "Firmware modules" above
+    test_cosim_dbg.py, test_spi_dbg.py  debug benches (a co-sim seed's PC and registers;
+                        the SPI master's SCK/MOSI edges)
     test_rp2040_host_rtl.py  tools/tempo/rp2040_host.py (MicroPython, unmodified) driving the RTL
                         through a cocotb bridge thread and a fake machine.Pin / time / TT SDK object
                         (both SDK enable() paths: with and without a config.ini section; every pin
@@ -399,7 +406,7 @@ test/
                         (8 tests, about 5 minutes under Icarus; TEMPO_RP2040_HOST=<path> tests another copy)
     enc_min.py           small local TEMPO instruction encoder (ISA.md)
     expect/             golden waveform files for ascii_wave.expect()
-  unit/<module>/        L1 per-module cocotb tests (populated separately)
+  unit/<module>/        L1 per-module cocotb tests: core, crc, fifo, host, ser, sys, tio
   cosim/                L2 ISS-vs-RTL co-simulation: gen.py, common.py, test_cosim.py, triage tools
 ```
 

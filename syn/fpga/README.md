@@ -28,15 +28,15 @@ from the source list (same `(* blackbox *)` detection as `syn/lint.sh`),
 since it has no body an FPGA can implement. `tempo_mem.v` is expected to
 have its own inferred/behavioral RAM for the `!TEMPO_MEM_IHP` case.
 
-If none of `info.yaml`'s `source_files` exist under `src/` yet, the script
-prints a message and exits 0 - there is nothing to build until the RTL
-lands.
+If none of `info.yaml`'s `source_files` exist under `src/`, the script prints
+a message and exits 0 (all 15 exist, and the RTL has been frozen since
+`v0.3-signoff`; this repository records no iCE40 build of TEMPO).
 
 ### Try it on the dummy design first
 
-Before the real TEMPO RTL exists (or to sanity-check the flow), point it at
-`syn/dummy/dummy_top.v`, which uses the standard `tt_um_*` port list and so
-drops straight into the wrapper:
+To sanity-check the flow without the TEMPO RTL (these scripts were written
+alongside it), point it at `syn/dummy/dummy_top.v`, which uses the standard
+`tt_um_*` port list and so drops straight into the wrapper:
 
 ```sh
 TOP_MODULE=dummy_top SRC_OVERRIDE=syn/dummy/dummy_top.v syn/fpga/build_ice40.sh

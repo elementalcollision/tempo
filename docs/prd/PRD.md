@@ -152,8 +152,8 @@ S1. Low-speed USB device (1.5 Mb/s NRZI + bit stuffing, CRC5/16) using the
     correctly-rejected CRC error, both recovered by one host retry) and
     lost/corrupted handshakes, still only a Python host model, not a
     real USB host or hub. See
-    `docs/STATUS.md` item 6 and `docs/spec/VERIFICATION.md` section 4 for
-    what remains untested.
+    `docs/USB_BRINGUP.md` ("What is still not covered") and
+    `docs/spec/VERIFICATION.md` section 4 for what remains untested.
 S2. 10BASE-T Ethernet transmit (Manchester, 10 Mb/s) of a fixed UDP frame
     with hardware CRC-32; receive of link pulses / a frame with the Manchester
     decode mode.
@@ -179,7 +179,14 @@ S3. JTAG/SWD probe, PS/2, WS2812, 1-Wire, CAN bit timing — each as a firmware
     against an independent Python peer model; none has been tried on
     real hardware.
 S4. Logic-analyzer mode: stream timestamped edges to the host FIFO.
+    **Status: done in simulation** (`fw/examples/la.s`, `tools/tempo/la.py`,
+    `test_fw_la_uart_pulses` and `test_fw_la_spi_decode` in
+    `test/system/test_firmware.py`). The edges go into rings in SRAM that the
+    host reads over SPI, not through the FIFO (`docs/spec/PROGRAMMING.md`
+    section 9).
 S5. 4 hardware threads and/or 8 KB SRAM if area permits after first P&R.
+    **Status: not done.** The signed-off design (`v0.3-signoff`) has 2
+    threads and one 1024 x 32 (4 KB) SRAM macro.
 
 ### Non-goals
 * No general-purpose SoC features (no interrupts to a host CPU beyond one

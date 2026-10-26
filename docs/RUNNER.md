@@ -18,7 +18,11 @@ hardening artifacts and stay on GitHub-hosted runners.
 | Wheelhouse | `/home/runner/wheelhouse`, referenced by `/etc/pip.conf` (`find-links`) |
 
 The gds job takes about 2 hours there (four OpenROAD threads; the VM sees
-all 12 cores). The mini is configured never to sleep (`pmset`: sleep 0,
+all 12 cores). The whole `gds` workflow takes about 4.5 hours, because the
+`precheck` job starts after it on a GitHub-hosted runner and takes about 2
+hours itself, almost all of it the KLayout sg13cmos5l DRC (4 h 31 min on the
+`v0.3-signoff` tag run, run 35644092696: `gds` 2 h 20 min 56 s, `precheck`
+2 h 9 min 59 s). The mini is configured never to sleep (`pmset`: sleep 0,
 wake-on-LAN on); the VM and the runner service start with OrbStack.
 
 ## Why the VM looks the way it does
@@ -64,15 +68,27 @@ does the same.
 ## Expected job outcomes
 
 * `gds`: passes on the runner (2026-09-17: 2 h 8 min on the main dispatch,
-  2 h 7 min on the `v0.2-signoff` tag run, output identical to the local
-  sprint-6h signoff both times; 2026-09-21: 2 h 21 min on the `v0.3-signoff`
-  tag run, run 35644092696, output identical to the local option-C
-  hardening, normalised GDS hash da2f004d33660ca0).
-* `lvs`: RETRACE (pinned in `lvs.yaml`) passes on the `v0.3-signoff`
-  build: 62,262 of 62,262 placements, 20 passed, 1 skipped (in the tag run
-  at 0091088; checked locally at 586f20c on 2026-09-23, whose extractor also
-  binds via shapes drawn directly in the top cell: the report on v0.3 is
-  identical, and the fire drill finds all six planted faults).
+  run 35195282199, 2 h 7 min on the `v0.2-signoff` tag run, run 35218140984,
+  output identical to the local sprint-6h signoff both times; 2026-09-21:
+  2 h 21 min on the `v0.3-signoff` tag run, run 35644092696, output identical
+  to the local option-C hardening, normalised GDS hash da2f004d33660ca0).
+  The first GDS run since then was dispatched on `main` at 9697a2f on
+  2026-10-26 (13:13 UTC, run 40328753431) to show that the runner and the
+  flow still work after 35 days without one; its outcome is pending.
+* `lvs`: RETRACE (pinned by `RETRACE_SHA` at `.github/workflows/lvs.yaml:36`,
+  now 586f20c) passes on the `v0.3-signoff` build: 62,262 of 62,262
+  placements, 20 passed, 1 skipped (the tag run at 0091088, in 147.91 s; on
+  2026-09-23 at 586f20c, whose extractor also binds via shapes drawn directly
+  in the top cell, checked locally and in CI, by the `lvs` dispatch run
+  35862338455 on c8a455b against the tag run's `GDS_logs`, in 193.79 s: the
+  report on v0.3 is identical, and the fire drill finds all six planted
+  faults). The pin history: 2ff89c3 when `lvs.yaml` was added (2b7adca,
+  2026-09-19); d3a46a6 (9d69b14), ee8f861 (4d016b6) and 0091088 (fb314df),
+  all 2026-09-21; 586f20c (c8a455b, 2026-09-23). The `lvs` job of a `gds` run is
+  `./.github/workflows/lvs.yaml` of the commit the run is on (`gds.yaml:32`),
+  so the tag run at 42399f0 used 0091088, and a run on `main` uses 586f20c:
+  the first full `gds` run at that pin is run 40328753431, whose `lvs` job is
+  pending.
 * `precheck`: failed up to `v0.2-signoff` on the two known SRAM-macro checks
   (`docs/PRECHECK.md`), everything else passing. Since then the Layer check
   is fixed upstream and `v0.3-signoff`'s power grid passes the Pin check
@@ -85,19 +101,34 @@ does the same.
   ("Ensure GitHub Pages has been enabled", HTTP 404 from
   `actions/deploy-pages`). The job only publishes the 3D layout viewer and
   has no bearing on the submission artifact. Enabling Pages (Settings →
-  Pages, source "GitHub Actions") makes it pass, but note that a Pages site
-  built from a private repository is still publicly reachable on Pro and
-  Team plans (access-controlled Pages needs Enterprise), so it publishes the
-  layout viewer before the repository itself goes public. Pages was enabled
-  on 2026-09-17; the job also needs the `github-pages` environment declared
-  on it (in `gds.yaml` since d4d5a8a) and, for tag runs, a deployment policy
+  Pages; source "GitHub Actions" since 2026-10-26, see below) makes it pass,
+  but note that a Pages site built from a private repository is still
+  publicly reachable on Pro and Team plans (access-controlled Pages needs
+  Enterprise), so it publishes the layout viewer before the repository itself
+  goes public. Pages was enabled on 2026-09-17, in legacy (branch) mode (its
+  first `pages-build-deployment` run, 35207090844, built 77021da that day);
+  the job also needs the `github-pages` environment declared on it (in
+  `gds.yaml` since d4d5a8a) and, for tag runs, a deployment policy
   on that environment that allows tags (`v*`): the environment GitHub creates
   allows only the `main` branch, so a tag run's viewer job fails with
   `Tag "v0.2-signoff" is not allowed to deploy to github-pages` without a
   tag rule (Settings → Environments → github-pages → Deployment branches
   and tags). A `v*` tag rule was added on 2026-09-17, after which the tag
-  run's viewer job passed on re-run and the viewer is published at
-  <https://elementalcollision.github.io/tempo/>.
+  run's viewer job passed on re-run and the viewer was published at
+  <https://elementalcollision.github.io/tempo/>. Changed on 2026-10-26: from
+  2026-09-17 until then the site was in legacy (branch) mode, which
+  redeploys the files of the branch (`main`) on every push to it, over
+  whatever the viewer job deployed (first at 87223d3 on 2026-09-21, 23:54
+  UTC, after the tag run's viewer job; the last legacy
+  `pages-build-deployment` run succeeded on 2026-10-22, at 9697a2f). The
+  site was unpublished and re-created in "GitHub Actions" mode, so the
+  `viewer` job of the `gds` workflow is now the only thing that publishes to
+  it. Since then every path returns 404 (checked 2026-10-26 at the URL
+  above), and the viewer is back only when a `viewer` job has deployed
+  again. The `github-pages` environment still allows `main` (branch) and
+  `v*` (tag), so a `gds` run on `main` or on a tag can; the first is run
+  40328753431 on `main`, dispatched 2026-10-26, whose `viewer` job is
+  pending.
 
 ## Co-simulation sweeps in the VM
 
@@ -142,5 +173,20 @@ side. The local PDK is `$PDK_ROOT` (default `~/ttsetup/pdk`, as in
 Self-hosted runners execute whatever the triggering workflow contains. The
 `gds` workflow runs only on `v*` tags and manual dispatch, which forks cannot
 trigger, and every other workflow stays on GitHub-hosted runners. Keep it
-that way when the repository becomes public, and do not add
-`pull_request` triggers to `gds.yaml`.
+that way while the runner is registered, and do not add `pull_request`
+triggers to `gds.yaml`.
+
+## Plan for the runner
+
+Decided 2026-10-26: the runner is not kept once the repository is public.
+It is used for the final `gds` run on `main` (by about 2027-01-08, with time
+kept for one rerun) and for nothing after that. Before the repository is made
+public, about 2027-01-14, in this order: `runs-on` of the `gds` job in
+`gds.yaml` (line 16 at 9697a2f) is changed to a GitHub-hosted label, and
+`mini-orb-tt` is deregistered (`./config.sh remove`, the first half of the
+"Re-register" row above, or removal in Settings → Actions → Runners;
+`gh api repos/elementalcollision/tempo/actions/runners` should then list
+none). The final `gds` run has to finish before either change, since its
+`gds` job runs on `mini-orb-tt`; its artifacts go into the final GitHub
+Release before the repository is made public, since a public repository keeps
+Actions artifacts for 90 days.

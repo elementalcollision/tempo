@@ -36,6 +36,10 @@ Flops are 59% of the logic area (2,497 x ~49 um^2 = 122K); mux2 cells 22%.
 Rule: no area change lands without the unit tests, the co-sim and the system
 tests staying green.
 
+The statuses are those of 2026-09-15. Since `v0.3-signoff` (2026-09-21) the RTL
+is frozen (`git diff v0.3-signoff HEAD -- src info.yaml macro` is empty up to
+9697a2f, 2026-10-20), so a change from this table now needs a new signoff.
+
 ## 2026-09-15 — first LibreLane run (6x4, SRAM macro at [832,187], PL_TARGET_DENSITY 60)
 
 | Metric (floorplan/global placement) | Value |
@@ -609,7 +613,11 @@ placements matched, 35,478 net groups agree with the DEF and with nl.v,
 55 masters with 0 pin mismatches, 0 of 572 pin rectangles misplaced, 0
 undriven or multiply driven nets, supplies ok, 54 of 54 cells identical to
 the PDK, pytest 20 passed, 1 skipped; `gl_test` passed (system 6/6); the
-`viewer` job passed, so the public layout viewer now shows v0.3; `precheck`
+`viewer` job passed and deployed the layout viewer for v0.3 (GitHub Pages was
+then in branch mode, and the next push to `main`, `87223d3`, replaced it with
+the branch's files at 2026-09-21 23:54 UTC (pages-build-deployment run
+35669595786); since 2026-10-26 the site returns 404 until a GDS run's viewer
+job republishes it); `precheck`
 passed all 9 checks (the foundry DRC took 2 h 9 min on the hosted runner): the
 first fully green GDS workflow.
 
@@ -652,5 +660,8 @@ submission (`tt_submission/`, the gate-level netlist and `config_merged.json`)
 is kept locally in `runs/v0.2-signoff-rollback/`. The local `tt_submission/`
 (commit 42399f0, workflow run 35644092696), `runs/wokwi` (the tag run's
 `GDS_logs`) and `test/gate_level_netlist.v` now hold the v0.3 build.
-Remaining: the submission through the Tiny Tapeout portal, which requires a
-passing GDS action, which the tag run now is.
+Remaining (2026-10-26): the final GDS run on `main` (by about 2027-01-08) and
+the final Release with its artifacts, then the submission through the Jane
+Street form and, if the organisers require it as well, the Tiny Tapeout portal
+(a question for them in "Questions for the organisers" of `docs/COMPETITION.md`;
+the email has not been sent).

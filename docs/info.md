@@ -285,8 +285,10 @@ Host SPI port and IRQ (all protocols): `ui_in[0]` SCK, `ui_in[1]` CS_n,
 
 Architecture: `docs/spec/ARCH.md`; instruction set: `docs/spec/ISA.md`;
 toolchain and examples: `tools/tempo/`, `fw/`; verification: ISS-vs-RTL
-co-simulation, formal checks of the ISA and the memory arbiter, independent
-protocol peer models, and a mutation campaign (`docs/spec/VERIFICATION.md`,
+co-simulation, formal checks of the ISA, the memory arbiter, the FIFOs,
+timed-output exactness, fixed instruction cost, thread isolation and the
+watcher (`formal/README.md` gives the scope of each), independent protocol
+peer models, and a mutation campaign (`docs/spec/VERIFICATION.md`,
 `docs/MUTATION.md`); write-up: `docs/WRITEUP.md`. The design, firmware, tests
 and documentation were produced by Dave Graham working with Claude (Anthropic)
 models as coding and verification assistants; commits carry `Co-Authored-By`

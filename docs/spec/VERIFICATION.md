@@ -80,7 +80,7 @@ with and without it gives the same result as the evidence of 2026-10-02.
 | L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
 | L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile); the flops are X-initialised during reset and the cell models get a 50 ps clock-to-Q (test/README.md) |
 | L5b Independent LVS | the sign-off GDS against its own DEF, netlist and LEF, with an extractor independent of LibreLane's Magic/Netgen | RETRACE (`github.com/elementalcollision/retrace`, pinned commit): placements, net partition vs DEF and vs `nl.v`, pin names and pin geometry vs LEF, electrical sanity (one driver per net; every POWER pin on one net and every GROUND pin on another), cell geometry vs the PDK, and a second (KLayout) extractor; six faults planted in a copy of the GDS (via open, mirrored cell, Metal2 bridge, swapped SRAM labels, VDD-VSS short, rail cut off from the grid) must each be reported where they were planted | `.github/workflows/lvs.yaml`, called by `gds.yaml` after the gds job; runnable by hand against an earlier run; on failure it draws the findings on the die (`lvs_where.png`); a manual run with `drill` plants the six faults and draws them |
-| L6 Silicon | after tape-out | MicroPython host driver on TT demo board runs the same test vectors | `tools/tempo/host_rp2040.py` |
+| L6 Silicon | after tape-out | MicroPython host driver on TT demo board runs the same test vectors | `tools/tempo/rp2040_host.py` |
 
 ## 2. Formal properties (priority order)
 
@@ -566,7 +566,7 @@ gate level). The other firmware images (`usb_ls_device`,
 still 3 of 10 (not re-run).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(3321 tests total; every push runs 2366 of them (2362 run, 4 skip by design), and the 955 on-demand
+(3321 tests total up to 9697a2f, 2026-10-20; every push runs 2366 of them (2362 run, 4 skip by design), and the 955 on-demand
 sweep cases, 287 of them SPI, 116 I2C, 102 UART, 121 bridge, 67 LIN and 90 WS2812, marked slow run with `--runslow` or the manual `tempo-slow`
 workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a

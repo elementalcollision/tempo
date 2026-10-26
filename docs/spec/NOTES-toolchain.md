@@ -167,9 +167,11 @@ entry 26). `encode` still writes f = 0, so no assembled word changed.
   RTL-level timing verification, not to the golden functional/timing model
   this ISS provides for firmware bring-up. Documented here rather than
   silently assumed.
-* **RDSTAT's "other thread running" bit** reflects the raw host `run` CSR
-  bit for that thread (matching `STATUS.run0/run1`'s own semantics)
-  rather than "run AND NOT halted".
+* **RDSTAT's "other thread active" bit** is "run AND NOT halted", as in the
+  RTL (ISA.md 4.10; `tools/tempo/iss.py`). The first ISS reflected the raw
+  host `run` CSR bit instead (matching `STATUS.run0/run1`'s own semantics),
+  which stays set after `HALT`; co-simulation found the difference
+  (`VERIFICATION.md` section 8, entry 9) and the ISS was corrected.
 * **CSR debug register reads (`T0_R0..R7`/`T1_R0..R7`)** are always live in
   this ISS, without gating on "thread not running" (HOST.md notes real
   hardware may restrict this to when the thread is halted, and reads 0 if

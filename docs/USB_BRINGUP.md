@@ -296,8 +296,8 @@ its per-transaction error count, so `control_read_r`'s 3-try budget
 livelock, not a bounded number of retries. The band narrows as width
 grows (a single point, offset 40, at width 26) and disappears at width
 >= 27; it reproduces from the very first GET_DESCRIPTOR of enumeration
-and predates this branch (also reproduces against the pre-round
-firmware). `test_iss_glitch_repeats_before_every_packet_can_livelock`
+and predates this robustness round (it also reproduces against the
+pre-round firmware). `test_iss_glitch_repeats_before_every_packet_can_livelock`
 pins this: the host model is bounded so it raises `UsbProtocolError`
 after its own retry limit instead of looping forever. Closing the underlying gap for both outcomes needs the hunt to require a
 preceding SYNC edge before it commits edge 6. A prototype of that check lost no packet on the ISS to K-shaped glitches

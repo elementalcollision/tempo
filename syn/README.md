@@ -2,10 +2,11 @@
 
 Tooling for the TEMPO ASIC (`tt_um_elementalcollision_tempo`, IHP sg13cmos5l,
 Tiny Tapeout 6x4 tiles). Every script here works on whatever subset of
-`info.yaml`'s `source_files` currently exists under `src/` - the RTL is
-being written concurrently with these scripts, and each one prints a clear
+`info.yaml`'s `source_files` currently exists under `src/` - the scripts were
+written while the RTL was still being written, and each one prints a clear
 message (rather than a confusing crash) when the files it needs aren't
-there yet.
+there. All 15 `source_files` exist under `src/` now, and the RTL has been
+frozen since `v0.3-signoff` (2026-09-21).
 
 ## Layout
 
@@ -19,7 +20,7 @@ there yet.
 | `out/` | generated (netlists, logs, `stat.json`, `area.md`) |
 | `out-example/area.md` | a committed sample report, produced by the dummy design |
 | `_list_sources.py` | shared helper: "which info.yaml source_files exist right now" |
-| `Makefile` | `make syn|area|lint|fpga|dummy|dummy-fpga|clean` (see below - there is no root Makefile in this project, so these targets live here) |
+| `Makefile` | `make syn|area|lint|fpga|dummy|dummy-fpga|clean` (see below: the root Makefile, `e93b220`, has only `lint`/`test`/`unit`/`clean`, so these targets live here) |
 
 ## Tool versions / paths this was built against
 
@@ -201,5 +202,7 @@ make -C syn dummy-fpga
 make -C syn clean
 ```
 
-If a root Makefile is added later, these targets can simply be appended to
-it (each just shells out to the script of the same purpose).
+The root Makefile (added in `e93b220`, 2026-09-15) has none of these targets;
+they could be appended to it (each just shells out to the script of the same
+purpose), except `lint` and `clean`, which it already defines for `src/` and
+`test/`.

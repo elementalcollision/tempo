@@ -5,7 +5,9 @@ page is the entry point: what the chip is, the evidence that it can be
 reprogrammed for protocols it was not designed for, which protocols are
 demonstrated and how well, how it was verified, what is weak, and how to
 reproduce everything. Every number below is taken from a document or test in
-this repository, and each section links to its source. **Everything is
+this repository, and each section links to its source; counts of commits,
+example programs, tests and mutants are those of `main` up to `9697a2f`
+(2026-10-20), unless a row gives its own date. **Everything is
 simulation. No part of this design has been run on silicon or on an FPGA, and
 nothing here claims otherwise.**
 
@@ -13,7 +15,7 @@ nothing here claims otherwise.**
 |---|---|
 | RTL | `src/` (14 Verilog-2005 modules plus the IHP 1024x32 SRAM macro) |
 | Tests | `test/` (unit, system, firmware, co-simulation, mutation), `tools/tempo/tests/`, `formal/` |
-| GDS and precheck | `v0.3-signoff` tag; [`STATUS.md`](STATUS.md) (Physical row), [`PRECHECK.md`](PRECHECK.md), CI run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696) (hardening, LVS, gate-level tests, precheck 9/9) |
+| GDS and precheck | `v0.3-signoff` tag; [`STATUS.md`](STATUS.md) (Physical row), [`PRECHECK.md`](PRECHECK.md), CI run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696) (hardening, LVS, gate-level tests, precheck 9/9); the run's six artifacts (the submission files with the GDS, renders, hardening logs, and the precheck, LVS and gate-level reports) as zips with `SHA256SUMS.txt` on the pre-release [`v0.3-signoff`](https://github.com/elementalcollision/tempo/releases/tag/v0.3-signoff), published 2026-10-18 (the run's own Actions artifacts expire 2026-12-20) |
 | Architecture and ISA | [`spec/ARCH.md`](spec/ARCH.md), [`spec/ISA.md`](spec/ISA.md), [`spec/HOST.md`](spec/HOST.md), [`spec/PROGRAMMING.md`](spec/PROGRAMMING.md), [`info.md`](info.md) (datasheet) |
 | Assembler, toolchain, examples | `tools/tempo/` (assembler, disassembler, cycle-accurate simulator, host library), `fw/examples/` (25 programs), [`../fw/README.md`](../fw/README.md) |
 | Verification write-up | [`spec/VERIFICATION.md`](spec/VERIFICATION.md), [`MUTATION.md`](MUTATION.md), [`STATUS.md`](STATUS.md), and section 4 below |
@@ -72,9 +74,11 @@ This is the question the architecture exists to answer, so the evidence is dated
 
 **The RTL has not changed since the signoff.** `v0.3-signoff` is commit `42399f0`,
 dated 2026-09-21. `git diff 42399f0 HEAD -- src info.yaml macro` is empty (checked
-when this page was written). The GDS in `tt_submission/` and the CI run above are
-therefore the design that every firmware commit below ran on. Firmware is loaded
-into SRAM at run time; it cannot change the layout.
+at `9697a2f`, 2026-10-20). The GDS and the CI run above are therefore the design
+that every firmware commit below ran on. The CI run's GDS is attached to the
+pre-release `v0.3-signoff` as `v0.3-signoff_tt_submission.zip`; the build tree's
+`tt_submission/` is not tracked in git. Firmware is loaded into SRAM at run time;
+it cannot change the layout.
 
 Firmware written **after** the freeze, in date order:
 
@@ -87,10 +91,10 @@ Firmware written **after** the freeze, in date order:
 | 2026-10-14 | `b63cf39` | Clock recovery for 10BASE-T receive (`eth10_rx.s`, thread 1) | a software tracking loop that trims the serializer period at run time to follow an independently clocked sender | extends S2; the PRD asked for frame receive, not for tracking another clock |
 | 2026-10-15 | `7125c5f` | CS-aware SPI target (`spi_slave.s`, rewritten), the nRF24L01-style register device (`spi_regdev.s`), and a corrected, buffered `spi_master.s` | emulating one specific third-party chip (STATUS byte during the command, `R_REGISTER`/`W_REGISTER`, write-1-to-clear STATUS, a 32 x 8-byte register file); a fix for rate-dependent data corruption in the first SPI master | the register device is not in the PRD; SPI master and target are (G1) |
 | 2026-10-15 | `80204d4` | I2C controller rewritten for 100/400 kHz and 1 MHz with repeated START, and a 24C02-style I2C EEPROM target (`i2c_master.s`, `i2c_target.s`) | emulating a second specific part (256 x 8, 8-byte page write, random and sequential read, ACK polling with a host-set write time) on one thread with no serializer | the target is not in the PRD; the controller is (G1) |
-| 2026-10-18 | branch `open-items` | UART with a host-selected baud rate and frame format (`uart_baud.s`) | the bit period is data: the first host word goes to `SPER` as it is, so one image serves 300 baud to 1 Mbaud and six frame formats; transmitter edges exactly on the 24.8 grid, receiver exact down to 25 clocks per bit | the range is PRD G1 (300 baud to 1 Mbaud); the fixed 115200 programs were all that existed |
-| 2026-10-18 | branch `open-items` | UART-to-I2C bridge (`uart_i2c_bridge.s`) | two protocols at once, one per hardware thread, a job ring and a reply ring in SRAM; the I2C timing at the pad and the UART bit grid are the same with the other side at full load | yes, as a use case: PRD section 5 names a protocol bridge (thread 0 protocol A, thread 1 protocol B, shared memory as the buffer, "e.g. UART to I2C"); this is its first implementation |
-| 2026-10-18 | branch `open-items` | LIN 2.x responder with automatic bit-rate detection (`lin_node.s`) | a protocol none of the design documents mention; the bus rate is measured from the sync field and loaded into the serializers' 24.8 period as `32 x (t5 - t1)`, the wake-up pulse is two timed writes | no |
-| 2026-10-19 | branch `verify/gl-oct-ws2812` | WS2812 driver rewritten (`ws2812.s`) | every pulse edge a timed `SETPT`/`CLRPT`, widths and latch inside the printed windows of WS2812B-V5/V6, WS2812 and SK6812 (RGB) with at least 20 ns to each bound; a host word that arrives late is not sent (HALT 1) instead of sent as a mis-timed pulse; the first version (2026-09-15) had six defects, among them a waveform outside the WS2812 and V5/V6 windows and a 60 us latch that met only the 50 us parts | yes, S3 (the first version; the rewrite adds no protocol) |
+| 2026-10-18 | `f0ccb95` | UART with a host-selected baud rate and frame format (`uart_baud.s`) | the bit period is data: the first host word goes to `SPER` as it is, so one image serves 300 baud to 1 Mbaud and six frame formats; transmitter edges exactly on the 24.8 grid, receiver exact down to 25 clocks per bit | the range is PRD G1 (300 baud to 1 Mbaud); the fixed 115200 programs were all that existed |
+| 2026-10-18 | `3750dba` | UART-to-I2C bridge (`uart_i2c_bridge.s`) | two protocols at once, one per hardware thread, a job ring and a reply ring in SRAM; the I2C timing at the pad and the UART bit grid are the same with the other side at full load | yes, as a use case: PRD section 5 names a protocol bridge (thread 0 protocol A, thread 1 protocol B, shared memory as the buffer, "e.g. UART to I2C"); this is its first implementation |
+| 2026-10-18 | `dc90d87` | LIN 2.x responder with automatic bit-rate detection (`lin_node.s`) | a protocol none of the design documents mention; the bus rate is measured from the sync field and loaded into the serializers' 24.8 period as `32 x (t5 - t1)`, the wake-up pulse is two timed writes | no |
+| 2026-10-19 | `0670e19` | WS2812 driver rewritten (`ws2812.s`) | every pulse edge a timed `SETPT`/`CLRPT`, widths and latch inside the printed windows of WS2812B-V5/V6, WS2812 and SK6812 (RGB) with at least 20 ns to each bound; a host word that arrives late is not sent (HALT 1) instead of sent as a mis-timed pulse; the first version (2026-09-15) had six defects, among them a waveform outside the WS2812 and V5/V6 windows and a 60 us latch that met only the 50 us parts | yes, S3 (the first version; the rewrite adds no protocol) |
 
 (`8f9c00d`, 2026-10-15, only clarifies ISA.md: `SIN` does not write the `TO` flag.)
 
@@ -107,7 +111,7 @@ rows show things that were **not** on that list: tracking another device's clock
 software, two named third-party devices (an nRF24L01-style register device and a 24C02-style
 EEPROM), an I2C target role, reworks of the SPI, I2C and WS2812 firmware, and, on 2026-10-18, a LIN
 responder that measures an unknown bit rate from the bus. (The UART-to-I2C bridge of the same
-date was anticipated: it is the PRD's own section-5 use case.) The 2026-10-18 and 2026-10-19 rows name the branch they were written on rather than a commit (they were committed after this page; `git log --oneline -- fw/examples/lin_node.s` and `-- fw/examples/ws2812.s` give the hashes).
+date was anticipated: it is the PRD's own section-5 use case.)
 Where the hardware did limit us it is recorded too: the PRD goal of SPI at clk/4 is not met for
 read data, because the SCK-to-MISO path costs three cycles (a two-flop input synchroniser
 plus a registered output), so the master runs full duplex to clk/6 and the target to clk/8
@@ -161,7 +165,7 @@ cocotb tests unless stated.
 | 10BASE-T | `test_fw_eth`, 8 tests (transmit; link integrity; frame receive; clock recovery; runt and corrupt-FCS rejects) | `test_eth10_rx_iss.py`; static checks of the assembled receive image in `test_eth10_rx_static.py` | 8/8 (the 1518-byte clock-recovery frames are skipped at gate level by design) | 10 Mb/s Manchester is a 20 MHz edge rate, at the edge of what the PRD expects of the pads; Python monitor only |
 | JTAG, SWD | `test_fw_jtag_swd`, 13 tests, vs. a JTAG TAP chain and an ADIv5 SW-DP model | `test_jtag_model.py`, `test_swd_model.py` | 13/13 | models only; SWD at period 24 is the smallest value measured free of late writes |
 | PS/2 | `test_fw_ps2`, 3 tests, vs. a keyboard-controller model | `test_ps2_iss.py` (19 cases) | 3/3 | an inhibit in the last 18 cycles before the 11th clock fall is not told apart from an abort; a real PC needs 5 V open-drain level shifting |
-| 1-Wire | `test_fw_onewire`, 10 tests, vs. DS18B20 and ROM-only device models that log any master timing violation | `test_onewire_iss.py` (133 cases) | 3 of 10 tests | standard speed only; slow in simulation; 5 firmware defects were found by these tests and fixed (`STATUS.md` item 6) |
+| 1-Wire | `test_fw_onewire`, 10 tests, vs. DS18B20 and ROM-only device models that log any master timing violation | `test_onewire_iss.py` (133 cases) | 3 of 10 tests | standard speed only; slow in simulation; 5 firmware defects were found by these tests and fixed (listed in the message of `03cf3db`) |
 | CAN 2.0A | `test_fw_can`, 9 tests, vs. a CAN node and bus model (stuff, form and CRC faults injected) | `test_can_iss.py` (10 cases) | 9/9 | standard frames only; no fault confinement (an unacknowledged frame is retried forever); needs an external transceiver; at an opposite-sign +/-1.1 % oscillator corner the peer model occasionally mis-samples and a retransmission recovers it |
 | WS2812 | `test_fw_ws2812`, 10 tests, vs. a passive datasheet receiver (`ws2812.py`, seven part profiles, written from the datasheets and not from the firmware): reference frames, word format, latch time, the feed boundary to the cycle (a word 37 cycles ahead of its pulse is sent, 36 is cut), late words, restart and abort, a neighbour thread, H2C overflow, the second build; `time_wrap` deposits the TIME register and runs on Icarus RTL only | `test_ws2812_model.py` (17: 15 per push, 2 on demand; 112 bound probes, 59 planted model faults, all caught); `test_ws2812_iss.py` (335: 247 per push, 88 on demand; 85 planted firmware faults, all caught) | 9 pass, 1 skipped by design (`time_wrap`) | simulation only, never driven to real LEDs; the datasheets are third-party copies that disagree in places, none checked against a Worldsemi master; the default build does not meet the legacy WS2812B sheets or the 0.35/0.9 table, a second build does but then fails V5/V6, and neither meets the Worldsemi Mar-2017 table; SK6812 RGBW (32 bits) is not supported; a later word in H2C less than 37 cycles before its first pulse is not sent (HALT 1; the first word has no deadline); a 5 V part's input threshold against the 3.3 V pad is a board matter, not modelled |
 | Trigger, logic analyser | `test_firmware` (trigger over 6 trials with a noise thread running; 2 logic-analyser tests) | `tools/tempo/tests/test_la.py` | yes | the analyser is two channels |
@@ -193,13 +197,13 @@ Verification is layered so that no layer is the only evidence for anything impor
 | Mutation testing | 46 faults planted one at a time across 13 of the 14 RTL modules (all but `tempo_top`), every suite run on each ([`MUTATION.md`](MUTATION.md)) | **44 of 45 non-equivalent mutants killed (98 %)**; by suite: unit 93 %, formal 100 % of the 23 it covers, protocols 73 % (33 of 45: the twelve protocol firmware modules against their peer models, added on 2026-10-19 to the 2026-09-16 results, same RTL), firmware 29 % (`test_firmware` alone), system 16 %, co-simulation 16 %; the protocols suite kills 17 mutants that no other simulation suite kills (all four CRC mutants among them), and its 12 survivors are formal-only (2), flags no protocol program reads (2), host activity during a run (7) and the reset synchronizer (1), so the any-suite rate is unchanged; the campaign exposed 3 test gaps and 2 gaps in the arbiter proof, all closed; 1 accepted survivor (reset-release timing, an STA matter); 1 mutant proven equivalent by Yosys. At scale the lane co-simulation kills 33 of the 45 mutants that change the netlist |
 | Firmware mutation | planted text faults in the 2026-10 firmware, each required to fail its check while the unmutated text passes | SPI: all 34 caught (`test_spi_target_iss.py`); I2C: 28 + 22 + 11, all killed (`test_i2c_target_iss.py`, `test_i2c_master_iss.py`; the 28 and 22 per `80204d4`, the 11 are the mutants of the rate-change fixes and of the remembered rate's power-on value); 10BASE-T receive: 7 killed (`b63cf39`); UART at any baud rate: all 35 killed (`test_uart_baud_iss.py`); UART-to-I2C bridge: all 52 killed (`test_bridge_iss.py`); LIN responder: all 53 killed, none called equivalent (`test_lin_iss.py`); WS2812 driver: all 85 killed, each by its designated check, and 4 further text changes that are equivalent to the shipped file survive every check, as the test asserts (`test_ws2812_iss.py`) |
 | Stuck-at faults | 4,096 stuck-at faults on random gate outputs of the `v0.3-signoff` netlist, 256 programs per fault | 76.4 % detected (in the earlier generic-netlist run the undetected faults sat mostly in the host port, whose read path no lane compares, and in the serializers) |
-| Gate level | routed `v0.3-signoff` netlist (with SRAM model) | 6/6 system tests, 11/11 firmware tests (`test_firmware`, run again on 2026-10-19 with the 2026-10 SPI and I2C controller firmware), and the stretch suites in section 3. On 2026-10-19 the October modules were run at gate level on the same netlist (byte-identical to `tt_submission/` and so to the tag run's; Icarus 13, each test its own job except `test_fw_ws2812`, which ran as one module): `test_fw_spi` 7/7, `test_fw_i2c` 5/5, `test_fw_uart` 11/11, `test_fw_bridge` 10/10, `test_fw_lin` 7/7, `test_fw_ws2812` 9 pass and 1 skip, and `test_fw_eth` 8/8 again on its clock-recovery firmware. The host driver against the RTL (`test_rp2040_host_rtl`) is not run at gate level. Yosys proves the netlist equivalent to the earlier sprint-6h signoff netlist (3,046 of 3,046 compare points) |
+| Gate level | routed `v0.3-signoff` netlist (with SRAM model) | 6/6 system tests, 11/11 firmware tests (`test_firmware`, run again on 2026-10-19 with the 2026-10 SPI and I2C controller firmware), and the stretch suites in section 3. On 2026-10-19 the October modules were run at gate level on the same netlist (byte-identical to the local `tt_submission/` and so to the tag run's; Icarus 13, each test its own job except `test_fw_ws2812`, which ran as one module): `test_fw_spi` 7/7, `test_fw_i2c` 5/5, `test_fw_uart` 11/11, `test_fw_bridge` 10/10, `test_fw_lin` 7/7, `test_fw_ws2812` 9 pass and 1 skip, and `test_fw_eth` 8/8 again on its clock-recovery firmware. The host driver against the RTL (`test_rp2040_host_rtl`) is not run at gate level. Yosys proves the netlist equivalent to the earlier sprint-6h signoff netlist (3,046 of 3,046 compare points) |
 | Independent LVS | RETRACE, an extractor written separately from LibreLane's Magic/Netgen, on the signoff GDS | clean, and 6 faults planted in a copy of the GDS are each caught where planted; Netgen LVS also clean; Tiny Tapeout precheck 9/9 |
 | Icarus/Verilator parity | per-push CI runs the firmware suites under Verilator (about 6x faster) | a `parity` job records both simulators on `test_firmware` and requires the same inputs and the same output hash at every clock edge; the harness shortcuts (`make SHORTCUTS=no` restores the slow path) and the backdoor program load (`make SPI_LOAD=yes` loads every image over SPI) were each compared against the slow path ([`spec/VERIFICATION.md`](spec/VERIFICATION.md) header). The recorded comparison covers fourteen modules: the eight that existed on 2026-10-02, the five October modules (`test_fw_spi`, `test_fw_i2c`, `test_fw_uart`, `test_fw_bridge`, `test_fw_lin`) and `test_fw_ws2812`, with `test_firmware` and `test_fw_eth` re-recorded on 2026-10-19 on their current firmware and `test_fw_ws2812` recorded for the first time that day; only `test_rp2040_host_rtl` is not in it. On 2026-10-19 the eight re-recorded modules passed every test in every run and gave: shortcuts on and off sampled-equivalent with byte-identical output logs, 8/8; Icarus and Verilator 5.052 sampled-equivalent, 8/8; backdoor and SPI load the same sequence of output states, 8/8, with some gaps changing length (308 of 1,145 in `test_fw_uart`, which boots once per sweep point, 7 of 8,845 in `test_firmware` and 25 of 6,941 in `test_fw_ws2812`); at gate level `test_fw_eth` (8 tests) and `test_fw_ws2812` (9 tests) byte-identical with and without the shortcuts, the exact check, with the same final output hash for `test_fw_ws2812`. `test_fw_ws2812_time_wrap` deposits the TIME register, which only the Icarus RTL can do: Verilator and the gate level skip it, so the Icarus-versus-Verilator comparison of `test_fw_ws2812` is over its other nine tests (the shortcuts comparison on Icarus includes it) |
 
 **Coverage that exists.** We report what is measured: mutation kill rates (above), the
 stuck-at figure (76.4 % of a 4,096-fault sample, not of all gates), formal cover
-goals (21/21 for the ISA checks, 18/18 for the FIFO at each width, 12/12 for timed output, 30/30 for cost and 7/7 for each isolation job), and instruction coverage of the random programs (the
+goals (21/21 for the ISA checks, 18/18 for the FIFO at each width, 12/12 for timed output, 30/30 for cost, 7/7 for each isolation job and 66/66, 69/69 and 92/92 for the watcher jobs), and instruction coverage of the random programs (the
 generated programs retire every mnemonic of the ISA, with both outcomes of every branch,
 wait and non-blocking FIFO op; ISS-side report, `test/cosim/coverage.py`).
 [`spec/VERIFICATION.md`](spec/VERIFICATION.md) section 5 describes functional coverage
@@ -217,7 +221,7 @@ errors, out-of-spec presence pulses, pulses outside a datasheet window). The com
 want: co-simulation and then the lane-parallel sweeps recorded 26 ISS-vs-RTL differences
 (`spec/VERIFICATION.md` section 8, entries 1-26: ISS modelling errors, one of them a spec
 inaccuracy, and one, entry 23, a reserved configuration recorded and left as it is), **none in the frozen RTL**; the later ones were each confirmed on the RTL
-with a directed reproducer ([`STATUS.md`](STATUS.md) item 2, `spec/VERIFICATION.md` sections 7 and 8). Not every
+with a directed reproducer (`spec/VERIFICATION.md` sections 7 and 8). Not every
 diagnosis survived: an early read of a USB symptom as an RTL interaction was investigated
 cycle by cycle and withdrawn, because it was a firmware bug (`SSTOP` clears `tx_en`).
 
@@ -311,9 +315,17 @@ cycle by cycle and withdrawn, because it was a firmware bug (`SSTOP` clears `tx_
 * **Known protocol gaps** are listed per row in section 3 (300 baud on the ISS only, no LIN master,
   no bus clear in the bridge, USB false-SYNC cases, no CAN fault confinement,
   standard-speed 1-Wire only).
-* **Process.** The signoff, the GDS workflow and the precheck are green at `v0.3-signoff`.
-  Submitting through the Tiny Tapeout portal and making the repository public (deadline
-  2027-01-18) remain ([`STATUS.md`](STATUS.md) item 7, [`COMPETITION.md`](COMPETITION.md)).
+* **Process.** The signoff, the GDS workflow and the precheck are green at `v0.3-signoff`
+  (run 35644092696). The repository is private. The plan, decided on 2026-10-26, is a final
+  GDS run on `main` by about 2027-01-08, with time kept for one rerun; a final GitHub Release
+  that holds that run's artifacts, the layout viewer link, the precheck log and a pointer to
+  this page; the removal of the self-hosted runner from the GDS workflow; the repository made
+  public about 2027-01-14; and then the submission through the Jane Street form, and through
+  the Tiny Tapeout portal if that is required. The deadline is 2027-01-18; the announcement
+  gives no time or timezone, so the plan works to 2027-01-17. The ordered steps are in the
+  "Open items" and "Submission and repository (2026-10-26)" sections of
+  [`STATUS.md`](STATUS.md), and the open questions to the organisers are in
+  [`COMPETITION.md`](COMPETITION.md).
 
 ## 7. Reproduce it
 
@@ -351,10 +363,10 @@ section 4 is re-recorded with `make REC=yes`, adding `SHORTCUTS=no` for the harn
 ## 8. How AI tools were used
 
 TEMPO was built with Claude models under the direction of its one human author, Dave Graham, who
-is the author of all 241 commits in the git history. The commits carry `Co-Authored-By`
+is the author of all 261 commits in the git history (up to `9697a2f`, 2026-10-20). The commits carry `Co-Authored-By`
 trailers for the models that worked on them: Claude Fable 5.1 (107 commits), Claude Opus 5
-(106), Claude Opus 5.5 (24), Claude Sonnet 5 (7), Claude Sonnet 5.5 (5) and Claude Haiku 5.5
-(3); a commit may name more than one. The method is spec-first: the PRD, ISA and module contracts
+(106), Claude Opus 5.5 (44), Claude Sonnet 5 (7), Claude Sonnet 5.5 (18) and Claude Haiku 5.5
+(6); a commit may name more than one. The method is spec-first: the PRD, ISA and module contracts
 came first, one agent implemented each block from its contract with its own tests, and a
 different agent wrote the golden model and the co-simulation harness, so the RTL author and
 the golden-model author were never the same agent. The same applies to this document, which was

@@ -14,5 +14,8 @@
   416.64 x 336.46 um. Power pins `VDD!`, `VDDARRAY!`, `VSS!` on Metal4; the
   `src/pdn_cfg.tcl` from the TT SRAM test project connects Metal4 to the
   TopMetal1 stripes.
-* The first real-design hardening will place the macro at (820, 300) (x within
-  1289 - 417 - margin; y within 710 - 336). Tune after the first run.
+* The first real-design hardening was to place the macro at (820, 300) (x within
+  1289 - 417 - margin; y within 710 - 336). The first LibreLane run used
+  [832, 187] (`docs/spec/AREA.md`); the signoff floorplan has it at
+  [912.18, 147.0], rotated to orientation `E` (`src/config.json`, AREA.md
+  "Floorplan experiments").

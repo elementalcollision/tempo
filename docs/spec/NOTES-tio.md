@@ -37,8 +37,10 @@ taking the mnemonic argument name as authoritative for which encoded
 field it lives in (the natural reading, and the only one consistent
 across `OUTT`, `SETPT`, `CLRPT`, `WAITT`, `INT`, `WAITE`, `WAITP`, all of
 which name their register operands after literal field names): **value
-= `rs` = `u_a`, time = `rt` = `u_b`**. `tools/tempo/asm.py` does not exist
-yet to cross-check against.
+= `rs` = `u_a`, time = `rt` = `u_b`**. `tools/tempo/asm.py` was not available
+to cross-check against when this note was written; `tools/tempo/isa.py`
+(`af65a33`, 2026-09-15) defines `OUTT` with the same mapping (`rs` the value,
+`rt` the time).
 
 **S2. `uio_out_q` port.** Added beyond ARCH.md section 6's literal port
 list, per the task brief: `output wire [7:0] uio_out_q = od_q ? 0 :

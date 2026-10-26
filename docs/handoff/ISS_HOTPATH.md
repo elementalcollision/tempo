@@ -35,7 +35,9 @@ M5 Max, Python 3.12, user CPU time from `/usr/bin/time -p`):
 | patched | 9.41, 10.02, 9.92 | 9.92 (0.37x) |
 
 With the patch applied, `tools/tempo/tests` passes 1254 of 1254 and
-`test/tempo_tb/tests --runslow` passes 728 of 728.
+`test/tempo_tb/tests --runslow` passes 728 of 728. Those are the sets at
+`3d3ec56` (2026-10-02), which added this note; up to `9697a2f` (2026-10-20)
+they collect 1324 and 3321 tests.
 
 ## What the owner still needs to do
 

@@ -332,8 +332,8 @@ FIFOs: `tempo_fifo #(WIDTH=32, DEPTH=4)` x2. Host side ports:
 h_h2c_full, h_c2h_empty`. Flags: `flags_q[7:0]`, `flags_clr[7:0]` (host W1C).
 `irq_mask[9:0]` from host; `irq = |(flags & mask[7:0]) | (mask[8] &
 !c2h_empty) | (mask[9] & |halted)`. Signals `sig_q[7:0]`. Ops per ISA 4.9,
-4.10; `RDSTAT` needs `to_flag`, `late`, watcher bits, levels, `run` of the
-other thread — passed in as inputs.
+4.10; `RDSTAT` needs `to_flag`, `late`, watcher bits, levels, and whether the
+other thread is active (`run & ~halted`, ISA.md 4.10) — passed in as inputs.
 
 ## 10. `tempo_host` — see `HOST.md`
 
