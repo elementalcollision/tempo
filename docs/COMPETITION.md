@@ -163,8 +163,9 @@ the plan works to 2027-01-17.
 
 ## Questions for the organisers
 
-The email to the organisers has not been sent yet (2026-10-26). The answers
-are recorded in this file when they arrive.
+Dave sent these five questions to asic-competition@janestreet.com on
+2026-10-26; no answer yet. The answers are recorded in this file when they
+arrive.
 
 1. **Tiny Tapeout portal submission.** Is a submission through the Tiny
    Tapeout portal required in addition to the Jane Street form, and by when?
