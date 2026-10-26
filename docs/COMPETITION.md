@@ -43,7 +43,7 @@ rewrite) is firmware, tests and docs only.
 |---|---|---|
 | RTL | `src/` (14 Verilog-2005 modules), `macro/` (IHP SRAM) | done, frozen at `v0.3-signoff` |
 | Tests | `test/` (unit, system, firmware, co-simulation, peer models), `formal/`, `test/mutation/`; CI in `.github/workflows/tempo-ci.yaml` | done |
-| Passing GDS and precheck | tag `v0.3-signoff`, GDS workflow run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696): hardening, RETRACE LVS, gate-level tests, precheck 9/9, viewer all pass (`docs/PRECHECK.md`, `docs/STATUS.md`) | done on the tag, whose artifacts are copied to the pre-release `v0.3-signoff` (published 2026-10-18); dry run on `main` dispatched 2026-10-26 (run 40328753431, pending); **final run by about 2027-01-08, artifacts kept in the Release (below)** |
+| Passing GDS and precheck | tag `v0.3-signoff`, GDS workflow run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696): hardening, RETRACE LVS, gate-level tests, precheck 9/9, viewer all pass (`docs/PRECHECK.md`, `docs/STATUS.md`) | done on the tag, whose artifacts are copied to the pre-release `v0.3-signoff` (published 2026-10-18); dry run on `main` at `9697a2f`, dispatched 2026-10-26 (run [40328753431](https://github.com/elementalcollision/tempo/actions/runs/40328753431)): every job passed, in 4 h 17 min 47 s, and its `viewer` job republished the layout viewer (`docs/STATUS.md`); **final run by about 2027-01-08, artifacts kept in the Release (below)** |
 | Architecture docs | `docs/spec/ARCH.md`, `README.md`, `docs/spec/AREA.md` | done |
 | ISA docs | `docs/spec/ISA.md`, `docs/spec/CHANGELOG.md`, `docs/spec/HOST.md`, `docs/spec/PROGRAMMING.md` | done |
 | Assembler and toolchain with examples | `tools/tempo/` (assembler, disassembler, cycle-accurate simulator, host library), `fw/examples/` and `fw/README.md`; the examples ship as `.s` sources, built with `python -m tools.tempo.asm fw/examples/<name>.s -o build/<name>.bin` | done |
@@ -97,20 +97,26 @@ the plan works to 2027-01-17.
    `main` at `9697a2f` was dispatched on 2026-10-26 at 13:13 UTC (run
    [40328753431](https://github.com/elementalcollision/tempo/actions/runs/40328753431)),
    the first `gds` run since the tag run, to show that the runner and the flow
-   still work; its outcome is pending and not recorded here.
+   still work. It passed, every job green: the `gds` job took 2 h 2 min 36 s,
+   the `precheck` job, which starts after it, 2 h 15 min 5 s, and the whole
+   workflow 4 h 17 min 47 s. Its `tt_submission` artifact is 2,855,192 bytes
+   smaller than the tag run's, which is not explained yet, and whether its
+   GDS, LEF and netlist equal the tag run's has not been checked
+   (`docs/STATUS.md`, "GDS dry run on `main` (2026-10-26)" and "Open items").
 3. **GitHub Release, after the final run.** Publish a Release for the judged
    commit, on the `v*` tag of item 2 if one was pushed (a new `v*` tag starts
    the `gds` workflow again), with that run's artifacts, the layout viewer
    link (<https://elementalcollision.github.io/tempo/>), the precheck log and
    a pointer to `docs/WRITEUP.md`. The Release has to hold the artifacts
    because a public repository keeps Actions artifacts only 90 days. The
-   viewer link returned 404 on 2026-10-26: until that day GitHub Pages
-   published the files of `main`; on that day the site was unpublished and
-   re-created in "GitHub Actions" mode, so only the `viewer` job of the `gds`
-   workflow publishes to it now (the `github-pages` environment allows `main`
-   and `v*`). The link stays dead until a `viewer` job has run (the dry run in
-   item 2, pending, or the final run); check that it resolves before it goes
-   into the Release.
+   viewer link returned 404 on 2026-10-26 until the dry run's `viewer` job
+   republished the viewer at 15:16 UTC the same day (HTTP 200 at 17:32 UTC):
+   until that day GitHub Pages published the files of `main`; on that day the
+   site was unpublished and re-created in "GitHub Actions" mode, so only the
+   `viewer` job of the `gds` workflow publishes to it now (the `github-pages`
+   environment allows `main` and `v*`). The link shows what the last `viewer`
+   job deployed, the dry run's now and the final run's once it has run; check
+   that it resolves before it goes into the Release.
 4. **Dispatch `tempo-ci` on the judged commit.** A push that touches only
    paths the filters exclude (documentation, `lanes/`, `test/cosim/`, most of
    `scripts/`, five other workflow files) starts no run
@@ -144,9 +150,11 @@ the plan works to 2027-01-17.
    also publishes the whole git history, with its one author identity. Then,
    logged out, check that the README links and badges resolve for an outside
    reader. The README's GDS badge follows the default branch, whose completed
-   `gds` runs had all failed or been cancelled up to 2026-10-26, so it shows no
-   pass until a run on `main` passes (the dry run in item 2, pending, or the
-   final run).
+   `gds` runs had all failed or been cancelled before 2026-10-26 (2026-09-16 and
+   2026-09-17); the dry run in item 2 is the latest run on `main` and passed, so
+   the badge should show a pass (not viewed: the repository is private and the
+   badge needs a login; this logged-out check confirms it). It shows the result
+   of the latest `gds` run on `main`, so a failed rerun would turn it red.
 7. **Make the repository public, about 2027-01-14** (Apache-2.0, already
    licensed), after the steps above and before 2027-01-18.
 8. **Submit** through the Jane Street form, which the organisers add to the

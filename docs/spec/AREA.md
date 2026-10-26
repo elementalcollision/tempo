@@ -616,8 +616,9 @@ the PDK, pytest 20 passed, 1 skipped; `gl_test` passed (system 6/6); the
 `viewer` job passed and deployed the layout viewer for v0.3 (GitHub Pages was
 then in branch mode, and the next push to `main`, `87223d3`, replaced it with
 the branch's files at 2026-09-21 23:54 UTC (pages-build-deployment run
-35669595786); since 2026-10-26 the site returns 404 until a GDS run's viewer
-job republishes it); `precheck`
+35669595786); on 2026-10-26 the site returned 404 until the viewer job of the
+dry run on `main`, run 40328753431, republished it at 15:16 UTC that day);
+`precheck`
 passed all 9 checks (the foundry DRC took 2 h 9 min on the hosted runner): the
 first fully green GDS workflow.
 

@@ -74,7 +74,18 @@ does the same.
   to the local option-C hardening, normalised GDS hash da2f004d33660ca0).
   The first GDS run since then was dispatched on `main` at 9697a2f on
   2026-10-26 (13:13 UTC, run 40328753431) to show that the runner and the
-  flow still work after 35 days without one; its outcome is pending.
+  flow still work after 35 days without one, and passed, every job green. Its
+  `gds` job took 2 h 2 min 36 s (13:13:43 to 15:16:19 UTC; the tag run's took
+  2 h 20 min 56 s), and the whole workflow 4 h 17 min 47 s. Its checkout cleaned
+  the workspace the tag run had left at 42399f0 and switched to `main` at
+  9697a2f; tt-support-tools `ihp-sg13cmos5l` was at d66cf17 (the tag run's
+  `gds` job used its parent f6bf5c5; the one commit between them adds an 8x4
+  tile DEF and a `tile_sizes.yaml` entry), and `tt-gds-action@ihp-cmos5l`
+  resolved to 3412659, as in the tag run. Whether the GDS, LEF and netlist it
+  produced equal the tag run's has not been checked: its `tt_submission`
+  artifact is 18,896,498 bytes against the tag run's 21,751,690, a difference
+  that is not explained yet (`docs/STATUS.md`, "GDS dry run on `main`
+  (2026-10-26)").
 * `lvs`: RETRACE (pinned by `RETRACE_SHA` at `.github/workflows/lvs.yaml:36`,
   now 586f20c) passes on the `v0.3-signoff` build: 62,262 of 62,262
   placements, 20 passed, 1 skipped (the tag run at 0091088, in 147.91 s; on
@@ -87,17 +98,26 @@ does the same.
   all 2026-09-21; 586f20c (c8a455b, 2026-09-23). The `lvs` job of a `gds` run is
   `./.github/workflows/lvs.yaml` of the commit the run is on (`gds.yaml:32`),
   so the tag run at 42399f0 used 0091088, and a run on `main` uses 586f20c:
-  the first full `gds` run at that pin is run 40328753431, whose `lvs` job is
-  pending.
+  the first full `gds` run at that pin is run 40328753431, whose `lvs` job
+  passed on 2026-10-26 (3 min 53 s): 62,262 of 62,262 placements matched
+  (only_gds 0, only_def 0, ambiguous 0), pytest 20 passed, 1 skipped in
+  134.18 s.
 * `precheck`: failed up to `v0.2-signoff` on the two known SRAM-macro checks
   (`docs/PRECHECK.md`), everything else passing. Since then the Layer check
   is fixed upstream and `v0.3-signoff`'s power grid passes the Pin check
   (9 of 9 locally); on the `v0.3-signoff` tag run it passed, 9 of 9, and
-  with it the whole workflow.
+  with it the whole workflow. On the dry run on `main` (run 40328753431, on
+  tt-support-tools d66cf17) the job passed in 2 h 15 min 5 s: its log shows
+  the same seven "INFO: Running" steps as the tag run and "INFO: Precheck
+  passed". Its results file was not inspected, so no check count is recorded
+  for that run.
 * `gl_test`: passes (system tests 6/6 on the `v0.2-signoff` and
-  `v0.3-signoff` tag runs).
+  `v0.3-signoff` tag runs, and 6 of 6 on the dry run on `main`, run
+  40328753431, in 7 min 11 s).
 * `viewer`: passes since 2026-09-17 (on the `v0.3-signoff` tag run it
-  republished the viewer with the v0.3 layout); before that it **failed until GitHub Pages was enabled** for the repository
+  republished the viewer with the v0.3 layout, and on the dry run on `main`,
+  run 40328753431, it deployed again in 26 s after the reset of 2026-10-26
+  described below); before that it **failed until GitHub Pages was enabled** for the repository
   ("Ensure GitHub Pages has been enabled", HTTP 404 from
   `actions/deploy-pages`). The job only publishes the 3D layout viewer and
   has no bearing on the submission artifact. Enabling Pages (Settings →
@@ -123,12 +143,12 @@ does the same.
   `pages-build-deployment` run succeeded on 2026-10-22, at 9697a2f). The
   site was unpublished and re-created in "GitHub Actions" mode, so the
   `viewer` job of the `gds` workflow is now the only thing that publishes to
-  it. Since then every path returns 404 (checked 2026-10-26 at the URL
-  above), and the viewer is back only when a `viewer` job has deployed
-  again. The `github-pages` environment still allows `main` (branch) and
-  `v*` (tag), so a `gds` run on `main` or on a tag can; the first is run
-  40328753431 on `main`, dispatched 2026-10-26, whose `viewer` job is
-  pending.
+  it. Every path then returned 404 (checked 2026-10-26 at the URL above)
+  until the `viewer` job of run 40328753431 on `main`, dispatched
+  2026-10-26, deployed again (15:16:26 to 15:16:52 UTC); the URL returned
+  HTTP 200 at 17:32 UTC that day. The `github-pages` environment still allows
+  `main` (branch) and `v*` (tag), so a `gds` run on `main` or on a tag can
+  deploy it, and the site shows what the last such `viewer` job deployed.
 
 ## Co-simulation sweeps in the VM
 

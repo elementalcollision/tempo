@@ -15,7 +15,7 @@ nothing here claims otherwise.**
 |---|---|
 | RTL | `src/` (14 Verilog-2005 modules plus the IHP 1024x32 SRAM macro) |
 | Tests | `test/` (unit, system, firmware, co-simulation, mutation), `tools/tempo/tests/`, `formal/` |
-| GDS and precheck | `v0.3-signoff` tag; [`STATUS.md`](STATUS.md) (Physical row), [`PRECHECK.md`](PRECHECK.md), CI run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696) (hardening, LVS, gate-level tests, precheck 9/9); the run's six artifacts (the submission files with the GDS, renders, hardening logs, and the precheck, LVS and gate-level reports) as zips with `SHA256SUMS.txt` on the pre-release [`v0.3-signoff`](https://github.com/elementalcollision/tempo/releases/tag/v0.3-signoff), published 2026-10-18 (the run's own Actions artifacts expire 2026-12-20) |
+| GDS and precheck | `v0.3-signoff` tag; [`STATUS.md`](STATUS.md) (Physical row), [`PRECHECK.md`](PRECHECK.md), CI run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696) (hardening, LVS, gate-level tests, precheck 9/9); the run's six artifacts (the submission files with the GDS, renders, hardening logs, and the precheck, LVS and gate-level reports) as zips with `SHA256SUMS.txt` on the pre-release [`v0.3-signoff`](https://github.com/elementalcollision/tempo/releases/tag/v0.3-signoff), published 2026-10-18 (the run's own Actions artifacts expire 2026-12-20); a dry run of the same workflow on `main` at `9697a2f` (2026-10-26, run [40328753431](https://github.com/elementalcollision/tempo/actions/runs/40328753431)) passed in every job and republished the layout viewer at <https://elementalcollision.github.io/tempo/> |
 | Architecture and ISA | [`spec/ARCH.md`](spec/ARCH.md), [`spec/ISA.md`](spec/ISA.md), [`spec/HOST.md`](spec/HOST.md), [`spec/PROGRAMMING.md`](spec/PROGRAMMING.md), [`info.md`](info.md) (datasheet) |
 | Assembler, toolchain, examples | `tools/tempo/` (assembler, disassembler, cycle-accurate simulator, host library), `fw/examples/` (25 programs), [`../fw/README.md`](../fw/README.md) |
 | Verification write-up | [`spec/VERIFICATION.md`](spec/VERIFICATION.md), [`MUTATION.md`](MUTATION.md), [`STATUS.md`](STATUS.md), and section 4 below |
@@ -316,7 +316,11 @@ cycle by cycle and withdrawn, because it was a firmware bug (`SSTOP` clears `tx_
   no bus clear in the bridge, USB false-SYNC cases, no CAN fault confinement,
   standard-speed 1-Wire only).
 * **Process.** The signoff, the GDS workflow and the precheck are green at `v0.3-signoff`
-  (run 35644092696). The repository is private. The plan, decided on 2026-10-26, is a final
+  (run 35644092696). A dry run of the GDS workflow on `main` at `9697a2f` (2026-10-26, run
+  40328753431, 4 h 17 min) also passed in every job, the `precheck` job included, and republished
+  the layout viewer; whether its GDS, LEF and netlist equal the tag run's has not been checked (its
+  `tt_submission` artifact is 2,855,192 bytes smaller, unexplained; [`STATUS.md`](STATUS.md),
+  "GDS dry run on `main` (2026-10-26)"). The repository is private. The plan, decided on 2026-10-26, is a final
   GDS run on `main` by about 2027-01-08, with time kept for one rerun; a final GitHub Release
   that holds that run's artifacts, the layout viewer link, the precheck log and a pointer to
   this page; the removal of the self-hosted runner from the GDS workflow; the repository made

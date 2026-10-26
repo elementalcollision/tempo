@@ -33,11 +33,16 @@ by that run's viewer job (2026-09-21); because Pages was then in legacy
 (branch) mode, the next build of `main` (87223d3, 23:54 UTC that day)
 redeployed the branch's files over it. On 2026-10-26 the site was unpublished
 and re-created in GitHub Pages' "GitHub Actions" mode, so only the GDS
-workflow's viewer job publishes to it, and every path returns 404 (checked
-2026-10-26) until a viewer job runs again. The GDS badge above follows the default
-branch, where no GDS run had passed before 2026-10-26 (the green run is the
-tag run). Run 40328753431, dispatched on `main` (9697a2f) on 2026-10-26, is
-the one that can bring the viewer back and turn the badge green: pending.
+workflow's viewer job publishes to it, and every path returned 404 (checked
+2026-10-26) until the viewer job of run
+[40328753431](https://github.com/elementalcollision/tempo/actions/runs/40328753431)
+republished it at 15:16 UTC that day (HTTP 200 at 17:32 UTC). That run is a dry
+run of the GDS workflow, dispatched on `main` (9697a2f) on 2026-10-26, 35 days
+after the tag run: all five jobs (`gds`, `lvs`, `gl_test`, `viewer`, `precheck`)
+passed, in 4 h 17 min. The GDS badge above follows the default branch, whose
+latest GDS run is that one, so it should show a pass (not viewed: the repository
+is private); no GDS run on `main` had passed before it. `docs/STATUS.md` has the
+job times and one open question about the run's `tt_submission` artifact.
 
 What remains is the sequence decided on 2026-10-26, in this order: the final
 GDS run on `main` by about 2027-01-08 (and a `v*` tag if wanted), with time
