@@ -353,6 +353,65 @@ import test_system, enc_min
 "
 ```
 
+### Running `tempo-slow` on a local Dagger engine
+
+`python3 scripts/dagger_slow.py` runs the `tempo-slow` workflow on a local
+[Dagger](https://dagger.io) engine instead of GitHub's runners. The host needs
+only the `dagger` CLI, a container runtime for its engine and Python 3 (the
+script uses the standard library alone).
+
+```bash
+python3 scripts/dagger_slow.py                   # HEAD: every Icarus module and 24 peer-model shards, all at once
+python3 scripts/dagger_slow.py --ref <ref>       # the committed tree of another ref
+python3 scripts/dagger_slow.py --source <dir>    # a directory as it is, uncommitted edits included
+python3 scripts/dagger_slow.py --shards 8 --parallel 8 --timeout 120
+python3 scripts/dagger_slow.py --select peer:0/64 --select icarus:test_system   # a smoke test
+```
+
+It mirrors the workflow's two jobs, each run as its own `dagger` process
+against the engine: `python -m pytest test/tempo_tb/tests -q --runslow --shard
+K/N` for every shard K (`--shards N`, default 24; the workflow itself uses 8),
+and `make -C test NO_DUMP=yes COCOTB_TEST_MODULES=<module>
+COCOTB_RESULTS_FILE=results_<module>.xml` for every module in the workflow's
+matrix. The module list is read from the workflow file, and the script stops if
+the workflow's pytest, make, pip or apt command no longer matches the one it
+runs. The tree is `git archive` of the ref (default `HEAD`), so it tests what CI
+would check out. The container is `ubuntu:24.04` with apt `python3`,
+`python3-venv`, `python3-pip`, `python3-dev`, `build-essential`, `make` and
+`iverilog`, and a virtualenv holding `test/requirements.txt`. That base is
+cached by the engine; the test steps get a fresh run id on every invocation, so
+they always run. Unlike GitHub's runner, the Python is Ubuntu's own 3.12, the
+container runs as root on the engine's CPU architecture, and the jobs share
+the engine's CPUs: with no `--parallel` cap they all run at once, and each
+job's `run` time includes that contention.
+
+`report.md` (also printed) lists the versions in the container, the tree, one
+line per job (result, test counts, in-container `run` time, whole-process
+`wall` time) and the peer-model totals; `results.json` and a directory per job
+(test log, exit status, JUnit file, dagger's own log) sit beside it under
+`--out` (default `dagger-slow-<timestamp>` in the system temp directory). A
+job passes only if the dagger process, the test command and the results all
+say so: for a peer-model shard, pytest exit status 0, a summary line with no
+failed or error, and as many tests as its round-robin share of
+`pytest --collect-only --runslow` (counted in the same container); for an
+Icarus module, `make` exit status 0 and a JUnit file with no failure or error
+and as many testcases as `@cocotb.test` decorators in
+`test/system/<module>.py`. When every shard ran, the report also checks that
+their totals add up to the collection count. The exit status is non-zero if any
+job failed or the totals differ.
+
+Measured on 2026-10-26 (`docs/data/dagger-slow-2026-10-26/report.md`): the
+whole workflow at `9697a2f`, 24 shards and the 15 modules at once on an Apple
+M5 Max whose OrbStack VM gives the engine 18 CPUs, passed in 58 min 10 s. The
+peer-model shards gave 3219 passed, 98 strict xfails and 4 skips by design,
+3321 in all, the collection count; the 15 modules passed with 128 testcases.
+The longest jobs, sharing the CPUs, were shard 23/24 (58 min 5 s),
+`test_fw_lin` (48 min 59 s), `test_fw_bridge` (44 min 12 s) and
+`test_fw_onewire` (42 min 31 s). The same workflow on GitHub's 2-vCPU runners
+(run 40328758235, the same day) took 69 to 116 minutes for each of six shards
+and lost the other two at the 120-minute limit; those two passed on the Mac
+mini (recorded in `docs/STATUS.md` by `1dfd224`).
+
 ## Running the mutation campaign
 
 `python3 test/mutation/campaign.py` plants one RTL fault at a time in a scratch
