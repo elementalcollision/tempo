@@ -1,6 +1,6 @@
 # Competition checklist
 
-Current as of 2026-10-26 (`main` at `9697a2f`, 2026-10-20).
+Current as of 2026-10-27 (the documentation refresh and the Dagger harness merged into `main` on 2026-10-26, merge commit `d01b437`; counts are those of `9697a2f`, 2026-10-20).
 Sources: the Jane Street announcement
 (<https://blog.janestreet.com/protocol-emulator-asic-competition/>, read
 2026-09-15 and again 2026-10-26) and the organisers' FAQ email of 2026-10-10
@@ -139,7 +139,9 @@ the plan works to 2027-01-17.
    `pull_request` triggers).
 6. **Publish-safety scan, and a logged-out check.** The tracked tree must
    name no home directory, no build-host address or login and no secret. It
-   is clean except `lanes/` (frozen during this work): `lanes/fleet.py` and
+   is clean except `lanes/` (frozen during this work) and `test/tb.gtkw`
+   (absolute home paths on lines 5 and 8, inherited from the Tiny Tapeout
+   template; not frozen): `lanes/fleet.py` and
    `lanes/remote.sh` default to the tailnet address and login of the build
    host, `lanes/netlist.py` to a home-directory PDK path and
    `lanes/retrace_netlist.py` to a home-relative repo path (`docs/STATUS.md`,
