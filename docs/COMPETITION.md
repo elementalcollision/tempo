@@ -153,9 +153,15 @@ the plan works to 2027-01-17.
    which TEMPO's `src/config.json` does not set, and the cell area grew from
    345,828 to 430,015 um^2 (+24 %), above the 65 % placement density the
    layout was signed off with (`docs/STATUS.md`, "Organisers' update and the
-   official flow (2026-11-10)"). Pinning `AREA 0` is a change to
-   `src/config.json`, a frozen path. Moving `main`'s workflow to the tag is a
-   CI-file change, not an RTL change; both are Dave's decisions. If the layout changes, the
+   official flow (2026-11-10)"). A second trial with `AREA 0` pinned in
+   `src/config.json` on the trial branch only (run 42702325196) routed the
+   design but failed LibreLane's final timing check: setup violations in the
+   slow corner at the 17 ns implementation target (the real clock is 20 ns;
+   the slack figures, in the run's 318 MB `GDS_logs` artifact, were not
+   read). The official flow does not reproduce the signoff with TEMPO's
+   settings; the `ihp-cmos5l` flow passes end to end. Pinning `AREA 0` is a
+   change to `src/config.json`, a frozen path, and moving `main`'s workflow
+   to the tag is a CI-file change; both are Dave's decisions. If the layout changes, the
    signoff checks (LVS, RETRACE, antenna, STA, gate-level, IR/EM, precheck)
    are re-run on it before it is adopted; if it does not, the evidence of
    `v0.3-signoff` is unaffected. The FAQ also says small non-functional fixes,
