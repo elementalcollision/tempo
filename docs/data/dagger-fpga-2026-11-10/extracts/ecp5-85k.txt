@@ -1,0 +1,75 @@
+# ecp5-85k: LFE5U-85K CABGA381
+# verdict: placed and routed; Fmax 37.87 MHz, FAIL at 50 MHz
+
+## yosys stat (last cell table of yosys.log)
+       18 cells
+       16   $scopeinfo
+        2   DP16KD
+    13469 submodules
+      548   CCU2C
+      433   L6MUX21
+     8382   LUT4
+     1514   PFUMX
+       16   TRELLIS_DPR16X4
+     2576   TRELLIS_FF
+
+## nextpnr device utilisation (last block)
+Info: Device utilisation:
+Info: 	          TRELLIS_IO:      43/    365    11%
+Info: 	                DCCA:       1/     56     1%
+Info: 	              DP16KD:       2/    208     0%
+Info: 	          MULT18X18D:       0/    156     0%
+Info: 	              ALU54B:       0/     78     0%
+Info: 	             EHXPLLL:       0/      4     0%
+Info: 	             EXTREFB:       0/      2     0%
+Info: 	                DCUA:       0/      2     0%
+Info: 	           PCSCLKDIV:       0/      2     0%
+Info: 	             IOLOGIC:       0/    224     0%
+Info: 	            SIOLOGIC:       0/    141     0%
+Info: 	                 GSR:       0/      1     0%
+Info: 	               JTAGG:       0/      1     0%
+Info: 	                OSCG:       0/      1     0%
+Info: 	               SEDGA:       0/      1     0%
+Info: 	                 DTR:       0/      1     0%
+Info: 	             USRMCLK:       0/      1     0%
+Info: 	             CLKDIVF:       0/      4     0%
+Info: 	           ECLKSYNCB:       0/     10     0%
+Info: 	             DLLDELD:       0/      8     0%
+Info: 	              DDRDLL:       0/      4     0%
+Info: 	             DQSBUFM:       0/     14     0%
+Info: 	     TRELLIS_ECLKBUF:       0/      8     0%
+Info: 	        ECLKBRIDGECS:       0/      2     0%
+Info: 	                DCSC:       0/      2     0%
+Info: 	                 GND:       1/      1   100%
+Info: 	          TRELLIS_FF:    2576/  83640     3%
+Info: 	                 VCC:       1/      1   100%
+Info: 	        TRELLIS_COMB:    9804/  83640    11%
+Info: 	        TRELLIS_RAMW:      16/  10455     0%
+
+## nextpnr Fmax lines
+Info: Max frequency for clock '$glbnet$clk$TRELLIS_IO_IN': 28.70 MHz (FAIL at 50.00 MHz)
+Warning: Max frequency for clock '$glbnet$clk$TRELLIS_IO_IN': 37.87 MHz (FAIL at 50.00 MHz)
+
+## tools.txt
+Yosys 0.70+360 (git sha1 5e740962d, Release, GNU /usr/bin/aarch64-linux-gnu-g++ 15.2.0)
+/opt/oss-cad-suite/bin/yosys
+
+## sources.txt
+_list_sources.py: skipping blackbox stub: src/RM_IHPSG13_1P_1024x32_c2_bm_bist.v
+_list_sources.py: 15 of 15 info.yaml source_files present (14 listed, 1 blackbox-excluded, 0 missing)
+top=tt_um_elementalcollision_tempo
+src/tt_um_elementalcollision_tempo.v
+src/tempo_top.v
+src/tempo_core.v
+src/tempo_alu.v
+src/tempo_arb.v
+src/tempo_mem.v
+src/tempo_tio.v
+src/tempo_ser.v
+src/tempo_ser_block.v
+src/tempo_crc.v
+src/tempo_crc_block.v
+src/tempo_sys.v
+src/tempo_host.v
+src/tempo_fifo.v
+

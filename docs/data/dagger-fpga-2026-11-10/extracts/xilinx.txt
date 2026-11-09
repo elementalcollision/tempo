@@ -1,0 +1,47 @@
+# xilinx: xc7 (synthesis only)
+# verdict: synthesized (no place and route)
+
+## yosys stat (last cell table of yosys.log)
+     5984 cells
+       16   $scopeinfo
+        1   BUFG
+       19   IBUF
+       29   INV
+     1153   LUT2
+     1002   LUT3
+     1059   LUT4
+     1735   LUT5
+      945   LUT6
+       24   OBUF
+        1   RAMB36E1
+     2880 submodules
+      250   CARRY4
+     2564   FDRE
+       13   FDSE
+       34   MUXF7
+        7   MUXF8
+       12   RAM32M
+
+## tools.txt
+Yosys 0.70+360 (git sha1 5e740962d, Release, GNU /usr/bin/aarch64-linux-gnu-g++ 15.2.0)
+/opt/oss-cad-suite/bin/yosys
+
+## sources.txt
+_list_sources.py: skipping blackbox stub: src/RM_IHPSG13_1P_1024x32_c2_bm_bist.v
+_list_sources.py: 15 of 15 info.yaml source_files present (14 listed, 1 blackbox-excluded, 0 missing)
+top=tt_um_elementalcollision_tempo
+src/tt_um_elementalcollision_tempo.v
+src/tempo_top.v
+src/tempo_core.v
+src/tempo_alu.v
+src/tempo_arb.v
+src/tempo_mem.v
+src/tempo_tio.v
+src/tempo_ser.v
+src/tempo_ser_block.v
+src/tempo_crc.v
+src/tempo_crc_block.v
+src/tempo_sys.v
+src/tempo_host.v
+src/tempo_fifo.v
+

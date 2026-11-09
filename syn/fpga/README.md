@@ -93,3 +93,46 @@ itself can be flashed with the OSS CAD Suite's generic programmer:
 
 only if your board is wired to match `tt/fpga/tt_fpga_top.pcf` (or you
 regenerate the bitstream against your own `.pcf`).
+
+## Running the fit check on Dagger
+
+`scripts/dagger_fpga.py` runs the same check as the `fpga` GitHub workflow
+(`TinyTapeout/tt-gds-action/fpga/ice40up5k`) on the local Dagger engine, so it
+costs no GitHub Actions minutes, and sizes TEMPO for larger FPGAs. The host
+needs only the `dagger` CLI, a container runtime for its engine, `git`, `curl`
+and Python 3.
+
+```sh
+python3 scripts/dagger_fpga.py                        # origin/main: every job
+python3 scripts/dagger_fpga.py --select ice40         # just the GitHub-equivalent fit check
+python3 scripts/dagger_fpga.py --ref HEAD --out DIR --publish docs/data/dagger-fpga-DATE
+```
+
+It takes the committed tree (`git archive` of `--ref`), builds a cached
+`python:3.11` container with tt-support-tools (at the SHA of its `main`, or
+`--tools-ref`), its pip requirements and `test/requirements.txt`, and the OSS CAD
+Suite for linux-arm64 (the latest `YosysHQ/oss-cad-suite-build` release, or
+`--suite-tag`, checked against the release's sha256), then runs six jobs at once:
+
+| job | what it runs | verdict |
+|---|---|---|
+| `ice40` | `tt_tool.py --create-user-config`, `tt_fpga.py harden` (`synth_ice40`, `nextpnr-ice40` for the sg48 UP5K, `icepack`) | FIT when harden ends with a bitstream; NO FIT when nextpnr reports more resources than the device has; TIMING FAIL only when nextpnr's last error is the 12 MHz timing check; anything else is an ERROR |
+| `ecp5-25k`, `ecp5-45k`, `ecp5-85k` | `synth_ecp5`, `nextpnr-ecp5` (CABGA381, `--freq 50`) | utilisation and Fmax; the smallest part under 85 % of every resource is named |
+| `gowin` | `synth_gowin`, `nextpnr-himbaechel` for the GW2A-18 (Tang Primer 20K class) | utilisation and Fmax |
+| `xilinx` | `synth_xilinx -family xc7 -flatten` | cell counts only |
+
+The sizing jobs synthesize `info.yaml`'s top and `source_files` with the
+generic memory and without the SRAM blackbox stub, exactly as `build_ice40.sh`
+does. `report.md` (with the tool versions, the commands and every number next
+to the tool line it came from) and the logs land in `--out`; `--publish` copies
+the report and small text extracts of the tool reports to a directory under
+`docs/data/`. The first run builds the base container (about 6.5 minutes on an
+M-series Mac, most of it compiling klayout, which has no aarch64 wheel); later
+runs reuse it, and the fit check itself takes about 30 seconds.
+
+This is synthesis and place-and-route only: no FPGA board is used, the memory
+is the generic RAM and not the IHP SRAM macro, and the firmware assumes exactly
+50 MHz. The 2026-11-10 run on `293d57b` (`docs/data/dagger-fpga-2026-11-10/`)
+found that TEMPO does not fit the iCE40UP5K (10,543 logic cells against 5,280),
+fits an ECP5-25K at 40 % of its logic cells, and reaches 38 to 42 MHz in nextpnr
+on ECP5 and Gowin GW2A-18 at a 50 MHz target.
