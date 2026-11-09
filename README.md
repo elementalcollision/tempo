@@ -10,8 +10,9 @@ low-speed device, a 10BASE-T transmitter/receiver, a JTAG/SWD debug probe, a
 PS/2 keyboard device, a 1-Wire bus master, a CAN 2.0A node and a WS2812 /
 SK6812 LED driver. Firmware written after the RTL froze adds a UART at any
 baud rate from 300 to 1 Mbaud, a UART-to-I2C bridge that runs both protocols
-at once, and a LIN 2.x responder that learns the bus bit rate from every
-header. The hardware only knows about pins, time and bits.
+at once, a LIN 2.x responder that learns the bus bit rate from every
+header, a SENT (SAE J2716) sensor transmitter at any tick time and a DMX512-A
+lighting controller. The hardware only knows about pins, time and bits.
 
 **For judges:** Start with [docs/WRITEUP.md](docs/WRITEUP.md) (architecture, flexibility evidence, protocol matrix, verification) and [docs/AI_USAGE.md](docs/AI_USAGE.md) (how AI tools were used).
 
@@ -127,9 +128,9 @@ a measured 434.00-cycle bit time (115200 baud @ 50 MHz).](docs/tempo_timing.png)
 | `docs/info.md` | the Tiny Tapeout datasheet source (how it works, how to test), with the images above |
 | `src/` | 14 Verilog-2005 modules + LibreLane config with the IHP 1024x32 SRAM macro |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, MicroPython host driver for the Tiny Tapeout demo board and its demo script (tools/tempo/rp2040_host.py, tools/tempo/board/; tested against the RTL in simulation, not yet run on hardware) |
-| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, UART at a host-selected baud rate and frame format (300 baud to 1 Mbaud, six formats), UART-to-I2C bridge (two protocols at once, one per thread), SPI master (to clk/6), CS-aware SPI target (to clk/8), nRF24L01-style SPI register device, I2C controller (100/400 kHz and 1 MHz, repeated START) and I2C target (24C02-style EEPROM), WS2812 / SK6812 LED driver (781.25 kbit/s, every printed datasheet window of the WS2812B-V5/V6, WS2812 and SK6812 (RGB) met in simulation, against third-party datasheet copies; the legacy WS2812B sheets need a second build; a late word is not sent), protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive (receive with clock recovery), JTAG and SWD debug-probe masters, PS/2 keyboard device, 1-Wire bus master, CAN 2.0A node, LIN 2.x responder with automatic bit-rate detection |
-| `test/` | cocotb (counts up to 9697a2f, 2026-10-20): 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 103 more (10 USB, 8 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN, 7 SPI target, register device and master, 5 I2C (controller and target), 11 UART at any baud rate, 10 UART-to-I2C bridge, 7 LIN, 10 WS2812) against their own peer models, 3321 simulator-free peer-model self-tests (2366 per push, 955 on demand) (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire, CAN, clock-recovery, UART, bridge, LIN and WS2812 sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`/`test_eth10_rx_iss.py`/`test_uart_baud_iss.py`/`test_bridge_iss.py`/`test_lin_iss.py`/`test_ws2812_iss.py`), ISS-vs-RTL co-simulation |
-| `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD, PS/2 (`ps2.py`), 1-Wire (`onewire.py`), CAN (`can.py`), LIN (`lin.py`), WS2812 (`ws2812.py`) and the UART-to-I2C bridge's reference (`bridge.py`) — each with its own self-test file in `test/tempo_tb/tests/` |
+| `fw/examples/` | blink, FIFO echo, UART TX (bit-bang and serializer), UART RX, 2-thread UART echo, UART at a host-selected baud rate and frame format (300 baud to 1 Mbaud, six formats), UART-to-I2C bridge (two protocols at once, one per thread), SPI master (to clk/6), CS-aware SPI target (to clk/8), nRF24L01-style SPI register device, I2C controller (100/400 kHz and 1 MHz, repeated START) and I2C target (24C02-style EEPROM), WS2812 / SK6812 LED driver (781.25 kbit/s, every printed datasheet window of the WS2812B-V5/V6, WS2812 and SK6812 (RGB) met in simulation, against third-party datasheet copies; the legacy WS2812B sheets need a second build; a late word is not sent), protocol-aware trigger/glitch scheduler, 2-channel timestamped logic analyser, USB 1.1 low-speed device, 10BASE-T transmit/receive (receive with clock recovery), JTAG and SWD debug-probe masters, PS/2 keyboard device, 1-Wire bus master, CAN 2.0A node, LIN 2.x responder with automatic bit-rate detection, SENT (SAE J2716) transmitter with a host-chosen tick in 24.8 fixed point (2.4-108 us), DMX512-A transmitter with every BREAK, MAB and gap set to the clock cycle |
+| `test/` | cocotb (counts up to 9697a2f, 2026-10-20): 168 unit tests, system tests through the SPI port, 11 firmware tests against independent UART/SPI/I2C peer models plus 103 more (10 USB, 8 10BASE-T, 13 JTAG/SWD, 3 PS/2, 10 1-Wire, 9 CAN, 7 SPI target, register device and master, 5 I2C (controller and target), 11 UART at any baud rate, 10 UART-to-I2C bridge, 7 LIN, 10 WS2812; added 2026-11-10: 7 SENT, 6 DMX512) against their own peer models, 3321 simulator-free peer-model self-tests (2366 per push, 955 on demand) (`test/tempo_tb/tests`, including a 370-case USB robustness sweep against `ImpairedHost`, `docs/USB_BRINGUP.md`, and ISS-driven PS/2, 1-Wire, CAN, clock-recovery, UART, bridge, LIN and WS2812 sweeps, `test_ps2_iss.py`/`test_onewire_iss.py`/`test_can_iss.py`/`test_eth10_rx_iss.py`/`test_uart_baud_iss.py`/`test_bridge_iss.py`/`test_lin_iss.py`/`test_ws2812_iss.py`), ISS-vs-RTL co-simulation |
+| `test/tempo_tb/models/` | the independent protocol peer models themselves — UART, SPI, I2C, USB, 10BASE-T (`eth10.py`), JTAG, SWD, PS/2 (`ps2.py`), 1-Wire (`onewire.py`), CAN (`can.py`), LIN (`lin.py`), WS2812 (`ws2812.py`), SENT (`sent.py`), DMX512-A (`dmx512.py`) and the UART-to-I2C bridge's reference (`bridge.py`) — each with its own self-test file in `test/tempo_tb/tests/` |
 | `test/mutation/`, `docs/MUTATION.md` | mutation-testing campaign: 46 planted RTL faults, the kill matrix per suite, findings |
 | `lanes/` | lane-parallel ISS-vs-netlist co-simulation at scale: numpy on the CPU or one generated Metal kernel on the Apple GPU via MLX, thousands to millions of random programs per sweep (see `lanes/README.md`) |
 | `scripts/layout_check/` | netlist-equivalence and GDS-hash-normalisation checks used to verify LibreLane flow-variant candidates against the current signoff |
@@ -236,6 +237,19 @@ planted firmware faults (35, 42 and 53) each of which a designated check must
 catch, and an RTL module (`test_fw_uart`, `test_fw_bridge`, `test_fw_lin`); the
 measured limits are in the file headers and `docs/STATUS.md`.
 
+Two more were written on 2026-11-10, again with no change to the RTL:
+`sent_tx.s`, a SAE J2716 SENT transmitter whose tick the host chooses in the
+same 24.8 fixed-point format the serializers take, so every falling and rising
+edge lands at floor() of its exact time with no accumulated error, at 2.4 to
+108 us per tick, fractional ticks included, with the CRC-4 on the CRC unit;
+and `dmx512_tx.s`, a DMX512-A transmitter that sends every bit cell, BREAK
+and MARK AFTER BREAK as a timed write, so each timing parameter of the packet
+is the host's to set to the clock cycle. Each has a peer model written from
+secondary sources on its standard (the SAE and ANSI texts were not
+available), an ISS test module (125 and 119 checks per push, with 45 and 46
+planted firmware faults each caught by a designated check) and an RTL module
+(`test_fw_sent`, `test_fw_dmx512`).
+
 A separate lane-parallel co-simulator (`lanes/`) re-runs the ISS-vs-netlist
 comparison at scale — one random two-thread program per lane, tens of
 thousands to millions per sweep, on the CPU (numpy) or the Apple GPU (one
@@ -302,6 +316,8 @@ make -C test COCOTB_TEST_MODULES=test_fw_uart            # UART at a host-select
 make -C test COCOTB_TEST_MODULES=test_fw_bridge          # UART-to-I2C bridge, two protocols at once (10 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_lin             # LIN 2.x responder with automatic bit-rate detection (7 tests)
 make -C test COCOTB_TEST_MODULES=test_fw_ws2812          # WS2812 / SK6812 LED driver against a datasheet receiver model (10 tests; the TIME-wrap test runs on Icarus RTL only)
+make -C test COCOTB_TEST_MODULES=test_fw_sent            # SENT (SAE J2716) transmitter against a receiver model (7 tests)
+make -C test COCOTB_TEST_MODULES=test_fw_dmx512          # DMX512-A transmitter against a receiver model (6 tests)
 make -C test COCOTB_TEST_MODULES=cosim.test_cosim        # ISS-vs-RTL co-simulation (COSIM_SEEDS, COSIM_OPS)
 python -m lanes.run --seeds 1-10000 --lanes 4096         # lane-parallel ISS-vs-netlist co-simulation, at scale
 (cd formal/isa && sby -f isa.sby bmc cover cost)         # formal ISA checks (OSS CAD Suite)
