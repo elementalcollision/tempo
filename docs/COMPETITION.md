@@ -147,9 +147,15 @@ the plan works to 2027-01-17.
    with the four action refs of `gds.yaml` moved to `@ttihp27a` and the
    `viewer` job left out, since the `github-pages` environment deploys only
    from `main` and `v*` tags), GDS run 42700519007, dispatched 2026-11-09
-   21:13 UTC; its outcome is pending. Moving `main`'s workflow to that tag is
-   a CI-file change, not an RTL change, and is Dave's decision after the
-   trial. If the layout changes, the
+   21:13 UTC. It failed in hardening after about 5 minutes,
+   `[DPL-0036] Detailed placement failed` in the post-CTS repair: LibreLane
+   3.1.0.dev4 changed the default `SYNTH_STRATEGY` from `AREA 0` to `DELAY 4`,
+   which TEMPO's `src/config.json` does not set, and the cell area grew from
+   345,828 to 430,015 um^2 (+24 %), above the 65 % placement density the
+   layout was signed off with (`docs/STATUS.md`, "Organisers' update and the
+   official flow (2026-11-10)"). Pinning `AREA 0` is a change to
+   `src/config.json`, a frozen path. Moving `main`'s workflow to the tag is a
+   CI-file change, not an RTL change; both are Dave's decisions. If the layout changes, the
    signoff checks (LVS, RETRACE, antenna, STA, gate-level, IR/EM, precheck)
    are re-run on it before it is adopted; if it does not, the evidence of
    `v0.3-signoff` is unaffected. The FAQ also says small non-functional fixes,
