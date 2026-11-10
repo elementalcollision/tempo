@@ -81,7 +81,13 @@ Effort is in agent-hours on the current infrastructure; area is against the
    with break timing), PS/2, JTAG/SWD (the post's list). Each is an
    afternoon of firmware plus a peer model. *Done in part, simulation only:
    JTAG and SWD 2026-09-27 (`a53a5a7`), PS/2 and 1-Wire 2026-09-29
-   (`03cf3db`); SENT, DMX512 and DALI were not built.*
+   (`03cf3db`), and, after the RTL freeze with no RTL change, a SENT
+   transmitter (`fw/examples/sent_tx.s`: any tick from 2.4 to 108 us in
+   24.8 fixed point, every edge at floor() of its exact time) and a
+   DMX512-A transmitter (`fw/examples/dmx512_tx.s`: every BREAK, MAB and
+   gap to the clock cycle) on 2026-11-10, each against a peer model
+   written from secondary sources (the SAE and ANSI texts were not
+   available; `docs/STATUS.md`); DALI was not built.*
 
 ### 2b. Verification (the judges' stated emphasis)
 
