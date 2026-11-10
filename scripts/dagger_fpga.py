@@ -29,6 +29,31 @@ id every invocation and always run.
 
 This is synthesis and place-and-route only: no FPGA board is used.
 
+Sweeps (the defaults reproduce the plain jobs above: same commands, same job ids). The ECP5 and Gowin jobs take
+comma-separated lists and every combination becomes its own job, named <job>-<settings>:
+
+  --speed 6,7,8        nextpnr-ecp5 --speed (nothing passed = nextpnr's own default, grade 6)
+  --synth MODES        ECP5 synthesis variants, any of: default | abc9 | retime | noabc9 | dff | nowidelut |
+                       dff-nowidelut | noccu2 | cmp2softlogic. Each is `synth_ecp5 <flag> -top ...` with the flag
+                       of the same name (abc9 = -abc9, dff = -dff, ...), except `noabc9`, which re-runs the
+                       pre-abc9 flow by hand with the same -run labels (`abc -dress -lut 4:7` in place of
+                       `abc9 -W 300`). In the Yosys 0.70 series synth_ecp5 is a wrapper of synth_lattice, whose
+                       map_luts step always runs abc9: -abc9 and -retime are accepted without complaint, are not
+                       in its help and change nothing (each such job carries a note); a yosys that rejects them
+                       gives the job the status UNSUPPORTED.
+  --seed 1,2,3        nextpnr --seed (default 1), for the ECP5 and Gowin jobs
+  --gowin-speed G,..   Gowin device speed grade: C8/I7 (default) or C9/I8, the two that ran in the 2026-11-10 sweep;
+                       another value is passed on as GW2A-LV18PG256<grade> and nextpnr says if the chip database
+                       does not have it
+  --crit               also write nextpnr's JSON timing report (--report) of every ECP5/Gowin job
+  --parallel N         at most N jobs at once (default: all)
+
+The target stays 50 MHz (nextpnr --freq 50, the sizing constraint) in every job; there is no option to change it.
+A job PASSes only when nextpnr's post-route report says every clock meets 50 MHz and routing finished.
+
+With any non-default setting the report is a compact sweep report; --publish then writes sweep.md, sweep.csv and
+extracts of the best and worst runs and leaves report.md alone. --rejudge needs the same sweep options again.
+
 Standard library only (it imports scripts/dagger_slow.py for the shared
 dagger plumbing). Usage:
 
@@ -80,6 +105,18 @@ GOWIN_FAMILY = "GW2A-18"
 GOWIN_PACKAGE = "PBGA256"   # the package of GW2A-LV18PG256C8/I7 in the Apicula database
 ECP5_PACKAGE = "CABGA381"
 SIZING_FREQ = 50
+GOWIN_SPEED_DEFAULT = "C8/I7"
+SYNTH_MODES = {            # name -> (extra synth_ecp5 flags, flow)
+    "default": ("", "plain"),
+    "abc9": ("-abc9", "plain"),
+    "retime": ("-retime", "plain"),
+    "noabc9": ("", "noabc9"),
+    "dff": ("-dff", "plain"),
+    "nowidelut": ("-nowidelut", "plain"),
+    "dff-nowidelut": ("-dff -nowidelut", "plain"),
+    "noccu2": ("-noccu2", "plain"),
+    "cmp2softlogic": ("-cmp2softlogic", "plain"),
+}
 
 q = shlex.quote
 say = ds.say
@@ -145,13 +182,20 @@ printf '%s\n' $SRC | sed 's#^/work/##' >> /out/sources.txt
 """
 
 ECP5_SCRIPT = SIZING_HEAD + r"""
-step synth yosys -l /out/yosys.log -p "read_verilog -sv $SRC; synth_ecp5 -top $TOP -json /tmp/d.json"
+__SYNTH__
 if [ "$(cat /out/synth.exit)" = 0 ]; then
-  step pnr nextpnr-ecp5 -l /out/nextpnr.log --__DEV__ --package __PKG__ --json /tmp/d.json --freq __FREQ__ \
-    --lpf-allow-unconstrained --timing-allow-fail --seed 1
+  step pnr nextpnr-ecp5 -l /out/nextpnr.log --__DEV__ --package __PKG__ __SPEED__--json /tmp/d.json --freq __FREQ__ \
+    --lpf-allow-unconstrained --timing-allow-fail --seed __SEED____REPORT__
 fi
 exit 0
 """
+
+# the synthesis step: plain = one synth_ecp5 with the mode's flags; noabc9 = the same labels with abc instead of abc9
+SYNTH_PLAIN = 'step synth yosys -l /out/yosys.log -p "read_verilog -sv $SRC; synth_ecp5 __FLAGS__-top $TOP -json /tmp/d.json"'
+SYNTH_NOABC9 = (
+    'step synth yosys -l /out/yosys.log -p "read_verilog -sv $SRC; synth_ecp5 -top $TOP -run :map_luts; '
+    'check -latchonly -assert; techmap -map +/lattice/latches_map.v; abc -dress -lut 4:7; clean; '
+    'synth_ecp5 -top $TOP -run map_cells: -json /tmp/d.json"')
 
 # nextpnr-himbaechel refuses unconstrained I/O, so the Gowin job writes a throw-away constraint file:
 # every top-level port bit on a plain I/O ball of the package (taken from the Apicula chip database
@@ -177,7 +221,7 @@ print(f"{len(bits)} port bits, {len(pins)} plain I/O balls", file=sys.stderr)
 PY
   cp /tmp/d.cst /out/d.cst
   step pnr nextpnr-himbaechel -l /out/nextpnr.log --device __DEVICE__ --vopt family=__FAMILY__ --vopt cst=/tmp/d.cst \
-    --json /tmp/d.json --freq __FREQ__ --timing-allow-fail --seed 1
+    --json /tmp/d.json --freq __FREQ__ --timing-allow-fail --seed __SEED____REPORT__
 fi
 exit 0
 """
@@ -308,6 +352,16 @@ class Job:
     dagger_rc: int | None = None
     timed_out: bool = False
     notes: list[str] = field(default_factory=list)
+    # sweep settings (the defaults are exactly what the plain job runs)
+    part: str = ""                   # ecp5: 25k | 45k | 85k
+    speed: str = ""                  # ecp5: nextpnr --speed (empty: nextpnr's default); gowin: the speed grade
+    synth: str = "default"           # ecp5: a key of SYNTH_MODES
+    seed: int = 1
+    freq: float = SIZING_FREQ
+    sweep: bool = False              # any setting differs from the plain job
+    route_ok: bool | None = None     # nextpnr finished routing (the Fmax lines are post-route)
+    passed: bool | None = None       # every clock meets freq in nextpnr's post-route report
+    unsupported: str = ""            # a synthesis flag this yosys does not have (its own error line)
 
     @property
     def dirname(self) -> str:
@@ -320,18 +374,60 @@ def fill(script: str, **kw) -> str:
     return script
 
 
-def make_jobs(selected: list[str]) -> list[Job]:
-    defs = {
-        "ice40": Job("ice40", ICE40_SCRIPT, "ice40", "iCE40UP5K sg48 (TT FPGA board)"),
-        "gowin": Job("gowin", fill(GOWIN_SCRIPT, DEVICE=GOWIN_DEVICE, FAMILY=GOWIN_FAMILY, PKGNAME=GOWIN_PACKAGE, FREQ=SIZING_FREQ),
-                     "gowin", f"{GOWIN_DEVICE} (family {GOWIN_FAMILY})"),
-        "xilinx": Job("xilinx", XILINX_SCRIPT, "xilinx", "xc7 (synthesis only)"),
-    }
-    for sz in ("25k", "45k", "85k"):
-        defs[f"ecp5-{sz}"] = Job(
-            f"ecp5-{sz}", fill(ECP5_SCRIPT, DEV=sz, PKG=ECP5_PACKAGE, FREQ=SIZING_FREQ), "ecp5",
-            f"LFE5U-{sz.upper()} {ECP5_PACKAGE}")
-    return [defs[j] for j in ALL_JOBS if j in selected]
+def gowin_dev(grade: str) -> str:
+    return f"GW2A-LV18PG256{grade}"
+
+
+def sweep_id(base: str, speed: str, synth: str, seed: int, plain: bool) -> str:
+    if plain:
+        return base
+    bits = [base]
+    if speed:
+        bits.append("sp" + re.sub(r"[^A-Za-z0-9]", "", speed).lower())
+    if synth != "default":
+        bits.append(synth)
+    bits.append(f"seed{seed}")
+    return "-".join(bits)
+
+
+def make_jobs(selected: list[str], opts: dict | None = None) -> list[Job]:
+    """The jobs for --select; opts = {speeds, synths, seeds, gowin_speeds, crit} are lists whose product
+    is taken for the ECP5 jobs (speed, synth, seed) and the Gowin job (gowin speed, seed). Empty/default = plain."""
+    o = {"speeds": [""], "synths": ["default"], "seeds": [1], "gowin_speeds": [GOWIN_SPEED_DEFAULT],
+         "freq": SIZING_FREQ, "crit": False}
+    o.update(opts or {})
+    rep = " --report /out/report.json" if o["crit"] else ""
+    jobs: list[Job] = []
+    for jid in ALL_JOBS:
+        if jid not in selected:
+            continue
+        if jid == "ice40":
+            jobs.append(Job("ice40", ICE40_SCRIPT, "ice40", "iCE40UP5K sg48 (TT FPGA board)"))
+        elif jid == "xilinx":
+            jobs.append(Job("xilinx", XILINX_SCRIPT, "xilinx", "xc7 (synthesis only)"))
+        elif jid == "gowin":
+            for gs in o["gowin_speeds"]:
+                for seed in o["seeds"]:
+                    plain = gs == GOWIN_SPEED_DEFAULT and seed == 1 and o["freq"] == SIZING_FREQ and not o["crit"]
+                    jid2 = "gowin" if plain else "gowin-" + re.sub(r"[^A-Za-z0-9]", "", gs).lower() + f"-seed{seed}"
+                    jobs.append(Job(jid2, fill(GOWIN_SCRIPT, DEVICE=gowin_dev(gs), FAMILY=GOWIN_FAMILY, PKGNAME=GOWIN_PACKAGE,
+                                               FREQ=o["freq"], SEED=seed, REPORT=rep),
+                                    "gowin", f"{gowin_dev(gs)} (family {GOWIN_FAMILY})", part="GW2A-18", speed=gs, seed=seed,
+                                    freq=o["freq"], sweep=not plain))
+        else:
+            sz = jid.split("-")[1]
+            for sp in o["speeds"]:
+                for sy in o["synths"]:
+                    for seed in o["seeds"]:
+                        plain = (not sp and sy == "default" and seed == 1 and o["freq"] == SIZING_FREQ and not o["crit"])
+                        flags, flow = SYNTH_MODES[sy]
+                        synth = SYNTH_PLAIN.replace("__FLAGS__", flags + " " if flags else "") if flow == "plain" else SYNTH_NOABC9
+                        script = fill(ECP5_SCRIPT.replace("__SYNTH__", synth), DEV=sz, PKG=ECP5_PACKAGE, FREQ=o["freq"],
+                                      SPEED=f"--speed {sp} " if sp else "", SEED=seed, REPORT=rep)
+                        dev = f"LFE5U-{sz.upper()} {ECP5_PACKAGE}" + (f" speed {sp}" if sp else "")
+                        jobs.append(Job(sweep_id(jid, sp, sy, seed, plain), script, "ecp5", dev, part=sz, speed=sp, synth=sy,
+                                        seed=seed, freq=o["freq"], sweep=not plain))
+    return jobs
 
 
 # --------------------------------------------------------------------- judging
@@ -484,7 +580,13 @@ def judge(job: Job, jobdir: Path) -> None:
         if job.status == "FIT" and over:
             fail.append(f"a bitstream exists but nextpnr's utilisation shows overuse: {', '.join(over)}")
     else:
-        if rc("synth") != 0:
+        slog = rd(art / "synth.log") or ""
+        flag_err = re.search(r"^ERROR:.*$", slog, re.M)
+        if rc("synth") != 0 and job.synth in ("abc9", "retime") and flag_err and re.search(r"[Uu]nknown option|syntax", flag_err.group(0)):
+            job.status = "UNSUPPORTED"
+            job.unsupported = flag_err.group(0).strip()
+            job.reasons.append(f"synth_ecp5 {SYNTH_MODES[job.synth][0]} is rejected by this yosys: `{job.unsupported}`")
+        elif rc("synth") != 0:
             fail.append(f"yosys exited {rc('synth')}: " + ds.tail(rd(art / "synth.log"), 6).replace("\n", " | "))
         elif not job.stat:
             fail.append("no cell table found in the yosys log")
@@ -507,9 +609,259 @@ def judge(job: Job, jobdir: Path) -> None:
                 fail.append("nextpnr failed without reporting overuse: " + ds.tail(ptxt, 6).replace("\n", " | "))
             else:
                 fail.append(f"nextpnr exited {rc('pnr')}: " + ds.tail(ptxt, 8).replace("\n", " | "))
+    if job.family == "ecp5" and job.synth in ("abc9", "retime") and job.status != "UNSUPPORTED":
+        job.notes.append(f"synth_ecp5 {SYNTH_MODES[job.synth][0]} was accepted without a message but is not in synth_lattice's help: "
+                         "this yosys' synth_ecp5 is a synth_lattice wrapper that always runs abc9 (map_luts: abc9 -W 300), "
+                         "and the netlist is the same as the default job's (compare the cell counts)")
+    if job.family in ("ecp5", "gowin") and job.status != "UNSUPPORTED":
+        ptxt = rd(art / "pnr.log") or ""
+        job.route_ok = rc("pnr") == 0 and "Program finished normally" in ptxt
+        job.passed = bool(job.route_ok and job.fmax and all(f[2] == "PASS" and abs(f[3] - job.freq) < 1e-6 for f in job.fmax))
     if fail:
         job.status = "ERROR"
         job.reasons = fail + job.reasons
+
+
+# ----------------------------------------------------------------------- sweep report
+
+CRIT_START_RE = re.compile(r"Critical path report for clock '([^']+)'")
+CRIT_END_RE = re.compile(r"Critical path report for|Max delay|Slack histogram|Checksum|Routing complete|Program finished|"
+                         r"Placed .* cells|Running main analysis|Device utili")
+
+
+def crit_block(pnr: str) -> list[str]:
+    """The last 'Critical path report for clock' block of a nextpnr log (post-route when routing finished)."""
+    lines = pnr.splitlines()
+    starts = [i for i, ln in enumerate(lines) if CRIT_START_RE.search(ln)]
+    if not starts:
+        return []
+    block = [lines[starts[-1]]]
+    for ln in lines[starts[-1] + 1:]:
+        if CRIT_END_RE.search(ln) and not ln.lstrip().startswith(("Info:    ", "Info:  ")):
+            break
+        block.append(ln)
+    return block
+
+
+def compact_crit(block: list[str], width: int = 120) -> list[str]:
+    """A nextpnr critical path report without the per-sink 'Defined in' source paths; carry-chain name runs
+    (_CIN_CCU2C_COUT repeated) are folded into `_CIN_CCU2C_COUT*N` and long names cut to `width`."""
+    keep = [ln for ln in block if not re.match(r"Info:\s{20,}(Sink |Defined in:|/)", ln)]
+    fold = lambda m: f"_CIN_CCU2C_COUT*{m.group(0).count('_CIN_CCU2C_COUT')}"  # noqa: E731
+    keep = [re.sub(r"(?:_CIN_CCU2C_COUT){2,}", fold, ln) for ln in keep]
+    return [ln if len(ln) <= width else ln[:width] + " ..." for ln in keep]
+
+
+def sweep_row(j: Job) -> dict:
+    if j.family == "ecp5":
+        lut, ff = count(j.stat, r"LUT4")[0], count(j.stat, r"TRELLIS_FF")[0]
+        comb = j.util.get("TRELLIS_COMB", (None,))[0]
+    else:
+        lut, ff = count(j.stat, r"LUT[1-4]")[0], count(j.stat, r"DFF\w*")[0]
+        comb = j.util.get("LUT4", (None,))[0]
+    if j.status == "UNSUPPORTED":
+        res = "UNSUPPORTED"
+    elif j.status == "ERROR":
+        res = "ERROR"
+    else:
+        res = "PASS" if j.passed else "FAIL"
+    return {"job": j.jid, "family": j.family, "part": j.part, "speed": j.speed or ("6 (default)" if j.family == "ecp5" else ""),
+            "synth": j.synth if j.family == "ecp5" else "default", "seed": j.seed, "lut": lut if j.stat else None,
+            "ff": ff if j.stat else None, "comb": comb, "fmax": max((f[1] for f in j.fmax), default=None),
+            "result": res, "target": j.freq, "route_ok": j.route_ok, "pnr_s": j.step_s.get("pnr"),
+            "synth_s": j.step_s.get("synth")}
+
+
+def fmt_num(x, spec="") -> str:
+    return "-" if x is None else format(x, spec)
+
+
+def sweep_table(rows: list[dict]) -> list[str]:
+    out = ["| job | part | speed | synthesis | seed | LUT4 (yosys) | FF (yosys) | comb. cells (nextpnr) | clk Fmax MHz | "
+           f"result at {rows[0]['target']:g} MHz | pnr time |" if rows else "", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        out.append(f"| {r['job']} | {r['part']} | {r['speed']} | {r['synth']} | {r['seed']} | {fmt_num(r['lut'])} | "
+                   f"{fmt_num(r['ff'])} | {fmt_num(r['comb'])} | {fmt_num(r['fmax'], '.2f')} | {r['result']} | "
+                   f"{fmt_dur(r['pnr_s']) if r['pnr_s'] is not None else '-'} |")
+    return out
+
+
+def best_worst(jobs: list[Job], family: str = "ecp5") -> tuple[Job | None, Job | None]:
+    ok = [j for j in jobs if j.family == family and j.fmax and j.route_ok]
+    if not ok:
+        return None, None
+    key = lambda j: max(f[1] for f in j.fmax)  # noqa: E731
+    return max(ok, key=key), min(ok, key=key)
+
+
+def crit_summary(out: Path, j: Job, srcdir: Path | None) -> list[str]:
+    """Markdown lines on the top critical path of a job's nextpnr JSON timing report."""
+    rp = out / "jobs" / j.dirname / "artifacts" / "report.json"
+    if not rp.is_file():
+        return ["(no JSON timing report for this job)"]
+    cp = json.loads(rp.read_text())["critical_paths"][0]
+    path = cp["path"]
+    tot = sum(x["delay"] for x in path)
+    by = {}
+    for x in path:
+        by[x["type"]] = by.get(x["type"], 0.0) + x["delay"]
+    logic = [x for x in path if x["type"] == "logic"]
+    carry = [x for x in logic if x["from"]["port"] == "FCI" and x["to"]["port"] == "FCO"]
+    kinds: dict[str, int] = {}
+    for x in logic:
+        k = f"{x['from']['port']}->{x['to']['port']}"
+        kinds[k] = kinds.get(k, 0) + 1
+    entry = [x for x in logic if x not in carry]
+    first, last = path[0], path[-1]
+    srcs: dict[str, float] = {}
+    for x in path:
+        for loc in x.get("sources", []):
+            m = re.match(r"/work/(src/[^:]+):(\d+)", loc)
+            if m and srcdir:
+                f = srcdir.parent / m.group(1)
+                mod = "?"
+                if f.is_file():
+                    for i, ln in enumerate(f.read_text().splitlines(), 1):
+                        if i > int(m.group(2)):
+                            break
+                        mm = re.match(r"\s*module\s+(\w+)", ln)
+                        if mm:
+                            mod = mm.group(1)
+                srcs[f"{m.group(1)}:{m.group(2)} (module {mod})"] = srcs.get(f"{m.group(1)}:{m.group(2)} (module {mod})", 0) + 1
+    inst = []
+    for x in path:
+        c = x.get("to", {}).get("cell") or x.get("from", {}).get("cell") or ""
+        pre = re.sub(r"_(TRELLIS|LUT|CCU2C|L6MUX|PFUMX|ALU|DFF|MUX2)\w*$", "", ".".join(c.split(".")[:3])) if c.startswith("u_top.") \
+            else re.sub(r"_(TRELLIS|LUT|CCU2C|L6MUX|PFUMX|ALU|DFF|MUX2)\w*$", "", c)
+        pre = pre[:60]
+        if not inst or inst[-1] != pre:
+            inst.append(pre)
+    clk = next(iter(json.loads(rp.read_text())["fmax"]), "?")
+    return [
+        f"Top path of `{j.jid}` (nextpnr `{rp.name}`, clock `{clk}`, {cp['from']} -> {cp['to']}): {tot:.2f} ns "
+        f"({1000 / tot:.1f} MHz before the clock-skew adjustment nextpnr reports as Fmax).",
+        "",
+        f"- Start point: `{first['from']['cell']}` ({first['from']['port']}), a flip-flop (clk-to-q {first['delay']:.2f} ns)",
+        f"- End point: `{last['to']['cell']}` port {last['to']['port']} (setup {last['delay']:.2f} ns)",
+        f"- Delay split: logic {by.get('logic', 0):.2f} ns, routing {by.get('routing', 0):.2f} ns "
+        f"({100 * by.get('routing', 0) / tot:.0f}%), clk-to-q {by.get('clk-to-q', 0):.2f} ns, setup {by.get('setup', 0):.2f} ns",
+        f"- Logic levels: {len(entry)} cell traversals outside carry chains plus {len(carry)} carry-chain hops (FCI->FCO); "
+        "by port pair: " + ", ".join(f"{k} x{n}" for k, n in sorted(kinds.items(), key=lambda kv: -kv[1])),
+        "- Instance path (hierarchy, in order): " + " -> ".join(f"`{i}`" for i in inst),
+        "- RTL locations nextpnr attaches to the path (source:line, enclosing module, number of segments): "
+        + ("; ".join(f"`{k}` x{int(n)}" for k, n in sorted(srcs.items(), key=lambda kv: -kv[1])) or "none"),
+    ]
+
+
+def pivot(jobs: list[Job]) -> list[str]:
+    cfgs = sorted({(j.part, j.speed or "6", j.synth) for j in jobs if j.family == "ecp5"})
+    synths = [m for m in SYNTH_MODES if any(c[2] == m for c in cfgs)]
+    keys = sorted({(c[0], c[1]) for c in cfgs}, key=lambda k: (int(k[0][:-1]), k[1]))
+    out = ["| part, speed | " + " | ".join(synths) + " |", "|---|" + "---|" * len(synths)]
+    for part, sp in keys:
+        cells = []
+        for sy in synths:
+            fs = [max(f[1] for f in j.fmax) for j in jobs if j.family == "ecp5" and j.part == part and (j.speed or "6") == sp
+                  and j.synth == sy and j.fmax and j.route_ok]
+            np_ = sum(1 for j in jobs if j.family == "ecp5" and j.part == part and (j.speed or "6") == sp and j.synth == sy and j.passed)
+            cells.append(f"{min(fs):.1f} to {max(fs):.1f} ({np_}/{len(fs)} pass)" if fs else "-")
+        out.append(f"| {part}, speed {sp} | " + " | ".join(cells) + " |")
+    return out
+
+
+def sweep_section(ctx: dict, jobs: list[Job], date: str) -> str:
+    freq = jobs[0].freq if jobs else SIZING_FREQ
+    rows = [sweep_row(j) for j in jobs]
+    w: list[str] = []
+    w.append(f"## {freq:g} MHz sweep ({date})")
+    w.append("")
+    n = len(jobs)
+    npass = sum(r["result"] == "PASS" for r in rows)
+    w.append(f"{n} jobs on the local Dagger engine ({ctx.get('parallel', '?')} at a time; wall time {fmt_dur(ctx['jobs_s'])} for the jobs). "
+             f"Target {freq:g} MHz in every job, the same nextpnr clock constraint (`--freq {freq:g}`); a job PASSes only when "
+             f"nextpnr's post-route timing report says the clock domain meets {freq:g} MHz and routing finished. "
+             f"**{npass} of {n} PASS.**")
+    w.append("")
+    v = ctx.get("versions", {})
+    w.append(f"- Tree: {ctx['source']}; started {ctx['started']}, finished {ctx['finished']}; dagger {ctx['dagger_version']}, "
+             f"{v.get('arch', '?')} container")
+    w.append(f"- Tools: {v.get('yosys', '?')}; {v.get('nextpnr_ecp5', '?')}; {v.get('nextpnr_himbaechel', '?')}; "
+             f"OSS CAD Suite `{ctx['suite'].tag if hasattr(ctx['suite'], 'tag') else ctx['suite']}`")
+    w.append("")
+    for fam, title in (("ecp5", "ECP5 (nextpnr-ecp5, CABGA381, synth_ecp5)"), ("gowin", "Gowin GW2A-18 (nextpnr-himbaechel)")):
+        fr = [r for r in rows if r["family"] == fam]
+        if not fr:
+            continue
+        w.append(f"### {title}")
+        w.append("")
+        fj = [j for j in jobs if j.family == fam]
+        if fam == "ecp5":
+            w.append(f"Clock Fmax in MHz, lowest to highest over the seeds (n pass of n), per part and speed grade and synthesis variant:")
+            w.append("")
+            w.extend(pivot(jobs))
+            w.append("")
+            w.append("Every job:")
+            w.append("")
+        w.extend(sweep_table(fr))
+        w.append("")
+        b, wo = best_worst(fj, fam)
+        if b and wo:
+            bf, wf = max(f[1] for f in b.fmax), max(f[1] for f in wo.fmax)
+            w.append(f"Best: **{b.jid}** at {bf:.2f} MHz ({'PASS' if b.passed else 'FAIL'} at {freq:g}); worst: **{wo.jid}** at {wf:.2f} MHz.")
+            w.append("")
+            if ctx.get("out"):
+                src = next(iter(Path(ctx["out"]).glob("source/**/src/tempo_top.v")), None)
+                w.append(f"Critical path of the best {fam} run:")
+                w.append("")
+                w.extend(crit_summary(Path(ctx["out"]), b, src.parent if src else None))
+                w.append("")
+    return "\n".join(w) + "\n"
+
+
+def write_sweep_publish(dest: Path, out: Path, ctx: dict, jobs: list[Job]) -> list[str]:
+    """sweep.md, sweep.csv and small extracts of the best and worst run of each family (no bitstreams, no netlists)."""
+    dest.mkdir(parents=True, exist_ok=True)
+    date = time.strftime("%Y-%m-%d")
+    (dest / "sweep.md").write_text(sweep_section(ctx, jobs, date))
+    rows = [sweep_row(j) for j in jobs]
+    keys = list(rows[0]) if rows else []
+    with open(dest / "sweep.csv", "w") as fh:
+        fh.write(",".join(keys) + "\n")
+        for r in rows:
+            fh.write(",".join("" if r[k] is None else str(r[k]) for k in keys) + "\n")
+    written = ["sweep.md", "sweep.csv"]
+    ex = dest / "extracts"
+    ex.mkdir(parents=True, exist_ok=True)
+    for fam in ("ecp5", "gowin"):
+        fj = [j for j in jobs if j.family == fam]
+        b, wo = best_worst(fj, fam)
+        for tag, j in (("best", b), ("worst", wo)):
+            if j is None:
+                continue
+            art = out / "jobs" / j.dirname / "artifacts"
+            pnr = ds.read_text(art / "nextpnr.log") or ""
+            parts = [f"# sweep {tag} {fam} run: {j.jid} ({j.device}; synthesis {j.synth}; seed {j.seed}; target {j.freq:g} MHz)",
+                     f"# result: {sweep_row(j)['result']}", ""]
+            blk = last_stat_block(ds.read_text(art / "yosys.log") or "")
+            parts += ["## yosys stat (last cell table)", *(blk or ["(none)"]), ""]
+            u = pnr.splitlines()
+            starts = [i for i, ln in enumerate(u) if re.search(r"Device utili[sz]ation:", ln)]
+            if starts:
+                blk = [u[starts[-1]]]
+                for ln in u[starts[-1] + 1:]:
+                    if not re.match(r"(?:Info:\s*)?\s*[A-Za-z0-9_]+:\s+\d+\s*/\s*\d+\s+\d+%", ln):
+                        break
+                    blk.append(ln)
+                parts += ["## nextpnr device utilisation (last block)", *blk, ""]
+            parts += ["## nextpnr Fmax lines", *[ln for ln in u if FMAX_RE.search(ln)], ""]
+            cb = crit_block(pnr)
+            parts += ["## nextpnr critical path report (last, post-route; Sink and Defined-in lines dropped, carry-chain name runs folded, long names cut)",
+                      *(compact_crit(cb) if cb else ["(none)"]), ""]
+            parts += ["## nextpnr post-route timing summary lines", *[ln for ln in u if re.search(r"Max delay|Slack|Checksum", ln)], ""]
+            fn = f"sweep-{fam}-{tag}-{j.dirname}.txt"
+            (ex / fn).write_text("\n".join(parts) + "\n")
+            written.append(f"extracts/{fn}")
+    return written
 
 
 # ---------------------------------------------------------------------- report
@@ -782,6 +1134,13 @@ def parse_args(argv):
     ap.add_argument("--suite-tag", metavar="YYYY-MM-DD", help="OSS CAD Suite release (default: the latest)")
     ap.add_argument("--select", action="append", default=[], metavar="JOB", help="run only these jobs (repeatable)")
     ap.add_argument("--parallel", type=int, default=0, metavar="N", help="at most N jobs at once (default: all)")
+    ap.add_argument("--speed", default="", metavar="N,..", help="nextpnr-ecp5 --speed grade(s), e.g. 6,7,8 (default: not passed)")
+    ap.add_argument("--synth", default="default", metavar="MODE,..",
+                    help="ECP5 synthesis variants: " + ", ".join(SYNTH_MODES) + " (default: default)")
+    ap.add_argument("--seed", default="1", metavar="N,..", help="nextpnr --seed(s) for the ECP5 and Gowin jobs (default 1)")
+    ap.add_argument("--gowin-speed", default=GOWIN_SPEED_DEFAULT, metavar="G,..",
+                    help=f"Gowin device speed grade(s), e.g. C8/I7,C9/I8 (default {GOWIN_SPEED_DEFAULT})")
+    ap.add_argument("--crit", action="store_true", help="also write nextpnr's JSON timing report (--report) of every ECP5/Gowin job")
     ap.add_argument("--timeout", type=float, default=0, metavar="MIN", help="kill a job after MIN minutes (default: none)")
     ap.add_argument("--out", metavar="DIR", help="run directory (default: dagger-fpga-<timestamp> in the system temp "
                     "directory); must not exist or be empty")
@@ -796,7 +1155,30 @@ def parse_args(argv):
         ap.error(f"unknown job(s) {bad}; choose from {', '.join(ALL_JOBS)}")
     if a.parallel < 0 or a.timeout < 0:
         ap.error("--parallel and --timeout must not be negative")
+    def items(opt: str, text: str) -> list[str]:
+        xs = text.split(",")
+        if any(not x for x in xs):
+            ap.error(f"{opt}: empty item in {text!r}")
+        if len(set(xs)) != len(xs):
+            ap.error(f"{opt}: repeated item in {text!r}")
+        return xs
+
+    a.speeds = items("--speed", a.speed) if a.speed else [""]
+    if any(x not in ("6", "7", "8", "") for x in a.speeds):
+        ap.error("--speed takes 6, 7 or 8")
+    try:
+        a.seeds = [int(x) for x in items("--seed", a.seed)]
+    except ValueError:
+        ap.error("--seed takes integers")
+    a.synths = items("--synth", a.synth)
+    if any(x not in SYNTH_MODES for x in a.synths):
+        ap.error(f"--synth takes {', '.join(SYNTH_MODES)}")
+    a.gowin_speeds = items("--gowin-speed", a.gowin_speed)
     return a
+
+
+def job_opts(a) -> dict:
+    return {"speeds": a.speeds, "synths": a.synths, "seeds": a.seeds, "gowin_speeds": a.gowin_speeds, "crit": a.crit}
 
 
 def check_workflow(tree: Path) -> None:
@@ -808,12 +1190,20 @@ def check_workflow(tree: Path) -> None:
 
 
 def finish(args, out: Path, jobs: list[Job], ctx: dict, interrupted: bool) -> int:
-    text, ok = report(ctx, jobs)
+    sweep = any(j.sweep for j in jobs)
+    if sweep:
+        ok = all(j.status not in ("ERROR",) for j in jobs)
+        text = sweep_section(ctx, jobs, time.strftime("%Y-%m-%d"))
+    else:
+        text, ok = report(ctx, jobs)
     (out / "report.md").write_text(text)
     (out / "results.json").write_text(json.dumps(
         {"ctx": {k: (v.__dict__ if isinstance(v, Suite) else v) for k, v in ctx.items() if k != "out"},
          "ok": ok, "jobs": [j.__dict__ for j in jobs]}, indent=1, default=str) + "\n")
-    if args.publish:
+    if args.publish and sweep:
+        written = write_sweep_publish(Path(args.publish), out, ctx, jobs)
+        say(f"published (report.md left alone): {', '.join(written)}")
+    elif args.publish:
         pub = Path(args.publish)
         pub.mkdir(parents=True, exist_ok=True)
         (pub / "report.md").write_text(text)
@@ -833,7 +1223,7 @@ def run(args) -> int:
     if not dagger and not args.dry_run and not args.rejudge:
         raise SetupError(f"the dagger CLI ({args.dagger}) is not on PATH")
     selected = args.select or list(ALL_JOBS)
-    jobs = make_jobs(selected)
+    jobs = make_jobs(selected, job_opts(args))
 
     if args.rejudge:
         out = Path(args.rejudge).resolve()
@@ -961,7 +1351,7 @@ def run(args) -> int:
     ctx = {"source": src.label, "tree_sha": tree_sha, "source_note": src.note, "started": started,
            "finished": ds.now_utc(), "dagger_version": ds.dagger_version(dagger), "image_ref": image_ref,
            "versions": versions, "base_s": base_s, "base_cache": cache or "cache state not found in dagger's log",
-           "run_id": run_id, "jobs_s": jobs_s, "total_s": time.monotonic() - t_script, "out": str(out),
+           "run_id": run_id, "jobs_s": jobs_s, "parallel": parallel, "total_s": time.monotonic() - t_script, "out": str(out),
            "tools_ref": args.tools_ref, "tools_sha": tools_sha, "suite": suite, "notes": args.note}
     if interrupted:
         ctx["source_note"] = (ctx["source_note"] + "; " if ctx["source_note"] else "") + "RUN INTERRUPTED"

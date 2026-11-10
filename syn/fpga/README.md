@@ -136,3 +136,39 @@ is the generic RAM and not the IHP SRAM macro, and the firmware assumes exactly
 found that TEMPO does not fit the iCE40UP5K (10,543 logic cells against 5,280),
 fits an ECP5-25K at 40 % of its logic cells, and reaches 38 to 42 MHz in nextpnr
 on ECP5 and Gowin GW2A-18 at a 50 MHz target.
+
+### Sweeps: speed grade, synthesis variant, seed (50 MHz)
+
+The same script can run the ECP5 and Gowin jobs over lists of settings. Every
+combination is its own job, named `<job>-<settings>` (for example
+`ecp5-25k-sp8-cmp2softlogic-seed2`); with none of these options the jobs, their
+commands and their ids are the plain ones above.
+
+| option | meaning |
+|---|---|
+| `--speed 6,7,8` | `nextpnr-ecp5 --speed`; without it nextpnr's own default grade (6) is used |
+| `--synth MODE,..` | ECP5 synthesis variants: `default`, `abc9`, `retime`, `noabc9`, `dff`, `nowidelut`, `dff-nowidelut`, `noccu2`, `cmp2softlogic`. Each is `synth_ecp5 <flag> -top ...` with the flag of the same name; `noabc9` re-runs the pre-abc9 flow (`abc -dress -lut 4:7`). In Yosys 0.70 `-abc9` and `-retime` are accepted but change nothing (abc9 is always run), which each such job notes; a yosys that rejects them gives the status UNSUPPORTED |
+| `--seed 1,2,3` | `nextpnr --seed` for the ECP5 and Gowin jobs (default 1) |
+| `--gowin-speed C8/I7,C9/I8` | Gowin device speed grade (default `C8/I7`); another value is passed on as `GW2A-LV18PG256<grade>` and nextpnr says if the chip database lacks it |
+| `--crit` | also write nextpnr's JSON timing report (`--report`) of every ECP5/Gowin job, used for the critical-path summary |
+| `--parallel N` | at most N jobs at once (default: all of them) |
+
+The target stays 50 MHz in every job (`nextpnr --freq 50`) and there is no
+option to change it. A job PASSes only when nextpnr's post-route report says
+every clock meets 50 MHz and routing finished. With any non-default setting the
+report is a compact sweep report, and `--publish` writes `sweep.md`, `sweep.csv`
+and extracts of the best and worst runs without touching `report.md`; `--rejudge`
+needs the same sweep options again.
+
+```sh
+python3 scripts/dagger_fpga.py --select ecp5-25k --select ecp5-45k --select ecp5-85k --select gowin \
+  --speed 6,7,8 --synth default,noabc9,dff,noccu2,cmp2softlogic,abc9,retime --seed 1,2,3 \
+  --gowin-speed C8/I7,C9/I8 --crit --parallel 8 --out DIR --publish DIR2
+```
+
+The 2026-11-10 sweep (195 jobs, `docs/data/dagger-fpga-2026-11-10/report.md`,
+section "50 MHz sweep") found that only ECP5 speed grade 8 with
+`synth_ecp5 -cmp2softlogic` meets 50 MHz on every seed (25K 50.0 to 58.3 MHz,
+45K 53.9 to 54.5, 85K 51.7 to 53.8); speed grades 6 and 7 and the Gowin GW2A-18
+(C8/I7, C9/I8) never do. Whether a real board carries a speed-grade-8 part is
+not established there.

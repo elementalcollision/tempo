@@ -230,3 +230,97 @@ Unused (0 of the device's): IOLOGICI, IOLOGICO, ALU54D, MULTADDALU18X18, MULTALU
 - Review fixes after this run, no number changed: (1) the sources.txt list was written with a mangled separator (backslashes instead of newlines); the script now uses printf, and the sources.txt of the five sizing jobs was rewritten from the same text with the separators restored (the yosys read_verilog line, which was correct, lists the same 14 files). (2) The ice40 judge now reports TIMING FAIL only when nextpnr's last ERROR line is the timing check (a pre-route Info Fmax estimate no longer counts); any other nonzero harden within the device is an ERROR. This run's NO FIT is a placement failure with ICESTORM_LC 10543/5280 and is unaffected.
 
 ## Result: every job reached a verdict
+
+Every job of the fit check reached a verdict; see the table above.
+
+## 50 MHz sweep (2026-11-10)
+
+**Question.** The firmware needs exactly 50 MHz and the plain fit check above reaches 38 to 42 MHz in nextpnr. Do other ECP5 speed grades, other yosys synthesis variants, other placer seeds or the faster Gowin grade reach 50 MHz? The target and the constraint are unchanged in every job (`nextpnr --freq 50`); a job PASSes only when nextpnr's post-route report says the clock meets 50.00 MHz and routing finished. As above, this is synthesis and place-and-route only: no board, generic RAM, and an Fmax is a nextpnr estimate, not a statement about a board.
+
+**Answer.** 13 of 195 jobs PASS. Only ECP5 **speed grade 8 with `synth_ecp5 -cmp2softlogic`** passes on every seed (9 of 9 jobs, all three parts). Nothing at speed 6 or 7 passes, and the Gowin GW2A-18 does not pass at C8/I7 or C9/I8.
+
+### Run
+
+- Tree: `origin/main` at 293d57b (`293d57bd40e86f50962fb8e873d76dc5fcbd1e00`), tree object `6ff6e4f5806f1e4cd31fe4a915054d9196c62285`. `scripts/dagger_fpga.py` with the sweep options of this change, on the local Dagger engine (v1.0.0-beta.21), 8 jobs at a time, linux/aarch64 container (Debian 13), python:3.11 image `sha256:731670a425de...`.
+- Tools: Yosys 0.70+360 (git sha1 5e740962d); nextpnr-ecp5 and nextpnr-himbaechel `nextpnr-0.11.1-89-g445e2a65`; OSS CAD Suite 2026-11-09; tt-support-tools 9d13ff3e3e6202090740110438c6a10c1d62ca0f.
+- Jobs (195): ECP5 25k, 45k, 85k (CABGA381) x speed 6, 7, 8 x seven synthesis variants x seeds 1, 2, 3 = 189, plus Gowin GW2A-LV18PG256 at C8/I7 and C9/I8 x seeds 1, 2, 3 = 6. The iCE40 and Xilinx jobs were not part of the sweep. The variants `nowidelut` and `dff-nowidelut` exist as options but were not run.
+- Time: the jobs' files run from 2026-11-09 22:49 UTC to 2026-11-10 00:34 UTC (about 1 h 45 min by the clock; an ECP5 job takes about 1 min and a Gowin job about 2.5 to 3 min). The script's own timer reports 36 min 28 s for the jobs, because it uses a monotonic clock that does not run while the Mac sleeps; the host was probably suspended for part of the run, which I did not verify. Treat 1 h 45 min as the elapsed time and the timer figure as an under-count.
+- The run was made by an earlier agent whose connection dropped; its sweep process finished. This change did not re-run it: it re-read the logs with `--rejudge` (same options) and the regenerated report is byte-identical to the run's `report.md`.
+- Complete per-job results: `extracts/sweep/sweep-results.csv` (one row per job: LUT4, FF, nextpnr comb. cells, Fmax, result, times).
+
+### Clock Fmax in MHz per configuration (lowest to highest over seeds 1 to 3; n passing of 3)
+
+| part, speed | default | abc9 | retime | noabc9 | dff | noccu2 | cmp2softlogic |
+|---|---|---|---|---|---|---|---|
+| 25k, speed 6 | 37.2 to 40.6 (0/3) | 37.2 to 40.6 (0/3) | 37.2 to 40.6 (0/3) | 31.2 to 33.4 (0/3) | 37.5 to 38.6 (0/3) | 36.8 to 38.7 (0/3) | 39.6 to 42.2 (0/3) |
+| 25k, speed 7 | 40.6 to 43.9 (0/3) | 40.6 to 43.9 (0/3) | 40.6 to 43.9 (0/3) | 35.2 to 37.0 (0/3) | 41.2 to 43.5 (0/3) | 40.1 to 42.5 (0/3) | 46.8 to 48.0 (0/3) |
+| 25k, speed 8 | 46.9 to 48.8 (0/3) | 46.9 to 48.8 (0/3) | 46.9 to 48.8 (0/3) | 40.4 to 43.2 (0/3) | 46.2 to 47.9 (0/3) | 47.8 to 48.7 (0/3) | **50.0 to 58.3 (3/3)** |
+| 45k, speed 6 | 37.8 to 38.6 (0/3) | 37.8 to 38.6 (0/3) | 37.8 to 38.6 (0/3) | 32.4 to 34.2 (0/3) | 35.5 to 37.7 (0/3) | 35.8 to 38.2 (0/3) | 40.6 to 41.7 (0/3) |
+| 45k, speed 7 | 43.0 to 44.4 (0/3) | 43.0 to 44.4 (0/3) | 43.0 to 44.4 (0/3) | 36.1 to 38.9 (0/3) | 41.4 to 42.6 (0/3) | 40.1 to 42.2 (0/3) | 44.6 to 47.8 (0/3) |
+| 45k, speed 8 | 49.6 to 49.9 (0/3) | 49.6 to 49.9 (0/3) | 49.6 to 49.9 (0/3) | 42.8 to 43.5 (0/3) | 48.1 to 50.8 (1/3) | 46.0 to 49.4 (0/3) | **53.9 to 54.5 (3/3)** |
+| 85k, speed 6 | 36.4 to 37.9 (0/3) | 36.4 to 37.9 (0/3) | 36.4 to 37.9 (0/3) | 32.0 to 32.2 (0/3) | 37.4 to 37.5 (0/3) | 35.3 to 37.9 (0/3) | 41.5 to 42.4 (0/3) |
+| 85k, speed 7 | 41.5 to 42.7 (0/3) | 41.5 to 42.7 (0/3) | 41.5 to 42.7 (0/3) | 37.1 to 38.9 (0/3) | 40.5 to 41.6 (0/3) | 41.0 to 42.9 (0/3) | 48.3 to 48.7 (0/3) |
+| 85k, speed 8 | 46.5 to 50.1 (1/3) | 46.5 to 50.1 (1/3) | 46.5 to 50.1 (1/3) | 42.0 to 45.5 (0/3) | 45.3 to 49.9 (0/3) | 48.1 to 49.6 (0/3) | **51.7 to 53.8 (3/3)** |
+
+The sweep's speed-6 jobs pass `--speed 6` (and `--report`) explicitly. Their seed-1 figures in the default column, 40.58 / 38.57 / 37.87 MHz for the 25k / 45k / 85k parts, equal the plain fit-check jobs above, which pass no `--speed`, so grade 6 is nextpnr's default. With all sweep options at their defaults, the script emits the same commands as the fit-check commit (checked by reading the job generator).
+
+Gowin GW2A-18 (nextpnr-himbaechel, `synth_gowin`): C8/I7 41.27 to 42.13 MHz (0/3), C9/I8 46.20 to 48.05 MHz (0/3). No Gowin job passes.
+
+### The 13 passing jobs
+
+| job | clock Fmax MHz | LUT4 (yosys) | TRELLIS_COMB used (nextpnr) |
+|---|---|---|---|
+| ecp5-25k-sp8-cmp2softlogic-seed2 | 58.31 | 8191 | 9597 of 24288 (39%) |
+| ecp5-25k-sp8-cmp2softlogic-seed1 | 54.44 | 8191 | 9597 of 24288 (39%) |
+| ecp5-25k-sp8-cmp2softlogic-seed3 | 50.03 | 8191 | 9597 of 24288 (39%) |
+| ecp5-45k-sp8-cmp2softlogic-seed2 | 54.53 | 8191 | 9597 of 43848 (21%) |
+| ecp5-45k-sp8-cmp2softlogic-seed3 | 54.28 | 8191 | 9597 of 43848 (21%) |
+| ecp5-45k-sp8-cmp2softlogic-seed1 | 53.93 | 8191 | 9597 of 43848 (21%) |
+| ecp5-45k-sp8-dff-seed3 | 50.83 | 8028 | 9450 of 43848 (21%) |
+| ecp5-85k-sp8-cmp2softlogic-seed3 | 53.80 | 8191 | 9597 of 83640 (11%) |
+| ecp5-85k-sp8-cmp2softlogic-seed1 | 53.79 | 8191 | 9597 of 83640 (11%) |
+| ecp5-85k-sp8-cmp2softlogic-seed2 | 51.70 | 8191 | 9597 of 83640 (11%) |
+| ecp5-85k-sp8-seed2 (default synthesis; the abc9 and retime jobs of the same seed give the identical result) | 50.15 | 8382 | 9804 of 83640 (11%) |
+| ecp5-85k-sp8-abc9-seed2 | 50.15 | 8382 | 9804 of 83640 (11%) |
+| ecp5-85k-sp8-retime-seed2 | 50.15 | 8382 | 9804 of 83640 (11%) |
+
+All pass at speed grade 8. Only `cmp2softlogic` passes on all seeds; the default 85k pass (seed 2, 50.15 MHz, 0.15 MHz above the target) and the 45k `dff` pass (seed 3) are single-seed passes of a configuration that fails on its other seeds, so they are luck of the placer seed and not a configuration to rely on. The 25k seed 3 pass of `cmp2softlogic` is also only 0.03 MHz over.
+
+### Best configuration
+
+**ECP5 speed grade 8, `synth_ecp5 -cmp2softlogic -top tt_um_elementalcollision_tempo`, nextpnr-ecp5 `--package CABGA381 --speed 8 --freq 50`.** Best job `ecp5-25k-sp8-cmp2softlogic-seed2`: 58.31 MHz (LFE5U-25K), the smallest part, 39% of its TRELLIS_COMB, 10% of TRELLIS_FF, 2 of 56 DP16KD. For margin, seeds matter: over the three seeds the same configuration spans 50.03 to 58.31 MHz on the 25k, so a 50 MHz claim needs a fixed seed (the passing seeds above should reproduce with the same tool versions; I did not re-run any) or a larger margin than these three samples show. The 45k and 85k parts, in contrast, pass with 1.7 to 4.5 MHz of margin on all three seeds.
+
+Critical path of the best job (nextpnr JSON timing report, `--report`): 17.15 ns top path (58.3 MHz before the clock-skew term nextpnr reports as Fmax), from `u_top.u_ser.u_ser0.wdata` (a flip-flop) to the port ADA5 of the memory block `u_top.u_mem.mem`; 72% of it is routing (12.33 ns), logic 4.23 ns, clk-to-q 0.40 ns, setup 0.20 ns; 16 logic cells outside carry chains plus 30 carry-chain hops (FCI to FCO). The same start point and the same kind of end point (memory address or write-enable pins, or a register-file input) appear in the top path of every speed-8 job, default or `cmp2softlogic`; the default jobs' top paths are 19.9 to 21.5 ns and the `cmp2softlogic` ones 17.2 to 20.0 ns. The log extracts are in `extracts/sweep/`: the yosys command and stat block, the nextpnr utilisation block, the pre-route and post-route Fmax lines and the post-route critical-path report (with the per-sink "Defined in" lines dropped, carry-chain name runs folded and long names cut) for
+
+- `ecp5-25k-sp8-cmp2softlogic-seed2` (best job and the 25k passing job) and `ecp5-25k-sp8-cmp2softlogic-seed3` (narrowest pass),
+- `ecp5-45k-sp8-cmp2softlogic-seed2` (45k passing job) and `ecp5-45k-sp8-dff-seed3`,
+- `ecp5-85k-sp8-cmp2softlogic-seed3` (85k passing job),
+- the default speed-8 jobs `ecp5-{25k,45k,85k}-sp8-seed{1,2,3}` (nine files; `ecp5-85k-sp8-seed2` is the passing one).
+
+### What `cmp2softlogic` is
+
+It is the `-cmp2softlogic` option of yosys `synth_ecp5` (a wrapper around `synth_lattice -family ecp5`; yosys's own help text: "implement constant comparisons in soft logic, do not involve hard carry chains"). It is not a separate script. The job's command line is `synth_ecp5 -cmp2softlogic -top $TOP -json /tmp/d.json` (the default job is the same without the flag); the script's `SYNTH_MODES` table maps the name `cmp2softlogic` to exactly that flag. In the yosys log it appears as one extra `techmap` step in the coarse stage: `Executing Verilog-2005 frontend: .../share/yosys/cmp2softlogic.v` (modules `constgtge`, `constltle`, `_map_const_cmp_`), which is applied before the usual `cmp2lut.v` techmap that every `synth_ecp5` run has. In the 25k seed 1 job the log shows 12 distinct `_map_const_cmp_` templates (`$gt` x1, `$lt` x8, `$le` x1, `$ge` x2, from the `Using template ..._map_const_cmp_` lines); yosys prints a template once per parameterisation, so this is at least 12 comparison cells against constants rewritten into soft logic, and at least 13 in fact: the `tempo_ser.v:526` `$le` cells of `u_ser0` and `u_ser1` share one line. Four of them (`tempo_arb.v:52` `$ge`, `tempo_core.v:332` `$ge`, and the two `tempo_ser.v:526` `$le`) become carry-chain `$alu` cells in the default flow (ALUMACC step of the default yosys log) and do not in this one, which is what the option's help text says it does (the log does not name the cells' carry-chain use). Effect on the netlist, 25k, from the yosys stat blocks: CCU2C 548 to 544, LUT4 8382 to 8191, PFUMX 1514 to 1436, L6MUX21 433 to 412, nextpnr TRELLIS_COMB 9804 to 9597; flip-flops unchanged (2576). What these logs do not show is which of the 12 comparators is responsible for the higher Fmax: the top critical path of the `cmp2softlogic` jobs still has 23 to 30 carry-chain hops, so the gain is not simply "the critical path no longer uses a carry chain", and no experiment here isolates it. The size of the effect is measured (about 2 to 9 MHz over the default column in the table, largest at speed 7 and 8); the mechanism beyond "constant comparisons are no longer mapped to carry chains" is not.
+
+The other variants, for reference: `noabc9` re-runs the old pre-abc9 flow by hand (same `-run` labels, `abc -dress -lut 4:7` in place of the abc9 step): 9976 LUT4 instead of 8382 and about 4 to 7 MHz lower Fmax than default. `dff` is `synth_ecp5 -dff` (abc9 with `-dff`): 8028 LUT4, 2504 FF, no consistent gain. `noccu2` is `-noccu2` (no CCU2C carry cells in the output): 9964 LUT4, about the same or lower Fmax than default.
+
+### Why the `abc9` and `retime` columns equal the default column
+
+They are the same netlist. The commands were `synth_ecp5 -abc9 -top ...` and `synth_ecp5 -retime -top ...` against `synth_ecp5 -top ...`. In this yosys (0.70+360, with the local 0.70+post help text as the reference for the option list; the sweep's own log is the evidence below) `synth_ecp5` is only a wrapper of `synth_lattice -family ecp5`, whose help lists `-dff`, `-noccu2`, `-nowidelut`, `-cmp2softlogic` and others but neither `-abc9` nor `-retime`, and whose `map_luts` step is `abc9 -W 300` unconditionally. Both flags are nevertheless accepted without any message (an unknown flag such as `-bogus` stops with "Command syntax error: Unknown option", which I checked on the host's yosys 0.70+post; `-abc9`, `-retime` and both together run to completion) and do nothing:
+
+- the yosys logs of the default, `abc9` and `retime` jobs all contain an `Executing ABC9 pass` and no retiming step, and the word "retime" occurs once in the `retime` log, in the command line;
+- after removing the command line and the timing figures, the yosys logs of the default job and its `abc9` and `retime` twins are identical for all 27 part/speed/seed combinations (54 comparisons), and so are nextpnr's utilisation, Fmax and checksum lines, which is why the columns match to the last digit: same input, same seed, same result. (The speed grade and seed change nextpnr only, not the netlist.)
+
+So `abc9` is already the default flow, and `retime` is silently ignored in this yosys. I did not read yosys's source to see how the parser accepts the two names; that they are legacy no-op options is an inference from the help text and the identical logs. The script marks each such job with a note, and a yosys that rejects the flags gives status UNSUPPORTED instead.
+
+### Real ECP5 boards with a speed-grade-8 part
+
+Not established. I found two boards whose retailer listings name a `-8` part, but I could not reach a vendor page, schematic or BOM that states it, so these are leads and not confirmed facts:
+
+- OrangeCrab r0.2 25F (GroupGets): a retailer listing's title reads "OrangeCrab r0d2 25 ... LFE5U-25F-8MG285C" ([tanotis.com listing](https://www.tanotis.com/products/groupgets-llc-orangecrab-r0d2-25-orangecrab-r0d2-25-development-board-orange-crab-lfe5u-25f-8mg285c-ecp5-family-fpga)), which would be speed grade 8 in a csfBGA285 package; the board's own repository says only "ECP5-25F or ECP5-85F FPGA in csfBGA285" with no grade ([orangecrab-hardware](https://github.com/orangecrab-fpga/orangecrab-hardware)). The Farnell/element14 listing of the board did not load for me.
+- Lattice ECP5-5G Versa board: a search result for the Arrow listing "LFE5UM5G-45F-VERSA" names LFE5UM5G-45F-8BG381C ([Arrow](https://www.arrow.com/en/products/lfe5um5g-45f-versa-promo/lattice-semiconductor)); I could not open the page, so this is the search snippet only.
+
+For every other ECP5 board (for example Colorlight, ULX3S and similar), the speed grade is unknown here. Two further cautions if either lead is used: the sweep's parts are the non-SERDES `--25k/--45k/--85k` devices in CABGA381, whereas OrangeCrab is csfBGA285 and the Versa device is a SERDES ("UM5G") part whose timing database is separate in Project Trellis; and nextpnr's grade-8 numbers here are a placer estimate. Whether a grade-8 part is the part number actually bought for a given board must be read from that board's BOM.
+
+### What changed in `scripts/dagger_fpga.py` for this sweep
+
+See `syn/fpga/README.md`. Options `--speed`, `--synth`, `--seed`, `--gowin-speed`, `--crit` (and the existing `--parallel`) generate one job per combination; with all defaults the dagger scripts are byte-identical to the fit check above. There is deliberately no option to change the 50 MHz target.
