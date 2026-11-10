@@ -10,7 +10,7 @@
 ; HOW. A UART with a timing preamble: the BREAK and the MAB are two timed writes (CLRPT, SETPT), and every bit of every slot is
 ; one OUTT at the cursor (ISA.md section 5's bit-banged UART), so a slot is 11 cells of exactly 200 cycles and any gap between
 ; slots, before a BREAK or between BREAKs is an addition to the cursor: cycle resolution, no serializer, nothing to re-align.
-; The 2-entry timed-output FIFO keeps the thread two bit cells ahead of the wire. 181 words of code.
+; The 2-entry timed-output FIFO keeps the thread two bit cells ahead of the wire. 210 words of code.
 ;
 ; THE PROTOCOL (as test/tempo_tb/models/dmx512.py has it: ANSI E1.11 itself was not available, the numbers come from secondary
 ; sources that the model lists with their disputes)
@@ -23,25 +23,26 @@
 ;        space), the first instruction drives the line to mark. Nothing else is touched: no PINCFG, no serializer, no other pin.
 ;        Thread 1 is not used and not disturbed.
 ;
-; MEMORY (byte addresses; the code occupies 0x000-0x2D3)
+; MEMORY (byte addresses; the code occupies 0x000-0x347)
 ;   0xC00 + k  slot k: 0xC00 the start code, 0xC01..0xE00 data slots 1..512 (the host writes them at any time: see "read")
 ;   0xF00 NSLOT  data slots per packet, 1..512 (default 512)       0xF04 BREAK  cycles, >= 4600 = 92 us (default 8800 = 176 us)
 ;   0xF08 MAB    cycles, >= 600 = 12 us (default 800 = 16 us)      0xF0C MTBS   mark time between slots, cycles (default 0)
 ;   0xF10 MBB    mark before break, cycles from the end of the last stop bit (default 0)
 ;   0xF14 PERIOD minimum BREAK to BREAK, cycles (default 0); raised to 60200 = 1204 us
-;   Every time is capped at 0xFFFFFF cycles (335.5 ms, under every 1 s limit). The words are read at the start of every packet,
-;   clamped and counted. Counters, zeroed when the thread starts (SRAM survives a chip reset): 0xF40 packets sent, 0xF44 fields clamped (once per field per packet; a PERIOD below 60200 is not
-;   counted), 0xF48 tokens dropped (C2H full), 0xF4C commands taken. 0xF20-0xF3C and 0xF60-0xF68 are the firmware's.
+;   Every time is capped at 0xFFFFFF cycles (335.5 ms, under every 1 s limit). The six words are copied together once per
+;   packet (see "config" below), clamped and counted. Counters, zeroed when the thread starts (SRAM survives a chip reset):
+;   0xF40 packets sent, 0xF44 fields clamped (once per field per packet; a PERIOD below 60200 is not counted), 0xF48 tokens
+;   dropped (C2H full), 0xF4C commands taken. 0xF20-0xF3C and 0xF60-0xF68 are the firmware's.
 ;
 ; HOST PORT. H2C commands, [31:24] the operation:
 ;   0x00 SEND  [23:0] = n packets (1 .. 2^24 - 1), back to back, then a token; [23:0] = 0: continuous, until the next command,
-;              which is taken at the next packet boundary (and its first BREAK obeys the same floors)
-;   0x01 STOP  ends a continuous run at the packet boundary; when idle, only its token
+;              which the run looks for just before each of its BREAKs ("cut" below); a SEND taken there starts at that BREAK
+;   0x01 STOP  ends a continuous run before its next BREAK; when idle, only its token
 ;   C2H tokens, one per command, when it ends (non-blocking; a full FIFO drops it and counts it):
 ;   0x00nnnnnn SEND n done, in C2H 8 cycles after the end of the last stop bit on the pad   0x01nnnnnn a continuous SEND ended
 ;   by the next command after nnnnnn packets (mod 2^24)    0x02000000 STOP    0x03000000 | op  an unknown command, ignored
 ; Commands queue in H2C (4 words): a SEND n runs to its end before the next is taken; only a continuous SEND looks for one
-; between packets. Between commands the line is at mark.
+; before each BREAK. Between commands the line is at mark.
 ;
 ; TIMING CONTRACT (50 MHz; s = 0 or 1, the slot phase of the CTRL write; every number measured on the ISS (test_dmx512_iss.py)
 ; and the RTL (test_fw_dmx512.py); [2] = held from both sides)
@@ -51,12 +52,21 @@
 ;              or of a command already waiting is at max(e + MBB, tb + PERIOD') with PERIOD' = max(PERIOD, 60200): every edge
 ;              on that grid to the cycle (BREAK and MAB from the floors 4600 / 600 up, MTBS 0..2200, MBB, PERIOD; 512-slot
 ;              packets of 1,138,200 cycles)
-;   first      the first BREAK is on the pad 220 + s cycles after the CTRL write when the command was queued before the run or
-;              arrives within 23 + s cycles of it, and 197-198 cycles after a command that arrives later; across an idle
-;              spell the floors of the last packet still hold
-;   read       slot 0 is read from SRAM 25 cycles before the BREAK reaches the pad, data slot k 577 + MTBS to 578 + MTBS cycles
-;              before its start bit does [2]: a host write that lands earlier is in the packet; for a consistent packet,
-;              write the buffer between SEND n commands
+;   first      the first BREAK is on the pad 376 + s cycles after the CTRL write when the command was queued before the run or
+;              arrives within 23 + s cycles of it, and 353-354 cycles after a command that arrives later, in every configuration
+;              (the RDTIME that places it comes before the configuration is read); across an idle spell the floors of the last
+;              packet still hold
+;   read       every slot is read from SRAM a fixed time before its start bit is on the pad, in every packet: the start code
+;              591 cycles, data slot k 577 + MTBS to 578 + MTBS cycles [2]; a host write that lands earlier is in that packet,
+;              a later one in the next; for a consistent packet, write the buffer between SEND n commands
+;   config     the next packet's six words are copied together CFGLEAD = 320 cycles before this packet's end e: NSLOT, BREAK,
+;              MAB, MTBS, MBB and PERIOD are read 315, 307, 299, 291, 283 and 275 cycles before the pad shows e; a write that
+;              lands that long before applies to the next packet, two cycles later to the one after, and one cycle later to
+;              the next exactly when e is an odd number of cycles after the command's first BREAK [2]; a command's first packet
+;              takes them right after the command
+;   cut        a continuous run looks for a command CUT = 128 cycles before each BREAK after its first: one in H2C 127 cycles
+;              before the pad shows that BREAK ends the run there (a SEND then starts at that very BREAK, on the run's grid),
+;              125 does not, 126 does exactly when that BREAK is an odd number of cycles after the run's first [2]
 ;   TIME       the floors are kept only while they lie less than 2^25 cycles ahead, so the 32-bit wrap is harmless; after a
 ;              silence of almost exactly 2^32 cycles (85.9 s) a floor can look ahead again and delay the next BREAK, by at most
 ;              2^25 cycles (0.67 s)
@@ -81,7 +91,10 @@
 .equ PER_MIN, 60200             ; 1204 us: the transmitter's minimum BREAK to BREAK
 .equ T_MAX, 0xFFFFFF            ; 335.5 ms: the longest host-set time (all of them must stay < 1 s)
 .equ NSLOT_MAX, 512
-.equ LEAD, 64                   ; a new command's first BREAK starts LEAD cycles after its command is taken (floors permitting)
+.equ LEAD, 320                  ; a command's first BREAK: LEAD cycles after the RDTIME that takes it (floors permitting)
+.equ CFGLEAD, 320               ; the next packet's configuration is taken CFGLEAD cycles before this packet ends
+.equ CUT, 128                   ; continuous run: a new command is looked for CUT cycles before the next BREAK
+.equ RD0, 600                   ; the start code is read RD0 cycles before its start bit
 .equ WIN, 0x2000000             ; a floor counts only when it lies less than 2^25 cycles ahead (TIME wrap guard)
 .equ OP_SEND, 0
 .equ OP_STOP, 1
@@ -118,6 +131,7 @@ start:  setp    TXM                      ; mark (POUT resets to 0, a space)
         sw      r0, [r0 + CNT_DROP]
         sw      r0, [r0 + CNT_CMD]
 idle:   pop     r1                       ; the next command
+        li      r6, 0                    ; taken while idle: its BREAK is placed from now
 cmd:    lw      r2, [r0 + CNT_CMD]
         addi    r2, r2, 1
         sw      r2, [r0 + CNT_CMD]
@@ -127,10 +141,13 @@ cmd:    lw      r2, [r0 + CNT_CMD]
         srli    r1, r1, 8                ; count (0: continuous)
         sw      r1, [r0 + V_LEFT]
         sw      r0, [r0 + V_SENT]
-        call    config
+        bnz     r6, cmdat                ; taken at a cut-off: it starts at the BREAK the run had placed (r3), config read
         rdtime  r3
+        call    config
         addi    r3, r3, LEAD             ; earliest BREAK
-        b       floors
+        b       floors                   ; r6 = 0: a command's first packet does not look for the next command
+cmdat:  li      r6, 0
+        b       brk1
 notsend:
         li      r3, OP_STOP
         bne     r2, r3, badcmd
@@ -143,7 +160,10 @@ badcmd: li      r1, 3 << 24
         b       idle
 
 ; ---- one packet: BREAK, MAB, slot 0 .. slot N; r3 = the earliest BREAK start ----
-packet: call    config
+pnext:  li      r2, CFGLEAD              ; r3 = the end of this packet: CFGLEAD cycles before it, the next one's configuration
+        sub     r2, r3, r2
+        waitt   r2, 0
+        call    config
 floors: lw      r1, [r0 + V_HAVE]
         bz      r1, brk
         li      r4, WIN
@@ -159,13 +179,32 @@ fl1:    lw      r1, [r0 + V_TB]          ; BREAK to BREAK
         sub     r2, r1, r3
         bgeu    r2, r4, brk
         mov     r3, r1
-brk:    sw      r3, [r0 + V_TB]
+brk:    bz      r6, brk1
+        li      r2, CUT                  ; continuous run: CUT cycles before the BREAK, is there a new command?
+        sub     r2, r3, r2
+        waitt   r2, 0
+        popnb   r6
+        bto     brk0
+        lw      r1, [r0 + V_SENT]        ; yes: the run ends here, its token, then the command
+        slli    r1, r1, 8
+        srli    r1, r1, 8
+        li      r2, 1 << 24
+        or      r1, r1, r2
+        call    report
+        mov     r1, r6
+        li      r6, 1                    ; the command takes over this BREAK (r3)
+        b       cmd
+brk0:   li      r6, 1
+brk1:   sw      r3, [r0 + V_TB]
         clrpt   r3, TXM                  ; BREAK
         lw      r1, [r0 + V_BK]
         add     r3, r3, r1
         setpt   r3, TXM                  ; MARK AFTER BREAK
         lw      r1, [r0 + V_MB]
         add     r3, r3, r1               ; r3 = the start bit of slot 0
+        li      r2, RD0
+        sub     r2, r3, r2
+        waitt   r2, 0                    ; the start code is read RD0 cycles before its start bit
         lw      r4, [r0 + V_N]
         li      r5, 0
 slot:   lb      r1, [r5 + BUF]
@@ -191,25 +230,16 @@ pdone:  sw      r3, [r0 + V_END]         ; the end of the last stop bit
         addi    r1, r1, 1
         sw      r1, [r0 + V_SENT]
         lw      r1, [r0 + V_LEFT]
-        bz      r1, cont
+        li      r6, 1                    ; continuous: look for a command before the next BREAK
+        bz      r1, pnext
+        li      r6, 0
         addi    r1, r1, -1
         sw      r1, [r0 + V_LEFT]
-        bnz     r1, packet               ; more packets of this count
+        bnz     r1, pnext                ; more packets of this count
         waitt   r3, 0                    ; the last stop bit is on the wire
         lw      r1, [r0 + V_SENT]        ; SEND n done
         call    report
         b       idle
-cont:   popnb   r1                       ; continuous: a new command ends the run at the packet boundary
-        bto     packet
-        mov     r6, r1
-        lw      r1, [r0 + V_SENT]
-        slli    r1, r1, 8
-        srli    r1, r1, 8
-        li      r2, 1 << 24
-        or      r1, r1, r2
-        call    report
-        mov     r1, r6
-        b       cmd
 
 ; =========================================================================
 ; report: r1 = token, pushed without blocking; a full C2H drops it and counts it. Clobbers r1.
@@ -221,7 +251,19 @@ report: pushnb  r1
 rp1:    ret
 
 ; config: the host's words, clamped, into the words in force. Clobbers r1, r2.
-config: lw      r1, [r0 + V_NSLOT]
+config: lw      r1, [r0 + V_NSLOT]       ; the host's six words, copied in one go (44 cycles), then clamped in place
+        sw      r1, [r0 + V_N]
+        lw      r1, [r0 + V_BREAK]
+        sw      r1, [r0 + V_BK]
+        lw      r1, [r0 + V_MAB]
+        sw      r1, [r0 + V_MB]
+        lw      r1, [r0 + V_MTBS]
+        sw      r1, [r0 + V_MT]
+        lw      r1, [r0 + V_MBB]
+        sw      r1, [r0 + V_BB]
+        lw      r1, [r0 + V_PERIOD]
+        sw      r1, [r0 + V_PD]
+        lw      r1, [r0 + V_N]
         li      r2, 1
         bgeu    r1, r2, cg1
         mov     r1, r2
@@ -235,7 +277,7 @@ cg1:    li      r2, NSLOT_MAX
         addi    r2, r2, 1
         sw      r2, [r0 + CNT_CLAMP]
 cg2:    sw      r1, [r0 + V_N]
-        lw      r1, [r0 + V_BREAK]
+        lw      r1, [r0 + V_BK]
         li      r2, BRK_MIN
         bgeu    r1, r2, cg3
         mov     r1, r2
@@ -249,7 +291,7 @@ cg3:    li      r2, T_MAX
         addi    r2, r2, 1
         sw      r2, [r0 + CNT_CLAMP]
 cg4:    sw      r1, [r0 + V_BK]
-        lw      r1, [r0 + V_MAB]
+        lw      r1, [r0 + V_MB]
         li      r2, MAB_MIN
         bgeu    r1, r2, cg5
         mov     r1, r2
@@ -263,7 +305,7 @@ cg5:    li      r2, T_MAX
         addi    r2, r2, 1
         sw      r2, [r0 + CNT_CLAMP]
 cg6:    sw      r1, [r0 + V_MB]
-        lw      r1, [r0 + V_MTBS]
+        lw      r1, [r0 + V_MT]
         li      r2, T_MAX
         bgeu    r2, r1, cg7
         mov     r1, r2
@@ -271,7 +313,7 @@ cg6:    sw      r1, [r0 + V_MB]
         addi    r2, r2, 1
         sw      r2, [r0 + CNT_CLAMP]
 cg7:    sw      r1, [r0 + V_MT]
-        lw      r1, [r0 + V_MBB]
+        lw      r1, [r0 + V_BB]
         li      r2, T_MAX
         bgeu    r2, r1, cg8
         mov     r1, r2
@@ -279,7 +321,7 @@ cg7:    sw      r1, [r0 + V_MT]
         addi    r2, r2, 1
         sw      r2, [r0 + CNT_CLAMP]
 cg8:    sw      r1, [r0 + V_BB]
-        lw      r1, [r0 + V_PERIOD]
+        lw      r1, [r0 + V_PD]
         li      r2, PER_MIN
         bgeu    r1, r2, cg9
         mov     r1, r2                   ; the default 0 lands here: not counted

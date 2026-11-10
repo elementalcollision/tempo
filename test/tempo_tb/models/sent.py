@@ -47,8 +47,11 @@ Disputes carried, none resolved here:
 Model-made choices (NOT in any standard; named constants so the tests can pin them):
   FRACTION_TOL = 0.25 tick: a pulse whose length is further than this from a whole number of ticks is NIBBLE_FRACTION.  Rounding
       alone limits the distance to 0.5 tick, which could never be flagged.
-  LOW_QUANT_CYCLES = 1: edges are whole clock cycles, so a low of exactly 5 ticks can be measured one cycle short; LOW_SHORT is
-      recorded only when the low is more than one cycle under 5 ticks.
+  LOW_QUANT_CYCLES = 1: edges are whole clock cycles, so a low of exactly 5 ticks can be measured one cycle short, and the tick
+      itself is measured from a 56-tick pulse whose length is also whole cycles (up to 1/56 cycle per tick off, LOW_MIN_TICKS / 56
+      cycles over the low); LOW_SHORT is recorded only when the low is more than 1 + 5/56 cycles under 5 measured ticks.
+      (Added 2026-11-10 after review: with the one-cycle allowance alone, a correct waveform at a fractional tick of 127.1992
+      cycles was flagged at 4.992 ticks.)
   A pause pulse is also checked for NIBBLE_FRACTION; the CRC kind is recorded only when every nibble is inside 0..15.
 
 Rules implemented (R1..R10; test_sent_model.py pins each):
@@ -358,7 +361,7 @@ def decode(edges, *, n_data: int, tick_nominal: float, pause: bool = False, crc_
         for j in range(i, last):
             low = rises[j] - falls[j]
             lows.append(low / tick)
-            if low < LOW_MIN_TICKS * tick - LOW_QUANT_CYCLES - _EPS:
+            if low < LOW_MIN_TICKS * tick - LOW_QUANT_CYCLES - LOW_MIN_TICKS / SYNC_TICKS - _EPS:
                 flag("LOW_SHORT", falls[j], f"low {low / tick:.3f} ticks")
 
         vals, ticks_meas, devs = [], [], []

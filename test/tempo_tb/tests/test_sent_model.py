@@ -622,6 +622,24 @@ def test_t13_low_limit():
     c_low(S)
 
 
+def test_t13b_low_at_every_fraction_of_a_tick():
+    """Edges at floor() of their exact times (whole cycles, as any clocked transmitter makes them), a low of exactly 5 ticks, at
+    every 1/256-cycle fraction of a 120-cycle tick and of a 127-cycle tick (127.1992 = 32563 / 256 among them): no violation.
+    The tick is measured from the 56-tick pulse, which is itself whole cycles, so the low must be allowed 5/56 cycle more than
+    the one cycle of its own quantisation (the review case of 2026-11-10)."""
+    for base in (120, 127):
+        for frac in range(256):
+            tq = base * 256 + frac
+            pulses = S.message_ticks(5, [6, 5, 11, 11, 6, 0]) + S.message_ticks(1, [15, 11, 12, 4, 0, 0])
+            edges, a = [], 0
+            for p in pulses + [0]:
+                edges += [(1000 + a // 256, 0), (1000 + (a + 5 * tq) // 256, 1)]
+                a += p * tq
+            r = S.decode(edges, n_data=6, tick_nominal=tq / 256)
+            assert r.kinds() == [], (tq, r.violations[:2])
+            assert len(r.messages) == 2, tq
+
+
 def test_t14_pause_limits():
     """A pause of 12 and of 768 ticks is accepted, 11 and 769 are PAUSE_RANGE; the message is still returned."""
     c_pause(S)

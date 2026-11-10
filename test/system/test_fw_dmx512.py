@@ -209,7 +209,7 @@ async def test_fw_dmx512_reference(dut):
     res = check(ev, [buf], c, "reference")
     pk = res.packets[0]
     assert (pk.break_cycles, pk.mab_cycles) == (8800, 800)
-    assert 200 <= ev[1][0] - t_run <= 245, ev[1][0] - t_run
+    assert 355 <= ev[1][0] - t_run <= 400, ev[1][0] - t_run
     rel = tuple((t - ev[1][0], v) for t, v in ev[1:])
     assert rel == _iss_edges(tuple(fw_words(c, buf)), (1,), 30_000), "RTL pad edges differ from the ISS's"
     cnt = await b.host.read_mem(CNT_PKT, 4)
@@ -300,30 +300,46 @@ async def test_fw_dmx512_commands(dut):
     await b.quiet()
 
 
+READ_LEAD = 577                      # data slot k is read 577 + MTBS (or one more) cycles before its start bit is on the pad
+
+
 @cocotb.test(**TIMEOUT)
 async def test_fw_dmx512_host_traffic(dut):
-    """A continuous run of 24-slot packets while the host writes slot 5 between packets and reads the counters: each packet
-    carries one of the values written, in order, and every packet is on the grid."""
+    """A continuous run of 24-slot packets while the host rewrites slot 5 (WRITE_MEM of slots 4..7) every 30000 cycles and reads
+    the counters, ended by STOP.  Every packet: 25 slots, all equal to the buffer but slot 5, on the grid of one continuous
+    run; slot 5 carries the value of the last write that had completed (CS_n high) by its read point, 577 cycles before its
+    start bit (a write whose transaction spans the read point may give either value)."""
     b = Bench(dut)
     c = cfg(n=24)
     buf = [0] + list(range(1, 25))
     await b.session(c, buf, preload=[0])
     await b.run()
-    written = []
+    writes = []                          # (cycle at the call, cycle at the return, value)
     for v in range(0x60, 0x66):
+        t0 = b.pins.cycle
         await b.host.write_mem(BUF + 4, [int.from_bytes(bytes([4, v, 6, 7]), "little")])
-        written.append(v)
+        writes.append((t0, b.pins.cycle, v))
         await b.host.read_mem(CNT_PKT, 4)
         await ClockCycles(dut.clk, 30_000)
     await b.host.push([STOP])
-    await b.wait_tokens(2, poll=5000)
+    toks = await b.wait_tokens(2, poll=5000)
     ev = line(b.pins)
     res = D.decode(ev, role="tx")
     assert not [v for v in res.violations if v.kind != "TRUNCATED"], res.violations[:3]
-    vals = [p.slots[5] for p in res.packets]
-    assert all(v in [5] + written for v in vals) and vals == sorted(vals, key=lambda v: ([5] + written).index(v)), vals
+    n_pk = len(res.packets)
+    assert toks == [TOK_CONT | n_pk, TOK_STOP], ([hex(x) for x in toks], n_pk)
+    vals = []
+    for p in res.packets:
+        assert len(p.slots) == 25, len(p.slots)
+        assert [x for k, x in enumerate(p.slots) if k != 5] == [x for k, x in enumerate(buf) if k != 5], p.slots
+        rp = p.slot_starts[5] - READ_LEAD
+        done = [v for (t0, t1, v) in writes if t1 <= rp - 1]
+        spanning = [v for (t0, t1, v) in writes if t0 <= rp + 1 and t1 > rp - 1]
+        want = {done[-1] if done else 5} | set(spanning)
+        assert p.slots[5] in want, (p.slot_starts[5], rp, p.slots[5], want)
+        vals.append(p.slots[5])
     pkts = [list(p.slots) for p in res.packets]
     want = grid(pkts, ev[1][0], c)
     assert ev[1:1 + len(want)] == want
     await b.quiet()
-    dut._log.info(f"host traffic: slot 5 across {len(pkts)} packets: {[hex(v) for v in vals]}")
+    dut._log.info(f"host traffic: slot 5 across {n_pk} packets: {[hex(v) for v in vals]}, every other slot as written")

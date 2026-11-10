@@ -246,7 +246,7 @@ and `dmx512_tx.s`, a DMX512-A transmitter that sends every bit cell, BREAK
 and MARK AFTER BREAK as a timed write, so each timing parameter of the packet
 is the host's to set to the clock cycle. Each has a peer model written from
 secondary sources on its standard (the SAE and ANSI texts were not
-available), an ISS test module (125 and 119 checks per push, with 45 and 46
+available), an ISS test module (143 and 148 checks per push, with 48 and 51
 planted firmware faults each caught by a designated check) and an RTL module
 (`test_fw_sent`, `test_fw_dmx512`).
 

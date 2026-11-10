@@ -15,7 +15,7 @@ PERIOD' = max(PERIOD, 60200): every edge on that grid to the cycle.
 
   D00 header / code / model API   the .equ lines, the header's numbers, the image defaults
   D01 reference                   SEND 1, three data slots: decoded by the receiver, the grid exact, the token, the first BREAK
-                                  220 + s cycles after CTRL.run
+                                  376 + s cycles after CTRL.run
   D02 every byte value            one packet of 255 data slots carrying 0..255 (start code 0x00)
   D03 BREAK and MAB               92 / 12 us (the floors), 176 / 16 us (default), 1 ms / 200 us
   D04 BREAK to BREAK floor        1, 2, 21 and 24 data slots: the period is max(natural, 1204 us) exactly
@@ -24,12 +24,16 @@ PERIOD' = max(PERIOD, 60200): every edge on that grid to the cycle.
   D07 PERIOD                      100000 cycles; a value below 60200 is raised to it (not counted)
   D08 commands                    SEND n, continuous SEND 0 ended by the next command at a packet boundary, STOP, an unknown
                                   command, C2H full (tokens dropped and counted)
-  D09 first BREAK                 t0 + 220 + s for a command queued or within 23 + s cycles of the run, else 197-198 after it
+  D09 first BREAK                 t0 + 376 + s for a command queued or within 23 + s cycles of the run, else 353-354 after it
   D10 floors across commands      a SEND right after the token of the last: BREAK to BREAK and MBB still hold
   D11 clamps                      every configuration word outside its range (white box: the config routine)
   D12 slot read point             data slot k is read from SRAM 577 + MTBS to 578 + MTBS cycles before its start bit is on the
-                                  pad (a host write at 578 + MTBS lands, at 576 + MTBS does not), slot 0 25 cycles before the
-                                  BREAK (25 lands, 24 does not)
+                                  pad (a host write at 578 + MTBS lands, at 576 + MTBS does not), the start code 591 cycles
+                                  before its start bit (591 lands, 590 does not), in packet 1 and in packet 2 after the floor
+  D07 config read point           the next packet's six words read 315 .. 275 cycles before this packet's end, both sides and
+                                  both parities
+  D08 cut-off                     a command 127 cycles before a continuous run's next BREAK ends the run and takes over that
+                                  BREAK, 125 does not, 126 by parity
   D13 TIME wrap                   packets across 2^32; the alias band after a silence of almost 2^32 cycles
   D14 neighbour                   thread 1 running a pin / memory / timed-write loop: edges identical
   D15 random                      seeded random configurations and data against the model
@@ -74,12 +78,15 @@ BRK_MIN, MAB_MIN, PER_MIN, T_MAX = 4600, 600, 60200, 0xFFFFFF
 DEF = dict(n=512, brk=8800, mab=800, mtbs=0, mbb=0, period=0)
 STOP, BAD = 1 << 24, 5 << 24
 TOK_DONE, TOK_CONT, TOK_STOP, TOK_BAD = 0, 1 << 24, 2 << 24, 3 << 24
-FIRST_QUEUED = 220                 # first BREAK fall on the pad - t0, command queued before the run (+ s)
-FIRST_HOLD = 23                     # a command up to FIRST_HOLD + s cycles after the run still gives t0 + FIRST_QUEUED + s
-FIRST_LATE = (197, 198)            # first BREAK fall - arrival, a command that comes later
+FIRST_QUEUED = 376                 # first BREAK fall on the pad - t0, command queued before the run (+ s), any configuration
+FIRST_HOLD = 23                    # a command up to FIRST_HOLD + s cycles after the run still gives t0 + FIRST_QUEUED + s
+FIRST_LATE = (353, 354)            # first BREAK fall - arrival, a command that comes later
 TOKEN_AFTER_END = 8                # the SEND n token is in C2H this many cycles after the packet's end on the pad
 READ_LEAD = 577                    # data slot k is read READ_LEAD + MTBS (or one more) cycles before its start bit is on the pad
-READ0 = 25                         # slot 0 (the start code) is read READ0 cycles before the BREAK fall is on the pad
+READ0 = 591                        # slot 0 (the start code) is read READ0 cycles before its start bit is on the pad, every packet
+CFG_READ = {V_NSLOT: 315, V_BREAK: 307, V_MAB: 299, V_MTBS: 291, V_MBB: 283, V_PERIOD: 275}   # the next packet's words are
+                                   # read this many cycles before this packet's end on the pad (one less too when it is odd)
+CUT = 127                          # continuous run: a command in H2C this many cycles before the next BREAK on the pad ends it
 
 COMBOS = [(1000, False), (1000, True), (1001, False), (1001, True)]
 x4 = pytest.mark.parametrize("time0,flip", COMBOS, ids=["t1000", "t1000-flip", "t1001", "t1001-flip"])
@@ -92,7 +99,12 @@ HEADER = re.split(r"^\.include", FW_TEXT, maxsplit=1, flags=re.M)[0]
 def text_words(text: str) -> tuple[int, ...]:
     a = tasm.Assembler()
     a.assemble_lines(tasm._flatten_text(text, "<variant>", REPO_ROOT, REPO_ROOT, ()))
-    return tuple(a.words)
+    words = tuple(a.words)
+    _SYMS[words] = dict(a.symbols)
+    return words
+
+
+_SYMS: dict[tuple, dict] = {}         # words -> the assembler's labels (byte addresses) of the build that made them
 
 
 def patched(equs: dict | None = None, edits=()) -> tuple[int, ...]:
@@ -443,9 +455,7 @@ def sc_across(fw) -> list[str]:
 
 def call_config(fw, mem: dict) -> dict:
     """White box: the `config` routine alone on a fresh machine (label address from the assembler), the words in force."""
-    a = tasm.Assembler()
-    a.assemble_lines(tasm._flatten_text(FW_TEXT if fw == SHIPPED else FW_TEXT, "<x>", REPO_ROOT, REPO_ROOT, ()))
-    label = a.symbols["config"] >> 2
+    label = _SYMS[tuple(fw)]["config"] >> 2
     m = iss.Machine()
     m.load_words(list(fw))
     m.write_word(0x3FF * 4, tasm.assemble("halt 0")[0])
@@ -493,26 +503,76 @@ def slot_start(tb, k, c: Cfg) -> int:
     return tb + c.brk + c.mab + k * (SLOT + c.mtbs)
 
 
-def sc_read_point(fw, k=2, flip=False, mtbs=0) -> list[str]:
-    """A host byte write to data slot k lands in the packet when it is made READ_LEAD + MTBS + 1 or more cycles before the
-    slot's start bit reaches the pad, and not when made READ_LEAD + MTBS - 1 or fewer (the previous value goes out); with an
-    even MTBS the boundary is exactly READ_LEAD + MTBS.  Slot 0 is read READ0 cycles before the BREAK reaches the pad."""
+def sc_read_point(fw, k=2, flip=False, mtbs=0, pk=0) -> list[str]:
+    """SEND 2 of 4 data slots (packet 2 waits for the 1204 us floor).  A host byte write to data slot k of packet pk (0 or 1)
+    lands in it when made READ_LEAD + MTBS + 1 or more cycles before the slot's start bit reaches the pad, and not when made
+    READ_LEAD + MTBS - 1 or fewer (the previous value goes out; packet 1 keeps the old value when pk = 1); with an even MTBS
+    the boundary is exactly READ_LEAD + MTBS.  Slot 0 (the start code) is read READ0 cycles before its start bit, in every
+    packet whatever delayed its BREAK."""
     cfg = Cfg(n=4, mtbs=mtbs)
     buf = [0, 1, 2, 3, 4]
-    r0 = play(fw, cfg=cfg, buf=buf, preload=[1], flip=flip, tokens=1)
-    tb = r0.falls[0]
+    r0 = play(fw, cfg=cfg, buf=buf, preload=[2], flip=flip, tokens=1)
+    res0 = D.decode(r0.edges, role="tx", end=r0.end)
+    s = res0.packets[pk].slot_starts[k]
     if k == 0:
-        s, lead, lag = tb, READ0, READ0 - 1
+        lead, lag = READ0, READ0 - 1
     else:
-        s = slot_start(tb, k, cfg.clamped())
         lead, lag = (READ_LEAD + mtbs, READ_LEAD + mtbs - 1) if mtbs % 2 == 0 else (READ_LEAD + mtbs + 1, READ_LEAD + mtbs - 1)
     p = []
     for e, lands in ((lead, True), (lag, False)):
-        r = play(fw, cfg=cfg, buf=buf, preload=[1], flip=flip, tokens=1, byte_at=[(s - e - 1000, BUF + k, 0xEE)])
+        r = play(fw, cfg=cfg, buf=buf, preload=[2], flip=flip, tokens=1, byte_at=[(s - e - 1000, BUF + k, 0xEE)])
         res = D.decode(r.edges, role="tx", end=r.end)
-        got = res.packets[0].slots[k] if res.packets and len(res.packets[0].slots) > k else None
-        if got != (0xEE if lands else k):
-            p.append(f"read point slot {k} mtbs {mtbs} e={e} flip={flip}: slot value {got}")
+        got = [pkt.slots[k] if len(pkt.slots) > k else None for pkt in res.packets[:2]]
+        # a write lands in packet pk or, too late for it, in the next packet; packet 1 keeps the old value when pk = 1
+        want = [0xEE, 0xEE] if pk == 0 and lands else [k, 0xEE] if pk == 0 or lands else [k, k]
+        if got != want:
+            p.append(f"read point packet {pk + 1} slot {k} mtbs {mtbs} e={e} flip={flip}: slots {got}, expected {want}")
+    return p
+
+
+def sc_config_read(fw, addr: int, flip: bool = False, mtbs: int = 0) -> list[str]:
+    """SEND 2 of 4 data slots.  The host writes one configuration word e cycles before packet 1's end on the pad: e =
+    CFG_READ[addr] applies to packet 2, CFG_READ[addr] - 2 does not, CFG_READ[addr] - 1 does exactly when that end is an odd
+    number of cycles after the command's first BREAK (the CFGLEAD wait then ends one cycle late)."""
+    c1 = Cfg(n=4, mtbs=mtbs)
+    field_, val = {V_NSLOT: ("n", 2), V_BREAK: ("brk", 6000), V_MAB: ("mab", 900), V_MTBS: ("mtbs", mtbs + 3),
+                   V_MBB: ("mbb", 70_000), V_PERIOD: ("period", 70_000)}[addr]
+    c2 = Cfg(**{**c1.__dict__, field_: val})
+    buf = [0, 1, 2, 3, 4]
+    r0 = play(fw, cfg=c1, buf=buf, preload=[2], flip=flip, tokens=1)
+    res0 = D.decode(r0.edges, role="tx", end=r0.end)
+    tb1 = res0.packets[0].t_break
+    e1 = res0.packets[0].slot_starts[-1] + SLOT
+    R = CFG_READ[addr]
+    p = []
+    for e, applies in ((R, True), (R - 1, (e1 - tb1) % 2 == 1), (R - 2, False)):
+        cfgs = [c1, c2] if applies else [c1, c1]
+        pk = [buf[:cfgs[0].clamped().n + 1], buf[:cfgs[1].clamped().n + 1]]
+        r = play(fw, cfg=c1, buf=buf, preload=[2], flip=flip, tokens=1, tail=10, mem_at=[(e1 - e - 1000, addr, val)])
+        p += check_packets(r, pk, c1, f"config read {addr:#x} e={e} flip={flip} mtbs={mtbs}", cfgs=cfgs)
+    return p
+
+
+def sc_cutoff(fw, flip: bool = False, odd: bool = False) -> list[str]:
+    """Continuous run of 4 data slots; SEND 2 pushed e cycles before packet 2's BREAK on the pad: e = CUT ends the run after
+    packet 1 (token 0x01000001) and the SEND 2 takes over that very BREAK (its packets on the run's grid), CUT - 2 lets packet
+    2 go (0x01000002), CUT - 1 ends the run exactly when that BREAK is an odd number of cycles after the run's first (PERIOD
+    60201 makes it odd, the default 60200 even)."""
+    cfg = Cfg(n=4, period=60_201 if odd else 0)
+    buf = [0, 1, 2, 3, 4]
+    rc = play(fw, cfg=cfg, buf=buf, preload=[0], flip=flip, cycles=2 * 61_000 + 2000)
+    pk = D.decode(rc.edges, role="tx", end=rc.end).packets
+    tb1, tb2 = pk[0].t_break, pk[1].t_break
+    if ((tb2 - tb1) % 2 == 1) != odd:
+        return [f"cut-off: BREAK to BREAK {tb2 - tb1} is not {'odd' if odd else 'even'}"]
+    p = []
+    for e, ends in ((CUT, True), (CUT - 1, odd), (CUT - 2, False)):
+        r = play(fw, cfg=cfg, buf=buf, preload=[0], at=[(tb2 - e - 1000, 2)], flip=flip, tokens=2, tail=10)
+        toks = [w for _, w in r.tokens]
+        n = 1 if ends else 2
+        if toks != [TOK_CONT | n, TOK_DONE | 2]:
+            p.append(f"cut-off e={e} flip={flip} odd={odd}: tokens {[hex(x) for x in toks]}, expected a run of {n}")
+        p += check_packets(r, [buf] * (n + 2), cfg, f"cut-off e={e}")
     return p
 
 
@@ -626,8 +686,9 @@ def test_d00_header_matches_code():
         assert equs.get(k) == v, (k, equs.get(k), v)
     flat = re.sub(r"\s*\n;\s*", " ", HEADER)
     for s in [f"{FIRST_QUEUED} + s cycles after the CTRL write", f"{FIRST_LATE[0]}-{FIRST_LATE[1]} cycles after",
-              f"{TOKEN_AFTER_END} cycles after", f"{READ_LEAD} + MTBS", f"{READ0} cycles before the BREAK",
-              "max(e + MBB, tb + PERIOD')"]:
+              f"{TOKEN_AFTER_END} cycles after", f"{READ_LEAD} + MTBS", f"the start code {READ0} cycles",
+              "max(e + MBB, tb + PERIOD')", "read " + ", ".join(str(CFG_READ[a]) for a in (V_NSLOT, V_BREAK, V_MAB, V_MTBS,
+              V_MBB)) + f" and {CFG_READ[V_PERIOD]} cycles before", f"one in H2C {CUT} cycles before"]:
         assert flat.count(s) >= 1, s
     m = new_machine(SHIPPED)
     assert [m.read_word(a) for a in (V_NSLOT, V_BREAK, V_MAB, V_MTBS, V_MBB, V_PERIOD)] == [512, 8800, 800, 0, 0, 0]
@@ -694,10 +755,25 @@ def test_d11_clamps():
     assert_clean(sc_clamps(SHIPPED))
 
 
-@pytest.mark.parametrize("k,mtbs", [(0, 0), (2, 0), (2, 37)])
+@pytest.mark.parametrize("k,mtbs,pk", [(0, 0, 0), (0, 0, 1), (0, 37, 1), (2, 0, 0), (2, 0, 1), (2, 37, 1)])
 @pytest.mark.parametrize("flip", [False, True], ids=["s0", "s1"])
-def test_d12_slot_read_point(k, mtbs, flip):
-    assert_clean(sc_read_point(SHIPPED, k, flip, mtbs))
+def test_d12_slot_read_point(k, mtbs, pk, flip):
+    assert_clean(sc_read_point(SHIPPED, k, flip, mtbs, pk))
+
+
+@pytest.mark.parametrize("addr", [V_NSLOT, V_BREAK, V_MAB, V_MTBS, V_MBB, V_PERIOD],
+                         ids=["nslot", "break", "mab", "mtbs", "mbb", "period"])
+@pytest.mark.parametrize("mtbs", [0, 1], ids=["mtbs0", "mtbs1"])
+def test_d07_configuration_read_point(addr, mtbs):
+    """MTBS 0 and 1 (4 data slots, so four gaps of MTBS): the scenario takes the parity of packet 1's end after its BREAK from
+    the run and expects the one-cycle-later read when it is odd."""
+    assert_clean(sc_config_read(SHIPPED, addr, mtbs=mtbs))
+
+
+@pytest.mark.parametrize("odd", [False, True], ids=["even", "odd"])
+@pytest.mark.parametrize("flip", [False, True], ids=["s0", "s1"])
+def test_d08_continuous_cutoff(odd, flip):
+    assert_clean(sc_cutoff(SHIPPED, flip, odd))
 
 
 def test_d07_configuration_change_between_packets():
@@ -746,7 +822,9 @@ KILLERS = {
     "first": _problems(lambda w: sc_first(w, 50) + sc_first(w, 0)),
     "across": _problems(sc_across),
     "clamps": _problems(sc_clamps),
-    "read": _problems(lambda w: sc_read_point(w, 2) + sc_read_point(w, 0)),
+    "read": _problems(lambda w: sc_read_point(w, 2) + sc_read_point(w, 0) + sc_read_point(w, 0, pk=1)),
+    "cfgread": _problems(lambda w: sc_config_read(w, V_NSLOT) + sc_config_read(w, V_PERIOD)),
+    "cutoff": _problems(lambda w: sc_cutoff(w) + sc_cutoff(w, odd=True)),
     "config": _problems(lambda w: sc_config_change(w)),
     "alias": _problems(sc_alias),
 }
@@ -777,7 +855,7 @@ MUTANTS = [
     ("period_ignored", [("        lw      r2, [r0 + V_PD]\n        add     r1, r1, r2", "        lw      r2, [r0 + V_PD]\n        nop")],
      ("period", "across")),
     ("period_floor_from_end", [("fl1:    lw      r1, [r0 + V_TB]", "fl1:    lw      r1, [r0 + V_END]")], ("period",)),
-    ("break_time_not_recorded", [("brk:    sw      r3, [r0 + V_TB]", "brk:    nop")], ("period", "across")),
+    ("break_time_not_recorded", [("brk1:   sw      r3, [r0 + V_TB]", "brk1:   nop")], ("period", "across")),
     ("floors_skipped_first_packet_only", [("        bz      r1, brk\n        li      r4, WIN", "        b       brk\n        li      r4, WIN")],
      ("period",)),
     ("window_signed", [("        bgeu    r2, r4, fl1", "        bge     r2, r4, fl1")], ("alias",)),
@@ -785,16 +863,25 @@ MUTANTS = [
     ("window_too_small", [], ("period", "mbb"), {"WIN": "0x10000"}),
     ("count_off_by_one", [("        addi    r1, r1, -1\n        sw      r1, [r0 + V_LEFT]", "        addi    r1, r1, -2\n        sw      r1, [r0 + V_LEFT]")],
      ("commands",)),
-    ("continuous_never_ends", [("        bto     packet", "        b       packet")], ("commands",)),
+    ("continuous_never_ends", [("        bto     brk0", "        b       brk0")], ("commands", "cutoff")),
+    ("cutoff_wait_missing", [("        waitt   r2, 0\n        popnb   r6", "        nop\n        popnb   r6")], ("cutoff",)),
+    ("config_read_early", [("        sub     r2, r3, r2\n        waitt   r2, 0\n        call    config", "        sub     r2, r3, r2\n        nop\n        call    config")],
+     ("cfgread",)),
+    ("slot0_read_early", [("        waitt   r2, 0                    ; the start code is read", "        nop                              ; the start code is read")],
+     ("read",)),
+    ("idle_command_takes_over", [("        li      r6, 0                    ; taken while idle", "        li      r6, 1                    ; taken while idle")],
+     ("ref",)),
+    ("cut_command_restarts", [("        li      r6, 1                    ; the command takes over this BREAK (r3)", "        li      r6, 0                    ; the command takes over this BREAK (r3)")],
+     ("cutoff", "commands")),
     ("continuous_token_missing", [("        or      r1, r1, r2\n        call    report\n        mov     r1, r6", "        or      r1, r1, r2\n        nop\n        mov     r1, r6")],
      ("commands",)),
-    ("continuous_new_command_lost", [("        mov     r1, r6\n        b       cmd", "        mov     r1, r6\n        b       idle")], ("commands",)),
+    ("continuous_new_command_lost", [("        li      r6, 1                    ; the command takes over this BREAK (r3)\n        b       cmd", "        li      r6, 1                    ; the command takes over this BREAK (r3)\n        b       idle")], ("commands",)),
     ("stop_not_acknowledged", [("        li      r1, 2 << 24              ; STOP: nothing to stop\n        call    report",
                                 "        li      r1, 2 << 24              ; STOP: nothing to stop\n        nop")], ("commands",)),
     ("bad_command_sends", [("        bne     r2, r3, badcmd", "        nop")], ("commands",)),
     ("drop_not_counted", [("        bnto    rp1", "        b       rp1")], ("drop",)),
     ("token_before_the_end", [("        waitt   r3, 0                    ; the last stop bit is on the wire", "        nop")], ("ref",)),
-    ("lead_short", [], ("first",), {"LEAD": 32}),
+    ("lead_short", [], ("first",), {"LEAD": 256}),
     ("line_not_marked", [("start:  setp    TXM", "start:  nop")], ("ref",)),
     ("nslot_min_unclamped", [("        bgeu    r1, r2, cg1", "        b       cg1")], ("clamps",)),
     ("nslot_max_unclamped", [("        bgeu    r2, r1, cg2", "        b       cg2")], ("clamps",)),
@@ -808,7 +895,7 @@ MUTANTS = [
     ("period_max_unclamped", [("        bgeu    r2, r1, cg10", "        b       cg10")], ("clamps",)),
     ("clamp_not_counted", [("cg1:    li      r2, NSLOT_MAX", "cg1:    li      r2, NSLOT_MAX\n        sw      r0, [r0 + CNT_CLAMP]")],
      ("clamps",)),
-    ("config_once_per_command", [("packet: call    config", "packet: nop")], ("config",)),
+    ("config_once_per_command", [("        call    config\nfloors:", "        nop\nfloors:")], ("config",)),
     ("wrong_pin", [("TXM, 1<<PIN_UO2", "TXM, 1<<PIN_UO3")], ("ref",)),
 ]
 NAMES = [m[0] for m in MUTANTS]

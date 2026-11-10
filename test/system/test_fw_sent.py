@@ -20,9 +20,9 @@ SENT line), the IRQ pad, CS_n (pin 17) and the other dedicated outputs 11..15, w
   test_fw_sent_ticks         2.4 us (the clamp), 3.45 us (fractional) and 108 us (the clamp) per tick
   test_fw_sent_modes         legacy CRC, the host's CRC nibble, a fixed 768-tick pause, a constant 284-tick message, low 11
                              ticks, one data nibble, a clamped tick
-  test_fw_sent_feed          the feed boundary to the cycle through the host port: a word in H2C 47 cycles before message 3's
-                             sync fall is sent in it, 46 is not (message 2 repeats; at 3 us every sync fall is an even number
-                             of cycles after the first, the case where 46 is too late)
+  test_fw_sent_feed          the feed boundary to the cycle through the host port, both parities: at 3 us a word in H2C 47
+                             cycles before message 3's sync fall (an even number of cycles after the first) is sent in it, 46
+                             is not; at 151 cycles per tick with that fall odd, 46 is sent, 45 is not
   test_fw_sent_host_traffic  READ_MEM and STATUS reads in a tight loop through a stream: the grid exact, late0 clear
   test_fw_sent_restart       after a one-shot HALT, a word and a bare CTRL.run send the next transmission
 
@@ -266,7 +266,7 @@ async def test_fw_sent_reference(dut):
     rises = [t for t, v in ev if v == 1]
     assert {r - f for f, r in zip(falls, rises[1:])} == {750}
     assert irq - rises[-1] == HALT_AFTER_RISE, irq - rises[-1]
-    assert 140 <= falls[0] - t_run <= 175, falls[0] - t_run
+    assert 265 <= falls[0] - t_run <= 300, falls[0] - t_run
     rel = tuple((t - falls[0], v) for t, v in ev if t >= falls[0])
     assert rel == _iss_edges(tuple(fw_words(c)), tuple(msgs)), "RTL pad edges differ from the ISS's"
     assert await b.host.haltcode(0) == 0
@@ -358,20 +358,23 @@ async def test_fw_sent_modes(dut):
 
 @cocotb.test(**TIMEOUT)
 async def test_fw_sent_feed(dut):
-    """Repeat mode, message 1 = 0.  A first PUSH of 0, made at once, measures the call-to-CS_n time of a single-word PUSH (and
+    """Repeat mode, message 1 = 0.  A first PUSH of m2, made at once, measures the call-to-CS_n time of a single-word PUSH (and
     becomes message 2); a second single-word PUSH is then called so that its word becomes visible (CS_n rise - 4) exactly e
-    cycles before message 3's sync fall on the pad: e = 47 sends it in message 3, e = 46 repeats message 2 there."""
+    cycles before message 3's sync fall on the pad.  At 150 cycles per tick with m2 = 0 that fall is an even number of cycles
+    after the first: e = 47 sends the word in message 3, e = 46 repeats message 2 there.  At 151 cycles with m2 = 1 (158 ticks
+    against 157) it is odd: e = 46 sends it, e = 45 does not."""
     b = Bench(dut)
-    c = cfg_words()
     new = word(15, [15, 15, 15, 15, 15, 0])
-    for e, used in ((FEED, True), (FEED - 1, False)):
+    for tq, m2, e, used in ((150, 0, FEED, True), (150, 0, FEED - 1, False), (151, 1, FEED - 1, True), (151, 1, FEED - 2, False)):
+        c = cfg_words(tq=tq * 256)
         await b.session(c, preload=[0])
         await b.run()
         await b.wait_falls(1)
         f0 = [t for t, v in line(b.pins) if v == 0][0]
-        f3 = f0 + 2 * sum(pulses_of(0, c)) * 150
+        f3 = f0 + (sum(pulses_of(0, c)) + sum(pulses_of(m2, c))) * tq
+        assert (f3 - f0) % 2 == (1 if tq == 151 else 0)
         t_call = b.pins.cycle
-        await b.host.push([0])
+        await b.host.push([m2])
         d_push = [cy for (cy, p, lv) in b.pins.events if p == CSN and lv == 1][-1] - t_call
         wait = (f3 - e) + PUSH_VISIBLE - d_push - b.pins.cycle
         assert wait > 0, (wait, d_push)
@@ -380,10 +383,10 @@ async def test_fw_sent_feed(dut):
         cs = [cy for (cy, p, lv) in b.pins.events if p == CSN and lv == 1][-1]
         assert cs - PUSH_VISIBLE == f3 - e, (cs - PUSH_VISIBLE, f3 - e)
         await b.wait_falls(9 * 4 + 1)
-        seq = [0, 0, new] if used else [0, 0, 0, new]
-        check(line(b.pins), seq, c, terminator=False, label=f"feed e={e}")
+        seq = [0, m2, new] if used else [0, m2, m2, new]
+        check(line(b.pins), seq, c, terminator=False, label=f"feed tick {tq} e={e}")
         await b.quiet()
-        dut._log.info(f"feed e={e}: the word visible {e} cycles before message 3's sync fall is "
+        dut._log.info(f"feed tick {tq}, sync fall {f3 - f0} cycles after the first: the word visible {e} cycles before it is "
                       f"{'sent in it' if used else 'sent one message later'} (PUSH call-to-CS_n {d_push} cycles)")
 
 

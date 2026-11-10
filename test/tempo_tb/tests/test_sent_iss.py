@@ -16,7 +16,7 @@ message), every pulse's falling edge is on the pad at t0 + floor(A / 256) and it
 
   E00 header / code / model API   the .equ lines, the header's literal numbers, the image defaults
   E01 reference                   one-shot, three messages: the receiver decodes them, the grid is exact, lows 5 ticks, the
-                                  first sync fall 158 + s cycles after CTRL.run, HALT 4 cycles after the terminating rise
+                                  first sync fall 286 + s cycles after CTRL.run, HALT 4 cycles after the terminating rise
   E02 nibble values               every value 0..15 in the status nibble and in every data position
   E03 CRC methods                 recommended (default), legacy and the host's nibble, on random data, against the model
   E04 data nibbles                1..6 data nibbles per message
@@ -29,13 +29,16 @@ message), every pulse's falling edge is on the pad at t0 + floor(A / 256) and it
                                   is when that fall is an odd number of cycles after the first sync fall
   E11 repeat                      no new word: the last message again, on the same grid, counted
   E12 one-shot end and restart    the terminator, HALT, a bare CTRL.run sends the next transmission
-  E13 first word                  no deadline: t0 + 158 + s for a word queued before the run or within 27 + s cycles of it,
-                                  the sync fall 131-132 cycles after a word that arrives later
-  E14 configuration change        a new tick, low or data count applies from the next message, the grid carried on
+  E13 first word                  no deadline: t0 + 286 + s for a word queued before the run or within 27 + s cycles of it,
+                                  the sync fall 259-260 cycles after a word that arrives later, in every configuration
+  E14 configuration change        a new tick, low or data count applies from the next message, the grid carried on; each of
+                                  the five words is read at its own fixed point (315, 307, 299, 291 and 283 cycles before the
+                                  pad's sync fall), both sides
   E15 TIME wrap                   a transmission across 2^32
   E16 neighbour                   thread 1 running a pin / memory / timed-write loop: edges identical
   E17 random                      seeded random streams (tick, low, data count, pause, CRC method, words) against the model
-  E18 headroom                    the shortest tick the code itself keeps up with (a build with TICK_MIN lowered); not contract
+  E18 headroom                    the shortest tick the code itself keeps up with, worst-case words, LOW 5 and 11 (a build
+                                  with TICK_MIN lowered); not contract
   E19 mutants                     text mutants of the file; every one killed by its designated scenario
 S* (marked slow): S1 tick sweep  S2 random streams  S3 feed boundary at five ticks  S4 constant lengths
 
@@ -76,14 +79,16 @@ N_DEF, N_MAX = 6, 6
 PAUSE_MIN, PAUSE_MAX = 12, 768
 REPEAT = 0x10
 CRC_REC, CRC_LEG, CRC_HOST = 0, 1, 2
-FIRST_QUEUED = 158                 # first sync fall - t0, word queued before the run (+ s)
-FIRST_LATE = (131, 132)            # first sync fall - arrival, a word that comes more than FIRST_HOLD + s cycles after the run
+FIRST_QUEUED = 286                 # first sync fall - t0, word queued before the run (+ s)
+FIRST_LATE = (259, 260)            # first sync fall - arrival, a word that comes more than FIRST_HOLD + s cycles after the run
 FIRST_HOLD = 27                    # a first word up to FIRST_HOLD + s cycles after the run still gives t0 + FIRST_QUEUED + s
 FEED = 47                          # a word in H2C this many cycles before the pad's sync fall is sent in that message (46: when
                                    # that fall is an odd number of cycles after the first sync fall; 45: never)
 HALT_AFTER_RISE = 4                # IRQ (HALT) - the terminating rise on the pad
-HEADROOM = 5                       # the shortest tick (cycles) the code keeps up with; not contract
-START, FEED_EQU = 32, 48           # the .equ values behind FIRST_QUEUED and FEED
+HEADROOM = {5: 12, 11: 20}          # LOW -> the shortest tick (cycles) the code keeps up with, worst-case words; not contract
+START, CFGLEAD, FEED_EQU = 256, 320, 48   # the .equ values behind FIRST_QUEUED, CFG_READ and FEED
+CFG_READ = {V_TICK: 315, V_NDATA: 307, V_LOW: 299, V_PAUSE: 291, V_MODE: 283}   # a host write this many cycles before the
+                                   # pad's sync fall applies to that message (one cycle less too when the fall is odd)
 
 COMBOS = [(1000, False), (1000, True), (1001, False), (1001, True)]
 x4 = pytest.mark.parametrize("time0,flip", COMBOS, ids=["t1000", "t1000-flip", "t1001", "t1001-flip"])
@@ -383,6 +388,8 @@ def sc_reference(fw, time0=1000, flip=False) -> list[str]:
     p = check_stream(r, REF, cfg, "reference", terminator=True, t0_fall=time0 + FIRST_QUEUED + s)
     if r.halt is None or r.irq is None:
         return p + ["reference: no HALT"]
+    if not r.rises or not r.falls:
+        return p + ["reference: no edge on pin 10"]
     if r.irq - r.rises[-1] != HALT_AFTER_RISE:
         p.append(f"reference: IRQ - terminating rise {r.irq - r.rises[-1]} != {HALT_AFTER_RISE}")
     if r.m.threads[0].haltcode != 0:
@@ -569,10 +576,11 @@ def sc_end_restart(fw) -> list[str]:
     return p
 
 
-def sc_first_word(fw, a: int, flip: bool = False) -> list[str]:
+def sc_first_word(fw, a: int, flip: bool = False, cfg: Cfg = Cfg(mode=CRC_REC)) -> list[str]:
     """The first word has no deadline: queued before the run or within FIRST_HOLD + s cycles of it, the sync fall is at
-    t0 + FIRST_QUEUED + s; later, FIRST_LATE cycles after the word arrives."""
-    r = play(fw, cfg=Cfg(mode=CRC_REC), at=[(a, REF[0])], flip=flip, cycles=40_000)
+    t0 + FIRST_QUEUED + s; later, FIRST_LATE cycles after the word arrives; the same in every configuration (the RDTIME that
+    sets the cursor comes before the configuration is read)."""
+    r = play(fw, cfg=cfg, at=[(a, REF[0])], flip=flip, cycles=40_000)
     if not r.falls:
         return [f"first a={a}: no fall"]
     s = 1 if flip else 0
@@ -602,6 +610,36 @@ def sc_config_change(fw) -> list[str]:
         p.append(f"config: edges differ from the grid ({len(r.edges) - 1} vs {len(want)})")
     if r.late:
         p.append("config: LATE")
+    return p
+
+
+CFG_CHANGE = {V_TICK: ("tq", 160 * 256), V_NDATA: ("n", 3), V_LOW: ("low", 9), V_PAUSE: ("pause", 100),
+              V_MODE: ("mode", REPEAT | CRC_LEG)}
+
+
+def sc_config_read(fw, addr: int, flip: bool = False, tq: int = TQ_DEF) -> list[str]:
+    """Repeat mode, the word 0.  The host writes one configuration word e cycles before message 2's sync fall on the pad:
+    e = CFG_READ[addr] applies from message 2, CFG_READ[addr] - 2 from message 3, CFG_READ[addr] - 1 from message 2 exactly
+    when that fall is an odd number of cycles after the first (the CFGLEAD wait then ends one cycle late)."""
+    c1 = Cfg(tq=tq)
+    field_, val = CFG_CHANGE[addr]
+    c2 = Cfg(**{**c1.__dict__, field_: val})
+    r0 = play(fw, cfg=c1, preload=[0], flip=flip, until_falls=11)
+    F0, F2 = r0.falls[0], r0.falls[9]
+    R = CFG_READ[addr]
+    p = []
+    for e, applies in ((R, True), (R - 1, (F2 - F0) % 2 == 1), (R - 2, False)):
+        cfgs = [c.clamped() for c in ([c1, c2, c2] if applies else [c1, c1, c2])]
+        other = [c.clamped() for c in ([c1, c1, c2] if applies else [c1, c2, c2])]
+        want = grid([(pulses_of(0, c), c) for c in cfgs], F0, terminator=False)
+        if want == grid([(pulses_of(0, c), c) for c in other], F0, terminator=False):
+            return [f"config read {addr:#x}: the change is not visible in the grid"]
+        r = play(fw, cfg=c1, preload=[0], flip=flip, until_falls=len(want) // 2 + 1, mem_at=[(F2 - e - 1000, addr, val)])
+        label = f"config read {addr:#x} e={e} flip={flip} tq={tq / 256}"
+        if r.edges[1:1 + len(want)] != want:
+            p.append(f"{label}: the edges are not the grid of the change applying from message {2 if applies else 3}")
+        if r.late:
+            p.append(f"{label}: LATE")
     return p
 
 
@@ -672,13 +710,16 @@ def test_e00_header_matches_code():
     equs = dict(re.findall(r"^\.equ\s+(\w+),\s*([^;\n]*?)\s*(?:;.*)?$", FW_TEXT, re.M))
     want = {"PIN_M": "1<<PIN_UO2", "SYNC_T": "56", "NIB0_T": "12", "CRC_POLY": "0xD", "CRC_SEED": "3",
             "TICK_DEF": "150*256", "TICK_MIN": "120*256", "TICK_MAX": "5400*256", "LOW_MIN": "5", "LOW_MAX": "11",
-            "NDATA_MAX": "6", "PAUSE_MIN": "12", "PAUSE_MAX": "768", "START": str(START), "FEED": str(FEED_EQU)}
+            "NDATA_MAX": "6", "PAUSE_MIN": "12", "PAUSE_MAX": "768", "START": str(START), "CFGLEAD": str(CFGLEAD),
+            "FEED": str(FEED_EQU)}
     for k, v in want.items():
         assert equs.get(k) == v, (k, equs.get(k), v)
     flat = re.sub(r"\s*\n;\s*", " ", HEADER)
     for s in [f"{FIRST_QUEUED} + s cycles after the CTRL write", f"{FIRST_LATE[0]}-{FIRST_LATE[1]} cycles after",
               f"{FEED} cycles before", f"{HALT_AFTER_RISE} cycles after the terminating rise", "t0 + floor(A / 256)",
-              "2.4 us .. 108 us"]:
+              "2.4 us .. 108 us", "read " + ", ".join(str(CFG_READ[a]) for a in (V_TICK, V_NDATA, V_LOW, V_PAUSE)) +
+              f" and {CFG_READ[V_MODE]} cycles before", f"CFGLEAD = {CFGLEAD} cycles",
+              f"{HEADROOM[5]} cycles per tick at LOW 5 and {HEADROOM[11]} at LOW 11"]:
         assert flat.count(s) >= 1, s
     assert file_words() == tuple(tasm.assemble_file(FW))
     m = new_machine(SHIPPED)
@@ -728,7 +769,7 @@ def test_e04_data_nibbles(n):
     assert_clean(sc_ndata(SHIPPED, n))
 
 
-E05_TQ = [TQ_MIN, TQ_DEF, 38_502, 44_160, 600 * 256, 4500 * 256, TQ_MAX]
+E05_TQ = [TQ_MIN, 32_563, TQ_DEF, 38_502, 44_160, 600 * 256, 4500 * 256, TQ_MAX]
 
 
 @pytest.mark.parametrize("tq", E05_TQ, ids=[f"{t / 256:g}" for t in E05_TQ])
@@ -754,9 +795,12 @@ def test_e09_constant_length():
     assert_clean(sc_constlen(SHIPPED))
 
 
+@pytest.mark.parametrize("tq", [TQ_DEF, 151 * 256], ids=["150", "151"])
 @pytest.mark.parametrize("flip", [False, True], ids=["s0", "s1"])
-def test_e10_feed_boundary(flip):
-    assert_clean(sc_feed(SHIPPED, flip))
+def test_e10_feed_boundary(flip, tq):
+    """At 150 cycles per tick every sync fall is an even number of cycles after the first (46 is late), at 151 message 2's is
+    odd (46 is in time); 47 and 45 are the same at both."""
+    assert_clean(sc_feed(SHIPPED, flip, tq=tq))
 
 
 def test_e11_repeat():
@@ -777,6 +821,12 @@ def test_e14_configuration_change():
     assert_clean(sc_config_change(SHIPPED))
 
 
+@pytest.mark.parametrize("addr", [V_TICK, V_NDATA, V_LOW, V_PAUSE, V_MODE], ids=["tick", "ndata", "low", "pause", "mode"])
+@pytest.mark.parametrize("tq", [TQ_DEF, 151 * 256], ids=["150", "151"])
+def test_e14_configuration_read_point(addr, tq):
+    assert_clean(sc_config_read(SHIPPED, addr, tq=tq))
+
+
 def test_e15_time_wrap():
     assert_clean(sc_wrap(SHIPPED))
 
@@ -790,18 +840,30 @@ def test_e17_random(seed):
     assert_clean(sc_random(SHIPPED, seed))
 
 
-def test_e18_headroom():
-    """Not contract: the code itself keeps the grid down to HEADROOM cycles per tick (a build with TICK_MIN lowered), and not
-    one cycle per tick below: the shipped clamp (120) has that much to spare."""
+def worst_word() -> int:
+    """A message whose last data nibble and CRC are both 0 (the two shortest pulses right before the feed point)."""
+    for w in range(1 << 24):
+        _, data = nibbles(w, 6)
+        if data[-1] == 0 and S.crc4(data, "recommended") == 0:
+            return w
+    raise AssertionError
+
+
+@pytest.mark.parametrize("low", [5, 11])
+def test_e18_headroom(low):
+    """Not contract: with the worst words (the last data nibble and the CRC both 0), no pause, repeat mode and one-shot end,
+    the code itself keeps the grid and LATE clear from HEADROOM[low] cycles per tick up to the clamp (a build with TICK_MIN
+    lowered; every tick from there to 40 checked), and not at one cycle per tick less."""
+    w = worst_word()
     def ok(t):
         fw = patched({"TICK_MIN": f"{t}*256"})
-        cfg = Cfg(tq=t * 256, pause=PAUSE_MAX)
-        msgs = rand_words(t, 2, 6)
+        cfg = Cfg(tq=t * 256, low=low)
+        msgs = [w, w, w]
         r = run_oneshot(fw, msgs, cfg)
         return not check_stream(r, msgs, cfg, f"headroom {t}", terminator=True, raw=True, allow=("TICK_RANGE",))
-    lo = next(t for t in range(2, 121) if ok(t))
-    print(f"E18 headroom: the grid holds from {lo} cycles per tick")
-    assert lo == HEADROOM and not ok(lo - 1)
+    lo = HEADROOM[low]
+    print(f"E18 headroom (low {low}): " + " ".join(f"{t}:{'ok' if ok(t) else 'LATE/off'}" for t in range(lo - 3, lo + 2)))
+    assert all(ok(t) for t in range(lo, 41)) and not ok(lo - 1), low
 
 
 # ---------------------------------------------------------------------------
@@ -826,13 +888,14 @@ KILLERS = {
     "ndata": _problems(lambda w: sc_ndata(w, 1) + sc_ndata(w, 3)),
     "frac": _problems(lambda w: sc_low(w, 7)),
     "feed": _problems(lambda w: sc_feed(w)),
-    "first": _problems(lambda w: sc_first_word(w, 50) + sc_first_word(w, 0)),
+    "first": _problems(lambda w: sc_first_word(w, 50) + sc_first_word(w, 0) + sc_first_word(w, 50, cfg=Cfg(low=11, pause=0x8000 | 300))),
     "repeat": _problems(sc_repeat),
     "end": _problems(sc_end_restart),
     "clamps": _problems(sc_clamps),
     "pause": _problems(lambda w: sc_pause(w, 100) + sc_pause(w, 768)),
     "constlen": _problems(sc_constlen),
     "config": _problems(sc_config_change),
+    "cfgread": _problems(lambda w: sc_config_read(w, V_TICK) + sc_config_read(w, V_MODE)),
 }
 
 MUTANTS = [
@@ -861,7 +924,7 @@ MUTANTS = [
     ("feed_early", [], ("feed",), {"FEED": 60}),
     ("feed_wait_missing", [("        waitt   r2, 0                    ; FEED cycles", "        nop                              ; FEED cycles")],
      ("feed",)),
-    ("start_short", [], ("first", "ref"), {"START": 24}),
+    ("start_short", [], ("first", "ref"), {"START": 200}),
     ("repeat_inverted", [("        bbc     r2, 4, finish", "        bbs     r2, 4, finish")], ("repeat", "ref")),
     ("repeat_not_counted", [("        lw      r2, [r0 + CNT_REP]       ; repeat the last message\n        addi    r2, r2, 1",
                              "        lw      r2, [r0 + CNT_REP]       ; repeat the last message\n        nop")], ("repeat",)),
@@ -886,7 +949,14 @@ MUTANTS = [
      ("constlen",)),
     ("constant_min_unclamped", [("        bge     r1, r2, ps2", "        b       ps2")], ("constlen",)),
     ("constant_max_unclamped", [("        bge     r2, r1, pcall", "        b       pcall")], ("constlen",)),
-    ("config_read_once", [("msg:    call    config", "msg:    nop")], ("config",)),
+    ("config_read_once", [("        call    config                   ; the configuration in force", "        nop                              ; the configuration in force")],
+     ("config",)),
+    ("config_read_early", [("        waitt   r2, 0                    ; CFGLEAD cycles", "        nop                              ; CFGLEAD cycles")],
+     ("cfgread",)),
+    ("config_snapshot_mode_late", [("        lw      r1, [r0 + V_MODE]\n        sw      r1, [r0 + V_MD]\n", ""),
+                                   ("cf10:   sw      r1, [r0 + V_PS]\n        ret", "cf10:   sw      r1, [r0 + V_PS]\n        lw      r1, [r0 + V_MODE]\n        sw      r1, [r0 + V_MD]\n        ret")],
+     ("cfgread",)),
+    ("rdtime_after_config", [("        rdtime  r3\n        call    config\n", "        call    config\n        rdtime  r3\n")], ("first",)),
     ("message_not_counted", [("mend:   lw      r2, [r0 + CNT_MSG]\n        addi    r2, r2, 1", "mend:   lw      r2, [r0 + CNT_MSG]\n        nop")],
      ("ref",)),
     ("wrong_pin", [("PIN_M, 1<<PIN_UO2", "PIN_M, 1<<PIN_UO3")], ("ref",)),

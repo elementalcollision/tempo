@@ -11,7 +11,7 @@
 ; WHY SENT. Here time is the data: a nibble is the time from one falling edge to the next, 12 + value ticks, and a receiver
 ; learns the tick from the 56-tick calibration pulse of every message. On TEMPO every edge is a timed pin write (CLRPT at the
 ; cursor, SETPT LOW ticks later, ISA.md 4.5), and the cursor is kept in 24.8 fixed point, the format SPER takes, so a tick of
-; 172.5 cycles (3.45 us) or a sensor clock 20 % off nominal is sent exactly. The CRC-4 runs on the CRC unit. 191 words of code.
+; 172.5 cycles (3.45 us) or a sensor clock 20 % off nominal is sent exactly. The CRC-4 runs on the CRC unit. 202 words of code.
 ;
 ; THE PROTOCOL (as test/tempo_tb/models/sent.py has it: SAE J2716 itself was not available, the numbers come from vendor
 ; application notes that cite it; the model lists them and their disputes)
@@ -29,8 +29,8 @@
 ; PINS   SENT  uo_out[2] (pin 10): push-pull, idle high, to the line driver (the 5 V level, slopes and filter are the driver's);
 ;        nothing else is touched: no PINCFG, no serializer, no other pin. Thread 1 is not used and not disturbed.
 ;
-; MEMORY (byte addresses; the code occupies 0x000-0x2FB; the host writes 0xF00-0xF10 before or while the thread runs: they
-; are read before every message)
+; MEMORY (byte addresses; the code occupies 0x000-0x327; the host writes 0xF00-0xF10 before or while the thread runs: they
+; are read before every message, at the points given under "config" below)
 ;   0xF00 TICK   tick, 24.8 cycles (default 150 x 256 = 3 us); clamped to 120 x 256 .. 5400 x 256
 ;   0xF04 NDATA  data nibbles per message, 1..6 (default 6)        0xF08 LOW  low ticks of every pulse, 5..11 (default 5)
 ;   0xF0C PAUSE  0: no pause pulse (default); 12..768: a pause of that many ticks; 0x8000 | F: every message F ticks long, the
@@ -53,25 +53,32 @@
 ;              after each pulse of p ticks, with the TICK in force for that message): every falling edge is on the pad at
 ;              t0 + floor(A / 256) and every rising edge at t0 + floor((A + LOW x TICK) / 256), exactly, at every TICK; so an
 ;              edge is within one cycle of its exact time and the error never accumulates, across messages and configuration
-;              changes (ISS: 7 ticks from 2.4 us .. 108 us and random streams; RTL: 2.4, 3, 3.45 and 108 us)
-;   first      the first sync fall is on the pad 158 + s cycles after the CTRL write when the word was queued before the run or
-;              arrives within 27 + s cycles of it, and 131-132 cycles after a word that arrives later
+;              changes (ISS: 8 ticks from 2.4 us .. 108 us and random streams; RTL: 2.4, 3, 3.45 and 108 us)
+;   first      the first sync fall is on the pad 286 + s cycles after the CTRL write when the word was queued before the run or
+;              arrives within 27 + s cycles of it, and 259-260 cycles after a word that arrives later, in every configuration
+;              (the RDTIME that sets the cursor comes before the configuration is read)
 ;   feed       a word in H2C 47 cycles before the pad shows a message's sync fall is sent in that message; at 45 cycles it is
 ;              not (the last message repeats, or a one-shot transmission ends); at 46 it is sent exactly when that fall is an
 ;              odd number of cycles after the transmission's first sync fall (the thread issues every other cycle), which
-;              at 3 us (150 cycles per tick) is never [2] (ISS at seven ticks, RTL at 3 us to the cycle)
+;              at 3 us (150 cycles per tick) is never [2] (ISS at seven ticks; RTL at 150 and 151 cycles per tick, to the
+;              cycle)
 ;   end        one-shot: the terminating fall at the end of the last pulse, LOW ticks low, and HALT on the IRQ pad 4 cycles
 ;              after the terminating rise
-;   config     read before every message's feed point (and once more before a one-shot end): a change applies from the next
-;              sync fall on; a field out of range is clamped and counted
+;   config     the five words are copied together CFGLEAD = 320 cycles before each message's sync fall (and before a one-shot
+;              end): TICK, NDATA, LOW, PAUSE and MODE are read 315, 307, 299, 291 and 283 cycles before the pad shows that
+;              fall; a write that lands that long before it applies from that message, two cycles later from the next, and
+;              one cycle later as the feed boundary does (from that message exactly when the fall is odd) [2]; the first
+;              message's are read right after its word is taken. A field out of range is clamped and counted
 ;   LATE       never set by a run; thread 1 and host-port traffic do not move an edge
-;   headroom   not contract: the code itself keeps the grid down to 5 cycles per tick (a build with TICK_MIN lowered)
+;   headroom   not contract: with the worst words (the last data nibble and the CRC both 0) and no pause the code itself keeps
+;              the grid and LATE clear down to 12 cycles per tick at LOW 5 and 20 at LOW 11 (a build with TICK_MIN lowered),
+;              against the clamp's 120
 ;
 ; LIMITS (not done, on purpose): the slow serial channel is the host's (bits 2 and 3 of each status nibble; a repeated message
 ; repeats them); no receiver (ECU side); a CRC that covers the status nibble (some sensors) only through MODE 2; one output pin;
 ; the electrical layer is the line driver's; the chip's own clock error adds to the tick.
 ;
-; TESTS: test_sent_model.py (the peer model against the sources), test_sent_iss.py (the grid at seven ticks, every mode, the
+; TESTS: test_sent_model.py (the peer model against the sources), test_sent_iss.py (the grid at eight ticks, every mode, the
 ; exact feed boundary, clamps, random streams, mutants of this file all killed), test_fw_sent.py (the contract on the RTL).
 .include "fw/lib/tempo.inc"
 
@@ -93,7 +100,8 @@
 .equ NDATA_MAX, 6
 .equ PAUSE_MIN, 12
 .equ PAUSE_MAX, 768
-.equ START, 32                  ; first message: its sync fall START cycles after the first word's POP returns
+.equ START, 256                 ; first message: its sync fall START cycles after the RDTIME that follows the first POP
+.equ CFGLEAD, 320               ; the configuration is taken CFGLEAD cycles before a message's sync fall
 .equ FEED, 48                   ; the next word is taken FEED cycles before a message's sync fall
 
 ; ---------------- memory (byte addresses) ----------------
@@ -125,12 +133,15 @@ start:  setp    PIN_M                    ; the line idles high (POUT resets to 0
         li      r1, CRC_POLY
         crcpoly r1
         pop     r5                       ; the first message word: no deadline
-        call    config
         rdtime  r3
+        call    config
         addi    r3, r3, START            ; r3 = the cursor (integer cycles) ...
         li      r6, 0                    ; ... and r6 its fraction (1/256 cycle)
         b       go
-msg:    call    config                   ; the configuration in force from this message's sync fall on
+msg:    li      r2, CFGLEAD
+        sub     r2, r3, r2
+        waitt   r2, 0                    ; CFGLEAD cycles before this message's sync fall: take the configuration
+        call    config                   ; the configuration in force from this message's sync fall on
         li      r2, FEED
         sub     r2, r3, r2
         waitt   r2, 0                    ; FEED cycles before this message's sync fall: is there a new word?
@@ -246,7 +257,17 @@ pm1:    slli    r2, r2, 1
         ret
 
 ; config: the host's words, clamped, into the words in force (V_TQ, V_LQ, V_N, V_PS, V_MD). Clobbers r1, r2, r4.
-config: lw      r1, [r0 + V_TICK]
+config: lw      r1, [r0 + V_TICK]        ; the host's five words, copied in one go (32 cycles), then clamped in place
+        sw      r1, [r0 + V_TQ]
+        lw      r1, [r0 + V_NDATA]
+        sw      r1, [r0 + V_N]
+        lw      r1, [r0 + V_LOW]
+        sw      r1, [r0 + V_K]
+        lw      r1, [r0 + V_PAUSE]
+        sw      r1, [r0 + V_PS]
+        lw      r1, [r0 + V_MODE]
+        sw      r1, [r0 + V_MD]
+        lw      r1, [r0 + V_TQ]
         li      r2, TICK_MIN
         bgeu    r1, r2, cf1
         mov     r1, r2
@@ -260,7 +281,7 @@ cf1:    li      r2, TICK_MAX
         addi    r2, r2, 1
         sw      r2, [r0 + CNT_CLAMP]
 cf2:    sw      r1, [r0 + V_TQ]
-        lw      r2, [r0 + V_LOW]         ; low ticks
+        lw      r2, [r0 + V_K]           ; low ticks
         li      r4, LOW_MIN
         bgeu    r2, r4, cf3
         mov     r2, r4
@@ -277,7 +298,7 @@ cf4:    li      r4, 0                    ; V_LQ = low * tick
 cf5:    add     r4, r4, r1
         djnz    r2, cf5
         sw      r4, [r0 + V_LQ]
-        lw      r1, [r0 + V_NDATA]
+        lw      r1, [r0 + V_N]
         li      r2, 1
         bgeu    r1, r2, cf6
         mov     r1, r2
@@ -291,7 +312,7 @@ cf6:    li      r2, NDATA_MAX
         addi    r2, r2, 1
         sw      r2, [r0 + CNT_CLAMP]
 cf7:    sw      r1, [r0 + V_N]
-        lw      r1, [r0 + V_PAUSE]
+        lw      r1, [r0 + V_PS]
         andi    r1, r1, 0xFFFF
         bz      r1, cf10                 ; no pause pulse
         bbs     r1, 15, cf10             ; constant length: clamped per message
@@ -308,8 +329,6 @@ cf8:    li      r2, PAUSE_MAX
         addi    r2, r2, 1
         sw      r2, [r0 + CNT_CLAMP]
 cf10:   sw      r1, [r0 + V_PS]
-        lw      r1, [r0 + V_MODE]
-        sw      r1, [r0 + V_MD]
         ret
 
 ; =========================================================================
