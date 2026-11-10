@@ -1,0 +1,48 @@
+# ice40: iCE40UP5K sg48 (TT FPGA board)
+# verdict: NO FIT: nextpnr reports more resources than the device has
+
+## yosys stat (last cell table of yosys.log)
+       33 cells
+       17   $scopeinfo
+        8   SB_IO
+        8   SB_RAM40_4K
+    12307 submodules
+     1006   SB_CARRY
+       24   SB_DFF
+      376   SB_DFFE
+     2072   SB_DFFESR
+       11   SB_DFFESS
+      348   SB_DFFSR
+        2   SB_DFFSS
+     8468   SB_LUT4
+
+## nextpnr device utilisation (last block)
+Info: Device utilisation:
+Info: 	         ICESTORM_LC:   10543/   5280   199%
+Info: 	        ICESTORM_RAM:       8/     30    26%
+Info: 	               SB_IO:      26/     39    66%
+Info: 	               SB_GB:       8/      8   100%
+Info: 	        ICESTORM_PLL:       0/      1     0%
+Info: 	         SB_WARMBOOT:       0/      1     0%
+Info: 	        ICESTORM_DSP:       0/      8     0%
+Info: 	      ICESTORM_HFOSC:       0/      1     0%
+Info: 	      ICESTORM_LFOSC:       0/      1     0%
+Info: 	              SB_I2C:       0/      2     0%
+Info: 	              SB_SPI:       0/      2     0%
+Info: 	              IO_I3C:       0/      2     0%
+Info: 	         SB_LEDDA_IP:       0/      1     0%
+Info: 	         SB_RGBA_DRV:       0/      1     0%
+Info: 	      ICESTORM_SPRAM:       0/      4     0%
+Info: 	      SB_FILTER_50NS:       0/      2     0%
+
+## tools.txt
+Yosys 0.70+360 (git sha1 5e740962d, Release, GNU /usr/bin/aarch64-linux-gnu-g++ 15.2.0)
+"nextpnr-ice40" -- Next Generation Place and Route (Version nextpnr-0.11.1-89-g445e2a65)
+/opt/oss-cad-suite/bin/yosys
+
+## build.ls
+total 15100
+-rw-r--r-- 1 root root  1094821 Nov  9 22:09 01-synth.log
+-rw-r--r-- 1 root root     4208 Nov  9 22:09 02-nextpnr.log
+-rw-r--r-- 1 root root 14355342 Nov  9 22:09 tt_um_elementalcollision_tempo.json
+

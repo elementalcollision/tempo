@@ -1,0 +1,91 @@
+# gowin: GW2A-LV18PG256C8/I7 (family GW2A-18)
+# verdict: placed and routed; Fmax 42.13 MHz, FAIL at 50 MHz
+
+## yosys stat (last cell table of yosys.log)
+    13666 cells
+       16   $scopeinfo
+        1   GND
+       19   IBUF
+     1430   LUT1
+     1370   LUT2
+     2756   LUT3
+     4739   LUT4
+     2250   MUX2_LUT5
+      651   MUX2_LUT6
+      289   MUX2_LUT7
+      102   MUX2_LUT8
+       24   OBUF
+       16   RAM16SDP4
+        2   SPX9
+        1   VCC
+     3668 submodules
+     1092   ALU
+       24   DFF
+      752   DFFE
+      348   DFFR
+     1439   DFFRE
+        2   DFFS
+       11   DFFSE
+
+## nextpnr device utilisation (last block)
+Info: Device utilisation:
+Info: 	                 VCC:       1/      1   100%
+Info: 	                 IOB:      43/    384    11%
+Info: 	                LUT4:   11655/  20736    56%
+Info: 	            IOLOGICI:       0/    384     0%
+Info: 	            IOLOGICO:       0/    384     0%
+Info: 	           MUX2_LUT5:    2250/  10368    21%
+Info: 	           MUX2_LUT6:     651/   5184    12%
+Info: 	           MUX2_LUT7:     289/   2592    11%
+Info: 	           MUX2_LUT8:     102/   2592     3%
+Info: 	                 ALU:    1196/  15552     7%
+Info: 	                 GND:       1/      1   100%
+Info: 	                 DFF:    2706/  15552    17%
+Info: 	           RAM16SDP4:      16/    648     2%
+Info: 	               BSRAM:       2/     46     4%
+Info: 	              ALU54D:       0/     24     0%
+Info: 	     MULTADDALU18X18:       0/     24     0%
+Info: 	        MULTALU18X18:       0/     24     0%
+Info: 	        MULTALU36X18:       0/     24     0%
+Info: 	           MULT36X36:       0/     12     0%
+Info: 	           MULT18X18:       0/     48     0%
+Info: 	             MULT9X9:       0/     96     0%
+Info: 	              PADD18:       0/     48     0%
+Info: 	               PADD9:       0/     96     0%
+Info: 	                 GSR:       1/      1   100%
+Info: 	                 OSC:       0/      1     0%
+Info: 	                rPLL:       0/      4     0%
+Info: 	                BUFG:       1/     24     4%
+Info: 	                DQCE:       0/     24     0%
+Info: 	                 DCS:       0/      8     0%
+Info: 	               DHCEN:       0/     24     0%
+Info: 	              CLKDIV:       0/      8     0%
+Info: 	             CLKDIV2:       0/     16     0%
+
+## nextpnr Fmax lines
+Info: Max frequency for clock 'u_top.clk': 38.35 MHz (FAIL at 50.00 MHz)
+Warning: Max frequency for clock 'u_top.clk': 42.13 MHz (FAIL at 50.00 MHz)
+
+## tools.txt
+Yosys 0.70+360 (git sha1 5e740962d, Release, GNU /usr/bin/aarch64-linux-gnu-g++ 15.2.0)
+/opt/oss-cad-suite/bin/yosys
+
+## sources.txt
+_list_sources.py: skipping blackbox stub: src/RM_IHPSG13_1P_1024x32_c2_bm_bist.v
+_list_sources.py: 15 of 15 info.yaml source_files present (14 listed, 1 blackbox-excluded, 0 missing)
+top=tt_um_elementalcollision_tempo
+src/tt_um_elementalcollision_tempo.v
+src/tempo_top.v
+src/tempo_core.v
+src/tempo_alu.v
+src/tempo_arb.v
+src/tempo_mem.v
+src/tempo_tio.v
+src/tempo_ser.v
+src/tempo_ser_block.v
+src/tempo_crc.v
+src/tempo_crc_block.v
+src/tempo_sys.v
+src/tempo_host.v
+src/tempo_fifo.v
+
