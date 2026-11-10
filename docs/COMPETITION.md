@@ -70,8 +70,8 @@ explains new techniques or flows. The write-up is [`docs/WRITEUP.md`](WRITEUP.md
 | Architecture docs | `docs/spec/ARCH.md`, `README.md`, `docs/spec/AREA.md` | done |
 | ISA docs | `docs/spec/ISA.md`, `docs/spec/CHANGELOG.md`, `docs/spec/HOST.md`, `docs/spec/PROGRAMMING.md` | done |
 | Assembler and toolchain with examples | `tools/tempo/` (assembler, disassembler, cycle-accurate simulator, host library), `fw/examples/` and `fw/README.md`; the examples ship as `.s` sources, built with `python -m tools.tempo.asm fw/examples/<name>.s -o build/<name>.bin` | done |
-| Verification write-up | `docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`, [`docs/WRITEUP.md`](WRITEUP.md) | WRITEUP.md refreshed 2026-10-26 (counts up to `9697a2f`, 2026-10-20); Dave's read pending |
-| Description of AI tool use | [`docs/AI_USAGE.md`](AI_USAGE.md) | refreshed 2026-10-26 (counts up to `9697a2f`, 2026-10-20); Dave's read pending |
+| Verification write-up | `docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`, [`docs/WRITEUP.md`](WRITEUP.md) | WRITEUP.md refreshed 2026-11-10 (counts up to `912f050`, 2026-11-10); Dave's read pending |
+| Description of AI tool use | [`docs/AI_USAGE.md`](AI_USAGE.md) | refreshed 2026-11-10 (counts up to `912f050`, 2026-11-10); Dave's read pending |
 | Datasheet | `docs/info.md` (Tiny Tapeout publishes it): clock, power and reset, a two-thread demo, external pins and parts | done (last committed change `beec2f9`, 2026-10-19; the list of formal checks in its last section refreshed 2026-10-26) |
 | Public repository | github.com/elementalcollision/tempo is private; planned for about 2027-01-14 | **TODO (Dave)**, see the order below |
 | Tiny Tapeout portal submission | not done | **TODO (Dave)**; question for the organisers below |
@@ -229,8 +229,8 @@ the plan works to 2027-01-17.
    and through the Tiny Tapeout portal if that turns out to be required
    (question 1).
 9. **Finish the judge-facing docs** and have the owner read them:
-   `docs/WRITEUP.md` and `docs/AI_USAGE.md` were refreshed on 2026-10-26
-   (counts up to `9697a2f`, 2026-10-20). Dave's read is pending: he
+   `docs/WRITEUP.md` and `docs/AI_USAGE.md` were refreshed on 2026-11-10
+   (counts up to `912f050`, 2026-11-10). Dave's read is pending: he
    confirms what the `<!-- Dave: -->` comments in `docs/AI_USAGE.md` ask and
    the "This refresh" paragraph of its section 4 (also described from the
    workflow, not from the git history), and removes the comments. Every claim
