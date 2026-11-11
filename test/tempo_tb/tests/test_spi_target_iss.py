@@ -1363,7 +1363,7 @@ def _first(check, cases):
     for c in cases:
         try:
             probs = check(c)
-        except Exception as e:      # noqa: BLE001 -- a broken mutant may break the check itself
+        except (AssertionError, TimeoutError) as e:     # a failed assertion or the rig's own timeout; anything else propagates
             probs = [f"check raised {e!r}"]
         if probs:
             return [f"{c}: {probs[0]}"]
