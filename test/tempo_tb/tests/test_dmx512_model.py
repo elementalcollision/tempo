@@ -558,7 +558,7 @@ def _caught_by(mod):
                 chk(mod, n=40)
             else:
                 chk(mod)
-        except Exception:
+        except AssertionError:      # the check rejected the result; any other exception type is a harness error and propagates
             caught.append(chk.__name__)
     return caught
 
