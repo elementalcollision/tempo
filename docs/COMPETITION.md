@@ -96,7 +96,8 @@ The plan as it stands on 2026-11-11 (Dave's decisions of that day; the details a
    The zips are `v0.3-signoff_` plus `GDS_logs` (330,681,564 bytes),
    `gatelevel_test_results` (229,858,380), `tt_submission` (21,751,690),
    `gds_render` (19,529,594), `precheck_reports` (6,867) and `lvs_report`
-   (3,158). Left, before 2026-12-20: compare `SHA256SUMS.txt` with the sha256
+   (3,158). Done on 2026-11-11 (the digests match for all six zips, and the
+   corrected notes were applied with Dave's approval). What was left, before 2026-12-20: compare `SHA256SUMS.txt` with the sha256
    digests GitHub reports for the assets (the six zips already match the
    run's artifacts in size and sha256, checked 2026-10-26), and make two
    corrections to the release notes, which wait for Dave's approval of the
@@ -149,8 +150,8 @@ The plan as it stands on 2026-11-11 (Dave's decisions of that day; the details a
    gate-level-results asset is unscanned. Logged out, check that the README
    links and badges resolve for an outside reader; the README's GDS badge
    follows the latest `gds` run on `main`, so a failed run there turns it
-   red. Delete `trial/ttihp27a`; `trial/custom-gds-ttihp27a` is kept until the
-   custom-GDS workflow has run on `main`.
+   red. Both trial branches were deleted on 2026-11-11, after the custom-GDS
+   workflow ran on `main` (run 42974372964, every job green, viewer included).
 6. **Runner service.** The self-hosted runner `mini-orb-tt` was deregistered
    on 2026-11-11 (GitHub lists none) and no workflow on `main` uses a
    self-hosted runner. The service is still installed in the VM on the Mac
