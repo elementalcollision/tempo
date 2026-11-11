@@ -1,11 +1,28 @@
-# Self-hosted CI runner for the GDS workflow
+# The self-hosted CI runner used to harden `v0.3-signoff`
 
-The `gds` job of `.github/workflows/gds.yaml` runs on a self-hosted GitHub
-Actions runner because GitHub-hosted runners cannot finish the LibreLane
+**Status (2026-11-11).** The runner `mini-orb-tt` was deregistered from the
+repository on 2026-11-11 (GitHub lists no runners) and no workflow on `main`
+uses a self-hosted runner. The `gds` job ran on it until `02c49ed`; since
+then `.github/workflows/gds.yaml` is the custom-GDS workflow on GitHub-hosted
+runners, which packages the layout of the tag run kept in `gds/` and runs the
+shuttle's precheck on it ("The `gds` workflow now" below). The VM's runner
+service on the Mac mini is still installed until Dave removes it ("Removing
+the service"); re-registering it needs a fresh token.
+
+This page is now the record of how `v0.3-signoff` was hardened in CI and of
+the runner it was hardened on, and the how-to for re-creating that runner to
+harden again ("Plan for the runner"). Sections written while the runner was
+in use say "the runner" or "the gds job" in the present tense; read them as
+the state of the runs they describe, up to the tag run of 2026-09-21 and the
+dry run of 2026-10-26.
+
+The `gds` job of the workflow as it was (`git show 02c49ed^:.github/workflows/gds.yaml`)
+ran on a self-hosted GitHub Actions runner, `runs-on: [self-hosted, linux,
+ARM64, tt-harden]`, because GitHub-hosted runners cannot finish the LibreLane
 hardening inside their 6-hour job cap (the private-repository 2-core runner
 needs ~7 h; the measurements are in `docs/spec/AREA.md`, "CI hardening
-runtime"). The `lvs`, `precheck`, `gl_test` and `viewer` jobs only consume the
-hardening artifacts and stay on GitHub-hosted runners.
+runtime"). The `lvs`, `precheck`, `gl_test` and `viewer` jobs only consumed
+the hardening artifacts and stayed on GitHub-hosted runners.
 
 ## Where it is
 
@@ -65,7 +82,9 @@ GitHub side: repository Settings → Actions → Runners shows `mini-orb-tt`
 online/offline; `gh api repos/elementalcollision/tempo/actions/runners`
 does the same.
 
-## Expected job outcomes
+## Expected job outcomes (runs on the runner, up to 2026-10-26)
+
+The outcomes of the `gds` workflow while the `gds` job ran on the runner: the tag runs and the dry run. For the workflow as it is now see the next section, and for the runs of 2026-11-11 `docs/STATUS.md`.
 
 * `gds`: passes on the runner (2026-09-17: 2 h 8 min on the main dispatch,
   run 35195282199, 2 h 7 min on the `v0.2-signoff` tag run, run 35218140984,
@@ -96,7 +115,7 @@ does the same.
   faults). The pin history: 2ff89c3 when `lvs.yaml` was added (2b7adca,
   2026-09-19); d3a46a6 (9d69b14), ee8f861 (4d016b6) and 0091088 (fb314df),
   all 2026-09-21; 586f20c (c8a455b, 2026-09-23). The `lvs` job of a `gds` run is
-  `./.github/workflows/lvs.yaml` of the commit the run is on (`gds.yaml:32`),
+  `./.github/workflows/lvs.yaml` of the commit the run is on (the `lvs` job of `gds.yaml`),
   so the tag run at 42399f0 used 0091088, and a run on `main` uses 586f20c:
   the first full `gds` run at that pin is run 40328753431, whose `lvs` job
   passed on 2026-10-26 (3 min 53 s): 62,262 of 62,262 placements matched
@@ -150,6 +169,21 @@ does the same.
   `main` (branch) and `v*` (tag), so a `gds` run on `main` or on a tag can
   deploy it, and the site shows what the last such `viewer` job deployed.
 
+## The `gds` workflow now (2026-11-11)
+
+`.github/workflows/gds.yaml` no longer hardens. Its `gds` job unpacks `gds/`
+(`gds/unpack.sh`: the GDS, DEF and netlist of the tag run, gzip-compressed,
+checked against `gds/SHA256SUMS`), uploads them as the `GDS_logs` artifact
+that `lvs.yaml` reads, and packages the GDS, LEF and netlist with
+`TinyTapeout/tt-gds-action/custom_gds@ttihp27a`. `precheck`
+(`precheck@ttihp27a`), `gl_test` (the system tests on the packaged netlist),
+`lvs` (RETRACE) and `viewer` (main and `v*` tags only) follow. Every job runs
+on `ubuntu-24.04`. Run 42949214523 on a branch (`02c49ed`, 2026-11-11) took 32
+min and passed every job (`viewer` skipped on a branch by design); the trial
+run 42928291278 passed the packaging and the precheck on the same layout.
+`gds/README.md` says where the files come from. The workflow has not run on
+`main` yet (`docs/STATUS.md`, "Open items" 4).
+
 ## Co-simulation sweeps in the VM
 
 The same VM doubles as a simulation host (Icarus 12 from apt, a cocotb 2.0.1
@@ -163,8 +197,8 @@ scripts/remote_cosim.sh run 101 120 60  # 120 seeds from 101, programs of 60 ste
 scripts/remote_cosim.sh status          # mismatches and results so far (~/sweep.log in the VM)
 ```
 
-The runner service and a sweep share the VM; a sweep started while the gds
-job is hardening only slows both down. Since Homebrew on the mini was
+The runner service (while it was registered) and a sweep share the VM; a sweep
+started while the gds job was hardening only slowed both down. Since Homebrew on the mini was
 updated (2026-09-18) the mini also runs the simulation natively (Icarus 13
 and Python 3.12 from Homebrew, venv `~/tempo-venv`, the synced checkout):
 `scripts/remote_cosim.sh native 461 80 80` starts such a sweep, `nstatus` /
@@ -190,23 +224,54 @@ side. The local PDK is `$PDK_ROOT` (default `~/ttsetup/pdk`, as in
 
 ## Security note
 
-Self-hosted runners execute whatever the triggering workflow contains. The
-`gds` workflow runs only on `v*` tags and manual dispatch, which forks cannot
-trigger, and every other workflow stays on GitHub-hosted runners. Keep it
-that way while the runner is registered, and do not add `pull_request`
-triggers to `gds.yaml`.
+Self-hosted runners execute whatever the triggering workflow contains. While
+the runner was registered, the `gds` workflow ran only on `v*` tags and manual
+dispatch, which forks cannot trigger, and every other workflow stayed on
+GitHub-hosted runners. Keep it that way if a runner is registered again, and do
+not add `pull_request` triggers to the workflow that uses it. With the runner
+deregistered, no workflow on `main` is exposed to this.
 
 ## Plan for the runner
 
-Decided 2026-10-26: the runner is not kept once the repository is public.
-It is used for the final `gds` run on `main` (by about 2027-01-08, with time
-kept for one rerun) and for nothing after that. Before the repository is made
-public, about 2027-01-14, in this order: `runs-on` of the `gds` job in
-`gds.yaml` (line 16 at 9697a2f) is changed to a GitHub-hosted label, and
-`mini-orb-tt` is deregistered (`./config.sh remove`, the first half of the
-"Re-register" row above, or removal in Settings → Actions → Runners;
-`gh api repos/elementalcollision/tempo/actions/runners` should then list
-none). The final `gds` run has to finish before either change, since its
-`gds` job runs on `mini-orb-tt`; its artifacts go into the final GitHub
-Release before the repository is made public, since a public repository keeps
-Actions artifacts for 90 days.
+Done on 2026-11-11: the final hardening run on the runner, planned on
+2026-10-26 for about 2027-01-08, was dropped. The layout of `v0.3-signoff`
+passed the shuttle's precheck unchanged through the custom GDS action (run
+42928291278), and a new hardening run would give a different, unsigned
+layout on a flow that had drifted (`docs/STATUS.md`, "External review and
+remediation (2026-11-11)"). `gds.yaml` no longer targets the runner (`02c49ed`)
+and `mini-orb-tt` was deregistered. What is left is the service in the VM
+(next section).
+
+### Removing the service
+
+Dave's step, on the mini, in the VM (commands as in "Operating it"; not run
+for this page): `cd ~/actions-runner && sudo ./svc.sh stop && sudo ./svc.sh
+uninstall`, then delete `~/actions-runner` (it also holds the runner's
+local configuration and its `_work/` checkouts, `runs/wokwi` among them).
+Check with `gh api repos/elementalcollision/tempo/actions/runners` that none
+is listed.
+
+### Re-creating the runner to harden again
+
+Only if a new layout is wanted, which voids the signoff evidence
+(`docs/spec/AREA.md`, `docs/PRECHECK.md`) and needs a full re-signoff.
+
+1. A host and VM as in "Where it is" and "Why the VM looks the way it does":
+   Ubuntu 24.04 arm64 with Docker Engine inside the VM, user `runner` with
+   passwordless sudo, the Python 3.11 `klayout` and `gdstk` wheels in the
+   wheelhouse, `/etc/pip.conf` pointing at it.
+2. Register it with a **fresh** registration token (the old registration was
+   removed; a token is valid for one registration and expires within the
+   hour): `gh api -X POST repos/elementalcollision/tempo/actions/runners/registration-token --jq .token`,
+   then `./config.sh --url https://github.com/elementalcollision/tempo --token <t> --name mini-orb-tt --labels tt-harden`
+   and `sudo ./svc.sh install && sudo ./svc.sh start` (the "Re-register" row
+   of "Operating it").
+3. Restore a hardening job: the `gds` job of `git show 02c49ed^:.github/workflows/gds.yaml`
+   (`runs-on: [self-hosted, linux, ARM64, tt-harden]`, `timeout-minutes: 600`,
+   `TinyTapeout/tt-gds-action@ihp-cmos5l`, `pdk: ihp-sg13cmos5l`) in place of
+   the current `gds` job, with the other jobs reading its artifacts. Or harden
+   locally and replace `gds/`: the README Quick start
+   (`./tt/tt_tool.py --harden --ihp`), or `scripts/remote_harden.sh` on the
+   mini ("Settings for the scripts"); `gds/README.md` lists the files and
+   `gds/SHA256SUMS` to regenerate.
+4. Keep the restrictions of the security note while the runner is registered.
