@@ -9,6 +9,7 @@ the full layer map, L0-L6):
 | L5 gate-level tests (same system tests, post-synthesis netlist) | `test/system/` | `make -C test GATES=yes` |
 | L1 unit tests (cocotb, one RTL module at a time) | `test/unit/<module>/` | `make unit` (repo root) or `make -C test/unit/<module>` |
 | Harness self-tests (pure Python, no simulator) | `test/tempo_tb/tests/` | `pytest test/tempo_tb/tests` (add `--runslow` for the on-demand sweeps) |
+| Formal proofs (SymbiYosys, Yosys; not under `test/`) | `formal/` | `formal/run_fast.sh` for the fast set (17 SymbiYosys tasks, the equivalence and mutant scripts), which the `formal` job of `tempo-ci` runs; `formal/README.md` has every job |
 
 ## Setup
 
@@ -71,14 +72,18 @@ about the load on the machine. Under Verilator on the laptop (`REC=yes`):
 `test_fw_uart` 56 s, `test_fw_bridge` 162 s, `test_fw_lin` 168 s; `test_fw_ws2812` takes 8 s under Verilator 5.052 (9 pass,
 1 skip). CI runs the four newest under Verilator as `rtl (uart)`,
 `rtl (bridge)`, `rtl (lin)` and `rtl (ws2812)`, and `tempo-slow` runs
-`test_fw_ws2812` under Icarus with the others.
+`test_fw_ws2812` under Icarus with the others. (As of 2026-11-11 the `rtl`
+job of `tempo-ci` runs all 15 firmware modules under Verilator, in nine
+matrix jobs, `rtl (sent-dmx512)` among them, and `tempo-slow` runs 18 modules
+under Icarus: `test_system`, `test_firmware`, the 14 `test_fw_*`,
+`test_rp2040_host_rtl` and `test_errata_v015`.)
 
 ### Variables
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SIM` | `icarus` | cocotb simulator backend. `verilator` (RTL only, Verilator >= 5.036) runs the same tests about 6x faster in simulation; see "Simulators" below |
-| `GATES` | unset | `yes` selects the gate-level flow: the PDK's `sg13cmos5l_io`/`sg13cmos5l_udp` models, `test/models/gl/sg13cmos5l_stdcell_gl.v` (the PDK's stdcell models with a 50 ps clock-to-Q on every flop, see below) plus `test/gate_level_netlist.v` (the flow's `final/nl/*.nl.v`, copied in by hand or by the GDS action), with `-DGL_TEST -DFUNCTIONAL -DUSE_POWER_PINS -DSIM -DUNIT_DELAY=#1` (the IHP models ignore `UNIT_DELAY`). Exports `TEMPO_GL_NETLIST` so the tests' `boot()` X-initialises the flops (`tempo_tb/gl_init.py`) |
+| `GATES` | unset | `yes` selects the gate-level flow: the PDK's `sg13cmos5l_io`/`sg13cmos5l_udp` models, `test/models/gl/sg13cmos5l_stdcell_gl.v` (the PDK's stdcell models with a 50 ps clock-to-Q on every flop, see below) plus `test/gate_level_netlist.v` (the flow's `final/nl/*.nl.v`, copied in by hand; in the `gds` workflow the `gl_test` job copies it from the `tt_submission` artifact, which the custom GDS action packages from the netlist kept in `gds/`, see "Gate-level simulation: what to know"), with `-DGL_TEST -DFUNCTIONAL -DUSE_POWER_PINS -DSIM -DUNIT_DELAY=#1` (the IHP models ignore `UNIT_DELAY`). Exports `TEMPO_GL_NETLIST` so the tests' `boot()` X-initialises the flops (`tempo_tb/gl_init.py`) |
 | `GL_ZERO_DELAY` | unset | `1` uses the unmodified PDK stdcell models (zero delay) instead of `test/models/gl/` |
 | `MEM` | unset | `ihp` (RTL sim only, i.e. not combined with `GATES=yes`) substitutes `test/models/RM_IHPSG13_1P_{core_behavioral,1024x32_c2}_bm_bist.v` for `tempo_mem`'s generic `reg [31:0] mem[]` array, with `-DTEMPO_MEM_IHP -DFUNCTIONAL` |
 | `PDK_ROOT` | unset | required only for `GATES=yes`; the IHP PDK install root |
@@ -248,6 +253,17 @@ their 1518-byte frames there by design) and `test_fw_ws2812` 9 of 10 (the
 TIME-wrap test is Icarus RTL only); `test_rp2040_host_rtl` was not run at gate
 level.
 
+In the `gds` workflow (since `02c49ed`, 2026-11-11) the `gl_test` job takes its
+netlist from `gds/`, the netlist of the `v0.3-signoff` tag run, not from a
+hardening step of its own: the `gds` job unpacks `gds/` (`gds/unpack.sh`, which
+checks `gds/SHA256SUMS`), the custom GDS action packages it into the
+`tt_submission` artifact, and `gl_test` copies
+`tt_submission/tt_um_elementalcollision_tempo.v` to `test/gate_level_netlist.v`
+and runs `GATES=yes make` (the default `test_system`, 6 tests; 6 of 6 in run
+42949214523). See `gds/README.md`. Locally, `gds/unpack.sh` puts the same
+netlist at `runs/wokwi/final/nl/tt_um_elementalcollision_tempo.nl.v`, and the
+system tests on it passed 6/6 on 2026-11-11.
+
 ## Running the unit tests (L1)
 
 ```bash
@@ -256,8 +272,11 @@ make -C test/unit/<module>        # one module
 ```
 
 `make unit` runs every `test/unit/<module>/` that has a Makefile: `core`,
-`crc`, `fifo`, `host`, `ser`, `sys` and `tio` (168 `@cocotb.test` functions up
-to 9697a2f, 2026-10-20). Each Makefile includes cocotb's `Makefile.sim` with its
+`crc`, `fifo`, `host`, `ser`, `sys`, `tio` and `top` (184 `@cocotb.test` functions at
+721cb9d, 2026-11-11: core 23, crc 12, fifo 8, host 33, ser 31, sys 19, tio 56,
+top 2; 168 up to 9697a2f, 2026-10-20). `top` (`test/unit/top/`, 2026-11-11) tests
+the reset synchronizer in the Tiny Tapeout wrapper through its internal `rst`
+net, so it runs on RTL only, not on the gate-level netlist. Each Makefile includes cocotb's `Makefile.sim` with its
 own toplevel and test modules (`TOPLEVEL`/`MODULE`; `core` uses
 `COCOTB_TEST_MODULES`) for one RTL module or a small testbench around it
 (`tb_core`, `tb_host`, `tb_ser`), per docs/spec/VERIFICATION.md L1.
@@ -404,7 +423,7 @@ their totals add up to the collection count. The exit status is non-zero if any
 job failed or the totals differ.
 
 Measured on 2026-10-26 (`docs/data/dagger-slow-2026-10-26/report.md`): the
-whole workflow at `9697a2f`, 24 shards and the 15 modules at once on an Apple
+whole workflow at `9697a2f` (the Icarus matrix has 18 modules since 2026-11-11), 24 shards and the 15 modules at once on an Apple
 M5 Max whose OrbStack VM gives the engine 18 CPUs, passed in 58 min 10 s. The
 peer-model shards gave 3219 passed, 98 strict xfails and 4 skips by design,
 3321 in all, the collection count; the 15 modules passed with 128 testcases.
@@ -465,7 +484,7 @@ test/
                         (8 tests, about 5 minutes under Icarus; TEMPO_RP2040_HOST=<path> tests another copy)
     enc_min.py           small local TEMPO instruction encoder (ISA.md)
     expect/             golden waveform files for ascii_wave.expect()
-  unit/<module>/        L1 per-module cocotb tests: core, crc, fifo, host, ser, sys, tio
+  unit/<module>/        L1 per-module cocotb tests: core, crc, fifo, host, ser, sys, tio, top
   cosim/                L2 ISS-vs-RTL co-simulation: gen.py, common.py, test_cosim.py, triage tools
 ```
 
