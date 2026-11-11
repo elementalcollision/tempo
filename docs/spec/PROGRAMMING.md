@@ -144,9 +144,15 @@ protocol-aware trigger or a logic analyser without any new hardware.
   slot, or on the other thread; only the decision must be reached before
   the scheduled time (a UART byte is decided ~200 cycles before its stop bit
   ends, so offsets from 0 up are on time; `RDSTATC` bit 2 tells the host if
-  one was not). Pad to pad, the pulse edge lands a fixed 2 cycles after
-  *timestamp + offset* (the input synchroniser; the timed write itself takes
-  effect at the end of its cycle), measured in `test_fw_trigger`.
+  one was not). Pad to pad, the pulse edge lands a fixed `K + 3` clock
+  edges after the input edge, K being what is added to the timestamp (the
+  frame constant plus `offset`), counted from the cycle in which the input pad
+  changes to the cycle in which the output pad changes: the timestamp is 2
+  cycles after the input edge (the input synchroniser) and a timed write shows
+  on the pad from the cycle after its time (ISA.md 4.5). `test_fw_trigger`
+  measures it in the test bench's pin-model labels, where an input edge is
+  labelled one cycle later than the cycle it is applied in, and so reads
+  `K + 2`.
 * **Capturing both edges of a pin with exact timestamps** (`la.s`): the
   watcher latches one condition at a time, so after an event re-arm it for
   the *opposite level* (`W_LOW` after a rising edge) before doing anything
@@ -161,8 +167,13 @@ protocol-aware trigger or a logic analyser without any new hardware.
   head written by the thread and a tail written by the host (`WRITE_MEM`);
   the thread drops and counts when the ring is full. The host reads while
   the capture runs; its memory port costs the threads at most one slot per
-  16 cycles and never touches a timestamp, since events are latched by the
-  watcher regardless of what the thread is doing.
+  16 cycles and never touches a timestamp, since the watcher latches an event
+  whatever the thread is doing. It latches one at a time: a second edge that
+  arrives while the first is still pending is lost and sets `overrun`
+  (ISA.md 4.6). Measured on the ISS (2 to 12 cycles apart) and the RTL (2 to 5),
+  `WATCH` once and two `WAITE` catch two rising edges 3 or more cycles apart
+  (2 for one slot phase), and two `WAITP`, each re-arming the watcher, catch
+  them 5 or more cycles apart (4 for one slot phase).
 
 ## 10. Stretch-protocol patterns
 

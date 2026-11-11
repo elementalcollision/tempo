@@ -88,7 +88,12 @@ A 24-bit vector `PINS[23:0]`:
   time equal to `TIME` in that cycle is late and a time one cycle after it is
   not. With `T` the push cycle, a late timed output fires in `T+1` and the
   pad shows it from `T+2`, as it does for a time equal to `T+1`; a late `INT`
-  is captured in `T+1`.
+  is captured in `T+1`. The one exception is a time exactly 2^31 − 1 cycles
+  behind `T`: `LATE` is set, but in `T+1` the time is 2^31 behind, which the
+  comparison reads as ahead, so the timed output is not fired in `T+1` and
+  stays queued until `TIME` reaches the time again, 2^31 + 1 cycles after `T`,
+  and an `INT` is not captured in `T+1` either. Times up to 2^31 − 2 cycles
+  behind `T` behave as stated above.
 * `LATE` is judged once, in the push or arming cycle. An entry whose time is
   still ahead when it is pushed, and which then waits in the FIFO behind an
   earlier head until its time has passed, fires in the cycle after that head
@@ -207,9 +212,9 @@ when it fits).
 | 0x34 | `INP rd` | R | rd = PINS[23:0] (immediate sample) |
 | 0x35 | `INT rd, rs` | R | rd = PINS sampled at TIME == rs (blocking, ≥2 slots) |
 | 0x36 | `OUTP rs, mask16` / `OUTPB rs, mask16` (f=1) | P | POUT = (POUT & ~mask) \| (rs[15:0] & mask), immediate; `OUTPB`: value = {16{rs[0]}} (bit 0 broadcast to all masked pins) |
-| 0x37 | `OUTT rs, rt, mask16` / `OUTTB rs, rt, mask16` (f=1) | P | same, applied at TIME == rt (timed; blocks while the thread's 2 timed-output slots are full); `OUTTB`: value = {16{rs[0]}} |
-| 0x38 | `SETP mask16` / `SETPT rt, mask16` (f=1) | P | POUT \|= mask, immediate / at TIME == rt |
-| 0x39 | `CLRP mask16` / `CLRPT rt, mask16` (f=1) | P | POUT &= ~mask, immediate / at TIME == rt |
+| 0x37 | `OUTT rs, rt, mask16` / `OUTTB rs, rt, mask16` (f=1) | P | same, fires at TIME == rt and the pad shows it from rt + 1 (timed, 4.5; blocks while the thread's 2 timed-output slots are full); `OUTTB`: value = {16{rs[0]}} |
+| 0x38 | `SETP mask16` / `SETPT rt, mask16` (f=1) | P | POUT \|= mask, immediate / fires at TIME == rt (pad from rt + 1) |
+| 0x39 | `CLRP mask16` / `CLRPT rt, mask16` (f=1) | P | POUT &= ~mask, immediate / fires at TIME == rt (pad from rt + 1) |
 | 0x3A | `PINCFG rs` | R | {OD[7:0], DIR[7:0]} = rs[15:0] |
 | 0x3B | `RDTIME rd` | R | rd = TIME |
 | 0x3C | `WAITT rs, simm16` | I | block until TIME has reached rs + simm16 |
@@ -264,8 +269,8 @@ shared; both threads and the host see a single coherent copy (one port,
 sequentially consistent, one access per cycle).
 
 ### 4.4 Immediate pin operations
-`OUTP`, `SETP`, `CLRP` update `POUT` at the end of the execute cycle; the
-pad changes at the next clock edge. `PINCFG` likewise. Bits 8 and 9 of any
+`OUTP`, `SETP`, `CLRP` update `POUT` at the end of the execute cycle `e`, so the
+pad shows the new value from `e+1`. `PINCFG` likewise. Bits 8 and 9 of any
 mask are ignored (host-owned pins).
 
 ### 4.5 Timed pin operations (the contract)
@@ -277,7 +282,7 @@ cycle `c` in which `signed(TIME − t) >= 0`; in that cycle
 i.e. the pad shows the new value from the clock edge that ends cycle `c`
 (when `TIME` becomes `t+1`). If `TIME` had already reached `t` when the entry
 was appended (1.5: `t` equal to `TIME` in the append cycle included), it fires
-in the append cycle's successor and sets `LATE`.
+in the append cycle's successor and sets `LATE` (1.5 gives the one exception).
 
 Entries fire strictly in FIFO order per thread; an entry whose time is
 earlier than the head's waits for the head. If both threads' heads fire in
@@ -289,7 +294,10 @@ write.
 the end of the first cycle `c ≥` (arming cycle + 1) in which `TIME` has
 reached `t` (`t` already reached in the arming cycle ⇒ late ⇒ `LATE`). The
 instruction completes in the next execute cycle after capture; `rd` receives
-the 24-bit `PINS` value that was current in cycle `c`. Cost ≥ 2 slots.
+the 24-bit `PINS` value that was current in cycle `c`. Cost ≥ 2 slots: exactly
+2 when `t` is at most one cycle after the arming cycle, otherwise it completes
+in `c+1` or `c+2`, whichever is an execute cycle of the thread (the arming
+cycle plus an even number).
 
 ### 4.6 Watcher (edge/level capture with timestamp)
 Each thread has one watcher: `{en, pin[4:0], cond[1:0]}` with state
@@ -305,8 +313,9 @@ in one slot. `WAITE rd, rs` completes when `pending` is set (rd = `evt_time`,
 `rs` (rd = `TIME`, `TO = 1`). Events take priority over timeouts. `WAITP` is
 `WATCH` + `WAITE` + disable, in one instruction; it re-arms on its first
 attempt only. Level conditions re-trigger every cycle the level holds
-(useful as "wait for pin high with timeout"); edge conditions are never
-missed while the watcher is enabled (they are latched), which is why
+(useful as "wait for pin high with timeout"); edge conditions are not
+missed while the watcher is enabled (they are latched, one at a time: an edge
+that arrives while one is pending sets `overrun` and is lost), which is why
 `WATCH` is separate from `WAITE`.
 
 Cycle-level rules (what the RTL does, and what the ISS models):
@@ -366,6 +375,12 @@ Period (`SPER`): 24.8 fixed-point cycles per bit; must be ≥ 2.0 for TX,
 ≥ 2.0 for RX (≥ 4.0 for Manchester). Timeline: after `SSTART u, t0`, bit
 boundary `k` is at `T_k = t0 + floor(k * period)` (fraction accumulated).
 Mid-bit for Manchester is `T_k + floor(period/2)`.
+The floor is not enforced, and no value is clamped or flagged: `SPER` is used
+as written. A transmitter at 1.0, 1.5 or 1.8984 follows the `T_k` rule, a bit
+per boundary and back to back; a period below 1.0 (0.5 measured) gives the
+waveform of 1.0, since at most one boundary is processed per cycle; a receiver
+whose timeline starts 3 cycles after a pad-pin sender's reads the word at those
+periods. Periods below 2.0 stay outside the contract.
 
 Transmit (timeline): at `T_k` the output takes bit `k` (NRZ), toggles if bit
 `k` is 0 (NRZI), or takes `~bit` with `bit` at mid-bit (Manchester). When no
@@ -544,7 +559,7 @@ poly 0, value 0, refin 0.
         rdtime  r3
         addi    r3, r3, 600          ; idle high for > 1 bit before the first start bit
         li      r5, 10               ; 10 bits
-loop:   outt    r4, r3, 0x0400       ; pin 10 <- bit 10 of r4 at TIME == r3
+loop:   outt    r4, r3, 0x0400       ; pin 10 <- bit 10 of r4: fires at TIME == r3, pad from r3 + 1
         srli    r4, r4, 1
         add     r3, r3, r2           ; next edge time
         djnz    r5, loop
@@ -555,7 +570,7 @@ shift register must be aligned to the pin (`slli r4, r4, 11` above); the
 broadcast forms `OUTPB`/`OUTTB` (f = 1) instead copy bit 0 of `rs` to every
 masked pin, so the same loop works unshifted and can drive several pins with
 one bit.
-Each `OUTT` lands on the exact cycle in `r3`; the loop's 4 instructions
+Each `OUTT` fires in the exact cycle in `r3` (the pad shows it from the next cycle, 4.5); the loop's 4 instructions
 (8 clocks) are far shorter than any bit period, so the timed-output FIFO
 never fills. The same byte with the serializer is one `SOUT`.
 

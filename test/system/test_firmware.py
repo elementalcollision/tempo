@@ -307,10 +307,14 @@ async def test_fw_trigger(dut):
         t_rise, stat = await _pop_n(host, 2)
         assert stat & 4 == 0, f"trial {i}: LATE"
         reported.add(rise - t_rise)
-    # one constant, and the constant itself: the 2-cycle input synchroniser (the timed
-    # write takes effect at the end of its cycle). A uniformly late timed write would
-    # keep the widths and the constancy and only show up here (mutation campaign,
-    # tio_reached_late).
+    # one constant, and the constant itself. `placement` is in PinBus labels, in which an
+    # input edge is labelled one cycle after the cycle it was applied in (PinBus drives the
+    # pad after the cycle's sample; the chip sees it at the next edge), so the true pad-to-pad
+    # delay, from the cycle the input pad changes to the cycle the output pad changes, is
+    # FRAME + OFFSET + 3: 2 for the input synchroniser (the watcher stamps the edge 2 cycles
+    # after the pad) and 1 because a timed write shows on the pad from the cycle after its
+    # stamp (ISA.md 4.5). A uniformly late timed write would keep the widths and the
+    # constancy and only show up here (mutation campaign, tio_reached_late).
     assert placement == {2}, placement
     assert len(reported) == 1, reported             # the reported TIME matches the pad
     dut._log.info(f"trigger: pad-to-pad placement = FRAME + OFFSET + 2 cycles; "

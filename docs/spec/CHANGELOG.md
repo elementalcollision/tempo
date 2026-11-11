@@ -77,6 +77,43 @@ its reviews (VERIFICATION.md section 8, entries 15-26) and now written down;
   a transmitter on pin 10 is invisible to a watcher (times out), to `INT` and to
   a receiver on pin 10 (reads 0); on pin 2 the pad changes one cycle after the
   event and the watcher stamps it at event + 3 (`test/unit/tio/test_serpins.py`).
+* §1.5, §4.5: one corner of "late". A time exactly 2^31 - 1 cycles behind the
+  push cycle `T` sets `LATE` but is not fired in `T+1`: `LATE` is judged in `T`
+  with `reached(time_q, t)`, the entry is fired with the same `reached()`
+  (`tempo_tio.v`: `toq_late_set`, `toq_fire`), and in `T+1` the time is exactly
+  2^31 behind, a negative signed difference. The entry stays queued until
+  `TIME` comes round to it, 2^31 + 1 cycles after `T` (an `INT` armed with such a
+  time is not captured in `T+1` either; 2^31 - 2 behind and nearer behave as
+  before). The text said every late write fires in `T+1`. Measured on the RTL
+  with `TIME` forced near the stamp (`test/unit/tio/test_late.py`) and, with the
+  same values, on the RTL and the ISS (case `far`).
+* §4.4, §4.5, the opcode table and the §5 example: the pad shows a timed write
+  from the cycle after it fires, and an immediate write from the cycle after its
+  execute cycle (case `imm`, RTL and ISS). "Applied at `TIME == rt`" in the
+  table and the example, and "the pad changes at the next clock edge" in 4.4,
+  could be read the other way; they now say so.
+* §4.5: `INT` costs exactly 2 slots only when its time is at most one cycle after
+  the arming cycle; otherwise it completes in the first execute cycle after the
+  capture (capture + 1 or + 2). The rule was already in the text; the cost line
+  now states it. Pinned by the `int` case.
+* §4.6, `PROGRAMMING.md` §9: a watcher holds one pending event, so a second edge
+  while one is pending is lost (`overrun`), and an edge between a `WAITP` and its
+  re-arm is not seen. Measured on the RTL and the ISS (cases `two_*`): `WATCH` +
+  two `WAITE` catch both edges from 3 cycles apart (2 for one slot phase), two
+  `WAITP` from 5 (4 for one slot phase). The text said edges are never missed.
+* §4.7: the period floor of 2.0 is not enforced. A transmitter at 1.0, 1.5 and
+  1.8984 follows the `T_k` rule, a period of 0.5 gives the waveform of 1.0 (one
+  boundary per cycle at most), and an aligned receiver reads the word at those
+  periods; the RTL and the ISS agree on every case (cases `tx_*`, `rx_*`;
+  `test/unit/ser/test_below_floor.py`). Not an ISS-vs-RTL finding.
+* `PROGRAMMING.md` §9 and `test/system/test_firmware.py` (comment only): the
+  trigger example's pad-to-pad delay is `K + 3` clock edges for a write
+  scheduled `K` cycles after the watcher's timestamp (2 for the synchroniser, 1
+  for the pad moment of a timed write), counted from the cycle in which the
+  input pad changes to the one in which the output pad changes; the test
+  asserts `K + 2` because the test bench's `PinBus` labels an input edge one
+  cycle after the cycle it is applied in (case `pad_*`, which applies the edge by
+  `TIME` on both sides, gives `K + 3`).
 * The title line of `ISA.md` read "v0.1 (frozen 2026-09-15)" while this file
   went on to v0.1.4; it now reads "v0.1.5 (instruction set frozen 2026-09-15;
   text clarified to 2026-11-11, hardware unchanged)".
