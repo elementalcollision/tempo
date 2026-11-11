@@ -77,10 +77,15 @@ Rules implemented (R1..R10; test_sent_model.py pins each):
        and it is reported only inside a truncated message (a capture that ends in the low part of the next sync pulse is not a fault)
   R10  violations are recorded in time order (stable by cycle), never raised; decode() raises ValueError only for API misuse
        (arguments), never for a waveform; after a message with a violation the receiver hunts silently for the next calibration pulse
+
+Receive-direction input (added 2026-11-12, for the firmware that is the receiver, fw/examples/sent_rx.s): stream_edges() builds
+the edges of a stream whose tick differs from message to message and Drive turns an edge list into the pin level at any cycle.
+They only generate waveforms; the judgement of what a receiver should have reported stays with decode().
 """
 
 from __future__ import annotations
 
+import bisect
 import math
 from dataclasses import dataclass, field
 from typing import Iterable, Optional
@@ -89,7 +94,7 @@ __all__ = [
     "CLK_HZ", "SYNC_TICKS", "NIBBLE_BASE", "NIBBLE_MAX_VALUE", "DATA_NIBBLES_MAX", "LOW_MIN_TICKS", "PAUSE_MIN_TICKS",
     "PAUSE_MAX_TICKS", "TICK_MIN_S", "TICK_MAX_S", "CLOCK_TOL", "CAL_SUCC_TOL", "POLY", "SEED", "FRACTION_TOL",
     "LOW_QUANT_CYCLES", "METHODS", "KINDS",
-    "crc4", "message_ticks", "ideal_edges", "Message", "Violation", "Result", "decode", "stats",
+    "crc4", "message_ticks", "ideal_edges", "stream_edges", "Drive", "Message", "Violation", "Result", "decode", "stats",
 ]
 
 CLK_HZ = 50_000_000
@@ -200,6 +205,50 @@ def ideal_edges(pulses, *, tick: float, t0: int = 0, low_ticks: float = LOW_MIN_
         edges.append((_round_half_up(t0 + tick * before), 0))
         edges.append((_round_half_up(t0 + tick * (before + low_ticks)), 1))
     return edges
+
+
+def stream_edges(items, *, t0: float = 0, low_ticks: float = LOW_MIN_TICKS, final_fall: bool = True) -> list[tuple[int, int]]:
+    """Edges [(cycle, level)] of a stream sent by a transmitter whose clock may differ from message to message (a sensor
+    whose tick is anywhere in its tolerance, the receive direction's test input).  items = [(pulses, tick), ...]: each entry
+    is the flat pulse list (ticks) of one or more messages and the tick in force (cycles per tick, a float) for it; a message
+    starts at the exact time the previous one ended (no gap), and a pulse's fall and rise are round_half_up of their exact
+    times as in ideal_edges, so with one tick throughout the result is ideal_edges' (self-test).  ValueError on no items, a
+    bad tick, or a pulse not longer than its low."""
+    items = [(list(p), t) for p, t in items]
+    if not items:
+        raise ValueError("stream_edges needs at least one (pulses, tick) item")
+    edges: list[tuple[int, int]] = []
+    now = float(t0)
+    for pulses, tick in items:
+        if not tick > 0:
+            raise ValueError(f"tick must be positive, got {tick!r}")
+        part = ideal_edges(pulses, tick=tick, t0=now, low_ticks=low_ticks, final_fall=False)
+        edges.extend(part)
+        now += tick * sum(pulses)
+    if final_fall and edges:
+        edges.append((_round_half_up(now), 0))
+        edges.append((_round_half_up(now + items[-1][1] * low_ticks), 1))
+    return edges
+
+
+class Drive:
+    """The level of the data pin at every clock cycle, from an edge list [(cycle, level), ...] (the same reading as decode():
+    an edge at cycle c is the level from cycle c on; the line is high before the first edge; of several edges at one cycle
+    the last wins).  level(c) for any integer c, in O(log n)."""
+
+    def __init__(self, edges):
+        merged: list[list] = []
+        for cycle, level in sorted(((c, 1 if lv else 0) for c, lv in edges), key=lambda e: e[0]):
+            if merged and merged[-1][0] == cycle:
+                merged[-1][1] = level
+            else:
+                merged.append([cycle, level])
+        self._t = [c for c, _ in merged]
+        self._v = [lv for _, lv in merged]
+
+    def level(self, cycle) -> int:
+        k = bisect.bisect_right(self._t, cycle) - 1
+        return 1 if k < 0 else self._v[k]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
