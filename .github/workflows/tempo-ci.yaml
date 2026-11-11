@@ -8,6 +8,11 @@ name: tempo-ci
 #                 tests, system tests (Icarus)
 #   verilator     builds (or restores from cache) the Verilator the RTL jobs use
 #   rtl           the firmware suites under Verilator, against their peer models
+#   formal        the SymbiYosys and Yosys jobs that take seconds
+#                 (formal/run_fast.sh): the unbounded proofs of the arbiter,
+#                 FIFO, timed output, watcher, fixed cost and isolation, the
+#                 ISA checks to depth 30, the equivalence checks, and the
+#                 planted-bug scripts of the ISA checks and the FIFO proof
 #   parity        test_firmware under both Icarus and Verilator, recorded
 #                 (test/tb.v REC=yes) and compared edge by edge, so a
 #                 simulator difference cannot hide behind Verilator's speed
@@ -169,6 +174,8 @@ jobs:
             modules: test_fw_lin
           - name: ws2812
             modules: test_fw_ws2812
+          - name: sent-dmx512
+            modules: test_fw_sent test_fw_dmx512
     name: rtl (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v6
@@ -219,6 +226,23 @@ jobs:
           path: |
             test/**/results*.xml
             waves/*.fst
+
+  formal:
+    needs: dedup
+    if: needs.dedup.outputs.tested != 'true'
+    runs-on: ubuntu-24.04
+    # About a minute of proofs on a laptop; past 30 minutes a solver is hung.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: OSS CAD Suite (sby, yosys, solvers)
+        # the release the proofs were last re-run with locally
+        uses: YosysHQ/setup-oss-cad-suite@v4
+        with:
+          version: '2026-09-15'
+          github-token: ${{ github.token }}
+      - name: Fast formal jobs
+        run: formal/run_fast.sh
 
   parity:
     needs: [dedup, verilator]
