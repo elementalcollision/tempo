@@ -805,7 +805,7 @@ def _problems(fn):
     def run(words):
         try:
             return fn(words)
-        except Exception as e:              # noqa: BLE001
+        except (AssertionError, TimeoutError) as e:     # a failed assertion or the rig's own timeout; anything else propagates
             return [f"{type(e).__name__}: {str(e)[:160]}"]
     return run
 

@@ -465,7 +465,7 @@ def _problems(check, words):
     """The problems of a check on (mutated) firmware; a check that raises counts as a problem (the mutant broke an invariant)."""
     try:
         return check(words)
-    except Exception as e:      # noqa: BLE001
+    except (AssertionError, TimeoutError) as e:     # a failed assertion or the rig's own timeout; anything else propagates
         return [f"check raised {e!r}"]
 
 
