@@ -1,7 +1,10 @@
 # TEMPO firmware
 
 Assembly programs for the TEMPO protocol emulator. Build with
-`python -m tools.tempo.asm fw/examples/<name>.s -o build/<name>.bin`.
+`mkdir -p build && python -m tools.tempo.asm fw/examples/<name>.s -o build/<name>.bin`
+(`mkdir -p build` first: the assembler writes the file with `Path.write_bytes` and
+does not create the output directory, so `-o` into a directory that does not exist
+fails with `FileNotFoundError`).
 
 Conventions (see `fw/lib/tempo.inc`):
 * Pin-space indices: 0..7 = uio[7:0], 10..15 = uo_out[7:2], 19..23 = ui_in[7:3].
