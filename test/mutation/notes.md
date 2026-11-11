@@ -23,11 +23,24 @@ every simulation suite passed with the bug in place.
   `test_ctrl_readback_bit_positions` (`test/unit/host`) were added and kill
   them. The matrix above shows the state after these additions; before them
   the "any suite" rate was 88%.
-* **Accepted survivor.** `top_rst_unsynced` bypasses the reset synchronizer in
-  the Tiny Tapeout wrapper. RTL simulation cannot see it: the only difference
-  is that the internal reset releases with `rst_n` instead of two clocks
-  later, which is a timing property (reset recovery) covered by STA and the
-  gate-level flow, not by function.
+* **A survivor that was dismissed, not tested; now closed (2026-11-11).**
+  `top_rst_unsynced` bypasses the reset synchronizer in the Tiny Tapeout
+  wrapper (`rst = ~rst_n` instead of `rst_sync[1] | ~rst_n`). Until
+  2026-11-11 this page called it an accepted survivor that RTL simulation
+  cannot see, "a timing property (reset recovery) covered by STA and the
+  gate-level flow". That was wrong and had never been run: the internal
+  reset releasing with `rst_n` instead of two rising clock edges later is a
+  cycle-exact functional difference, visible to any test that releases
+  `rst_n` and looks at the internal reset on the next two edges. (Reset
+  recovery timing is a separate property that STA does check; it is not what
+  distinguishes the mutant.) `test/unit/top/test_top_reset.py` now asserts
+  that `rst` stays high through two clock edges after `rst_n` rises, falling
+  only after the second, and that `rst_n` low raises `rst` with no clock
+  edge; it kills the mutant (`unit`: 1 of 2 tests fail), and the "any suite"
+  rate is 45 of 45. The system, firmware, protocols and co-simulation suites
+  still survive it, as they always did: the reset is held for many cycles
+  before they start. The `top` unit test reads the wrapper's internal `rst`
+  net, so it runs on RTL only, not on the gate-level netlist.
 * **A spec gap in the arbiter proof.** `arb_steal_early` (host steals after 1
   cycle instead of 16) satisfied the arbiter properties, which only bounded
   the host's wait from above; `arb_rvalid_on_write` (read-valid pulsing on
@@ -90,8 +103,9 @@ harness error; a survivor runs all twelve modules, 3,536 to 4,230 s).
   and `tio_overrun_on_level` (flags no protocol program reads); host activity
   during a run (`fifo_pop_empty`, `arb_steal_never`, `arb_steal_early`,
   `arb_rvalid_on_write`, `sys_irq_no_c2h`, `host_pc1_default`,
-  `host_ctrl_swap`); and the reset-synchronizer bypass `top_rst_unsynced`.
-  The "any suite" rate is unchanged at 98% (44 of 45): the protocol suites
+  `host_ctrl_swap`); and the reset-synchronizer bypass `top_rst_unsynced`
+  (since 2026-11-11 killed by the new `top` unit test, see Findings).
+  The "any suite" rate was unchanged at 98% (44 of 45) by this run: the protocol suites
   add a second, independent detection, not a new one.
 
 ## The watcher proof in the formal column (2026-10-20)

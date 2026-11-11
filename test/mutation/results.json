@@ -947,7 +947,7 @@
  {
   "name": "top_rst_unsynced",
   "results": {
-   "unit": "skipped",
+   "unit": "killed",
    "system": "survived",
    "firmware": "survived",
    "cosim": "survived",
@@ -955,7 +955,7 @@
    "protocols": "survived"
   },
   "detail": {
-   "unit": "(from the campaign log)",
+   "unit": "1/2 failed (3s)",
    "system": "(from the campaign log)",
    "firmware": "(from the campaign log)",
    "cosim": "(from the campaign log)",
@@ -963,6 +963,6 @@
    "protocols": "all 12 modules pass; ws2812 70s, eth 31s, jtag_swd 20s, ps2 125s, can 54s, usb 141s, onewire 789s, i2c 62s, spi 71s, uart 229s, bridge 846s, lin 1096s (3536s)"
   },
   "equivalent": false,
-  "seconds": 3679.2949109077454
+  "seconds": 3682.4008848667145
  }
 ]

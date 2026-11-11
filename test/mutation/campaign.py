@@ -182,7 +182,7 @@ CATALOGUE: list[Mutant] = [
            "if (be[1]) mem[addr][15:8]  <= wdata[15:8];", "if (be[1]) mem[addr][15:8]  <= wdata[7:0];", "core", None),
     Mutant("top_rst_unsynced", "tt_um_elementalcollision_tempo.v", "reset synchronizer bypassed",
            "wire rst = rst_sync[1] | ~rst_n;   // assert immediately, release synchronously",
-           "wire rst = ~rst_n;   // assert immediately, release synchronously", None, None),
+           "wire rst = ~rst_n;   // assert immediately, release synchronously", "top", None),
 ]
 
 SUITES = ("unit", "system", "firmware", "protocols", "cosim", "formal")
