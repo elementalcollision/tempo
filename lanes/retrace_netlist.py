@@ -154,7 +154,7 @@ TOP_SUPPLY_PORTS = ("VGND", "VPWR")
 DEFAULT_RETRACE_ROOT = os.environ.get("RETRACE_ROOT", os.path.expanduser("~/Jane_Street_Reverse_ASIC"))
 # the TEMPO checkout RETRACE's own tools.tempo.lvs reads its default paths from
 # (read-only: the macro LEF); never written here
-TEMPO_ROOT = os.environ.get("TEMPO_ROOT", os.path.expanduser("~/Claude_Primary/Jane_Street_ASIC"))
+TEMPO_ROOT = os.environ.get("TEMPO_ROOT", str(ROOT))
 
 _BUS_BIT = re.compile(r"^(.*)\[(\d+)\]$")
 

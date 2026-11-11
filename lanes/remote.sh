@@ -22,7 +22,7 @@
 #   lanes/remote.sh log NAME                    # the run's log so far
 #   lanes/remote.sh fetch NAME                  # ~/lanes/NAME.json and the fail_seed files -> lanes/build/remote/NAME/
 set -euo pipefail
-HOST=${REMOTE_HOST:-davidgraham@100.127.197.66}
+HOST=${REMOTE_HOST:?set REMOTE_HOST to user@host of the build host (see scripts/local.env.example)}
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=15 $HOST"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 cmd=${1:-}; shift || true

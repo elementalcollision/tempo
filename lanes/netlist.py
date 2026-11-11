@@ -73,7 +73,7 @@ __all__ = ["OPS", "Program", "compile_json", "load_program", "synth_generic", "r
 TOP = "tt_um_elementalcollision_tempo"
 MACRO = "RM_IHPSG13_1P_1024x32_c2_bm_bist"
 MACRO_OUT = ("A_DOUT",)
-LIB = os.path.join(os.environ.get("PDK_ROOT", "/Users/dave/ttsetup/pdk"),
+LIB = os.path.join(os.environ.get("PDK_ROOT", os.path.expanduser("~/ttsetup/pdk")),
                    "ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib")
 BUILD = ROOT / "lanes" / "build"
 RTL_SOURCES = ["tt_um_elementalcollision_tempo.v", "tempo_top.v", "tempo_core.v", "tempo_alu.v", "tempo_arb.v",

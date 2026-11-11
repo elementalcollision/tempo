@@ -52,7 +52,8 @@ from pathlib import Path
 
 from .paths import ROOT
 
-MINI = os.environ.get("REMOTE_HOST", "davidgraham@100.127.197.66")
+# "mini" in --host is the build host named by REMOTE_HOST (user@host; scripts/local.env); there is no default
+MINI = os.environ.get("REMOTE_HOST", "")
 # the switches a remote sweep is given from this environment (lanes/remote.sh run passes the same)
 PASS_ENV = ("LANES_FASTASM", "LANES_FASTGEN", "LANES_FASTISS")
 
@@ -291,6 +292,8 @@ def main(argv=None):
             hosts.append(Local(name, int(w)))
         else:
             target = MINI if name == "mini" else name
+            if not target:
+                ap.error("--host mini: set REMOTE_HOST to user@host of the build host (scripts/local.env.example)")
             if not a.no_sync:
                 subprocess.run(["bash", str(ROOT / "lanes" / "remote.sh"), "sync"], check=True,
                                env={**os.environ, "REMOTE_HOST": target, "LANES_PROGRAMS": ""})  # built above
