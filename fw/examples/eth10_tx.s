@@ -30,9 +30,10 @@
 ; TP_IDL's start is detected by polling SSTAT (SS_TXBUSY/SS_HOLDFULL), not
 ; by waiting for a fixed TIME computed as t0 + NWORDS*32*5: SSTART's own
 ; dispatch latency (the CPU reaches the actual `sstart` instruction some
-; cycles after the `t0` value it was given, and the hardware's self-
-; correcting late-SSTART rule, ISA.md sec 1.5, then anchors bit 0 at
-; whatever TIME already is, not at the stale `t0`) means bit 0 does not
+; cycles after the `t0` value it was given, and a late SSTART, ISA.md
+; sec 1.5, starts the timeline at once: bit 0 goes out in the cycle after
+; the `sstart`, and the boundaries still behind TIME follow one per cycle
+; until the t0 grid is caught up) means bit 0 does not
 ; always fire exactly at t0, so a t0-relative guess for "the frame is done"
 ; can land before the real last bit has actually gone out -- on real
 ; hardware this was observed to land at the *same* cycle real data

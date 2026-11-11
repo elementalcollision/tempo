@@ -8,6 +8,14 @@ tools/tempo/tests/test_iss_errata_v015.py with the same expected values.
 Run: make -C test COCOTB_TEST_MODULES=test_errata_v015  (after `source scripts/env.sh`)
 Set ERRATA_PRINT=1 to print the measured values of every case as Python literals (the way
 EXPECT was filled in) instead of comparing them.
+
+Simulators: Icarus, or Verilator with VLT_PUBLIC=all. The co-simulation
+harness reads internal registers (TIME among them), which the default
+Verilator build (VLT_PUBLIC=tb) does not publish; the test then stops with
+an AttributeError before it compares anything. tempo-slow runs it under
+Icarus. The same rules are pinned per push by test/unit/tio/test_late.py,
+test/unit/tio/test_serpins.py, test/unit/ser/test_late_start.py and, on the
+ISS, tools/tempo/tests/test_iss_errata_v015.py.
 """
 import os
 import pathlib
