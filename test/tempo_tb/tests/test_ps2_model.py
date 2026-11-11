@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 
 from fake_pins import FakePinBus, run_with_clock
-from tempo_tb.models.ps2 import Ps2HostModel
+import pytest
+
+from tempo_tb.models.ps2 import SAMPLE_WINDOW, Ps2HostModel
 
 CLK, DATA = 0, 1
 US = 6                        # cycles per simulated microsecond: fast, still >> one FakePinBus tick
@@ -260,3 +262,55 @@ def test_ps2_inhibit_mid_device_frame_recorded_as_abort_not_error():
     assert host.received == []
     assert len(host.aborted) >= 1
     assert host.errors == [], host.errors
+
+
+@pytest.mark.parametrize("t_sample_us,reads_right", [
+    (3, False),         # before the 5 us edge: the host still drives the complement
+    (4.5, False),
+    (5.5, True),
+    (15, True),
+    (24.5, True),
+    (26, False),        # after the 25 us edge: the complement again
+    (35, False),
+])
+def test_ps2_strict_host_shows_a_device_sampling_outside_the_window(t_sample_us, reads_right):
+    """`data_window=SAMPLE_WINDOW` drives each data bit only 5-25 us after the CLK rise. A stub that samples at
+    `t_sample_us` reads bits 0 to 8 wrong outside that window (the stop bit is held and released at the end of the
+    window, so it is not a late-sample check)."""
+    async def main():
+        host, stub, pins = _make_pair()
+        run_task = asyncio.create_task(host.run())
+        stub_task = asyncio.create_task(stub.serve_host_frame(t_sample_us=t_sample_us))
+        try:
+            ack = await run_with_clock(pins, host.send(0xA5, data_window=SAMPLE_WINDOW), CLOCK_BUDGET)
+            await pins.run_cycles(4)
+        finally:
+            run_task.cancel()
+            stub_task.cancel()
+        return host, stub, ack
+
+    host, stub, ack = asyncio.run(main())
+    assert ack is True                                  # the clocks and the line-control bit are unaffected
+    if reads_right:
+        assert stub.rx_bytes == [0xA5] and stub.rx_ok == [True]
+    else:
+        assert stub.rx_bytes == [0xA5 ^ 0xFF] and stub.rx_ok == [False]
+    assert host.errors == [], host.errors
+
+
+def test_ps2_default_host_is_read_right_at_any_sample_point():
+    """The default host (no `data_window`) holds the bit through the whole CLK-high phase."""
+    async def main(t_sample_us):
+        host, stub, pins = _make_pair()
+        run_task = asyncio.create_task(host.run())
+        stub_task = asyncio.create_task(stub.serve_host_frame(t_sample_us=t_sample_us))
+        try:
+            await run_with_clock(pins, host.send(0xA5), CLOCK_BUDGET)
+            await pins.run_cycles(4)
+        finally:
+            run_task.cancel()
+            stub_task.cancel()
+        return stub
+
+    for t in (3, 15, 26, 35):
+        assert asyncio.run(main(t)).rx_bytes == [0xA5], t

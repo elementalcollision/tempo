@@ -29,7 +29,7 @@ import pytest
 
 from tools.tempo import asm as tasm
 from tools.tempo import iss
-from tempo_tb.models.ps2 import Ps2HostModel, Ps2ProtocolError
+from tempo_tb.models.ps2 import SAMPLE_WINDOW, Ps2HostModel, Ps2ProtocolError
 
 FW_PATH = REPO_ROOT / "fw" / "examples" / "ps2_keyboard.s"
 CLK, DATA = 0, 1
@@ -531,3 +531,121 @@ def test_iss_valid_parameter_corners(fw_words, low, high, t1, samp):
 
     _run(m, bus, scenario(), max_cycles=2_000_000)
     assert ps2.errors == [], (low, high, t1, samp, ps2.errors)
+
+
+# ---------------------------------------------------------------------------
+# The host -> device sample point (review R-33)
+#
+# The default host holds each DATA bit from 5 us after the device's CLK fall to
+# 5 us after the next fall, so a device could sample anywhere in the CLK-high
+# phase and read the right bit: P_SAMP was unobservable. `data_window` makes the
+# host drive the bit only inside IBM Figure 9's 5-25 us sample window (SAMPLE_WINDOW
+# in the model) and the complement outside it.
+#
+# What the wire can and cannot show. After each CLK rise the firmware first does
+# an INT at CHK_REL (300 cycles = 6 us) for its own contention check, and that INT
+# blocks the thread, so the sample at P_SAMP happens no earlier than CHK_REL
+# whatever P_SAMP is. A P_SAMP below CHK_REL therefore reads the right bit on
+# the wire (the sample is at ~6 us, inside the window) but arms its INT after
+# its deadline, and C_LATE counts it. At the shipped defaults the other end is
+# P_HIGH - P_T1 - 50 = 950 cycles (the ACK bit's T1 deadline), also visible
+# only through C_LATE; beyond the window (> 1250 cycles) the strict host's
+# complement is read.
+# ---------------------------------------------------------------------------
+
+SRC = FW_PATH.read_text()
+P_SAMP_LINE = "        .word   750             ; P_SAMP  RX sample after CLK rise, 15 us"
+CHK_REL_LINE = ".equ CHK_REL, 300 "
+STRICT_BYTES = (0xEE, 0xF2)                         # Echo -> EE; Read ID -> FA AB 83
+STRICT_REPLY = {0xEE: [0xEE], 0xF2: [0xFA, 0xAB, 0x83]}
+
+
+def planted_words(p_samp: int | None = None, chk_rel: int | None = None):
+    """The firmware assembled from its source with P_SAMP and/or CHK_REL replaced."""
+    text = SRC
+    if p_samp is not None:
+        assert text.count(P_SAMP_LINE) == 1
+        text = text.replace(P_SAMP_LINE, P_SAMP_LINE.replace("750 ", f"{p_samp:<4}"))
+    if chk_rel is not None:
+        assert text.count(CHK_REL_LINE) == 1
+        text = text.replace(CHK_REL_LINE, f".equ CHK_REL, {chk_rel} ")
+    assert (p_samp is None and chk_rel is None) == (text == SRC)
+    return tasm.assemble(text)
+
+
+def strict_problems(words, *, window=SAMPLE_WINDOW, corner=None):
+    """Host -> device frames from the strict host (EE and F2), on the given firmware words;
+    the reply bytes, the model's errors and the firmware's own error and LATE counters.
+    A reply that never comes (Ps2ProtocolError from `recv`) is a problem too."""
+    m, bus, ps2 = _boot(words)
+    if corner is not None:
+        for addr, value in zip((A_LOW, A_HIGH, A_T1, A_SAMP), corner):
+            m.write_word(addr, value)
+    got = {}
+
+    async def scenario():
+        assert await ps2.recv(timeout_us=5000) == 0xAA
+        for byte in STRICT_BYTES:
+            ack = await ps2.send(byte, data_window=window)
+            replies = []
+            try:
+                for _ in STRICT_REPLY[byte]:
+                    replies.append(await ps2.recv(timeout_us=2000))
+            except Ps2ProtocolError:
+                pass
+            got[byte] = (ack, replies)
+
+    _run(m, bus, scenario(), max_cycles=2_000_000)
+    problems = [f"{b:#04x}: ack {a}, replies {[hex(x) for x in r]}, expected {[hex(x) for x in STRICT_REPLY[b]]}"
+                for b, (a, r) in got.items() if not a or r != STRICT_REPLY[b]]
+    problems += ps2.errors
+    for name, addr in (("C_PAR", C_PAR), ("C_FRM", C_FRM), ("C_LATE", C_LATE)):
+        if m.read_word(addr):
+            problems.append(f"{name} = {m.read_word(addr)}")
+    return problems
+
+
+def test_iss_strict_host_accepts_the_shipped_sample_point():
+    """P_SAMP = 750 (15 us): both bytes arrive intact when DATA is valid only in 5-25 us after the rise."""
+    assert strict_problems(planted_words()) == []
+
+
+@pytest.mark.parametrize("low,high,t1,samp", [
+    (1500, 1500, 250, 350),
+    (1500, 1500, 1100, 350),
+    (2500, 2500, 1250, 1200),
+    (2000, 2000, 1000, 750),
+    (1500, 2500, 1000, 1250),
+    (2500, 1500, 1000, 400),
+])
+def test_iss_strict_host_valid_parameter_corners(low, high, t1, samp):
+    """The corners of test_iss_valid_parameter_corners, against the strict host, with no LATE and no error counted."""
+    assert strict_problems(planted_words(), corner=(low, high, t1, samp)) == []
+
+
+# (id, what is planted, words, what must show)
+PLANTED = [
+    ("P_SAMP=150", "P_SAMP 750 -> 150 (3 us, the review's experiment): sampled at ~6 us all the same, INT armed late",
+     lambda: planted_words(p_samp=150), "C_LATE"),
+    ("P_SAMP=299", "P_SAMP 750 -> 299 (just below CHK_REL)", lambda: planted_words(p_samp=299), "C_LATE"),
+    ("CHK_REL=100,P_SAMP=150", "contention check at 2 us and sample at 3 us: a real early sample, before the 5 us edge",
+     lambda: planted_words(p_samp=150, chk_rel=100), "ack True, replies"),
+    ("CHK_REL=100,P_SAMP=200", "contention check at 2 us and sample at 4 us",
+     lambda: planted_words(p_samp=200, chk_rel=100), "ack True, replies"),
+    ("P_SAMP=1300", "P_SAMP 750 -> 1300 (26 us, past the 25 us edge)", lambda: planted_words(p_samp=1300), "ack True, replies"),
+    ("P_SAMP=1750", "P_SAMP 750 -> 1750 (35 us)", lambda: planted_words(p_samp=1750), "ack True, replies"),
+]
+
+
+@pytest.mark.parametrize("pid,what,build,shows", PLANTED, ids=[p[0] for p in PLANTED])
+def test_iss_strict_host_catches_planted_sample_point(pid, what, build, shows):
+    problems = strict_problems(build())
+    assert problems, f"{pid} ({what}) was not caught"
+    assert any(shows in p for p in problems), (pid, problems)
+
+
+def test_iss_default_host_alone_does_not_see_a_wrong_sample_point():
+    """Why the strict host exists: the default host's DATA is valid through the whole CLK-high phase, so a
+    sample at 26 us reads the right bit (and so does P_SAMP = 1300 at the wire; only C_LATE moves)."""
+    problems = strict_problems(planted_words(p_samp=1300), window=None)
+    assert [p.split(" =")[0] for p in problems] == ["C_LATE"], problems       # one LATE per frame; nothing on the wire
