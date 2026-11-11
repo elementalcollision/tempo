@@ -50,6 +50,47 @@ its reviews (VERIFICATION.md section 8, entries 15-26) and now written down;
   (`iss.py` `h_sin`). No firmware in `fw/examples` relied on the old text.
   Found by the SPI-target design review.
 
+## v0.1.5 — 2026-11-11 (clarification; hardware unchanged)
+* §1.2, §1.5, §4.5: the text said `LATE` is set when "a timed op was issued
+  after its deadline" and that scheduling a time in the past is late. The RTL
+  sets it for two things only: a timed output (`OUTT`, `SETPT`, `CLRPT`) pushed,
+  and an `INT` armed, with a time that `TIME` has already reached in that cycle
+  (`tempo_tio.v`: `toq_late_set`, `int_late_set`, the only terms of `late_r`).
+  "Reached" is the 1.5 comparison, so a time equal to `TIME` in the push cycle
+  is late and one cycle later is not; both change the pad in the same cycle
+  (the push cycle + 2). `LATE` is judged in that cycle alone: an entry that
+  becomes overdue while it waits behind the head is not flagged. `WAITT` and
+  `SSTART` never set `LATE`: a `WAITT` with a time already reached completes
+  in its first attempt, and an `SSTART` whose `t0` is behind `TIME` processes
+  its bit boundaries one per cycle until the timeline catches up (a burst;
+  `tempo_ser.v`: `bnd_ev` is a `>=` compare and `t_next_q` advances one period
+  per boundary). Measured on the RTL and the ISS, which agree on every case
+  (`tools/tempo/tests/errata_v015.py`, `test/system/test_errata_v015.py`;
+  directed unit tests `test/unit/tio/test_late.py`,
+  `test/unit/ser/test_late_start.py`).
+* §1.4, §4.7: the text said a serializer's levels reach `PINS` three cycles
+  after the event. That holds on pins 0..7 while the pin is driven. On pins
+  8..15 `PINS` is `POUT` (`tempo_tio.v`: `pins_q = {ui_sync1, pout_r[15:8],
+  uio_sync1}`) while the pad carries the serializer's level
+  (`pin_drive = (pout_r & ~ser_ovr_mask) | (ser_ovr_val & ser_ovr_mask)`), so
+  `INP`, `INT`, the watcher and a receiver on such a pin do not see it. Measured:
+  a transmitter on pin 10 is invisible to a watcher (times out), to `INT` and to
+  a receiver on pin 10 (reads 0); on pin 2 the pad changes one cycle after the
+  event and the watcher stamps it at event + 3 (`test/unit/tio/test_serpins.py`).
+* The title line of `ISA.md` read "v0.1 (frozen 2026-09-15)" while this file
+  went on to v0.1.4; it now reads "v0.1.5 (instruction set frozen 2026-09-15;
+  text clarified to 2026-11-11, hardware unchanged)".
+* `tools/tempo/iss.py` already matched the RTL on all of this and did not
+  change; no new ISS-vs-RTL finding (VERIFICATION.md section 8 is unchanged).
+  No firmware in `fw/examples` relied on the old text: none tests `LATE` after
+  a `WAITT` or an `SSTART`, and none reads a serializer back on pins 8..15 (the
+  UART firmware's loopback is a wire from pin 10 to pin 19, `ui_in[3]`). The
+  `LATE` checks in `i2c_master.s`, `ps2_keyboard.s` and in the system tests that
+  assert `STATUS.late0` clear (CAN, LIN, DMX512, bridge, SWD) stay correct: they
+  report timed outputs and `INT`; a clear `LATE` says nothing about a `WAITT` or
+  an `SSTART` in those programs. Found by an external review, 2026-11-11
+  (R-13, R-14).
+
 ## Microarchitecture v0.2 — 2026-09-16 (ISA unchanged)
 Instruction-register stage in `tempo_core`: a thread's slot cycle executes
 from its IR and issues its next fetch or data access; the SRAM output is only

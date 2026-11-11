@@ -1,4 +1,4 @@
-# TEMPO ISA Reference — v0.1 (frozen 2026-09-15)
+# TEMPO ISA Reference — v0.1.5 (instruction set frozen 2026-09-15; text clarified to 2026-11-11, hardware unchanged)
 
 TEMPO is a 32-bit, load/store, barrel-threaded microcontroller core whose
 instruction set treats **time as an operand**. This document is normative for
@@ -32,7 +32,7 @@ the assembler (`tools/tempo/asm.py`), the instruction-set simulator
 | `r7` (`lr`) | 32 | general purpose; default link register for `JAL` |
 | `PC` | 10 | word address of the next instruction (memory has 1024 words) |
 | `TO` | 1 | timeout/status flag, written by blocking ops (see 4.6) |
-| `LATE` | 1 | sticky: a timed op was issued after its deadline (cleared by `RDSTAT` with f=1) |
+| `LATE` | 1 | sticky: a timed output was pushed, or an `INT` armed, with a time that `TIME` had already reached in that cycle (1.5); no other operation sets it (cleared by `RDSTAT` with f=1) |
 
 Register file contents are reset to 0 on thread reset.
 
@@ -66,6 +66,8 @@ A 24-bit vector `PINS[23:0]`:
 * Reads (`INP`, `INT`, watcher, serializers) see `PINS` where bits `[7:0]`
   and `[23:16]` are pad inputs passed through a 2-flop synchronizer (2-cycle
   latency), and bits `[15:8]` are `POUT[15:8]` (own driven value, no delay).
+  A serializer's level on an output-only pin (8..15) is therefore not in
+  `PINS`: the pad carries it, `PINS[15:8]` stays `POUT` (4.7).
   All timestamps in TEMPO are measured in this synchronized domain, so
   they are mutually consistent.
 * The `PINS` synchronizers and the edge-detect register (the previous
@@ -79,8 +81,28 @@ A 24-bit vector `PINS[23:0]`:
   in the first cycle after reset and increments by one every clock.
 * All comparisons "`TIME` has reached `t`" mean `signed(TIME - t) >= 0`,
   so schedules may be up to 2^31 cycles in the past or future (±43 s at
-  50 MHz). Scheduling a time already in the past is *late*: the action
-  happens as soon as possible and the thread's `LATE` flag is set.
+  50 MHz). A timed output (`OUTT`, `SETPT`, `CLRPT`) or an `INT` whose time
+  `TIME` has already reached in the cycle it executes (the push cycle; the
+  arming cycle for `INT`) is *late*: the action happens as soon as possible
+  and the thread's `LATE` flag is set. The test is the comparison above, so a
+  time equal to `TIME` in that cycle is late and a time one cycle after it is
+  not. With `T` the push cycle, a late timed output fires in `T+1` and the
+  pad shows it from `T+2`, as it does for a time equal to `T+1`; a late `INT`
+  is captured in `T+1`.
+* `LATE` is judged once, in the push or arming cycle. An entry whose time is
+  still ahead when it is pushed, and which then waits in the FIFO behind an
+  earlier head until its time has passed, fires in the cycle after that head
+  without setting `LATE`.
+* `WAITT` and `SSTART` never set `LATE`. A `WAITT` whose time `TIME` has
+  already reached in its first attempt (a time equal to `TIME` in that cycle
+  included) completes in that attempt; otherwise it completes in the
+  thread's first slot in which `TIME` has reached the time. An `SSTART` whose
+  `t0` `TIME` has already reached starts the timeline at once: the first bit
+  boundary is processed in the cycle after the `SSTART`, and boundaries
+  `T_k = t0 + floor(k * period)` that are behind `TIME` are processed one per
+  cycle, so a `t0` far in the past sends the bits of a word in consecutive
+  cycles until the timeline has caught up with `TIME`. Software that needs to
+  know a `WAITT` or an `SSTART` was late compares `TIME` itself.
 
 ## 2. Encoding
 
@@ -253,8 +275,9 @@ Each thread owns a FIFO of `TOQ_DEPTH = 2` timed-output entries
 cycle `c` in which `signed(TIME − t) >= 0`; in that cycle
 `POUT <= (POUT & ~mask) | (val & mask)` takes effect at the end of cycle `c`,
 i.e. the pad shows the new value from the clock edge that ends cycle `c`
-(when `TIME` becomes `t+1`). If `TIME` had already passed `t` when the entry
-was appended, it fires in the append cycle's successor and sets `LATE`.
+(when `TIME` becomes `t+1`). If `TIME` had already reached `t` when the entry
+was appended (1.5: `t` equal to `TIME` in the append cycle included), it fires
+in the append cycle's successor and sets `LATE`.
 
 Entries fire strictly in FIFO order per thread; an entry whose time is
 earlier than the head's waits for the head. If both threads' heads fire in
@@ -264,9 +287,9 @@ write.
 
 `INT rd, rs` arms a per-thread sample at `t = rs`. The sample is captured at
 the end of the first cycle `c ≥` (arming cycle + 1) in which `TIME` has
-reached `t` (late ⇒ `LATE`). The instruction completes in the next execute
-cycle after capture; `rd` receives the 24-bit `PINS` value that was current
-in cycle `c`. Cost ≥ 2 slots.
+reached `t` (`t` already reached in the arming cycle ⇒ late ⇒ `LATE`). The
+instruction completes in the next execute cycle after capture; `rd` receives
+the 24-bit `PINS` value that was current in cycle `c`. Cost ≥ 2 slots.
 
 ### 4.6 Watcher (edge/level capture with timestamp)
 Each thread has one watcher: `{en, pin[4:0], cond[1:0]}` with state
@@ -386,6 +409,12 @@ Cycle-level rules (what the RTL does, and what the ISS models):
   at the end of the cycle of the event, so the pad changes in the next cycle
   and, through the two-flop input synchronizer, `PINS` (`INP`, `INT`, the
   watcher, a receiver on the same pin) sees it three cycles after the event.
+  This holds on pins 0..7 while the pin is driven (`DIR` or `OD` set). On pins
+  8..15 `PINS` shows `POUT` (1.4), not the serializer's level: `INP`, `INT`,
+  the watcher and a receiver with `in_pin` on such a pin never see it, so a
+  serializer cannot be looped back inside the chip on them. To read a
+  serializer's output back, transmit on a pin in 0..7, or wire the pad to a
+  `ui_in` pin (16..23) and read that pin.
 * In master mode `tx_en` selects what runs the generated clock: with
   `tx_en` set it runs only while a word is in flight; with `tx_en` clear (a
   receive-only unit) only while an `rx_en` receiver is armed, from the
