@@ -94,10 +94,10 @@ Tapeout precheck, and an independent LVS.
    the ISS. The two are compared on constrained-random programs
    (`docs/spec/VERIFICATION.md` §3). The comparison found 26 ISS-vs-RTL
    differences (`VERIFICATION.md` §8: 14 in the first extension, 12 more from
-   the lane sweeps and their reviews). All 26 were closed without an RTL
-   change, by correcting the ISS and, for several, the ISA text
-   (`docs/spec/CHANGELOG.md` v0.1.3, v0.1.4); entry 23, a reserved
-   configuration, is recorded and left. After the freeze an RTL fix was not on
+   the lane sweeps and their reviews). None of the 26 led to an RTL
+   change: 25 were closed by correcting the ISS and, for 16 of them, the ISA
+   text as well (`docs/spec/CHANGELOG.md` v0.1.3, v0.1.4), and entry 23, a
+   reserved configuration, is recorded and left. After the freeze an RTL fix was not on
    the table, so these entries do not show that the RTL had no defect.
 2. **Peer models written from the standards, not from the firmware.** For
    example `usb.py` from USB 2.0, `eth10.py` from IEEE 802.3 clause 14,
