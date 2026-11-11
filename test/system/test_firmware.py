@@ -317,7 +317,7 @@ async def test_fw_trigger(dut):
     # constancy and only show up here (mutation campaign, tio_reached_late).
     assert placement == {2}, placement
     assert len(reported) == 1, reported             # the reported TIME matches the pad
-    dut._log.info(f"trigger: pad-to-pad placement = FRAME + OFFSET + 2 cycles; "
+    dut._log.info(f"trigger: pad-to-pad placement = FRAME + OFFSET + 3 cycles (+ 2 in PinBus labels, as asserted); "
                   f"pad rise - reported TIME = {reported.pop()}")
     await host.wait_halted(0, timeout_cycles=5_000)
     assert await host.haltcode(0) == 0

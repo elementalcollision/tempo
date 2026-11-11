@@ -66,9 +66,10 @@ transition instead of anchoring once per packet — was measured and set
 aside: it widens the host bit-rate tolerance but costs jitter margin (a
 single-thread implementation only, since a second thread would need to
 help catch every edge) and turnaround headroom for no requirement this
-device actually needs to meet (USB 2.0's own low-speed tolerance is
-+/-0.25%, 7.1.11/Table 7-5, comfortably inside what the anchor-once design
-below already covers). It stays a documented option, not a debt: the
+device actually needs to meet (a host or hub transmits low-speed data to
+within +/-0.25%, 7.1.11/Table 7-5, comfortably inside what the anchor-once
+design below already covers; a low-speed device's own transmit tolerance is
++/-1.5%, 7.1.11). It stays a documented option, not a debt: the
 per-fall SYNC hunt below already recovers a thread that comes back late
 from dispatching the previous packet by simply testing whichever fall it
 gets to next, so late dispatch does not depend on resync to be safe.
