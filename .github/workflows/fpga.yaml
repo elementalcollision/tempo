@@ -1,9 +1,10 @@
-name: fpga
+# The Tiny Tapeout template's FPGA build for the iCE40UP5K. It is EXPECTED TO FAIL for
+# TEMPO: the design needs 10,543 logic cells and that part has 5,280
+# (docs/data/dagger-fpga-2026-11-10/report.md). It is kept, manual only, because
+# scripts/dagger_fpga.py runs the same steps locally and checks them against this file.
+name: fpga (expected to fail, TEMPO does not fit the iCE40UP5K)
 
 on:
-  push:
-    # Comment out (or remove) the following line to run the FPGA workflow on every push:
-    branches: none
   workflow_dispatch:
 
 jobs:

@@ -22,7 +22,8 @@ once unless --parallel caps them; they share one cached base container):
 
 The base container is python:3.11 with tt-support-tools' and test/'s pip
 requirements and the OSS CAD Suite for linux-arm64 (the official YosysHQ
-oss-cad-suite-build release, latest unless --suite-tag); both layers are cached
+oss-cad-suite-build release 2026-11-09 unless --suite-tag); tt-support-tools is
+at the commit of the 2026-11-10 report unless --tools-ref. Both layers are cached
 by their pinned values. The tree under test is `git archive <ref>` (default
 origin/main), i.e. exactly what CI would check out. Run steps get a fresh run
 id every invocation and always run.
@@ -95,6 +96,10 @@ ACTION = "TinyTapeout/tt-gds-action/fpga/ice40up5k@ihp-cmos5l"
 BASE_IMAGE = "python:3.11"
 TOOLS_REPO = "https://github.com/TinyTapeout/tt-support-tools"
 SUITE_REPO = "YosysHQ/oss-cad-suite-build"
+# Defaults: the versions the published report (docs/data/dagger-fpga-2026-11-10/report.md) was made with, so a
+# rerun compares like with like. `--suite-tag latest` and `--tools-ref main` take whatever is current.
+SUITE_TAG_DEFAULT = "2026-11-09"
+TOOLS_REF_DEFAULT = "9d13ff3e3e6202090740110438c6a10c1d62ca0f"
 SUITE_ARCH = "linux-arm64"
 HEARTBEAT_S = 300
 ALL_JOBS = ("ice40", "ecp5-25k", "ecp5-45k", "ecp5-85k", "gowin", "xilinx")
@@ -257,7 +262,9 @@ class Suite:
 
 
 def resolve_suite(tag: str | None) -> Suite:
-    """The OSS CAD Suite release (latest unless tag) and its linux-arm64 tarball."""
+    """The OSS CAD Suite release (the latest if tag is None or "latest") and its linux-arm64 tarball."""
+    if tag == "latest":
+        tag = None
     try:
         rel = http_json(f"https://api.github.com/repos/{SUITE_REPO}/releases/" + (f"tags/{tag}" if tag else "latest"))
         for a in rel["assets"]:
@@ -956,8 +963,8 @@ def report(ctx: dict, jobs: list[Job]) -> tuple[str, bool]:
       f"({v.get('os', '?')}); image {ctx['image_ref']}")
     w(f"- GitHub equivalent: `{WORKFLOW}` runs `{ACTION}` (same steps at `@ttihp27a`); this run does the same steps "
       f"in the container, listed below")
-    w(f"- tt-support-tools: `{TOOLS_REPO}` at {ctx['tools_ref']} = `{ctx['tools_sha']}` (the SHA of its `{ctx['tools_ref']}` "
-      f"at run time; the action's `tools-ref` default is `main`)")
+    w(f"- tt-support-tools: `{TOOLS_REPO}` at {ctx['tools_ref']} = `{ctx['tools_sha']}` (resolved at run time if a branch or tag was given; "
+      f"the action's `tools-ref` default is `main`)")
     w(f"- OSS CAD Suite: release `{ctx['suite'].tag}`, asset `{ctx['suite'].name}`"
       + (f" ({ctx['suite'].size} bytes)" if ctx['suite'].size else "")
       + (f", sha256 `{ctx['suite'].sha256}` verified in the build" if ctx['suite'].sha256 else ", no digest published, not verified"))
@@ -1129,9 +1136,10 @@ def parse_args(argv):
     g.add_argument("--ref", default="origin/main", help="git ref whose committed tree is used (default origin/main)")
     g.add_argument("--source", metavar="DIR", help="use this directory as it is instead of a git ref")
     ap.add_argument("--repo", metavar="DIR", help="git repository to take --ref from (default: the one this script is in)")
-    ap.add_argument("--tools-ref", default="main", help="tt-support-tools branch, tag or commit (default main; "
-                    "resolved to its SHA at run time)")
-    ap.add_argument("--suite-tag", metavar="YYYY-MM-DD", help="OSS CAD Suite release (default: the latest)")
+    ap.add_argument("--tools-ref", default=TOOLS_REF_DEFAULT, help="tt-support-tools branch, tag or commit (default: "
+                    "the commit of the 2026-11-10 report; a branch or tag is resolved to its SHA at run time)")
+    ap.add_argument("--suite-tag", metavar="YYYY-MM-DD", default=SUITE_TAG_DEFAULT,
+                    help=f"OSS CAD Suite release (default {SUITE_TAG_DEFAULT}, the report's; 'latest' for the newest)")
     ap.add_argument("--select", action="append", default=[], metavar="JOB", help="run only these jobs (repeatable)")
     ap.add_argument("--parallel", type=int, default=0, metavar="N", help="at most N jobs at once (default: all)")
     ap.add_argument("--speed", default="", metavar="N,..", help="nextpnr-ecp5 --speed grade(s), e.g. 6,7,8 (default: not passed)")

@@ -109,9 +109,9 @@ python3 scripts/dagger_fpga.py --ref HEAD --out DIR --publish docs/data/dagger-f
 ```
 
 It takes the committed tree (`git archive` of `--ref`), builds a cached
-`python:3.11` container with tt-support-tools (at the SHA of its `main`, or
+`python:3.11` container with tt-support-tools (at commit `9d13ff3`, or
 `--tools-ref`), its pip requirements and `test/requirements.txt`, and the OSS CAD
-Suite for linux-arm64 (the latest `YosysHQ/oss-cad-suite-build` release, or
+Suite for linux-arm64 (`YosysHQ/oss-cad-suite-build` release 2026-11-09, or
 `--suite-tag`, checked against the release's sha256), then runs six jobs at once:
 
 | job | what it runs | verdict |
@@ -132,7 +132,12 @@ runs reuse it, and the fit check itself takes about 30 seconds.
 
 This is synthesis and place-and-route only: no FPGA board is used, the memory
 is the generic RAM and not the IHP SRAM macro, and the firmware assumes exactly
-50 MHz. Two review items of 2026-11-11 are open: the `fpga` workflow cannot pass for TEMPO, which does not fit the iCE40UP5K (R-31), and the numbers depend on the tool versions fetched at run time (the suite's latest release unless `--suite-tag` is given, tt-support-tools at its `main`), which the report records (R-32). The 2026-11-10 run on `293d57b` (`docs/data/dagger-fpga-2026-11-10/`)
+50 MHz. The tool versions are pinned by default to those of the 2026-11-10 report
+(OSS CAD Suite release 2026-11-09, tt-support-tools at `9d13ff3`); pass
+`--suite-tag latest` or `--tools-ref main` for current ones, and expect the
+frequencies to move. The `fpga` GitHub workflow is the Tiny Tapeout template's
+iCE40UP5K build and is expected to fail for TEMPO, which does not fit that part.
+The 2026-11-10 run on `293d57b` (`docs/data/dagger-fpga-2026-11-10/`)
 found that TEMPO does not fit the iCE40UP5K (10,543 logic cells against 5,280),
 fits an ECP5-25K at 40 % of its logic cells, and reaches 38 to 42 MHz in nextpnr
 on ECP5 and Gowin GW2A-18 at a 50 MHz target.

@@ -122,8 +122,8 @@ LVS and the layout viewer, all on GitHub-hosted runners; the layout is not
 hardened there, because hardening does not finish inside a hosted runner's
 six-hour limit ([gds/README.md](gds/README.md)). `test` and `docs` are the
 Tiny Tapeout template's. `fpga` (manual) is the template's iCE40UP5K build; it
-cannot pass, because the design needs 10,543 logic cells and that part has
-5,280.
+is expected to fail and is named so, because the design needs 10,543 logic
+cells and that part has 5,280.
 
 ## Third-party files
 
@@ -131,8 +131,8 @@ cannot pass, because the design needs 10,543 logic cells and that part has
   (Apache-2.0, IHP PDK Authors), GDS and LEF modified as its README describes.
 * `test/models/`: IHP's behavioural SRAM model and, in `gl/`, a modified copy
   of IHP's standard-cell models (Apache-2.0); each file states its changes.
-* `test/Makefile`, `test/tb.v`, `.devcontainer/` and the `test`, `docs` and
-  `fpga` workflows derive from the Tiny Tapeout Verilog template (Apache-2.0).
+* `test/Makefile`, `test/tb.v` and the `test`, `docs` and `fpga` workflows
+  derive from the Tiny Tapeout Verilog template (Apache-2.0).
 * The power-grid approach for the macro follows
   [Liamolucko/ttihp0p4-sram-test](https://github.com/Liamolucko/ttihp0p4-sram-test).
 
