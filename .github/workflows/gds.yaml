@@ -1,60 +1,154 @@
 name: gds
 
+# The layout is not hardened here. Hardening TEMPO takes about two hours on a
+# 12-core machine and does not finish inside the 6-hour limit of a
+# GitHub-hosted runner (docs/RUNNER.md), so this workflow follows the route the
+# competition FAQ names for such designs: the flow is run elsewhere and the
+# result goes through Tiny Tapeout's custom GDS action and the precheck.
+#
+# gds/ holds the layout files of v0.3-signoff (42399f0), as the hardening job
+# of run 35644092696 produced them (gds/README.md, gds/SHA256SUMS). Every job
+# below runs on a GitHub-hosted runner, so a fork can run the whole workflow:
+#
+#   gds       unpack gds/, check the sha256 sums, package with custom_gds
+#   precheck  the shuttle's precheck (tt-gds-action@ttihp27a)
+#   gl_test   the system tests on the gate-level netlist
+#   lvs       the independent RETRACE LVS (lvs.yaml) on the GDS, DEF and netlist
+#   viewer    the layout viewer on GitHub Pages (main and v* tags only)
+#
+# src/config.json and src/pdn_cfg.tcl are the settings the layout was hardened
+# with (tt-gds-action@ihp-cmos5l at 3412659, LibreLane 3.1.0.dev3, IHP-Open-PDK
+# 2bbec755); the README Quick start has the command.
+
 on:
-  # The GDS build is triggered by hand or by pushing a v* tag; it runs on the
-  # self-hosted runner (see the gds job).
   push:
     tags: ['v*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+env:
+  # IHP-Open-PDK revision the layout was hardened with; the gate-level test
+  # takes its cell models from it. lvs.yaml pins the same revision.
+  IHP_PDK_REV: 2bbec755dc67ca3db0261c3d6163e15735d66710
+
 jobs:
   gds:
-    # Hardening runs on the self-hosted runner (M4 Mac mini, Ubuntu VM with
-    # Docker): ~2 h there, whereas GitHub-hosted runners hit the 6-hour job
-    # cap (docs/spec/AREA.md, "CI hardening runtime"). The other jobs only
-    # consume its artifacts and stay on GitHub-hosted runners.
-    runs-on: [self-hosted, linux, ARM64, tt-harden]
-    timeout-minutes: 600
+    runs-on: ubuntu-24.04
+    # 23 minutes on 2026-11-11 (run 42928291278), most of it the PNG render.
+    timeout-minutes: 60
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
-      - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@ihp-cmos5l
+      - name: Unpack the signed-off layout and check its sums
+        run: gds/unpack.sh
+
+      - name: Publish the layout, DEF and netlist for the lvs job
+        # lvs.yaml reads the GDS_logs artifact of the calling run at
+        # runs/wokwi/final/; info.yaml keeps that path inside the artifact.
+        uses: actions/upload-artifact@v7
+        with:
+          name: GDS_logs
+          path: |
+            info.yaml
+            runs/wokwi/final/
+
+      - name: Package with the custom GDS action
+        uses: TinyTapeout/tt-gds-action/custom_gds@ttihp27a
         with:
           pdk: ihp-sg13cmos5l
+          top_module: tt_um_elementalcollision_tempo
+          gds_path: runs/wokwi/final/gds/tt_um_elementalcollision_tempo.gds
+          lef_path: gds/tt_um_elementalcollision_tempo.lef
+          verilog_path: runs/wokwi/final/nl/tt_um_elementalcollision_tempo.nl.v
+
+  precheck:
+    needs: gds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Run Tiny Tapeout Precheck
+        uses: TinyTapeout/tt-gds-action/precheck@ttihp27a
+
+  gl_test:
+    # The steps of tt-gds-action/gl_test, written out: that action takes the
+    # PDK revision from the submission's pdk.json, and custom_gds records none.
+    needs: gds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PDK_ROOT: /home/runner/pdk
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v6
+
+      - name: Download GDS artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: tt_submission
+
+      - name: Fetch the IHP cell models
+        run: |
+          set -euo pipefail
+          git init -q "$PDK_ROOT"
+          git -C "$PDK_ROOT" sparse-checkout set ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog
+          git -C "$PDK_ROOT" fetch -q --depth 1 --filter=blob:none https://github.com/IHP-GmbH/IHP-Open-PDK.git "$IHP_PDK_REV"
+          git -C "$PDK_ROOT" checkout -q FETCH_HEAD
+          ls "$PDK_ROOT"/ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog "$PDK_ROOT"/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install Python packages
+        run: pip install -r test/requirements.txt
+
+      - name: Install iverilog
+        run: |
+          wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
+          sudo apt-get update -y
+          sudo apt-get install -y ./iverilog_13.0-1_amd64.deb
+
+      - name: Run tests
+        run: |
+          set -euo pipefail
+          cp tt_submission/tt_um_elementalcollision_tempo.v test/gate_level_netlist.v
+          cd test
+          rm -f tb.vcd tb.fst results.xml
+          make clean
+          GATES=yes make
+          # make returns success even when a test fails
+          python -m cocotb_tools.check_results results.xml
+
+      - name: Upload waveform and test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gatelevel_test_results
+          path: |
+            test/tb.fst
+            test/results.xml
+
+      - name: Test Summary
+        if: always()
+        uses: test-summary/action@v2.6
+        with:
+          paths: test/results.xml
 
   lvs:
-    # Independent LVS with RETRACE on the hardened GDS (.github/workflows/lvs.yaml).
+    # Independent LVS with RETRACE (.github/workflows/lvs.yaml).
     needs: gds
     uses: ./.github/workflows/lvs.yaml
     permissions:
       contents: read
       actions: read
 
-  precheck:
-    needs: gds
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Run Tiny Tapeout Precheck
-        uses: TinyTapeout/tt-gds-action/precheck@ihp-cmos5l
-
-  gl_test:
-    needs: gds
-    runs-on: ubuntu-24.04
-    steps:
-      - name: checkout repo
-        uses: actions/checkout@v6
-        with:
-          submodules: recursive
-
-      - name: GL test
-        uses: TinyTapeout/tt-gds-action/gl_test@ihp-cmos5l
-
   viewer:
     needs: gds
+    # the github-pages environment deploys only from main and v* tags
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     # GitHub Pages deployments require the job to declare the github-pages
     # environment ("Missing environment" from actions/deploy-pages otherwise).
@@ -65,5 +159,5 @@ jobs:
       pages: write # to deploy to Pages
       id-token: write # to verify the deployment originates from an appropriate source
     steps:
-      - uses: TinyTapeout/tt-gds-action/viewer@ihp-cmos5l
+      - uses: TinyTapeout/tt-gds-action/viewer@ttihp27a
         id: deployment
