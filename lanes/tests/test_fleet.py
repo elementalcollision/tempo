@@ -219,7 +219,9 @@ def test_remote_sh_keeps_the_hosts_builds_and_passes_the_switches(tmp_path):
     bin_.mkdir()
     (bin_ / "ssh").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {tmp_path / "ssh.args"}\n')
     (bin_ / "ssh").chmod(0o755)
-    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "LANES_FASTISS": "0", "LANES_FASTGEN": "0"}
+    # remote.sh has no default host; the stand-in ssh ignores which one it is given
+    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "LANES_FASTISS": "0", "LANES_FASTGEN": "0",
+           "REMOTE_HOST": "user@build-host"}
     env.pop("LANES_FASTASM", None)
     p = subprocess.run(["bash", str(ROOT / "lanes" / "remote.sh"), "run", "name", "--seeds", "1-10"], env=env,
                        capture_output=True, text=True, timeout=60)
