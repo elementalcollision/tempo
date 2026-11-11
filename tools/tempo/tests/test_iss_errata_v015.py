@@ -7,7 +7,7 @@ the ISS matched the RTL on every case."""
 import pytest
 
 from tools.tempo import asm, iss
-from tools.tempo.tests.errata_v015 import CASES, DATA_BASE, EXPECT
+from tools.tempo.tests.errata_v015 import CASES, DATA_BASE, EXPECT, STIM
 
 RUN_WORD = 1 | (1 << 16)
 CSR_CTRL = 0x02
@@ -27,11 +27,28 @@ def cosim_boot(src):
     return m
 
 
+def run_with_stimulus(m, schedule):
+    """test/cosim/stimulus.iss_run_schedule: an event (t, pin, level) is applied before the
+    cycle whose TIME is t is stepped."""
+    i = 0
+    for _ in range(100_000):
+        if all(th.halted or not th.run for th in m.threads):
+            return
+        while i < len(schedule) and schedule[i][0] <= m.time:
+            m.set_input(schedule[i][1], schedule[i][2])
+            i += 1
+        m.step_cycle()
+    raise AssertionError("did not halt")
+
+
 def measured(name):
     """The values the case records, as test_errata_v015.measured gives them for the RTL."""
     src, pins = next((s, p) for n, s, p in CASES if n == name)
     m = cosim_boot(src)
-    assert m.run_until_halted(100_000)
+    if name in STIM:
+        run_with_stimulus(m, STIM[name])
+    else:
+        assert m.run_until_halted(100_000)
     m.run(2)
     data = [m.read_word((DATA_BASE + i) * 4) for i in range(256)]
     while data and data[-1] == 0:
@@ -139,3 +156,87 @@ def test_serializer_level_is_not_in_pins_on_pin_10_and_is_on_pin_2_three_cycles_
     assert (evt, to) == (t0 + 3, 0)                    # the watcher: pad edge at t0 + 1, PINS at t0 + 3
     assert d2[4:15:2] == [0, 0, 0, 4, 4, 4]            # INT stamped t0 + d: set from d = 3
     assert d2[16:21:2] == [0xAA, 0x55, 0x55]           # a receiver: SER1 d = 2, 3, 4 after SER0
+
+
+# ---- the follow-up questions of 2026-11-11 (CHANGELOG.md, v0.1.5): same cases, same recorded values ----
+
+LEVEL = 0x300000            # RDSTAT bits 21:20, the timed-output fill level
+
+
+def test_stamp_2p31_minus_1_behind_is_late_but_held():
+    """tempo_tio.v: a stamp 2^31 - 1 behind the push cycle T is reached in T (LATE set) but is
+    2^31 behind in T+1, where signed(TIME - stamp) is negative: toq_fire does not see it, and the
+    entry stays queued until TIME comes round to the stamp. 2^31 - 2 and 2^31 - 3 behind fire in
+    T+1 (pad in T+2). Push cycle T = r1 + 8 (rdtime; lui; add; addi; setpt)."""
+    d, ev = EXPECT["far"]["data"], EXPECT["far"]["events"]
+    for n in (0, 1):                                    # deltas 11 and 10: 2^31 - 3, 2^31 - 2 behind
+        r1, r4 = d[2 * n:2 * n + 2]
+        assert r4 & LATE and r4 & LEVEL == 0, n
+        assert ev[n] == [r1 + 8 + 2, 10 + n, 1], n
+    r1, r4 = d[4:6]                                     # delta 9: 2^31 - 1 behind
+    assert r4 & LATE and r4 & LEVEL == 0x100000         # LATE set, the entry still queued
+    assert [e[1] for e in ev] == [10, 11]               # and pin 12 never changed
+    r1, r4 = EXPECT["far_ahead"]["data"]                # delta 8: 2^31 ahead: not late, held
+    assert r4 & LATE == 0 and r4 & LEVEL == 0x100000 and EXPECT["far_ahead"]["events"] == []
+
+
+def test_immediate_pin_write_shows_on_the_pad_in_the_next_cycle():
+    """tempo_tio.v: pad = pin_drive, combinational from pout_r, which an immediate write loads at
+    the end of its execute cycle e = r1 + 2: the pad shows it from e + 1."""
+    d, ev = EXPECT["imm"]["data"], EXPECT["imm"]["events"]
+    assert ev == [[d[0] + 3, 10, 1], [d[1] + 3, 10, 0]]     # the clrp executes in r2 + 2
+
+
+def test_timed_write_pad_to_pad_is_k_plus_3():
+    """An input edge applied in the cycle whose TIME is c is stamped c + 2 (the 2-flop
+    synchronizer); a SETPT at stamp + K shows on the pad from stamp + K + 1: K + 3 clock edges
+    after the input pad changed (STIM applies the edge in cycle c)."""
+    for c in (60, 61):
+        for k in (7, 20):
+            name = f"pad_{c}_k{k}"
+            assert STIM[name] == [(c, 19, 1)]
+            assert EXPECT[name]["data"][0] == c + 2
+            assert EXPECT[name]["events"] == [[c + k + 3, 10, 1]]
+
+
+@pytest.mark.parametrize("per", [0x080, 0x100, 0x180, 0x1E6, 0x200])
+def test_serializer_period_below_2_is_used_as_written(per):
+    """tempo_ser.v uses SPER as written: bit k of 0x55, 0xaa (8 bits each, LSB first) is processed
+    at max(T_k, previous + 1) with T_k = t0 + floor(k * period), one boundary per cycle at the most,
+    and shows on the pad one cycle later (a period of 0.5 gives the waveform of 1.0); the boundary after
+    the last bit finds no word and takes the idle level."""
+    t0 = EXPECT[f"tx_{per:#x}"]["data"][0]
+    assert EXPECT[f"tx_{per:#x}"]["data"][1] == EXPECT["tx_0x200"]["data"][1]   # SSTAT: the same as at 2.0
+    p256 = per
+    cycle, level, edges = -1, 0, []
+    for k, bit in enumerate([(0x55 >> i) & 1 for i in range(8)] + [(0xAA >> i) & 1 for i in range(8)] + [0]):     # [0]: idle
+        cycle = max(cycle + 1, t0 + (k * p256) // 256)
+        if bit != level:
+            edges.append([cycle + 1, 10, bit])
+            level = bit
+    assert EXPECT[f"tx_{per:#x}"]["events"] == edges
+
+
+@pytest.mark.parametrize("per", [0x100, 0x180, 0x1E6, 0x200])
+def test_receiver_below_2_decodes_an_aligned_stream(per):
+    """SER1 receiving the pad on pin 2, its timeline 3 cycles after the sender's (the receive
+    path adds 3 cycles to the transmitter's event) reads 0x55 at every period down to 1.0."""
+    assert EXPECT[f"rx_{per:#x}_d3"]["data"][1] == 0x55
+
+
+def test_one_watcher_holds_one_pending_event():
+    """Two rising edges S cycles apart on pin 19 (one cycle wide each), the second wait timing out
+    at TIME 300: WATCH + two WAITE catch both edges for S >= 3 and, depending on the slot phase
+    of the first edge, for S = 2 (edge in 60) or not (edge in 61: the second edge finds the first
+    still pending, so it is lost and `overrun` is set); two re-armed WAITP catch both for S >= 5,
+    for S = 4 in one phase (edge in 60) and not for S = 2, 3. RDSTAT bit 1 is TO, bit 4 overrun."""
+    caught = {("watch", 60): {2, 3, 4, 5}, ("watch", 61): {3, 4, 5},
+              ("waitp", 60): {4, 5}, ("waitp", 61): {5}}
+    for (kind, c), good in caught.items():
+        for s in (2, 3, 4, 5):
+            d = EXPECT[f"two_{kind}_{c}_s{s}"]["data"]
+            if s in good:
+                assert d == [c + 2, c + 2 + s], (kind, c, s)           # both stamps, TO clear
+            else:
+                assert d[0] == c + 2 and d[2] & 2, (kind, c, s)         # second wait timed out
+                assert bool(d[2] & 16) == (kind == "watch"), (kind, c, s)   # overrun only if the watcher was armed

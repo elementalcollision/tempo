@@ -23,7 +23,10 @@ from tio_util import (
     issue,
     predict_done_time,
     pulse_late_clr,
+    pulse_treset,
+    reached,
     setup,
+    force_time,
     start_pout_monitor,
     tick,
     u32,
@@ -169,3 +172,79 @@ async def test_entry_overdue_behind_the_head_is_not_late(dut):
     assert first[0x0400] == head + 1
     assert first[0x0800] == head + 2          # overdue by 40 cycles, fired right after the head
     assert late(dut, tid) == 0
+
+
+@cocotb.test()
+async def test_stamp_2p31_minus_1_behind_is_late_but_held(dut):
+    """The far edge of "late". A stamp 2^31 - 1 cycles behind T (T = time_q in the push cycle;
+    the same value as 2^31 + 1 ahead) is reached in the push cycle, so LATE is set, but in T+1 it
+    is exactly 2^31 behind and signed(TIME - stamp) reads negative: toq_fire, which uses the same
+    reached(), does not see it. The entry stays at the head of the queue (blocking the entries
+    behind it) until TIME wraps round to the stamp, 2^31 cycles later. 2^31 - 2 behind fires in
+    T+1 as for every nearer stamp. TIME is forced near the stamp to see the late firing without
+    waiting 2^31 cycles."""
+    sim = await setup(dut)
+    samples = start_pout_monitor(sim)
+    mask = 0x0400
+    for tid in (0, 1):
+        # 2^31 - 2 behind: LATE, fires in T+1, pad (POUT) from T+2, like any late write
+        await issue(sim, OP_OUTP, tid, a=0x0000, imm=mask)
+        flag, T, changed = await timed_push(dut, sim, samples, "setpt", tid, -(2**31 - 2), mask)
+        assert flag == 1 and changed == T + 2, f"tid={tid} 2^31-2 behind: late={flag} changed={changed} T={T}"
+        await pulse_late_clr(sim, tid)
+
+        # 2^31 - 1 behind: LATE, but the entry is held
+        await issue(sim, OP_OUTP, tid, a=0x0000, imm=mask)
+        await tick(sim)
+        await ReadOnly()
+        T = predict_done_time(sim, tid, lambda t: True)
+        stamp = u32(T - (2**31 - 1))
+        start = len(samples)
+        _, _, attempts, t_done = await issue(sim, OP_SETP, tid, b=stamp, imm=mask, f=1)
+        assert attempts == 1 and t_done == T
+        assert late(dut, tid) == 1, f"tid={tid}: LATE not set for a stamp 2^31-1 behind"
+        assert (int(dut.toq_level.value) >> (tid * 2)) & 3 == 1
+        for _ in range(40):
+            await tick(sim)
+        await ReadOnly()
+        assert (int(dut.toq_level.value) >> (tid * 2)) & 3 == 1, "entry fired in T+1 after all"
+        assert all((po & mask) == 0 for _, po in samples[start:]), "pin changed while held"
+        assert not reached(int(dut.time_q.value), stamp), "TIME must read the stamp as ahead"
+
+        # it fires the cycle TIME reaches the stamp again (2^31 + 1 cycles after T): force TIME
+        # to just before the stamp. Fire cycle stamp, POUT from stamp + 1 (the usual one cycle).
+        start = len(samples)
+        await force_time(sim, u32(stamp - 6))
+        for _ in range(12):
+            await tick(sim)
+        await ReadOnly()
+        got = next((tm for tm, po in samples[start:] if po & mask), None)
+        assert got == stamp + 1, f"tid={tid}: held entry changed the pin at {got}, stamp {stamp}"
+        assert (int(dut.toq_level.value) >> (tid * 2)) & 3 == 0
+        await pulse_late_clr(sim, tid)
+
+
+@cocotb.test()
+async def test_int_stamp_2p31_minus_1_behind_is_late_but_not_captured(dut):
+    """The same boundary for INT: int_capture is the same reached() compare one cycle after the
+    arm, so an INT whose stamp is 2^31 - 1 behind the arming cycle sets LATE but is not captured
+    in T+1 (a stamp 2^31 - 2 behind is, in the first slot after, as for every late INT); issue()
+    gives up after MAX_ATTEMPTS re-attempts (4000 cycles) with the INT still blocked."""
+    sim = await setup(dut)
+    for tid in (0, 1):
+        await ReadOnly()
+        T = predict_done_time(sim, tid, lambda t: True)
+        _, _, attempts, t_done = await issue(sim, OP_INT, tid, a=u32(T - (2**31 - 2)))
+        assert attempts == 2 and t_done == T + 2 and late(dut, tid) == 1
+        await pulse_late_clr(sim, tid)
+        await ReadOnly()
+        T = predict_done_time(sim, tid, lambda t: True)
+        try:
+            await issue(sim, OP_INT, tid, a=u32(T - (2**31 - 1)))
+        except AssertionError as e:
+            assert "did not complete" in str(e)
+        else:
+            raise AssertionError("INT with a stamp 2^31-1 behind completed")
+        assert late(dut, tid) == 1
+        await pulse_late_clr(sim, tid)
+        await pulse_treset(sim, tid)        # drop the armed INT (thread state only)
