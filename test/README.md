@@ -272,8 +272,8 @@ make -C test/unit/<module>        # one module
 ```
 
 `make unit` runs every `test/unit/<module>/` that has a Makefile: `core`,
-`crc`, `fifo`, `host`, `ser`, `sys`, `tio` and `top` (184 `@cocotb.test` functions at
-721cb9d, 2026-11-11: core 23, crc 12, fifo 8, host 33, ser 31, sys 19, tio 56,
+`crc`, `fifo`, `host`, `ser`, `sys`, `tio` and `top` (190 `@cocotb.test` functions on
+2026-11-11: core 23, crc 12, fifo 8, host 33, ser 35, sys 19, tio 58,
 top 2; 168 up to 9697a2f, 2026-10-20). `top` (`test/unit/top/`, 2026-11-11) tests
 the reset synchronizer in the Tiny Tapeout wrapper through its internal `rst`
 net, so it runs on RTL only, not on the gate-level netlist. Each Makefile includes cocotb's `Makefile.sim` with its

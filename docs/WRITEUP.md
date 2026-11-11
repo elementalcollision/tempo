@@ -7,8 +7,8 @@ reprogrammed for protocols it was not designed for, what its timing limits are,
 how it was verified, and what is weak. It takes about fifteen minutes to read.
 
 **Everything here is simulation or formal proof. Nothing has run on silicon or
-on an FPGA board.** Numbers are those of `main` at `721cb9d` (2026-11-11)
-unless a row says otherwise; each links to the file that holds the evidence.
+on an FPGA board.** Numbers are those of the tree on 2026-11-11 unless a row
+says otherwise; each links to the file that holds the evidence.
 
 | You want | Go to |
 |---|---|
@@ -183,7 +183,7 @@ agent. No single layer is the only evidence for anything.
 
 | Layer | What | Result |
 |---|---|---|
-| Unit tests | each block alone, cocotb | 184 |
+| Unit tests | each block alone, cocotb | 190 |
 | System tests | the chip through its SPI port | 6, also on the gate-level netlist in CI |
 | Firmware against peer models | section 4 | 128 on the RTL; most modules also by hand on the gate-level netlist ([`PROTOCOLS.md`](PROTOCOLS.md) says which) |
 | Simulator against RTL | constrained-random two-thread programs, every pad edge compared | 272 seeds with 35,434 pad edges identical; then 1,200,000 programs against three gate-level netlists |
@@ -274,8 +274,8 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/
 source scripts/env.sh
 mkdir -p build && python -m tools.tempo.asm fw/examples/blink.s -o build/blink.bin
 python -m tools.tempo.iss build/blink.bin --pin-log        # the exact pad edges, no simulator needed
-python -m pytest tools/tempo/tests -q                      # toolchain, 1,339 tests, seconds
-make unit                                                  # 184 unit tests (needs Icarus Verilog)
+python -m pytest tools/tempo/tests -q                      # toolchain, 1,392 tests, seconds
+make unit                                                  # 190 unit tests (needs Icarus Verilog)
 make -C test COCOTB_TEST_MODULES=test_fw_lin               # one protocol on the RTL
 formal/run_fast.sh                                         # the fast proofs (needs the OSS CAD Suite)
 ```

@@ -296,8 +296,8 @@ timed-output exactness, fixed instruction cost, thread isolation and the
 watcher (`formal/README.md` gives the scope of each; 6 SymbiYosys files, 38
 tasks), independent protocol peer models, and a mutation campaign
 (`docs/spec/VERIFICATION.md`, `docs/MUTATION.md`); write-up:
-`docs/WRITEUP.md`. Counts at `721cb9d` (2026-11-11): 184 unit tests; 128 RTL
-firmware tests across 15 modules, plus 6 system tests; 1339 toolchain tests;
+`docs/WRITEUP.md`. Counts on 2026-11-11: 190 unit tests; 128 RTL
+firmware tests across 15 modules, plus 6 system tests; 1392 toolchain tests;
 3762 peer-model tests (2722 on every push, 1040 on demand); 46 planted RTL
 faults, 45 of the 45 not proven equivalent killed by at least one suite. The design, firmware, tests
 and documentation were produced by Dave Graham working with Claude (Anthropic)
