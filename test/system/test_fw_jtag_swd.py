@@ -25,7 +25,7 @@ from tools.tempo import asm as tasm                        # noqa: E402
 from tempo_tb import PinBus, SpiHost, CSR                   # noqa: E402
 from tempo_tb.clock import start_clock
 from tempo_tb.gl_init import force_flops                    # noqa: E402
-from tempo_tb.models.jtag import JtagChainModel, JtagTap     # noqa: E402
+from tempo_tb.models.jtag import JtagChainModel, JtagTap, _CAPTURE_IR_PATTERN   # noqa: E402
 from tempo_tb.models.swd import SwDpModel                   # noqa: E402
 
 CLK_NS = 20
@@ -296,6 +296,84 @@ async def test_fw_jtag_discover_bypass_only_and_scan_dr_crosses_word(dut):
     assert tdo[1] & 1 == 0, hex(tdo[1])                        # bit 32: the bypass device's single 0
     idcode_a_seen = ((tdo[1] >> 1) & 0x7FFFFFFF) | ((tdo[2] & 1) << 31)
     assert idcode_a_seen == IDCODE_A, hex(idcode_a_seen)       # bits 33..64
+
+    assert chain.errors == [], chain.errors
+    await host.push([0xFFFFFFFF])
+    await host.wait_halted(0, timeout_cycles=20_000)
+    assert await host.haltcode(0) == 0
+
+
+@cocotb.test(**TIMEOUT)
+async def test_fw_jtag_scan_length_limit_478(dut):
+    """The documented SCAN_IR/SCAN_DR range 1..478 bits (WRITEUP: "scans up to
+    478 bits"), from both sides on the 2-TAP chain: n = 478 is accepted for
+    both scans and returns bit-exact data, n = 479 and n = 0 are refused with
+    BAD_ARG (status 4) without a single TCK edge and without touching the TDO
+    buffer. The expected TDO stream is derived from the chain model's own
+    registers: the TAPs' captured contents (nearest TDO first), then the TDI
+    stream delayed by the chain's total register length; the last IR scan's
+    update is checked against the bits the TAPs must hold."""
+    import random
+
+    pins, host = await boot(dut)
+    chain = _two_tap_chain(pins)
+    chain.start()
+    await host.load_program(fw("jtag_probe"))
+    await host.run((0,))
+    await ClockCycles(dut.clk, 100)
+
+    N_MAX = 478
+    NW = (N_MAX + 31) // 32                        # 15 words of TDI / TDO buffer
+    rng = random.Random(N_MAX)
+    tdi_bits = [rng.getrandbits(1) for _ in range(N_MAX)]
+    tdi_bits[-2:] = [1, 0]          # the last bit differs from its neighbour: a dropped or repeated last clock shows
+    assert 0.3 < sum(tdi_bits) / N_MAX < 0.7        # mixed polarity throughout: a stuck tail cannot match
+    tdi_words = [sum(b << i for i, b in enumerate(tdi_bits[32 * w:32 * w + 32])) for w in range(NW)]
+
+    def bits_of(words, n):
+        return [(words[i // 32] >> (i % 32)) & 1 for i in range(n)]
+
+    async def scan(op, n):
+        await host.write_mem(J_TDI_BASE + 4, tdi_words)
+        status, value = await cmd(host, op, arg=n)
+        return status, value, await host.read_mem(J_TDO_BASE + 4, NW)
+
+    status, value = (await cmd(host, J_SETUP, arg=5))
+    assert (status, value) == (0, 0)                # P = 5: the fastest legal TCK, so 478 bits stay short
+    await cmd(host, J_RESET)
+
+    # ---- n = 478 DR: both IDCODEs (nearest TDO first, LSB first), then the TDI stream
+    taps = chain.taps
+    cap_dr = [b for t in reversed(taps) for b in [(t.idcode >> i) & 1 for i in range(32)]]
+    status, value, tdo = await scan(J_SCAN_DR, N_MAX)
+    assert (status, value) == (0, 0)
+    assert bits_of(tdo, N_MAX) == (cap_dr + tdi_bits)[:N_MAX]
+
+    # ---- n = 478 IR: each TAP's captured 0b01 (nearest TDO first), then the TDI stream
+    cap_ir = [b for t in reversed(taps) for b in [(_CAPTURE_IR_PATTERN >> i) & 1 for i in range(t.irlen)]]
+    assert len(cap_ir) == 9
+    status, value, tdo = await scan(J_SCAN_IR, N_MAX)
+    assert (status, value) == (0, 0)
+    assert bits_of(tdo, N_MAX) == (cap_ir + tdi_bits)[:N_MAX]
+    # the last bits went in too: the update loaded the final 9 TDI bits (4 into the TAP nearest TDI, the 5 before them
+    # into the next one)
+    assert taps[0].instr == sum(b << i for i, b in enumerate(tdi_bits[N_MAX - 4:]))
+    assert taps[1].instr == sum(b << i for i, b in enumerate(tdi_bits[N_MAX - 9:N_MAX - 4]))
+
+    # ---- n = 479 and n = 0: refused, nothing clocked, nothing written
+    before_tdo = await host.read_mem(J_TDO_BASE + 4, NW)
+    edges = len(chain.rises)
+    for op in (J_SCAN_DR, J_SCAN_IR):
+        for n in (N_MAX + 1, 0):
+            status, value = await cmd(host, op, arg=n)
+            assert (status, value) == (4, 0), (op, n, status, value)
+    assert len(chain.rises) == edges, "a refused scan clocked TCK"
+    assert await host.read_mem(J_TDO_BASE + 4, NW) == before_tdo
+
+    # ---- and the probe still works afterwards: 478 again (the refusal restored the return address)
+    status, value, tdo = await scan(J_SCAN_IR, N_MAX)
+    assert (status, value) == (0, 0)
+    assert bits_of(tdo, N_MAX) == (cap_ir + tdi_bits)[:N_MAX]
 
     assert chain.errors == [], chain.errors
     await host.push([0xFFFFFFFF])
