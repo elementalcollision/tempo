@@ -591,6 +591,262 @@ def check_spi_regdev(words=None):
 
 
 # ---------------------------------------------------------------------------
+# CAN
+# ---------------------------------------------------------------------------
+
+def can_crc15(bits: Iterable[int]) -> int:
+    """CAN CRC-15 (x^15+x^14+x^10+x^8+x^7+x^4+x^3+1, ISO 11898-1) over destuffed bits SOF..data.  Written here from the
+    standard because sigrok's can decoder does not check the CRC (its is_valid_crc is a TODO returning True)."""
+    crc = 0
+    for b in bits:
+        top = ((crc >> 14) & 1) ^ b
+        crc = (crc << 1) & 0x7FFF
+        if top:
+            crc ^= 0x4599
+    return crc
+
+
+def can_frames(anns: list[Ann]):
+    """Group the can decoder's annotations into frames: dict(id, rtr, dlc, data, crc, ack, eof, crc_ok)."""
+    frames, cur = [], None
+    for a in anns:
+        t = a.text
+        if t == "Start of frame":
+            cur = {"id": None, "rtr": None, "dlc": None, "data": [], "crc": None, "ack": None, "eof": False}
+            frames.append(cur)
+        elif cur is None:
+            continue
+        elif m := re.match(r"Identifier: (\d+)", t):
+            cur["id"] = int(m[1])
+        elif t.startswith("Remote transmission request"):
+            cur["rtr"] = t.endswith("remote frame")
+        elif m := re.match(r"Data length code: (\d+)", t):
+            cur["dlc"] = int(m[1])
+        elif m := re.match(r"Data byte \d+: 0x([0-9a-f]+)", t):
+            cur["data"].append(int(m[1], 16))
+        elif m := re.match(r"CRC-15 sequence: 0x([0-9a-f]+)", t):
+            cur["crc"] = int(m[1], 16)
+        elif m := re.match(r"ACK slot: (\w+)", t):
+            cur["ack"] = m[1]
+        elif t == "End of frame":
+            cur["eof"] = True
+    for f in frames:
+        if f["id"] is not None and f["dlc"] is not None and f["crc"] is not None:
+            bits = [0] + [(f["id"] >> i) & 1 for i in range(10, -1, -1)] + [1 if f["rtr"] else 0, 0, 0]
+            bits += [(f["dlc"] >> i) & 1 for i in range(3, -1, -1)]
+            bits += [(b >> i) & 1 for b in f["data"] for i in range(7, -1, -1)]
+            f["crc_ok"] = can_crc15(bits) == f["crc"]
+        else:
+            f["crc_ok"] = False
+    return frames
+
+
+def check_can(offsets=(0.0,), nframes=6, words=None, name="can_node"):
+    import test_can_iss as T
+    saved = T.FW_PATH
+    try:
+        if words is not None:
+            # test_can_iss assembles FW_PATH itself: hand it the mutant through a patched assemble_file
+            real = T.tasm.assemble_file
+            T.tasm.assemble_file = lambda *_a, **_k: list(words)
+        with recording() as made:
+            counters, peers, sent, c2h, late = T._run_offsets(offsets, nframes=nframes)
+    finally:
+        if words is not None:
+            T.tasm.assemble_file = real
+        T.FW_PATH = saved
+    tr = Trace(made[0], {"can_rx": 19})
+    anns, bad = decode(name, tr, ["can:can_rx=can_rx:nominal_bitrate=500000:sample_point=70"],
+                       ["can=sof:eof:id:full-id:rtr:dlc:data:crc-sequence:crc-delimiter:ack-slot:ack-delimiter"],
+                       ["can=warnings"])
+    frames = can_frames(anns)
+    got = sorted((f["id"], bytes(f["data"])) for f in frames)
+    exp = sorted([(i, bytes(d)) for i, d in sent] + [(i, bytes(d)) for p in peers for _, (i, d, _r) in p.tx_ok])
+    problems = []
+    if got != exp:
+        problems.append(f"decoded frames {[(hex(i), d.hex()) for i, d in got]}, expected {[(hex(i), d.hex()) for i, d in exp]}")
+    for f in frames:
+        if not f["crc_ok"]:
+            problems.append(f"frame {f['id']}: CRC-15 {f['crc']:#06x} does not match the CRC recomputed from the decoded bits")
+        if f["ack"] != "ACK":
+            problems.append(f"frame {f['id']}: ACK slot {f['ack']}")
+        if not f["eof"]:
+            problems.append(f"frame {f['id']}: no end of frame")
+    problems += [f"decoder warning {a}" for a in bad]
+    return Result(name, "can_node.s", "can", f"{len(frames)} frames ({len(sent)} from TEMPO, {len(frames) - len(sent)} from peers), all ACK",
+                  "ID, DLC, data, ACK slot, end of frame; CRC-15 recomputed by this script (the decoder does not check it)", problems)
+
+
+# ---------------------------------------------------------------------------
+# LIN
+# ---------------------------------------------------------------------------
+
+def lin_frames(anns: list[Ann]):
+    """Group lin decoder output: [dict(sync, id, parity_ok, data, checksum)] (one per Break)."""
+    frames, cur = [], None
+    for a in anns:
+        t = a.text
+        if t.startswith("Break"):
+            cur = {"sync": False, "id": None, "parity_ok": None, "data": [], "checksum": None}
+            frames.append(cur)
+        elif cur is None:
+            continue
+        elif t == "Sync":
+            cur["sync"] = True
+        elif m := re.match(r"ID: ([0-9A-F]{2}) Parity: \d \((ok|bad)\)", t):
+            cur["id"], cur["parity_ok"] = int(m[1], 16), m[2] == "ok"
+        elif m := re.match(r"Data: 0x([0-9A-F]{2})", t):
+            cur["data"].append(int(m[1], 16))
+        elif m := re.match(r"Checksum: 0x([0-9A-F]{2})", t):
+            cur["checksum"] = int(m[1], 16)
+    return frames
+
+
+def check_lin(baud=19200, words=None, name=None):
+    import lin_iss_rig as R
+    import test_lin_iss as T
+    from tempo_tb.models import lin as L
+    name = name or f"lin_node_{baud}"
+    bit = L.bit_for_baud(baud)
+    pub2 = bytes([0x11, 0x22, 0x33, 0x44])
+    pub3d = bytes([0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80])
+    sub1 = bytes([0xDE, 0xAD])
+    sub3c = bytes([0x00, 0xFF, 0x55, 0xAA, 0x12, 0x34, 0x56, 0x78])
+    # (id, data, who sends the response); the table of the image: 1 subscribe 2 enhanced, 2 publish 4 enhanced,
+    # 0x3C subscribe 8 classic, 0x3D publish 8 classic.  Calling bufs= writes the published data like the host does.
+    plan = [(2, pub2, "node"), (1, sub1, "master"), (0x3C, sub3c, "master"), (0x3D, pub3d, "node")]
+    with recording() as made:
+        rig = R.Rig(words, bufs={2: pub2, 0x3D: pub3d}, nomt=round(CLK_HZ / baud) if baud != 19200 else None)
+        for fid, data, who in plan:
+            if who == "node":
+                T.pub(rig, fid, len(data), bit)
+            else:
+                T.sub(rig, fid, data, bit, enhanced=fid < 0x3C)
+        # the decoder only closes a frame at the next break (or two UART idles): a header the node ignores flushes the last
+        rig.frame(bit, 0x10, tail_bits=3)
+    tr = Trace(made[0], {"bus": 19})
+    pd = f"uart:rx=bus:baudrate={baud},lin:version=2"
+    anns, bad = decode(name, tr, [pd], ["lin=data:control"], ["lin=error:inline_error"])
+    got = lin_frames(anns)
+    problems = []
+    exp = [(fid, list(d)) for fid, d, _ in plan]
+    seen = [(f["id"], f["data"]) for f in got if f["data"]]
+    if seen != exp:
+        problems.append(f"decoded frames {[(hex(i), bytes(d).hex()) for i, d in seen]}, expected {[(hex(i), bytes(d).hex()) for i, d in exp]}")
+    for f in got:
+        if f["data"] and (not f["sync"] or f["parity_ok"] is not True):
+            problems.append(f"frame {f['id']}: sync {f['sync']}, parity ok {f['parity_ok']}")
+        if f["data"]:
+            enh = f["id"] < 0x3C
+            if f["checksum"] != L.frame_checksum(f["id"], f["data"], enh):
+                problems.append(f"frame {f['id']:#x}: checksum {f['checksum']:#04x} vs the lin model's")
+    problems += [f"decoder annotation {a}" for a in bad]
+    return Result(name, "lin_node.s", "uart + lin", f"{len(seen)} frames at {baud} bit/s: " + ", ".join(f"ID {i:02X}" for i, _ in seen),
+                  "break, sync, protected ID parity, data bytes, checksum (decoder-validated; classic/enhanced)", problems)
+
+
+# ---------------------------------------------------------------------------
+# DMX512
+# ---------------------------------------------------------------------------
+
+DMX_ANN = "dmx512=break:mab:startcode:channel:data"
+DMX_BAD = "dmx512=error"
+
+
+def dmx_packets(anns: list[Ann]):
+    """[dict(vals=[start code, slot 1, ...])] per Break of the dmx512 decoder's output."""
+    pk = []
+    for a in anns:
+        if a.text == "Break":
+            pk.append({"vals": []})
+        elif pk and (m := re.fullmatch(r"(\d+) / 0x[0-9a-f]+", a.text)):
+            pk[-1]["vals"].append(int(m[1]))
+    return pk
+
+
+def _dmx_run(words, cfg_kw, packets, buf):
+    import test_dmx512_iss as T
+    with recording() as made:
+        r = T.play(words or T.SHIPPED, cfg=T.Cfg(**cfg_kw), buf=buf, preload=[packets], tokens=1, tail=20,
+                   max_cycles=2_400 * (cfg_kw['n'] + 1) * packets + 200_000)
+    return made[0], r
+
+
+def check_dmx512(brk=8800, mab=800, n=48, words=None, name="dmx512_tx"):
+    """One packet of `n` data slots, the mark time between slots 1 clock cycle (see check_dmx512_decoder_limit for why not 0).
+    One packet per trace and a capture that ends with the packet: the decoder assumes 512 slots in every packet and reads a
+    shorter packet's following BREAK as slots, and it does not find the BREAK of a second packet after a short one."""
+    buf = [0] + [0x00, 0xFF, 0x55, 0xAA, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0xFE, 0xFD, 0xFB, 0xF7][:n]
+    buf += [(37 * i + 11) & 0xFF for i in range(len(buf), n + 1)]
+    m, r = _dmx_run(words, dict(n=n, brk=brk, mab=mab, mtbs=1), 1, buf)
+    tr = Trace(m, {"dmx": 10})
+    anns, bad = decode(name, tr, ["dmx512:dmx=dmx"], [DMX_ANN], [DMX_BAD])
+    pk = dmx_packets(anns)
+    problems = []
+    if len(pk) != 1:
+        problems.append(f"{len(pk)} packets decoded, 1 sent")
+    for i, p in enumerate(pk):
+        if p["vals"] != buf:
+            j = next((k for k, (g, e) in enumerate(zip(p["vals"], buf)) if g != e), min(len(p["vals"]), len(buf)))
+            problems.append(f"packet {i}: slot {j}: decoded {p['vals'][j:j + 3]}, expected {buf[j:j + 3]} ({len(p['vals'])} vs {len(buf)} values)")
+    problems += [f"decoder annotation {a}" for a in bad[:3]]
+    return Result(name, "dmx512_tx.s", "dmx512", f"1 packet: start code + {n} slots, BREAK {brk * 20 / 1000:.0f} us, MAB {mab * 20 / 1000:.0f} us",
+                  "BREAK, MAB, start code, data slots, no error annotation", problems)
+
+
+def check_dmx512_decoder_limit(words=None):
+    """The DISAGREEMENT, reduced.  With the firmware's default mark time between slots (0: the start bit of slot k+1 comes
+    at the very cycle the second stop bit of slot k ends) sigrok's dmx512 decoder mis-frames every slot after the start code
+    ('Invalid start bit', 'Invalid stop bit', wrong values).  The same happens on an ideal stream generated here from the
+    standard with no TEMPO involved, and one clock cycle (20 ns) of extra mark makes both decode.  The wire is legal
+    (ANSI E1.11 / DMX512-A: mark time between slots 0 to 1 s); the decoder reads its 'next sample' on the first sample
+    of the following start bit.  This check passes only while that is reproduced on both streams."""
+    buf = [0x55, 0xAA, 0x01, 0xFE]
+    m, r = _dmx_run(words, dict(n=4, mtbs=0), 1, buf)
+    tr = Trace(m, {"dmx": 10})
+    anns, bad = decode("dmx512_mtbs0", tr, ["dmx512:dmx=dmx"], [DMX_ANN], [DMX_BAD])
+    vals = dmx_packets(anns)[0]["vals"] if dmx_packets(anns) else []
+    tempo_misframed = vals[:5] != [0] + buf or bool(bad)
+
+    def ideal(gap):
+        t, ed = 100, [(0, 1), (100, 0)]
+        t += 8800
+        ed.append((t, 1))
+        t += 800
+        for b in [0] + buf:
+            for c in [0] + [(b >> i) & 1 for i in range(8)] + [1, 1]:
+                ed.append((t, c))
+                t += 200
+            t += gap
+        ed.append((t + 3000, 1))
+        out, last = [], None
+        for c, v in ed:
+            if v != last:
+                out.append((c, v))
+                last = v
+        vcd = Workdir.path(f"dmx512_ideal_gap{gap}")
+        vcd.write_text("\n".join(["$timescale 20 ns $end", "$scope module t $end", "$var wire 1 ! dmx $end", "$upscope $end",
+                                  "$enddefinitions $end"] + [x for c, v in out for x in (f"#{c}", f"{v}!")] + [f"#{t + 3100}"]) + "\n")
+        a = sigrok(vcd, ["dmx512:dmx=dmx"], [DMX_ANN])
+        e = sigrok(vcd, ["dmx512:dmx=dmx"], [DMX_BAD])
+        pk = dmx_packets(a)
+        return pk[0]["vals"][:5] if pk else [], e
+
+    v0, e0 = ideal(0)
+    v1, e1 = ideal(1)
+    problems = []
+    if not tempo_misframed:
+        problems.append("decoder now frames TEMPO's MTBS 0 stream correctly: the limitation is gone, move this to dmx512_tx")
+    if v0 == [0] + buf and not e0:
+        problems.append("decoder frames the ideal MTBS 0 stream correctly, so the fault is not the decoder's")
+    if v1 != [0] + buf or e1:
+        problems.append(f"decoder does not frame the ideal stream with 1 cycle of mark between slots: {v1} {e1[:1]}")
+    return Result("dmx512_decoder_limit", "dmx512_tx.s (MTBS 0)", "dmx512",
+                  f"TEMPO MTBS 0 decoded {vals[:5]} + {len(bad)} errors; ideal stream MTBS 0 decoded {v0} + {len(e0)} errors; ideal MTBS 1 clock decodes right",
+                  "KNOWN DECODER LIMITATION reproduced on a TEMPO-independent stream", problems)
+
+
+# ---------------------------------------------------------------------------
 # Registry and main
 # ---------------------------------------------------------------------------
 
@@ -608,6 +864,13 @@ CHECKS["i2c_chip_to_chip"] = check_i2c_c2c
 CHECKS["spi_slave"] = check_spi_slave
 CHECKS["spi_master"] = check_spi_master
 CHECKS["spi_regdev"] = check_spi_regdev
+CHECKS["can_node"] = check_can
+CHECKS["can_node_two_peers"] = functools.partial(check_can, (0.008, -0.008), 6, name="can_node_two_peers")
+for _b in (19200, 10417):
+    CHECKS[f"lin_node_{_b}"] = functools.partial(check_lin, _b)
+CHECKS["dmx512_tx"] = check_dmx512
+CHECKS["dmx512_tx_floors"] = functools.partial(check_dmx512, 4600, 600, 12, name="dmx512_tx_floors")
+CHECKS["dmx512_decoder_limit"] = check_dmx512_decoder_limit
 for _b, _f in UART_BAUDS:
     CHECKS[f"uart_baud_{_b}_{_f}"] = functools.partial(check_uart_baud, _b, _f)
 
