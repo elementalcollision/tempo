@@ -1,0 +1,653 @@
+#!/usr/bin/env python
+"""Independent cross-check: sigrok protocol decoders judge the pad traces of TEMPO firmware.
+
+Every check runs a firmware example on the instruction-set simulator (tools/tempo/iss.py, unmodified) with the stimulus
+an existing ISS test uses (the rigs and peer models are imported from test/tempo_tb, not copied), records every pad
+transition with its cycle number, writes a VCD (timescale 20 ns, the 50 MHz clock), runs `sigrok-cli` with a protocol
+decoder written by someone else (libsigrokdecode) and compares the decoded payload with what the scenario sent or
+expected.  A decoder error or warning annotation fails the check.  Exit status 0 only if every check passes.
+
+The decoder options (baud rate, bit order, CPOL/CPHA, ...) come from the header of the firmware example.
+
+Run: python scripts/sigrok_check.py [--only NAME ...] [--list] [--keep DIR]
+Needs `sigrok-cli` (brew install sigrok-cli).  Not part of CI: the traces come from the ISS and the decoders are a local
+install.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import dataclasses
+import functools
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable, Iterable, Sequence
+
+ROOT = Path(__file__).resolve().parents[1]
+for _p in (ROOT, ROOT / "test", ROOT / "test" / "tempo_tb" / "tests"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from tools.tempo import asm as tasm  # noqa: E402
+from tools.tempo import iss  # noqa: E402
+
+FW = ROOT / "fw" / "examples"
+CLK_NS = 20          # 50 MHz clock
+CLK_HZ = 50_000_000
+DATE = "2026-11-12"
+
+
+# ---------------------------------------------------------------------------
+# Recording: every pad transition of every machine the rigs create
+# ---------------------------------------------------------------------------
+
+class RecMachine(iss.Machine):
+    """iss.Machine that also keeps (cycle, pad vector) at every change of the pad vector.
+
+    The vector is the one the ISS logs its own pin_log from (iss.Machine._log_output_changes): the resolved pad level of
+    uio[7:0] (the chip's drive or the external one), uo_out and ui_in as the rig sets them, one entry per clock cycle
+    counted from the first step_cycle of this machine."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.rec: list[tuple[int, int]] = []
+        self.rc = 0
+        self._rec_last: int | None = None
+
+    def _log_output_changes(self, pad_q: int) -> None:
+        if pad_q != self._rec_last:
+            self.rec.append((self.rc, pad_q))
+            self._rec_last = pad_q
+        self.rc += 1
+        super()._log_output_changes(pad_q)
+
+
+@contextlib.contextmanager
+def recording():
+    """Make iss.Machine() build RecMachines for the duration; yields the list of machines created."""
+    made: list[RecMachine] = []
+
+    class _M(RecMachine):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            made.append(self)
+
+    saved = iss.Machine
+    iss.Machine = _M
+    try:
+        yield made
+    finally:
+        iss.Machine = saved
+
+
+class Trace:
+    """A recorded pad trace plus its VCD."""
+
+    def __init__(self, m: RecMachine, pins: dict[str, int], invert: Iterable[str] = ()):
+        self.rec, self.end, self.pins = list(m.rec), m.rc, dict(pins)
+        self.invert = set(invert)
+
+    def edges(self, name: str) -> list[tuple[int, int]]:
+        p, out, last = self.pins[name], [], None
+        for c, vec in self.rec:
+            b = (vec >> p) & 1
+            if b != last:
+                out.append((c, b))
+                last = b
+        return out
+
+    def write_vcd(self, path: Path) -> None:
+        ids = {n: chr(33 + i) for i, n in enumerate(self.pins)}
+        lines = [f"$timescale {CLK_NS} ns $end", "$scope module tempo $end"]
+        lines += [f"$var wire 1 {ids[n]} {n} $end" for n in self.pins]
+        lines += ["$upscope $end", "$enddefinitions $end"]
+        last: dict[str, int] = {}
+        for c, vec in self.rec:
+            ch = []
+            for n, p in self.pins.items():
+                b = (vec >> p) & 1
+                if n in self.invert:
+                    b ^= 1
+                if last.get(n) != b:
+                    last[n] = b
+                    ch.append(f"{b}{ids[n]}")
+            if ch:
+                lines.append(f"#{c}")
+                lines += ch
+        lines.append(f"#{self.end}")
+        path.write_text("\n".join(lines) + "\n")
+
+
+# ---------------------------------------------------------------------------
+# sigrok-cli
+# ---------------------------------------------------------------------------
+
+_LINE = re.compile(r"^(\d+)-(\d+) (\S+): (.*)$")
+
+
+@dataclasses.dataclass
+class Ann:
+    start: int
+    end: int
+    inst: str
+    text: str
+
+    def __str__(self):
+        return f"{self.start}-{self.end} {self.inst}: {self.text}"
+
+
+def have_sigrok() -> bool:
+    return shutil.which("sigrok-cli") is not None
+
+
+def sigrok_versions() -> str:
+    out = subprocess.run(["sigrok-cli", "--version"], capture_output=True, text=True).stdout
+    keep = [ln.strip(" -") for ln in out.splitlines() if re.match(r"^(sigrok-cli|- lib(sigrok|sigrokdecode) )", ln.strip())]
+    return "; ".join(keep)
+
+
+class SigrokError(RuntimeError):
+    pass
+
+
+def sigrok(vcd: Path, pds: Sequence[str], ann: Sequence[str]) -> list[Ann]:
+    """Run sigrok-cli on a VCD with the decoder stack `pds` (each 'id:chan=name:opt=val') and the annotation
+    selections `ann` (each 'id=class1:class2'); return the annotations in output order."""
+    cmd = ["sigrok-cli", "-i", str(vcd), "-I", "vcd", "--protocol-decoder-samplenum"]
+    for p in pds:
+        cmd += ["-P", p]
+    for a in ann:
+        cmd += ["-A", a]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    if r.returncode != 0:
+        raise SigrokError(f"{' '.join(cmd)}: exit {r.returncode}: {r.stderr.strip()[:400]}")
+    out = []
+    for ln in r.stdout.splitlines():
+        m = _LINE.match(ln)
+        if m:
+            out.append(Ann(int(m[1]), int(m[2]), m[3], m[4]))
+        elif ln.strip():
+            raise SigrokError(f"unparsed sigrok-cli line: {ln!r}")
+    if r.stderr.strip():
+        raise SigrokError(f"sigrok-cli stderr: {r.stderr.strip()[:400]}")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Results
+# ---------------------------------------------------------------------------
+
+@dataclasses.dataclass
+class Result:
+    name: str            # row name
+    example: str
+    decoder: str
+    frames: str          # what was decoded, short
+    compared: str        # what was compared
+    problems: list[str]  # empty: pass
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    def line(self) -> str:
+        v = "PASS" if self.ok else "FAIL " + "; ".join(self.problems[:3])
+        return f"{self.name:<26} {self.decoder:<24} {self.frames}  [{v}]"
+
+
+class Workdir:
+    """Where the VCDs go: a temporary directory, or --keep DIR."""
+    keep: Path | None = None
+    _tmp: tempfile.TemporaryDirectory | None = None
+
+    @classmethod
+    def path(cls, name: str) -> Path:
+        if cls.keep is not None:
+            cls.keep.mkdir(parents=True, exist_ok=True)
+            return cls.keep / f"{name}.vcd"
+        if cls._tmp is None:
+            cls._tmp = tempfile.TemporaryDirectory(prefix="sigrok_check_")
+        return Path(cls._tmp.name) / f"{name}.vcd"
+
+
+def decode(name: str, tr: Trace, pds: Sequence[str], data: Sequence[str], bad: Sequence[str]):
+    """Write the VCD, return (data annotations, problem annotations)."""
+    vcd = Workdir.path(name)
+    tr.write_vcd(vcd)
+    return sigrok(vcd, pds, data), (sigrok(vcd, pds, bad) if bad else [])
+
+
+# ---------------------------------------------------------------------------
+# Firmware helpers
+# ---------------------------------------------------------------------------
+
+@functools.lru_cache(maxsize=None)
+def fw_words(name: str) -> tuple[int, ...]:
+    return tuple(tasm.assemble_file(str(FW / name)))
+
+
+def mutant_words(name: str, old: str, new: str, count: int = 1) -> tuple[int, ...]:
+    """The example with `old` replaced by `new` in its source (exactly `count` occurrences), assembled."""
+    text = (FW / name).read_text()
+    if text.count(old) != count:
+        raise ValueError(f"{name}: {text.count(old)} occurrences of {old!r}, expected {count}")
+    return tuple(tasm.assemble(text.replace(old, new), include_base=ROOT, source_name=f"<mutant {name}>"))
+
+
+def hexlist(xs: Iterable[int]) -> str:
+    return " ".join(f"{x:02X}" for x in xs)
+
+
+def drive_run(m, cycles, stim=(), pushes=()):
+    """Plain loop: `stim` = [(cycle, pin, level)], `pushes` = [(cycle, word)] (a push waits for FIFO room);
+    returns the popped C2H words as (cycle, word)."""
+    stim, pushes = sorted(stim, key=lambda e: e[0]), sorted(pushes, key=lambda e: e[0])
+    si = pi = 0
+    got = []
+    for c in range(cycles):
+        while si < len(stim) and stim[si][0] <= c:
+            m.set_input(stim[si][1], stim[si][2])
+            si += 1
+        while pi < len(pushes) and pushes[pi][0] <= c:
+            if not m.push(pushes[pi][1]):
+                break
+            pi += 1
+        m.step_cycle()
+        while (w := m.pop()) is not None:
+            got.append((c, w))
+    return got
+
+
+def level_stream(levels: Iterable[int], bit: float, t0: int, pin: int):
+    """[(cycle, pin, level)]: `levels` one per `bit` cycles, boundaries at round(t0 + k * bit)."""
+    return [(t0 + round(k * bit), pin, v) for k, v in enumerate(levels)]
+
+
+# ---------------------------------------------------------------------------
+# UART
+# ---------------------------------------------------------------------------
+
+def uart_levels(data: Iterable[int], parity=None, stop=1, gap_bits=1):
+    """Bit levels of 8-bit UART frames, LSB first."""
+    lv = []
+    for b in data:
+        lv += [0] + [(b >> i) & 1 for i in range(8)]
+        if parity:
+            p = bin(b).count("1") & 1
+            lv.append(p ^ 1 if parity == "odd" else p)
+        lv += [1] * (stop + gap_bits)
+    return lv
+
+
+def _uart_judge(name, tr, example, baud, tx_exp, rx_exp, parity="none", stop=1.0):
+    problems, shown = [], []
+    for direction, exp in (("tx", tx_exp), ("rx", rx_exp)):
+        if exp is None:
+            continue
+        pd = f"uart:{direction}={direction}:baudrate={baud}:parity={parity}:stop_bits={stop}"
+        got_a, bad = decode(f"{name}_{direction}", tr, [pd], [f"uart={direction}-data"],
+                            [f"uart={direction}-warnings:{direction}-parity-err:{direction}-break"])
+        got = [int(a.text, 16) for a in got_a]
+        shown.append(f"{direction.upper()} {hexlist(got)}")
+        if got != list(exp):
+            problems.append(f"{direction.upper()} decoded {hexlist(got)}, expected {hexlist(exp)}")
+        problems += [f"{direction.upper()} decoder annotation {a}" for a in bad]
+    return Result(name, example, "uart", ", ".join(shown), "payload bytes, parity, stop bit, no warning", problems)
+
+
+def _run_tx_fw(words, data, cycles=26000):
+    with recording() as made:
+        m = iss.Machine()
+        m.load_words(list(words))
+        m.threads[0].run = True
+        drive_run(m, cycles, pushes=[(0, d) for d in data] + [(0, 0x100)])
+    return Trace(made[0], {"tx": 10})
+
+
+def check_uart_tx_ser(words=None):
+    data = [0x55, 0xA3, 0x00, 0xFF, 0x7E]
+    tr = _run_tx_fw(words or fw_words("uart_tx_ser.s"), data)
+    return _uart_judge("uart_tx_ser", tr, "uart_tx_ser.s", 115200, data, None)
+
+
+def check_uart_tx_bitbang(words=None):
+    data = [0x55, 0xA3, 0x00, 0xFF, 0x7E]
+    tr = _run_tx_fw(words or fw_words("uart_tx_bitbang.s"), data)
+    return _uart_judge("uart_tx_bitbang", tr, "uart_tx_bitbang.s", 115200, data, None)
+
+
+def check_uart_echo():
+    data = [0x48, 0x65, 0x6C, 0xFF, 0x00, 0x7E]
+    with recording() as made:
+        m = iss.Machine()
+        m.load_words(list(fw_words("uart_echo.s")))
+        m.threads[0].run = True
+        m.threads[1].pc = 0x200
+        m.threads[1].run = True
+        m.set_input(19, 1)
+        drive_run(m, 40000, stim=level_stream(uart_levels(data), CLK_HZ / 115200, 600, 19))
+    tr = Trace(made[0], {"tx": 10, "rx": 19})
+    return _uart_judge("uart_echo", tr, "uart_echo.s", 115200, data, data)
+
+
+def check_uart_baud(baud=115200, fmt="8N1", words=None):
+    import test_uart_baud_iss as T
+    raw = T.period_word(baud)
+    with recording() as made:
+        T.duplex(words or T.fw_words(), raw, fmt)
+    _, par, _stop = T.FMTS[fmt]
+    tr = Trace(made[0], {"tx": 10, "rx": 19})
+    # sigrok has no 2-stop-bit setting: the second stop bit is idle line to the decoder
+    return _uart_judge(f"uart_baud_{baud}_{fmt}", tr, "uart_baud.s", baud, T.DATA_TX, T.DATA_RX,
+                       parity=par or "none")
+
+
+UART_BAUDS = [(9600, "8N1"), (115200, "8N1"), (460800, "8N2"), (1_000_000, "8N1"), (115200, "8E1"), (230400, "8O1"),
+              (115200, "8E2"), (57600, "8O2")]
+
+
+# ---------------------------------------------------------------------------
+# I2C
+# ---------------------------------------------------------------------------
+
+I2C_DATA = "i2c=start:repeat-start:stop:ack:nack:address-read:address-write:data-read:data-write"
+
+
+def i2c_tokens(anns: list[Ann]) -> list[str]:
+    """Decoder annotations as S, Sr, P, A<addr>w|r, W<byte>, R<byte>, ACK, NACK."""
+    out = []
+    for a in anns:
+        t = a.text
+        if t in ("Write", "Read"):
+            continue
+        if t == "Start":
+            out.append("S")
+        elif t == "Start repeat":
+            out.append("Sr")
+        elif t == "Stop":
+            out.append("P")
+        elif t in ("ACK", "NACK"):
+            out.append(t)
+        elif m := re.fullmatch(r"Address (write|read): ([0-9A-F]{2})", t):
+            out.append(f"A{m[2]}{m[1][0]}")
+        elif m := re.fullmatch(r"Data (write|read): ([0-9A-F]{2})", t):
+            out.append(("W" if m[1] == "write" else "R") + m[2])
+        else:
+            out.append("?" + t)
+    return out
+
+
+def i2c_expected(transfers) -> list[str]:
+    """Tokens of transfers [(ops, results)] as I2cMasterModel.transfer() ran them: ops [("w"|"r", addr7, bytes|n)],
+    results as it returned them; consecutive ops of one transfer are joined by a repeated START."""
+    out = []
+    for ops, res in transfers:
+        for k, ((kind, addr, arg), r) in enumerate(zip(ops, res)):
+            out.append("S" if k == 0 else "Sr")
+            out.append(f"A{addr:02X}{kind}")
+            out.append("ACK" if r["addr_ack"] else "NACK")
+            if not r["addr_ack"]:
+                break
+            if kind == "w":
+                for b, ak in zip(arg, r["acks"]):
+                    out += [f"W{b:02X}", "ACK" if ak else "NACK"]
+            else:
+                for i, b in enumerate(r["data"]):
+                    out += [f"R{b:02X}", "ACK" if i != len(r["data"]) - 1 else "NACK"]
+        out.append("P")
+    return out
+
+
+def _i2c_judge(name, example, tr, expected, note=""):
+    anns, bad = decode(name, tr, ["i2c:scl=scl:sda=sda"], [I2C_DATA], ["i2c=warnings"])
+    got = i2c_tokens(anns)
+    problems = []
+    if got != expected:
+        i = next((k for k, (g, e) in enumerate(zip(got, expected)) if g != e), min(len(got), len(expected)))
+        problems.append(f"token {i}: decoded {got[i:i + 6]}, expected {expected[i:i + 6]} ({len(got)} vs {len(expected)} tokens)")
+    problems += [f"decoder warning {a}" for a in bad]
+    n_ack = got.count("ACK")
+    frames = f"{got.count('S')} S, {got.count('Sr')} Sr, {got.count('P')} P, {sum(t[0] in 'WR' and t[1:].isalnum() for t in got)} bytes, {n_ack} ACK, {got.count('NACK')} NACK{note}"
+    return Result(name, example, "i2c", frames, "START/Sr/STOP, address, R/W, data bytes, ACK/NACK, no warning", problems)
+
+
+def check_i2c_master(rate: int):
+    import test_i2c_master_iss as T
+    with recording() as made:
+        probs = T.M1_rates(T.master_words(), (rate,))
+    if probs:
+        return Result(f"i2c_master_{('100k', '400k', '1M')[rate]}", "i2c_master.s", "i2c", "", "", ["scenario itself failed: " + probs[0]])
+    A = T.A
+    # the scenario of M1_rates: write 10 AA BB CC; write pointer 10 held, repeated START, read 3 (the slave holds AA BB CC there)
+    exp = (["S", f"A{A:02X}w", "ACK"] + [x for b in (0x10, 0xAA, 0xBB, 0xCC) for x in (f"W{b:02X}", "ACK")] + ["P"]
+           + ["S", f"A{A:02X}w", "ACK", "W10", "ACK", "Sr", f"A{A:02X}r", "ACK", "RAA", "ACK", "RBB", "ACK", "RCC", "NACK", "P"])
+    return _i2c_judge(f"i2c_master_{('100k', '400k', '1M')[rate]}", "i2c_master.s", Trace(made[0], {"scl": 2, "sda": 3}), exp)
+
+
+def check_i2c_master_nack():
+    """The v1 descriptor sequence of test_i2c_master_iss.py M2 at 100 kHz, ending in a write to an absent address."""
+    import test_i2c_master_iss as T
+    with recording() as made:
+        probs = T.M2_compat(T.master_words())
+    if probs:
+        return Result("i2c_master_nack", "i2c_master.s", "i2c", "", "", ["scenario itself failed: " + probs[0]])
+    A = f"{T.A:02X}"
+    exp = (["S", f"A{A}w", "ACK"] + [x for b in (0x10, 0xAA, 0xBB) for x in (f"W{b:02X}", "ACK")] + ["P"]
+           + ["S", f"A{A}w", "ACK", "W10", "ACK", "P"]
+           + ["S", f"A{A}r", "ACK", "RAA", "ACK", "RBB", "NACK", "P"]
+           + ["S", "A51w", "NACK", "P"])
+    return _i2c_judge("i2c_master_nack", "i2c_master.s", Trace(made[0], {"scl": 2, "sda": 3}), exp)
+
+
+def check_i2c_target(khz: int, words=None):
+    import i2c_iss_rig as R
+    A = R.A
+    ops = [[("w", A, [0x10, 0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03])],     # page write (8 bytes, one page)
+           [("w", A, [0x10]), ("r", A, 5)],                                  # random read: pointer write, repeated START, read
+           [("r", A, 3)],                                                    # current-address read continues at the pointer
+           [("w", A, [0x00])] ,
+           [("w", 0x51, [0x00])]]                                            # an address nobody has: NACK
+
+    async def body(mm, rig):
+        out = []
+        for o in ops:
+            out.append((o, await mm.transfer(o)))
+        return out
+
+    with recording() as made:
+        rig, mm, res = R.custom(words or R.file_words(str(R.TARGET_FW)), body, khz=khz, maxc=1_500_000)
+    if res is None:
+        return Result(f"i2c_target_{khz}k", "i2c_target.s", "i2c", "", "", ["firmware hung"])
+    name = f"i2c_target_{khz}k"
+    r = _i2c_judge(name, "i2c_target.s", Trace(made[0], {"scl": R.SCL, "sda": R.SDA}), i2c_expected(res))
+    # the controller model's own view of the reads must equal the oracle's (an EEPROM24C02 model written elsewhere)
+    from tempo_tb.models.eeprom24 import Eeprom24C02
+    ora = Eeprom24C02(A)
+    want = ora.run([("w", A, ops[0][0][2])])  # noqa: F841
+    want = ora.run([("w", A, [0x10]), ("r", A, 5)])
+    if res[1][1][1]["data"] != want[1]["data"]:
+        r.problems.append(f"read data {res[1][1][1]['data']} != oracle {want[1]['data']}")
+    return r
+
+
+def check_i2c_c2c(words_master=None, words_target=None):
+    """Controller firmware (machine A) against target firmware (machine B) on a shared bus: both traces are the same bus."""
+    import i2c_iss_rig as R
+    import test_i2c_master_iss as T
+    from tempo_tb.models.eeprom24 import Eeprom24C02
+    A = R.A
+    d = [R.desc(A, 7, rate=1), 0x06, 1, 2, 3, 4, 5, 6, R.desc(A, 1, rate=1, nostop=True), 0x04, R.desc(A, 8, read=True, rate=1)]
+    with recording() as made:
+        R.c2c_run(words_master or T.master_words(), words_target or T.target_words(), d, 1 + 1 + 8 + 1, tail=600, maxc=800_000)
+    ora = Eeprom24C02(A)
+    ora.run([("w", A, [0x06, 1, 2, 3, 4, 5, 6])])
+    rd = ora.run([("w", A, [0x04]), ("r", A, 8)])[1]["data"]
+    a = f"{A:02X}"
+    exp = (["S", f"A{a}w", "ACK"] + [x for b in (0x06, 1, 2, 3, 4, 5, 6) for x in (f"W{b:02X}", "ACK")] + ["P"]
+           + ["S", f"A{a}w", "ACK", "W04", "ACK", "Sr", f"A{a}r", "ACK"]
+           + [x for i, b in enumerate(rd) for x in (f"R{b:02X}", "ACK" if i < 7 else "NACK")] + ["P"])
+    return _i2c_judge("i2c_chip_to_chip", "i2c_master.s + i2c_target.s", Trace(made[0], {"scl": 2, "sda": 3}), exp)
+
+
+# ---------------------------------------------------------------------------
+# SPI
+# ---------------------------------------------------------------------------
+
+SPI_PINS = {"cs": 0, "mosi": 1, "miso": 2, "sck": 3}       # the header of spi_master.s / spi_slave.s / spi_regdev.s
+SPI_MODES8 = [(cp, ch, ms) for cp in (0, 1) for ch in (0, 1) for ms in (True, False)]
+
+
+def spi_frames(name: str, tr: Trace, cp: int, ch: int, msb: bool):
+    """([(mosi bytes, miso bytes) per CS frame], [warnings]) as decoded by sigrok's spi decoder."""
+    vcd = Workdir.path(name)
+    tr.write_vcd(vcd)
+    pd = (f"spi:clk=sck:mosi=mosi:miso=miso:cs=cs:cpol={cp}:cpha={ch}:"
+          f"bitorder={'msb-first' if msb else 'lsb-first'}:wordsize=8")
+    def one(cls):
+        return [[int(x, 16) for x in a.text.split()] for a in sigrok(vcd, [pd], [f"spi={cls}"])]
+    mosi, miso = one("mosi-transfer"), one("miso-transfer")
+    warn = sigrok(vcd, [pd], ["spi=warnings"])
+    return list(zip(mosi, miso)), warn
+
+
+def _spi_mode_problems(tag, tr, cp, ch, msb, expected):
+    got, warn = spi_frames(tag, tr, cp, ch, msb)
+    probs = []
+    exp = [(list(a), list(b)) for a, b in expected]
+    if got != exp:
+        i = next((k for k, (g, e) in enumerate(zip(got, exp)) if g != e), min(len(got), len(exp)))
+        probs.append(f"{tag}: frame {i}: decoded {got[i:i + 1]}, expected {exp[i:i + 1]} ({len(got)} vs {len(exp)} frames)")
+    probs += [f"{tag}: decoder warning {w}" for w in warn]
+    return probs, sum(len(a) for a, _ in got)
+
+
+def _mode_tag(cp, ch, ms):
+    return f"m{cp}{ch}{'M' if ms else 'L'}"
+
+
+def check_spi_slave(words=None):
+    import test_spi_target_iss as T
+    frames_spec = [(bytes([0x01, 0x02, 0x03]), bytes([0xA5, 0x5A, 0xFF])),
+                   (bytes([0x80, 0x7F, 0x00, 0xFF, 0x55]), bytes([0x11, 0x22, 0x33, 0x44, 0x00])),
+                   (bytes([0xC3]), bytes([0x3C]))]
+    probs, nbytes = [], 0
+    for cp, ch, ms in SPI_MODES8:
+        with recording() as made:
+            errs, rig = T.one_session(words or T.target_words(), cp, ch, ms, 16,
+                                      [dict(tx=t, resp=r, cs_setup=24, cs_hold=8, cs_high=40) for t, r in frames_spec])
+        if errs:
+            return Result("spi_slave", "spi_slave.s", "spi", "", "", ["scenario itself failed: " + str(errs[0])])
+        p, n = _spi_mode_problems(_mode_tag(cp, ch, ms), Trace(made[0], SPI_PINS), cp, ch, ms,
+                                  [(t, r) for t, r in frames_spec])
+        probs += p
+        nbytes += n
+    return Result("spi_slave", "spi_slave.s", "spi", f"8 mode/order combos x 3 frames, {nbytes} MOSI bytes + as many MISO",
+                  "MOSI and MISO bytes per CS frame", probs)
+
+
+def check_spi_master(words=None):
+    import test_spi_target_iss as T
+    probs, nbytes = [], 0
+    combos = [(cp, ch, True) for cp in (0, 1) for ch in (0, 1)] + [(0, 0, False), (1, 1, False)]
+    for cp, ch, ms in combos:
+        with recording() as made:
+            ok, d = T.run_master_fw(words or T.master_words(), cp, ch, ms, 24, n=5, seed=cp * 2 + ch, ncalls=2)
+        if not ok:
+            return Result("spi_master", "spi_master.s", "spi", "", "", ["scenario itself failed: " + str(d)[:150]])
+        exp = [(d["tx"][i:i + 5], d["resp"][i:i + 5]) for i in range(0, len(d["tx"]), 5)]
+        p, n = _spi_mode_problems(_mode_tag(cp, ch, ms), Trace(made[0], SPI_PINS), cp, ch, ms, exp)
+        probs += p
+        nbytes += n
+    return Result("spi_master", "spi_master.s", "spi", f"6 mode/order combos x 2 frames of 5 bytes, {nbytes} MOSI bytes + as many MISO",
+                  "MOSI and MISO bytes per CS frame", probs)
+
+
+def check_spi_regdev(words=None):
+    import test_spi_target_iss as T
+    from tempo_tb.models.nrf24 import Nrf24Regs
+    probs, nbytes = [], 0
+    for cp, ch in ((0, 0), (0, 1), (1, 0), (1, 1)):
+        with recording() as made:
+            errs = T.run_script(words or T.regdev_words(), cp, ch, True, 64 if ch == 0 else 64, T.SCRIPT)
+        if errs:
+            return Result("spi_regdev", "spi_regdev.s", "spi", "", "", ["scenario itself failed: " + str(errs[0])])
+        ora = Nrf24Regs()          # the independent register-file oracle the test judges by
+        exp = []
+        for f in T.SCRIPT:
+            if f == "RXDR":
+                ora.mem[0x38] |= 0x40
+                continue
+            exp.append((f, ora.frame(f)))
+        p, n = _spi_mode_problems(f"m{cp}{ch}M", Trace(made[0], SPI_PINS), cp, ch, True, exp)
+        probs += p
+        nbytes += n
+    return Result("spi_regdev", "spi_regdev.s", "spi", f"4 modes x {len(T.SCRIPT) - 1} nRF24L01-style frames, {nbytes} bytes",
+                  "command and reply bytes per CS frame (reply from Nrf24Regs)", probs)
+
+
+# ---------------------------------------------------------------------------
+# Registry and main
+# ---------------------------------------------------------------------------
+
+CHECKS: dict[str, Callable[[], Result | list[Result]]] = {
+    "uart_tx_ser": check_uart_tx_ser,
+    "uart_tx_bitbang": check_uart_tx_bitbang,
+    "uart_echo": check_uart_echo,
+}
+for _r in (0, 1, 2):
+    CHECKS[f"i2c_master_{('100k', '400k', '1M')[_r]}"] = functools.partial(check_i2c_master, _r)
+CHECKS["i2c_master_nack"] = check_i2c_master_nack
+CHECKS["i2c_target_400k"] = functools.partial(check_i2c_target, 400)
+CHECKS["i2c_target_100k"] = functools.partial(check_i2c_target, 100)
+CHECKS["i2c_chip_to_chip"] = check_i2c_c2c
+CHECKS["spi_slave"] = check_spi_slave
+CHECKS["spi_master"] = check_spi_master
+CHECKS["spi_regdev"] = check_spi_regdev
+for _b, _f in UART_BAUDS:
+    CHECKS[f"uart_baud_{_b}_{_f}"] = functools.partial(check_uart_baud, _b, _f)
+
+
+def run_all(only: Sequence[str] = ()) -> list[Result]:
+    results = []
+    for name, fn in CHECKS.items():
+        if only and not any(name == o or name.startswith(o) for o in only):
+            continue
+        t0 = time.time()
+        try:
+            r = fn()
+        except Exception as e:  # a check that cannot run is a failure, shown as such
+            r = Result(name, "?", "?", "", "", [f"{type(e).__name__}: {e}"])
+        for x in (r if isinstance(r, list) else [r]):
+            print(x.line() + f"  ({time.time() - t0:.1f} s)", flush=True)
+            results.append(x)
+    return results
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--only", nargs="*", default=[], help="check names (prefix match)")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--keep", type=Path, help="keep the VCD files in this directory")
+    a = ap.parse_args(argv)
+    if a.list:
+        print("\n".join(CHECKS))
+        return 0
+    if not have_sigrok():
+        print("sigrok-cli not found on PATH (brew install sigrok-cli)", file=sys.stderr)
+        return 2
+    Workdir.keep = a.keep
+    print(sigrok_versions())
+    t0 = time.time()
+    res = run_all(a.only)
+    bad = [r for r in res if not r.ok]
+    print(f"{len(res) - len(bad)} of {len(res)} checks pass in {time.time() - t0:.0f} s")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
