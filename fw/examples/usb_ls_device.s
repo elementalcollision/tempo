@@ -180,8 +180,13 @@
 ;   bus reset; GET_DESCRIPTOR(device, 64); bus reset; SET_ADDRESS(0x3F);
 ;   GET_DESCRIPTOR(device, 18); GET_DESCRIPTOR(config, 9);
 ;   GET_DESCRIPTOR(config, 25); SET_CONFIGURATION(1).
-; Endpoint 0 only; EP1 (declared in the config/interface/endpoint
-; descriptors) is never transacted with in this scope.
+; Endpoint 0 carries all transfers. EP1 (interrupt IN 0x81, declared in the
+; configuration descriptor) has no data to send: once SET_CONFIGURATION(1) has
+; been accepted, an IN token to this address, EP1 is answered with a NAK
+; (USB 2.0 8.4.5, 5.7.1) from `td_notours`, in front of the same anchor every
+; other response uses; before configuration, and for any other token PID or
+; endpoint, the device stays silent. EXP_TOK1/PENDEXP1 are the EP1 twins of
+; EXP_TOK/PENDEXP (the CRC5 differs with the endpoint number).
 .include "fw/lib/tempo.inc"
 
 .equ DM,        0                      ; D- = uio[0]
@@ -291,6 +296,9 @@
                                 ; state, 1 = the only real configuration) --
                                 ; GET_CONFIGURATION's own answer; also gates
                                 ; GET_INTERFACE (STALL before configuration)
+.equ EXP_TOK1,    0x0F40        ; byte1 | byte2<<8 of a token to MYADDR, EP1 (IN endpoint
+                                ; 0x81, declared in the configuration descriptor)
+.equ PENDEXP1,    0x0F44        ; EXP_TOK1 for PENDVAL (computed at SET_ADDRESS)
 .equ TXT0,        0x0F4C
 .equ TXREC,       0x0F50
 .equ CNT_LATE,    0x0F54        ; diagnostic: a capture whose SYNC-hunt fall was already older
@@ -745,6 +753,8 @@ dev_reset_state:
         sw      r0, [r0 + MYCONFIG]    ; 9.1.1: reset returns to the Default state (unconfigured)
         li      r1, 0x1000              ; token bytes for address 0, EP0 (CRC5 = 02h)
         sw      r1, [r0 + EXP_TOK]
+        li      r1, 0xA080              ; the same for EP1: byte1 = 0x80, CRC5 = 14h
+        sw      r1, [r0 + EXP_TOK1]
         li      r1, RXBUF + 8
         sw      r1, [r0 + DATA_TGT]
         jr      r7
@@ -891,7 +901,19 @@ td_in_stall:                            ; protocol STALL persists until the next
         jal     tx_begin
         jal     tx_end
         b       td_tokstate
-td_notours:                             ; the pending SET_ADDRESS address: its status
+td_notours:                             ; not EP0 of our address
+        lw      r2, [r0 + EXP_TOK1]     ; EP1 (the declared interrupt IN endpoint)?
+        bne     r4, r2, td_pend
+        lw      r2, [r0 + MYCONFIG]     ; endpoint 1 exists only once configured (9.4.7):
+        bz      r2, td_tokstate         ; before that, silence like any unknown endpoint
+        li      r2, PID_IN
+        bne     r1, r2, td_tokstate     ; only IN is answered (OUT/SETUP to EP1: silent)
+        add     r2, r7, r0              ; response anchor (from the EOP tail)
+        li      r1, PKT_NAK             ; no data to send: NAK (8.4.5, 5.7.1)
+        jal     tx_begin
+        jal     tx_end
+        b       td_tokstate
+td_pend:                                ; the pending SET_ADDRESS address: its status
         lw      r2, [r0 + PENDACT]      ; stage completed (the host has moved on)
         bz      r2, td_crc5
         lw      r2, [r0 + PENDEXP]
@@ -899,6 +921,8 @@ td_notours:                             ; the pending SET_ADDRESS address: its s
         lw      r2, [r0 + PENDVAL]
         sw      r2, [r0 + MYADDR]
         sw      r4, [r0 + EXP_TOK]
+        lw      r2, [r0 + PENDEXP1]
+        sw      r2, [r0 + EXP_TOK1]
         sw      r0, [r0 + PENDACT]
         sw      r0, [r0 + CTLPHASE]
         b       td_ours
@@ -1142,6 +1166,18 @@ sdd_set_address:
         slli    r3, r3, 11
         or      r3, r3, r4
         sw      r3, [r0 + PENDEXP]
+        li      r7, 0x1F                ; the same for EP1: byte1 = addr | 0x80
+        crcinit r7
+        ori     r5, r4, 0x80
+        crcfeed r5, 8
+        crcfeed r0, 3
+        crcrd   r3
+        xori    r3, r3, 0x1F
+        brev    r3, r3
+        srli    r3, r3, 27
+        slli    r3, r3, 11
+        or      r3, r3, r5
+        sw      r3, [r0 + PENDEXP1]
         li      r1, PKT_ZLP1
         sw      r1, [r0 + SEQBASE]
         li      r1, 1
@@ -1211,6 +1247,8 @@ hd:     lw      r2, [r0 + CTLSTATE]
         sw      r1, [r0 + MYADDR]
         lw      r1, [r0 + PENDEXP]
         sw      r1, [r0 + EXP_TOK]
+        lw      r1, [r0 + PENDEXP1]
+        sw      r1, [r0 + EXP_TOK1]
         sw      r0, [r0 + PENDACT]
         b       main
 hd_more:

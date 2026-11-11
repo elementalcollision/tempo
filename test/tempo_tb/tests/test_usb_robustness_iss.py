@@ -33,7 +33,7 @@ import pytest
 
 from tools.tempo import asm as tasm
 from tools.tempo import iss
-from tempo_tb.models.usb import NOM_BIT, ImpairedHost, UsbLsHostModel, UsbProtocolError
+from tempo_tb.models.usb import NOM_BIT, TA_MAX, TA_MIN, ImpairedHost, UsbLsHostModel, UsbProtocolError
 
 FW_PATH = REPO_ROOT / "fw" / "examples" / "usb_ls_device.s"
 DM, DP = 0, 1
@@ -1361,3 +1361,167 @@ def test_iss_cnt_runerr_counts_a_pid_decode_error(fw_words):
     assert h.errors == [], h.errors
     d = _diag_counters(m)
     assert d["run_err"] >= 1 or d["eop_err"] >= 1, d
+
+
+# ---------------------------------------------------------------------
+# EP1 (review R-26): the configuration descriptor declares endpoint 0x81
+# (interrupt IN). Once SET_CONFIGURATION(1) has been accepted an IN token
+# to address, EP1 must be answered (NAK: nothing to send, USB 2.0 8.4.5 /
+# 5.7.1) inside the low-speed turnaround window the host model checks
+# ([2, 6.5] bit times, 7.1.18.1); before configuration, and for any other
+# endpoint, token PID or address, the device stays silent.
+# ---------------------------------------------------------------------
+
+async def _ep1_script(h, g, out):
+    """Drive the whole EP1 sequence on host `h` with gap profile `g`;
+    `out` collects the measured turnarounds (bit times)."""
+    async def silent(pid, addr, ep, what):
+        await h.token(pid, addr, ep, g["next_host"])
+        r = await h.expect(timeout_bits=40)
+        assert r["pid"] is None, f"{what}: device answered {r}"
+
+    await h.bus_reset()
+    h.once = g["reset"]
+    ok = await h.control_write_no_data(0x00, 0, 0x00, 0x05, 0x003F, 0x0000, g)
+    assert ok, h.errors
+    # addressed but not configured: EP1 does not exist yet
+    await silent("IN", 0x3F, 1, "IN EP1 before SET_CONFIGURATION")
+    ok = await h.control_write_no_data(0x3F, 0, 0x00, 0x09, 0x0001, 0x0000, g)
+    assert ok, h.errors
+    n0 = len(h.turnarounds)
+    for i in range(3):          # NAK is stateless: repeated polls all NAK
+        await h.token("IN", 0x3F, 1, g["next_dev"])
+        r = await h.expect()
+        assert r["pid"] == "NAK", f"IN EP1 poll {i} after SET_CONFIGURATION: {r}"
+    out["ep1"] = list(h.turnarounds[n0:])
+    # everything else stays silent
+    await silent("IN", 0x3F, 2, "IN EP2")
+    await silent("IN", 0x05, 1, "IN EP1 of another address")
+    await silent("OUT", 0x3F, 1, "OUT EP1")
+    await silent("SETUP", 0x3F, 1, "SETUP EP1")
+    await silent("IN", 0x00, 1, "IN EP1 of address 0 after SET_ADDRESS")
+    # EP0 untouched; an EP1 poll in the middle of a control read does not
+    # disturb it: SETUP+DATA, IN EP1 (NAK), then the EP0 IN sequence.
+    await h.token("SETUP", 0x3F, 0, g["next_host"], release=False)
+    await h.data("DATA0", bytes([0x80, 6, 0, 1, 0, 0, 0x12, 0]), g["tok_data"])
+    r = await h.expect()
+    assert r["pid"] == "ACK", r
+    await h.token("IN", 0x3F, 1, g["next_dev"])
+    r = await h.expect()
+    assert r["pid"] == "NAK", r
+    out["ep1_mid"] = h.turnarounds[-1]
+    got = None
+    for _ in range(4):          # EP0: NAK-then-retry, then DATA1
+        await h.token("IN", 0x3F, 0, g["next_dev"])
+        r = await h.expect()
+        if r["pid"] == "DATA1":
+            got = r["payload"]
+            break
+        assert r["pid"] == "NAK", r
+    assert got == DEVICE_DESC[:8], got
+    # a bus reset returns to the Default state: EP1 is silent again
+    await h.bus_reset(gap_bits=g["next_host"])
+    h.once = g["reset"]
+    await silent("IN", 0x00, 1, "IN EP1 after bus reset")
+
+
+@pytest.mark.parametrize("gap", [2.0, 3.5, 7.5])
+@pytest.mark.parametrize("rate_ppm,eop_ns", [(0.0, 1333.3), (2500.0, 1250.0), (-2500.0, 1500.0)])
+def test_iss_ep1_nak_after_configuration(fw_words, gap, rate_ppm, eop_ns):
+    g = dict(tok_data=gap, hs=max(gap, 2.0), next_dev=gap, next_host=gap, ka=None, ka_pre=gap, reset=8.0)
+    out = {}
+
+    async def sc(h):
+        await _ep1_script(h, g, out)
+
+    m, h = _run(fw_words, UsbLsHostModel, dict(rate_ppm=rate_ppm, eop_se0_ns=eop_ns), sc)
+    assert h.errors == [], (gap, rate_ppm, h.errors)
+    seen = out["ep1"] + [out["ep1_mid"]]
+    assert len(seen) == 4 and all(TA_MIN <= t <= TA_MAX for t in seen), seen
+    c = _counters(m)
+    assert c["crc_err"] == 0 and c["stuff_err"] == 0 and c["late"] == 0, c
+
+
+def test_iss_ep1_nak_turnaround_report(fw_words, capsys):
+    """Prints the measured EP1-NAK turnarounds next to the EP0 NAK's (same
+    anchor: they must agree) at the 2-bit floor and a relaxed gap."""
+    rows = []
+    for gap in (2.0, 7.5):
+        g = dict(tok_data=gap, hs=max(gap, 2.0), next_dev=gap, next_host=gap, ka=None, ka_pre=gap, reset=8.0)
+        out = {}
+
+        async def sc(h):
+            await _ep1_script(h, g, out)
+            # EP0 NAK for comparison: SETUP, ACK, IN EP0 (first IN is a NAK)
+            await h.token("SETUP", 0x00, 0, g["next_host"], release=False)
+            await h.data("DATA0", bytes([0x80, 6, 0, 1, 0, 0, 0x12, 0]), g["tok_data"])
+            assert (await h.expect())["pid"] == "ACK"
+            await h.token("IN", 0x00, 0, g["next_dev"])
+            assert (await h.expect())["pid"] == "NAK"
+            out["ep0"] = h.turnarounds[-1]
+
+        m, h = _run(fw_words, UsbLsHostModel, {}, sc)
+        assert h.errors == [], h.errors
+        rows.append((gap, min(out["ep1"]), max(out["ep1"]), out["ep0"]))
+        assert abs(out["ep1"][0] - out["ep0"]) < 0.25, (out["ep1"], out["ep0"])
+    with capsys.disabled():
+        for gap, lo, hi, ep0 in rows:
+            print(f"ep1_nak gap={gap}: EP1 turnaround {lo:.3f}..{hi:.3f} bit times, EP0 NAK {ep0:.3f}"
+                  f" (limit [{TA_MIN}, {TA_MAX}])")
+
+
+# Planted faults: the EP1 script above must fail on each of these, so a
+# green run is evidence about the firmware and not about the script. The
+# last one delays the NAK by 12 loop iterations (about 36 cycles): the
+# real path has slack for 10 (measured), after which sstart lands behind
+# the response anchor and the packet is garbled, so the host model sees no
+# valid NAK (on this ISS the "too late" failure shows up as a missing
+# NAK, not as a turnaround over 6.5 bit times).
+def _ep1_mutant(old, new):
+    src = FW_PATH.read_text()
+    assert src.count(old) == 1, old
+    return tasm.assemble(src.replace(old, new), include_base=REPO_ROOT)
+
+
+EP1_MUTANTS = {
+    "ep1_unanswered": ("bne     r4, r2, td_pend\n", "b       td_pend\n", "NAK"),
+    "ep1_acked_not_nak": ("li      r1, PKT_NAK             ; no data to send",
+                          "li      r1, PKT_ACK             ; no data to send", "NAK"),
+    "ep1_answered_before_configuration": ("bz      r2, td_tokstate         ; before that",
+                                          "nop                             ; before that",
+                                          "before SET_CONFIGURATION"),
+    "ep1_response_misses_anchor": ("add     r2, r7, r0              ; response anchor (from the EOP tail)\n"
+                              "        li      r1, PKT_NAK             ; no data to send",
+                              "add     r2, r7, r0              ; response anchor (from the EOP tail)\n"
+                              + "        li      r3, 12\nplant_dly:\n        addi    r3, r3, -1\n        bnz     r3, plant_dly\n"
+                              + "        li      r1, PKT_NAK             ; no data to send",
+                              "NAK"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EP1_MUTANTS))
+def test_iss_ep1_script_fails_on_planted_fault(name):
+    old, new, msg = EP1_MUTANTS[name]
+    words = _ep1_mutant(old, new)
+    g = dict(tok_data=7.3, hs=7.5, next_dev=7.3, next_host=7.3, ka=None, ka_pre=7.3, reset=8.0)
+    out = {}
+
+    async def sc(h):
+        await _ep1_script(h, g, out)
+
+    with pytest.raises(AssertionError) as ei:
+        m, h = _run(words, UsbLsHostModel, {}, sc)
+        # the script's own asserts did not fire: the fault is still caught
+        # if the model flagged the response itself
+        assert h.errors == [], f"{name}: model flagged {h.errors[0]}"
+        raise AssertionError(f"{name}: planted fault not detected")
+    assert msg in str(ei.value), (name, str(ei.value))
+
+
+def test_image_stays_below_the_state_area(fw_words):
+    """The firmware keeps its state and RXBUF at 0x0F00..0x0FFF, in the same
+    1024-word memory as the image: the image must end before MYADDR. (The
+    EP1 NAK left 2 words of headroom, which is why the transmit-record
+    build-on-chip idea does not fit; see the commit message.)"""
+    myaddr = 0x0F00
+    assert len(fw_words) * 4 <= myaddr, (len(fw_words), myaddr // 4)

@@ -45,7 +45,7 @@ from tools.tempo import asm as tasm                        # noqa: E402
 from tempo_tb import PinBus, SpiHost                        # noqa: E402
 from tempo_tb.clock import start_clock as start_gpi_clock
 from tempo_tb.gl_init import force_flops                    # noqa: E402
-from tempo_tb.models.usb import ImpairedHost, UsbLsHostModel  # noqa: E402
+from tempo_tb.models.usb import TA_MAX, TA_MIN, ImpairedHost, UsbLsHostModel  # noqa: E402
 
 CLK_NS = 20
 DM, DP = 0, 1
@@ -232,8 +232,9 @@ async def test_fw_usb_negative(dut):
     resp = await usb.expect(timeout_bits=40)
     assert resp["pid"] is None, f"device ACKed a bad-CRC16 SETUP data packet: {resp}"
 
-    # 4) wrong endpoint: a good SETUP (ACKed), then IN to EP1 (no answer),
-    # then IN to EP0 (NAK -- td_in's own NAK-then-retry, not an error here).
+    # 4) wrong endpoint: a good SETUP (ACKed), then IN to EP1 (no answer:
+    # the device is not configured yet, so EP1 does not exist; the NAK it
+    # gives once configured is test_fw_usb_ep1_nak below), then IN to EP0 (NAK -- td_in's own NAK-then-retry, not an error here).
     await usb.token("SETUP", 0x00, 0, g["next_host"], release=False)
     await usb.data("DATA0", bytes([0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00]), g["tok_data"])
     resp = await usb.expect()
@@ -257,6 +258,78 @@ async def test_fw_usb_negative(dut):
     assert usb.errors == [], usb.errors
     assert data == DEVICE_DESC, data.hex()
     assert await read_late(spi) == 0
+
+
+@cocotb.test(**TIMEOUT)
+async def test_fw_usb_ep1_nak(dut):
+    """Endpoint 1 (review R-26): the configuration descriptor declares
+    endpoint 0x81 (interrupt IN), so once SET_CONFIGURATION(1) has been
+    accepted an IN token to it must be answered; with nothing to send the
+    answer is NAK (USB 2.0 8.4.5, 5.7.1), inside the low-speed turnaround
+    window the host model checks ([TA_MIN, TA_MAX] bit times, 7.1.18.1).
+    Before configuration, and for any other endpoint, token PID or
+    address, the device stays silent. Run at a relaxed gap profile and at
+    the 2-bit-time floor; the EP1 NAK must not disturb a control read in
+    progress, and a bus reset takes EP1 away again."""
+    pins, spi, usb = await boot(dut)
+    await spi.load_program(fw("usb_ls_device"))
+    await spi.run((0,))
+    await ClockCycles(dut.clk, 200)
+
+    async def silent(pid, addr, ep, g, what):
+        await usb.token(pid, addr, ep, g["next_host"])
+        resp = await usb.expect(timeout_bits=40)
+        assert resp["pid"] is None, f"{what}: device answered {resp}"
+
+    seen = []
+    for g in (BASE, G2):
+        await usb.bus_reset(gap_bits=g["next_host"])
+        usb.once = g["reset"]
+        ok = await usb.control_write_no_data(0x00, 0, 0x00, 0x05, 0x003F, 0x0000, g)
+        assert ok and usb.errors == [], usb.errors
+        await silent("IN", 0x3F, 1, g, "IN EP1 before SET_CONFIGURATION")
+        ok = await usb.control_write_no_data(0x3F, 0, 0x00, 0x09, 0x0001, 0x0000, g)
+        assert ok and usb.errors == [], usb.errors
+        n0 = len(usb.turnarounds)
+        for i in range(3):
+            await usb.token("IN", 0x3F, 1, g["next_dev"])
+            resp = await usb.expect()
+            assert resp["pid"] == "NAK", f"IN EP1 poll {i} after SET_CONFIGURATION: {resp}"
+        ta = usb.turnarounds[n0:]
+        assert len(ta) == 3 and all(TA_MIN <= t <= TA_MAX for t in ta), ta
+        seen += ta
+        await silent("IN", 0x3F, 2, g, "IN EP2")
+        await silent("IN", 0x05, 1, g, "IN EP1 of another address")
+        await silent("OUT", 0x3F, 1, g, "OUT EP1")
+        await silent("SETUP", 0x3F, 1, g, "SETUP EP1")
+        # an EP1 poll between a SETUP and the EP0 IN sequence leaves EP0 alone
+        await usb.token("SETUP", 0x3F, 0, g["next_host"], release=False)
+        await usb.data("DATA0", bytes([0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00]), g["tok_data"])
+        assert (await usb.expect())["pid"] == "ACK"
+        await usb.token("IN", 0x3F, 1, g["next_dev"])
+        assert (await usb.expect())["pid"] == "NAK"
+        seen.append(usb.turnarounds[-1])
+        payload = None
+        for _ in range(4):          # EP0: NAK-then-retry, then DATA1
+            await usb.token("IN", 0x3F, 0, g["next_dev"])
+            resp = await usb.expect()
+            if resp["pid"] == "DATA1":
+                payload = resp["payload"]
+                break
+            assert resp["pid"] == "NAK", resp
+        assert payload == DEVICE_DESC[:8], payload
+        assert usb.errors == [], usb.errors
+    dut._log.info(f"EP1 NAK turnarounds (bit times): min {min(seen):.3f} max {max(seen):.3f}")
+
+    # a bus reset returns to the Default state: EP1 is silent again
+    await usb.bus_reset(gap_bits=G2["next_host"])
+    usb.once = G2["reset"]
+    await silent("IN", 0x00, 1, G2, "IN EP1 after bus reset")
+    counters = await read_counters(spi)
+    assert counters["crc_err"] == 0 and counters["stuff_err"] == 0, counters
+    assert await read_late(spi) == 0
+    assert usb.errors == [], usb.errors
+    pins.stop()
 
 
 @cocotb.test(**TIMEOUT)
