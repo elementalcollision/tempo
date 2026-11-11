@@ -63,9 +63,15 @@ import random
 import pytest
 
 from lin_iss_rig import (CMD_WAKEUP, NOMT, ST, V_ENT, V_FLAGS, V_HALF, V_P, V_PID, V_S, V_TBRK, Rig, call_sub, ent,
-                         file_words, patched, symbols, token, untoken)
+                         file_words, patched, patched_text, symbols, token, untoken)
 
 from tempo_tb.models import lin as L
+
+# the shrunken variant builds: each replaces ONLY the named `.equ` lines (test_l00_shipped_idle_constants_and_variants)
+IDLE_EQUS = {"IDLE_RST": 300000}            # 6 ms
+BUSIDLE_EQUS = {"BUS_IDLE": 400000}         # 8 ms
+TMIN_EQUS = {"TMIN": 60}
+VARIANT_EQUS = (IDLE_EQUS, BUSIDLE_EQUS, TMIN_EQUS)
 
 BIT = L.bit_for_baud(19200)                 # 2604.1666... cycles: the node's nominal rate
 F10 = 0x10                                  # a scratch frame id for the cases that configure their own table
@@ -118,6 +124,31 @@ def pub(rig, fid, n, bit=BIT, **kw):
 
 def sub(rig, fid, data, bit=BIT, enhanced=True, tail=3, **kw):
     return rig.frame(bit, fid, data=bytes(data), enhanced=enhanced, tail_bits=tail, **kw)
+
+
+# ---------------------------------------------------------------------------
+# L00 shipped constants
+# ---------------------------------------------------------------------------
+def test_l00_shipped_idle_constants_and_variants():
+    """The shipped bus-idle constants are the standard's times at 50 MHz (no other test waits them out: they run
+    shrunken builds), and every variant build differs from the shipped source in its own `.equ` lines only."""
+    import re
+    from lin_iss_rig import FW
+    clk = 50_000_000
+    shipped = FW.read_text()
+    equs = dict(re.findall(r"^\.equ\s+(\w+),\s*([^;\n]*?)\s*(?:;.*)?$", shipped, re.M))
+    assert int(equs["BUS_IDLE"]) == 4 * clk == 200_000_000          # LIN 2.2A 2.6.3: 4 s of bus inactivity
+    assert int(equs["IDLE_RST"]) == clk // 10 == 5_000_000          # 100 ms without a falling edge
+    assert patched_text() == shipped
+    lines = shipped.splitlines()
+    for var in VARIANT_EQUS:
+        vlines = patched_text(var).splitlines()
+        assert len(vlines) == len(lines)
+        changed = [(a, b) for a, b in zip(lines, vlines) if a != b]
+        assert len(changed) == len(var), (var, changed)
+        for (a, b), (name, val) in zip(changed, var.items()):       # only the value moved; name and comment are kept
+            assert b == re.sub(rf"^\.equ {name},\s*\S+", f".equ {name}, {val}", a), (a, b)
+    assert IDLE_EQUS["IDLE_RST"] < 5_000_000 and BUSIDLE_EQUS["BUS_IDLE"] < 200_000_000
 
 
 # ---------------------------------------------------------------------------
@@ -771,7 +802,7 @@ def test_l15_steps_to_a_slower_rate_and_to_slightly_faster_rates_are_followed_at
 def test_l15_a_step_to_a_much_faster_rate_is_followed_after_the_idle_time():
     """Variant with IDLE_RST = 6 ms: after the bus has been quiet that long the threshold is the nominal one again, so a
     break at any LIN rate is detected (the shipped 100 ms is S7)."""
-    words = patched({"IDLE_RST": 300000})
+    words = patched(IDLE_EQUS)
     r = _hop_rig(words)
     assert _hdr(r, L.bit_for_baud(4800)) == 1
     assert _hdr(r, L.bit_for_baud(20000), lead=3000) == 0           # K = 11 * 10417 -> missed
@@ -1014,10 +1045,10 @@ def test_l19_random_sequence(seed):
 # ---------------------------------------------------------------------------
 
 def test_l21_a_frame_waiting_for_a_field_ends_after_bus_idle():
-    """Variant with BUS_IDLE = 8 ms (the shipped 4 s of 2.6.3 is S7): the master stops after the first field of a three-field
+    """Variant with BUS_IDLE = 8 ms (the shipped 4 s of 2.6.3 is pinned by test_l00_shipped_idle_constants_and_variants; no test waits it out): the master stops after the first field of a three-field
     response and never sends a header again; BUS_IDLE after the last edge the node reports SHORT, goes back to hunting
     and serves the next header.  Within the time (a gap of 5 ms here) the same response completes."""
-    words = patched({"BUS_IDLE": 400000})
+    words = patched(BUSIDLE_EQUS)
     r = Rig(words=words, table={1: ent(2, False, True), F10: ent(1, True, True)}, bufs={F10: b"\x31"})
     f = r.frame(BIT, 1, data=bytes([0x41, 0x42]), enhanced=True, byte_gaps=[250000 / BIT, 0], tail_bits=3)
     assert f.tokens == [token("RXOK", 1, 2)]                                  # a 5 ms gap is inside BUS_IDLE
@@ -1346,8 +1377,6 @@ def k_idle_reset_keeps_a_latched_edge(words):
 
 
 KILLERS = {name[2:]: _problems(fn) for name, fn in list(globals().items()) if name.startswith("k_") and callable(fn)}
-IDLE_EQUS = {"IDLE_RST": 300000}
-BUSIDLE_EQUS = {"BUS_IDLE": 400000}
 IDLE_KILLERS = ("idle", "idle_after_frames", "idle_reset_keeps_a_latched_edge")      # built with IDLE_EQUS
 
 # (name, [(old, new), ...], killers, equs the killers are built with)
@@ -1655,7 +1684,7 @@ def test_s13_headroom_the_code_follows_250_cycles_per_bit(T, ok):
     """Not part of the contract (LIN stops at 20 kbit/s = 2500 cycles): with the TMIN bound lowered, a published and a
     subscribed frame work down to 250 cycles per bit (200 kbit/s) and a published one fails at 200 -- the response then
     starts a bit late.  Ten times the LIN maximum."""
-    words = patched({"TMIN": 60})
+    words = patched(TMIN_EQUS)
     r = Rig(words=words, table={F10: ent(3, True, True), F10 + 1: ent(3, False, True)}, bufs={F10: b"\x5A\xC3\x11"}, nomt=T)
     f, rep = pub(r, F10, 3, bit=float(T))
     good = (f.tokens == [token("TXOK", F10, 3)] and rep["framing_ok"] and rep["response_space"] < 1.05)

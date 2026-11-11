@@ -82,9 +82,9 @@ def symbols(words=None) -> dict:
     return _SYMS[w]
 
 
-def patched(equs: dict | None = None, edits=()) -> tuple[int, ...]:
-    """The firmware with `.equ NAME, value` lines replaced (exactly one match each) and/or exact-text edits
-    (old, new; exactly one match each) -- build-time variants and mutants."""
+def patched_text(equs: dict | None = None, edits=()) -> str:
+    """The source text behind patched(): `.equ NAME, value` lines replaced (exactly one match each) and/or exact-text
+    edits (old, new; exactly one match each)."""
     import re
     text = FW.read_text()
     for k, v in (equs or {}).items():
@@ -93,7 +93,13 @@ def patched(equs: dict | None = None, edits=()) -> tuple[int, ...]:
     for old, new in edits:
         assert text.count(old) == 1, f"{old.splitlines()[0]!r}: {text.count(old)} matches"
         text = text.replace(old, new, 1)
-    return text_words(text)
+    return text
+
+
+def patched(equs: dict | None = None, edits=()) -> tuple[int, ...]:
+    """The firmware with `.equ NAME, value` lines replaced (exactly one match each) and/or exact-text edits
+    (old, new; exactly one match each) -- build-time variants and mutants."""
+    return text_words(patched_text(equs, edits))
 
 
 class _Tick:
