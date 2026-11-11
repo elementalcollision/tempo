@@ -1091,7 +1091,7 @@ def _problems(fn):
     def run(words):
         try:
             fn(words)
-        except Exception as e:                  # noqa: BLE001 -- a broken mutant may break the check itself
+        except (AssertionError, TimeoutError) as e:     # a failed assertion, or the rig's own timeout (lin_iss_rig); anything else propagates
             return [f"{type(e).__name__}: {str(e)[:160]}"]
         return []
     return run
