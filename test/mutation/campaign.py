@@ -623,11 +623,56 @@ def gen_equiv(res_path: pathlib.Path) -> None:
     res_path.write_text(json.dumps(data, indent=1) + "\n")
 
 
+def gen_report(res_path: pathlib.Path) -> None:
+    """Print the markdown tables for docs/MUTATION.md from the generated list and its results."""
+    gen = json.loads(GEN_JSON.read_text())
+    res = json.loads(res_path.read_text())["faults"]
+    rows = {}
+    for r in res:
+        k = rows.setdefault(r["module"], dict(live=0, killed=0, unit=0, system=0, formal=0, only_unit=0, only_system=0,
+                                              only_formal=0, surv=0, eq=0, err=0))
+        k["live"] += 1
+        by = r.get("killed_by", [])
+        u, sy, fo = any(b.startswith("unit") for b in by), "system" in by, "formal" in by
+        k["unit"] += u
+        k["system"] += sy
+        k["formal"] += fo
+        k["only_unit"] += u and not sy and not fo
+        k["only_system"] += sy and not u and not fo
+        k["only_formal"] += fo and not u and not sy
+        k["killed"] += bool(by)
+        k["err"] += r["class"] == "error"
+        if r["class"] == "survived":
+            k["surv"] += 1
+            k["eq"] += r.get("equivalent") is True
+    disc = {m: sum(1 for d in gen["discarded"] if d["module"] == m) for m in gen["summary"]}
+    print("| module | drawn | discarded (no compile) | live | killed | by unit | by system | by formal | survivors | proven equivalent | unproven survivors |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|")
+    tot = dict.fromkeys(["live", "killed", "unit", "system", "formal", "surv", "eq", "err"], 0)
+    for m in gen["summary"]:
+        k = rows.get(m)
+        if not k:
+            continue
+        print(f"| {m} | {k['live'] + disc[m]} | {disc[m]} | {k['live']} | {k['killed']} | {k['unit']} | {k['system']} | {k['formal']} | "
+              f"{k['surv']} | {k['eq']} | {k['surv'] - k['eq']} |")
+        for t in tot:
+            tot[t] += k[t]
+    d = sum(disc.values())
+    print(f"| **all** | {tot['live'] + d} | {d} | {tot['live']} | {tot['killed']} | {tot['unit']} | {tot['system']} | {tot['formal']} | "
+          f"{tot['surv']} | {tot['eq']} | {tot['surv'] - tot['eq']} |")
+    print(f"\nharness errors: {tot['err']}")
+    only = {c: sum(r_[f'only_{c}'] for r_ in rows.values()) for c in ("unit", "system", "formal")}
+    print("killed by exactly one family:", only)
+
+
 def gen_main(a) -> int:
     gen = json.loads(GEN_JSON.read_text())
     out = pathlib.Path(a.gen_out)
     if a.gen_equiv:
         gen_equiv(out)
+        return 0
+    if a.gen_report:
+        gen_report(out)
         return 0
     faults = [f for f in gen["faults"] if not a.only or a.only in f["id"] or a.only in f["module"]]
     t0 = time.time()
@@ -635,6 +680,11 @@ def gen_main(a) -> int:
     base = gen_baseline()
     print(f"baseline passes: {base['counts']} in {sum(base['seconds'].values())}s of suite time", flush=True)
     results = []
+    if out.exists():                                    # resume: keep finished faults, re-run harness errors
+        results = [r for r in json.loads(out.read_text())["faults"] if r["class"] != "error"]
+        done = {r["id"] for r in results}
+        faults = [f for f in faults if f["id"] not in done]
+        print(f"resuming: {len(done)} faults already recorded in {out.name}, {len(faults)} to run", flush=True)
     with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
         futs = [ex.submit(gen_run_one, f, base["counts"]) for f in faults]
         for fu in cf.as_completed(futs):
@@ -643,8 +693,10 @@ def gen_main(a) -> int:
             print(f"{r['id']} {r['module']:16s} line {r['line']:4d} {r['operator']:17s} {r['class']:9s} "
                   f"{','.join(r.get('killed_by', []))} ({r['seconds']}s)", flush=True)
             results.sort(key=lambda x: x["id"])
-            out.write_text(json.dumps({"seed": gen["seed"], "baseline": base, "wall_seconds": round(time.time() - t0),
-                                       "faults": results}, indent=1) + "\n")
+            tmpf = out.with_suffix(".tmp")
+            tmpf.write_text(json.dumps({"seed": gen["seed"], "baseline": base, "wall_seconds": round(time.time() - t0),
+                                        "faults": results}, indent=1) + "\n")
+            tmpf.replace(out)
     print(f"done in {time.time() - t0:.0f}s -> {out}")
     return 0
 
@@ -670,6 +722,7 @@ def main() -> int:
                          "--only filters on fault id or module, --jobs sets the parallelism, results go to --gen-out")
     ap.add_argument("--gen-out", default=str(GEN_RESULTS))
     ap.add_argument("--gen-equiv", action="store_true", help="with --generated: Yosys equivalence of each survivor in --gen-out")
+    ap.add_argument("--gen-report", action="store_true", help="with --generated: print the markdown tables from --gen-out")
     a = ap.parse_args()
     if a.generated:
         return gen_main(a)
