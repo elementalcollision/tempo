@@ -60,6 +60,9 @@ def t_compare(words, ops, khz=400, twr=0, mm_kw=None, pre_mem=None, others=(), i
         ora.mem[a] = v
     starts = [e["cycle"] for e in mm.log if e["event"] in ("start", "repeated_start")]
     stops = [e["cycle"] for e in mm.log if e["event"] == "stop"]
+    # the oracle wants a START cycle per operation; an operation the bus never started (after a NACKed address, or a
+    # START the firmware broke) gets 0, and `res != want` below reports it if the oracle expected the operation to run
+    starts += [0] * (len(ops) - len(starts))
     want = ora.run(ops, cycles=starts + [stops[-1] if stops else 0])
     out = []
     if res != want:
@@ -147,7 +150,7 @@ def T4_midbyte_stop(words):
             await mm.stop()
             return await mm.transfer([("w", A, [0x30, 0x66]), ("w", A, [0x30]), ("r", A, 1)])
         rig, mm, res = custom(words, body)
-        if res is None or not (res[2]["data"] == [0x66] and len(rig.tokens) == 1 and not mm.errors):
+        if res is None or len(res) < 3 or not (res[2]["data"] == [0x66] and len(rig.tokens) == 1 and not mm.errors):
             out.append(f"T4 STOP after {k} address bits: {res}")
     return out
 
@@ -225,7 +228,7 @@ def T7_busy(words, time0=0, idle_first=0, label="T7"):
     if res is None:
         return [f"{label} hang"]
     r1, r2, r3 = res
-    if not (r1[0]["acks"] == [True, True] and r2[0]["addr_ack"] is False and r3[1]["data"] == [0xAB] and not mm.errors):
+    if not (r1[0]["acks"] == [True, True] and r2[0]["addr_ack"] is False and len(r3) > 1 and r3[1]["data"] == [0xAB] and not mm.errors):
         return [f"{label} ACK polling: {r1} {r2} {r3}"]
     return []
 
@@ -465,10 +468,7 @@ def ceiling(words, low, high):
                                                    su_sto=30, buf=65))
             except HANG:
                 return "hang", rules
-            try:
-                ok = r[2].get("data") == want and all(x["addr_ack"] for x in r)
-            except Exception:           # noqa: BLE001
-                ok = False
+            ok = len(r) > 2 and r[2].get("data") == want and all(x["addr_ack"] for x in r)     # too few transactions: wrong
             if not ok:
                 return "wrong", rules
             if rig.m.threads[0].late or any((t >> 10) & 1 for t in rig.tokens):
@@ -607,7 +607,7 @@ def _problems(check, words):
     """The problems of a check on (mutated) firmware; a check that raises counts as a problem (the mutant broke an invariant)."""
     try:
         return check(words)
-    except Exception as e:      # noqa: BLE001
+    except (AssertionError, TimeoutError) as e:     # a failed assertion or the rig's own timeout; anything else propagates
         return [f"check raised {e!r}"]
 
 
@@ -786,10 +786,7 @@ def test_ts03_dly_sweep(dly):
                 rig, mm, res = run_target(words, ops, khz=khz, idle=50 + ph, tail=200,
                                           mm_kw=dict(jitter=5, seed=seed * 7 + ph, monitor=False), maxc=400_000)
                 runs += 1
-                try:
-                    ok = res[2].get("data") == want
-                except Exception:       # noqa: BLE001
-                    ok = False
+                ok = len(res) > 2 and res[2].get("data") == want
                 wrong += (not ok)
                 late += bool(rig.m.threads[0].late)
                 af, _, _ = target_sda_stats(rig.bus)
