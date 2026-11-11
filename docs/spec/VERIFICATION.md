@@ -566,9 +566,9 @@ gate level). The other firmware images (`usb_ls_device`,
 still 3 of 10 (not re-run).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(3321 tests total up to 9697a2f, 2026-10-20; every push runs 2366 of them (2362 run, 4 skip by design), and the 955 on-demand
-sweep cases, 287 of them SPI, 116 I2C, 102 UART, 121 bridge, 67 LIN and 90 WS2812, marked slow run with `--runslow` or the manual `tempo-slow`
-workflow, `test/README.md`), independent of cocotb or Icarus: USB CRC5/CRC16
+(3762 tests total at 721cb9d, 2026-11-11 (3321 up to 9697a2f, 2026-10-20); every push runs 2722 of them (4 of these skip by design: the parity-floor cases of the UART sweep, not re-counted on 2026-11-11), and the 1040 on-demand
+sweep cases, 287 of them SPI, 116 I2C, 102 UART, 121 bridge, 67 LIN, 90 WS2812, 88 1-Wire, 84 10BASE-T, 52 SENT and 33 DMX512, marked slow run with `--runslow` or the manual `tempo-slow`
+workflow, `test/README.md`; 98 strict expected failures among them, all slow), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
 regenerate-and-decode check of every precomputed USB packet record
 (`tools/tempo/usb_pktgen.py`) against `usb_ls_device.s`'s own literals,
@@ -929,7 +929,11 @@ First campaign (2026-09-16): 44 of 45 non-equivalent mutants killed; unit
 tests 93%, formal 100% of the modules they cover, firmware (`test_firmware`
 alone, 11 tests) 29%, system 16%, co-simulation 16%; three unit tests and
 two arbiter properties were added to close the gaps it found; the one
-survivor is reset-release timing.
+survivor is reset-release timing. (Since 2026-11-11 that survivor is killed:
+`test/unit/top/test_top_reset.py` fails against `top_rst_unsynced`, so the
+campaign stands at 45 of 45 non-equivalent mutants. The statement that only
+static timing analysis could see it had never been run and was wrong;
+`docs/MUTATION.md`.)
 
 The `protocols` suite (2026-10-19) runs the twelve protocol firmware modules
 against their peer models (`test_fw_ws2812`, `test_fw_eth`,
@@ -958,8 +962,10 @@ cannot see by construction: formal-only (`core_to_on_all`,
 `tio_overrun_on_level`), host activity during a run (seven mutants:
 `fifo_pop_empty`, the three arbiter mutants, `sys_irq_no_c2h`,
 `host_pc1_default`, `host_ctrl_swap`) and the reset-synchronizer bypass
-`top_rst_unsynced`. The "any suite" rate stays at 44 of 45 (98%): the
-protocol suites add a second, independent detection, not a new one.
+`top_rst_unsynced`. The "any suite" rate stayed at 44 of 45 (98%) when this
+suite was added, and is 45 of 45 since 2026-11-11, when the unit test of the
+reset synchronizer killed `top_rst_unsynced`: the protocol suites add a second,
+independent detection, not a new one (they still do not kill that mutant).
 
 At scale (`lanes/mutation.py`, 2026-09-18): the same catalogue against the
 lane-parallel co-simulation (section 3). Each mutant is synthesized to its
@@ -977,7 +983,8 @@ cannot see by construction: host activity during a run (`fifo_pop_empty`,
 `fifo_no_rescue`, `sys_h2c_ovf_never`, the three arbiter mutants,
 `host_ctrl_swap`: the host only pre-loads and the state is read by name),
 writes to r0 (no program reads them back), reset-release timing
-(`top_rst_unsynced`), the proven-equivalent `fifo_tail_nowrap`, and two
+(`top_rst_unsynced`, which the unit test of 2026-11-11 kills; this
+co-simulation still cannot see it), the proven-equivalent `fifo_tail_nowrap`, and two
 generator gaps: `core_lb_lane_swap` (a byte load of a word the program wrote
 itself is rare: loads read data words at random) and `core_to_on_all` (`BTO`
 and `BNTO` always follow the instruction that sets TO).
@@ -1066,6 +1073,8 @@ contract sentences in `ARCH.md` §6.
   instructions, every architectural comparison identical.
 
 ## 8. Co-simulation findings (generator extension, 2026-09-17)
+
+The ISA v0.1.5 clarifications of 2026-11-11 (`docs/spec/CHANGELOG.md`: which operations set `LATE`, late `WAITT` and `SSTART`, what a serializer shows in `PINS` on pins 8..15) found **no new ISS-vs-RTL difference**: the ISS and the RTL agree on every case measured, and no entry was added to this section. Tests: `test/unit/tio/test_late.py`, `test/unit/tio/test_serpins.py`, `test/unit/ser/test_late_start.py`, `tools/tempo/tests/test_iss_errata_v015.py` and `test/system/test_errata_v015.py`. A summary table of the 26 entries (what each changed: the ISS, the ISA text, a documented RTL corner) follows the last entry at the end of this section.
 
 Extending the generator to the FIFOs, the CRC unit, the serializers, the
 signal flags, timed outputs, timed input samples and the watcher, with the
@@ -2233,3 +2242,38 @@ A1. (generator artefact, 57 of the 100,000 seeds; not a model difference;
     the fix (`fastgen.REFERENCE` re-recorded); `lanes/whatif.py` retires the
     A1 variant from `VARIANTS`, so a mismatch of this shape is now reported
     `new` rather than the known, forgiven cause it used to be.
+
+### Summary of entries 1-26 (added 2026-11-11)
+
+What each entry changed, read from the entry's own text and from `docs/spec/CHANGELOG.md` (v0.1.3 maps entries 15-26 to the ISA sections). "ISS changed": `tools/tempo/iss.py` (and, from entry 15 on, VecISS and `fastiss.c`) was changed to match the RTL. "ISA text changed": a sentence of `docs/spec/ISA.md` was added or corrected. "RTL corner documented, not fixed": **yes** where the entry itself describes the RTL's behaviour as a corner, or as against the RTL's own design note, and leaves it in the RTL and writes it down; **no** where the entry says the RTL is right or follows the spec or its design note; **not stated** where the entry does not say. No entry changed the RTL: `git diff v0.3-signoff HEAD -- src info.yaml` is empty (checked at `721cb9d`, 2026-11-11).
+
+| Entry | ISS changed | ISA text changed | RTL corner documented, not fixed |
+|---|---|---|---|
+| 1 | yes | not stated (note 1) | no |
+| 2 | yes | not stated (note 1) | no |
+| 3 | yes | not stated (note 1) | no |
+| 4 | yes | not stated (note 1) | no |
+| 5 | yes | not stated (note 1) | no |
+| 6 | yes | not stated (note 1) | no |
+| 7 | yes | yes: 4.7 (the corner is noted) | yes |
+| 8 | yes | not stated (note 1) | no |
+| 9 | yes | yes: 4.10 ("active") | no |
+| 10 | yes | not stated (note 1) | no |
+| 11 | yes | not stated (note 1) | no |
+| 12 | yes | not stated (note 1) | no |
+| 13 | yes | yes: 4.6 | no |
+| 14 | yes | yes: 3 (undefined sub-opcodes complete unflagged) | yes |
+| 15 | yes | yes: 4.7 (the pop) | no |
+| 16 | yes | yes: 4.7 | no |
+| 17 | yes (the co-simulation start state, `align_start`) | yes: 1.4 | no |
+| 18 | yes | yes: 4.7 | yes |
+| 19 | yes | yes: 4.7 | not stated |
+| 20 | yes | yes: 4.7 | not stated |
+| 21 | yes | yes: 4.7 | no |
+| 22 | yes | yes: 4.7 | not stated |
+| 23 | no (left as it is) | yes: 4.7 (`out_pin` 16-31 reserved) | yes |
+| 24 | yes | yes: 4.7 (the configuration resets to 0) | not stated |
+| 25 | yes | yes: 3 and 4.8 | not stated |
+| 26 | yes | yes: 2 | no |
+
+Note 1: the introduction of this section says of entries 1-14 as a group that the ISS was corrected and that ISA.md 4.6 and 4.7 now state the rules; the entries marked "not stated" do not name a sentence of their own. Tally: ISS changed 25 of 26 (all but 23); ISA text changed 16 by the entries' own text, the other 10 only by the group statement; RTL corner documented, not fixed: 4 (7, 14, 18, 23), "no" 17, "not stated" 5. The entry A1 below is a generator artefact, not a model difference, and is not in the table. ISA v0.1.4 (2026-10-15: `SIN` does not write `TO`, found by the SPI-target design review) and v0.1.5 (2026-11-11, above) are not entries of this section.
