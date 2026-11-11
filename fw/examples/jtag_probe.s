@@ -42,8 +42,9 @@
 ; 1+i/32; bit 0 is shifted in first, i.e. it ends up nearest TDO) *before*
 ; issuing the command, then reads back ceil(n/32) words of TDO data from
 ; 0x0C94, 0x0C98, ... after the {status,value} reply (value is always 0 for
-; a scan; status is always OK -- there is no failure mode once the buffers
-; are set up).
+; a scan). n must be 1..478: n = 0 or n > 478 is refused with status 4
+; (BAD_ARG), no TCK edge is produced and the TDO buffer is not written. A
+; scan of a valid length always returns status 0.
 ;
 ; DISCOVER: reset, then (1) an IDCODE DR scan long enough to walk the whole
 ; chain (handles bypass-only devices, which contribute a single 0 bit, and

@@ -32,8 +32,8 @@ every simulation suite passed with the bug in place.
   reset releasing with `rst_n` instead of two rising clock edges later is a
   cycle-exact functional difference, visible to any test that releases
   `rst_n` and looks at the internal reset on the next two edges. (Reset
-  recovery timing is a separate property that STA does check; it is not what
-  distinguishes the mutant.) `test/unit/top/test_top_reset.py` now asserts
+  recovery timing is a separate property; it is not what distinguishes the
+  mutant.) `test/unit/top/test_top_reset.py` now asserts
   that `rst` stays high through two clock edges after `rst_n` rises, falling
   only after the second, and that `rst_n` low raises `rst` with no clock
   edge; it kills the mutant (`unit`: 1 of 2 tests fail), and the "any suite"
