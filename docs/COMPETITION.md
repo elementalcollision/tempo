@@ -1,9 +1,9 @@
 # Competition checklist
 
-Current as of 2026-11-10 (the documentation refresh and the Dagger harness merged into `main` on 2026-10-26, merge commit `d01b437`; counts are those of `9697a2f`, 2026-10-20).
+Current as of 2026-11-11 (`main` at `721cb9d`; counts are those of that commit; the record of the day is `docs/STATUS.md`, "External review and remediation (2026-11-11)").
 Sources: the Jane Street announcement
 (<https://blog.janestreet.com/protocol-emulator-asic-competition/>, read
-2026-09-15, 2026-10-26 and again 2026-11-10; on 2026-11-10 it carried an
+2026-09-15, 2026-10-26, 2026-11-10 and the FAQ again 2026-11-11; on 2026-11-10 it carried an
 "Update November 9th" note, revised rules and an FAQ,
 <https://blog.janestreet.com/protocol-emulator-asic-competition/#faq>), the
 organisers' FAQ email of 2026-10-10 and their update email, signed by Ben and
@@ -15,33 +15,38 @@ repo; the owner holds them. Questions go to asic-competition@janestreet.com.
 | Item | Value | Status |
 |---|---|---|
 | Sign-up form (updates; the final submission link will come through it) | <https://docs.google.com/forms/d/e/1FAIpQLSeF7fq756MegxZRQxotBwUJYZx-cL9MrGjxV0z4uD_J0sADxQ/viewform> | done (Dave, by 2026-09-18); not a commitment, just for updates |
-| Template and size | `ttihp-verilog-template`: its `main` branch now targets CMOS5L (`f3fb33bc`, 2026-10-27; `main` was at `4b1204ab`, 2026-10-28, checked 2026-11-10) and the organisers say the `cmos5l` branch is no longer needed. TEMPO's repo is laid out from the `cmos5l` branch, `tiles: "6x4"`, and its CI uses `tt-gds-action@ihp-cmos5l`; the template's `gds.yaml` uses `@ttihp27a` (open owner item 2, "Official flow") | done (`info.yaml`); flow difference open |
-| Submission deadline | **2027-01-18**, still the date after the 2026-11-09 update; the announcement (read 2026-11-10) gives no time or timezone (question 5 below), so the plan works to 2027-01-17 | open |
+| Template and size | `ttihp-verilog-template`: its `main` branch now targets CMOS5L (`f3fb33bc`, 2026-10-27; `main` was at `4b1204ab`, 2026-10-28, checked 2026-11-10) and the organisers say the `cmos5l` branch is no longer needed. TEMPO's repo is laid out from the `cmos5l` branch, `tiles: "6x4"`. The layout was hardened with `tt-gds-action@ihp-cmos5l`; the template's `gds.yaml` uses `@ttihp27a`. The difference is settled (2026-11-11): the official hardening flow does not reproduce the signoff with TEMPO's settings (the trials of 2026-11-09), but the layout of `v0.3-signoff` passed the `ttihp27a` precheck unchanged through the custom GDS action (run 42928291278), and the public `gds` workflow is that custom-GDS workflow on hosted runners, the route the FAQ names for designs past the 6-hour limit ("Questions for the organisers") | done (`info.yaml`); flow decision settled 2026-11-11 |
+| Submission deadline | **2027-01-18**, still the date after the 2026-11-09 update; the announcement (read 2026-11-10) gives no time or timezone (question (d) below), so the plan works to 2027-01-17 | open; question (d) sent 2026-11-11, no reply |
 | Submission form | added to the announcement page closer to the deadline | waiting; checked 2026-10-26 and 2026-11-10, not yet on the announcement page, which says it will be added closer to the deadline |
 | Announcement of selected designs | early February 2027 | – |
 | Fabrication | March 2027 CMOS5L shuttle, about 4 designs | – |
 | Winners receive | the Tiny Tapeout ETR demo board (RP2350 host), per the FAQ | – |
-| 8x4 tile option (+30 % area) | confirmed on 2026-11-09 for the March 2027 shuttle: the rules give the maximum area as 8x4 tiles per design and say the tile sizes are final (page read 2026-11-10; the organisers' update email confirms 8x4 and says the same of the tile sizes). TEMPO stays 6x4, a size the template's `info.yaml` still lists (`4b1204ab`) though the page does not say a smaller size is accepted, unless Dave decides otherwise | answered (question 4 below); tile-size decision is Dave's |
+| 8x4 tile option (+30 % area) | confirmed on 2026-11-09 for the March 2027 shuttle: the rules give the maximum area as 8x4 tiles per design and say the tile sizes are final (page read 2026-11-10; the organisers' update email confirms 8x4 and says the same of the tile sizes). TEMPO stays 6x4, a size the template's `info.yaml` still lists (`4b1204ab`) though the page does not say a smaller size is accepted, unless Dave decides otherwise | answered (question 4 below); whether 6x4 is accepted is question (a), sent 2026-11-11, no reply; TEMPO stays 6x4 |
 
 The design is 6x4 tiles and is frozen: the RTL signed off as tag
 `v0.3-signoff` (`42399f0`, 2026-09-21), and `git diff v0.3-signoff HEAD --
-src info.yaml macro` is empty (checked 2026-10-26, at `9697a2f`). Everything
-added since (USB, 10BASE-T, JTAG/SWD, PS/2, 1-Wire and CAN firmware, the SPI
-target and register device, the I2C controller and EEPROM target, the UART at
-any baud rate, the UART-to-I2C bridge, the LIN responder and the WS2812 driver
-rewrite) is firmware, tests and docs only.
+src info.yaml macro` shows only the README of `macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/`
+(+37 lines: checksums, which views are modified, how to reproduce; checked at
+`721cb9d`, 2026-11-11; `src/` and `info.yaml` are identical to the tag).
+Everything added since (USB, 10BASE-T, JTAG/SWD, PS/2, 1-Wire and CAN firmware,
+the SPI target and register device, the I2C controller and EEPROM target, the
+UART at any baud rate, the UART-to-I2C bridge, the LIN responder, the WS2812
+driver rewrite, and the SENT and DMX512-A transmitters of 2026-11-10) is
+firmware, tests, CI, the layout copy in `gds/` and docs only; the ISA text
+clarification v0.1.5 of 2026-11-11 changes no hardware.
 
 The 8x4 confirmation does not change this. Setting `tiles: "8x4"` in
 `info.yaml`, as the rules on the page and the organisers' email say ("Set the
 tile size in info.yaml to 8x4"), would give a new floorplan and need a full
 re-signoff, and there is no RTL change waiting to use the extra area
-(`docs/STATUS.md`, "Open items" 6). The page does not say in so many words
+(`docs/STATUS.md`, "Open items" 10). The page does not say in so many words
 that a smaller size is accepted; 6x4 is taken as valid because the rules give
 8x4 as the maximum area and the template's `info.yaml` (`4b1204ab`) and
 `tt-support-tools` still list it. The FAQ's assurance that no change to 8x4
 (pin positions, power grid, floorplan) is planned that would mean
-re-hardening names 8x4 only. A short follow-up question to the organisers,
-whether a 6x4 entry is accepted as it stands, would settle it.
+re-hardening names 8x4 only. The follow-up question, whether a 6x4 entry is
+accepted as it stands, was sent on 2026-11-11 (question (a) below); there is
+no reply yet.
 
 ## Judging criteria (FAQ order) and where each is answered
 
@@ -56,194 +61,155 @@ explains new techniques or flows. The write-up is [`docs/WRITEUP.md`](WRITEUP.md
 | # | Criterion | Evidence in this repo |
 |---|---|---|
 | 1 | **Flexibility**: can the chip be reprogrammed for protocols it was not designed for | the hardware only knows pins, time and bits; the RTL has not changed since signoff while USB, 10BASE-T, JTAG/SWD, PS/2, 1-Wire, CAN, LIN and more were added as firmware (`docs/info.md`, [`docs/WRITEUP.md`](WRITEUP.md), `docs/spec/PROGRAMMING.md`, `fw/README.md`) |
-| 2 | **Which protocols are demonstrated** | UART (115200, and 300 baud to 1 Mbaud with six frame formats), UART-to-I2C bridge (both protocols at once), SPI (controller; CS-aware target; nRF24L01-style register device), I2C (100/400 kHz controller with repeated START; 24C02-style target), USB 1.1 low-speed device, 10BASE-T transmit and receive, JTAG, SWD, PS/2 keyboard, 1-Wire master, CAN 2.0A node, WS2812 / SK6812 LED driver, LIN 2.x responder (a protocol not in the PRD), plus a protocol-aware trigger and a logic analyser; each against an independent Python peer model in simulation (`fw/README.md`, `README.md` test table, `docs/STATUS.md`). No silicon, no real USB host, PS/2 controller, 1-Wire device, LED strip, CAN or LIN transceiver |
+| 2 | **Which protocols are demonstrated** | UART (115200, and 300 baud to 1 Mbaud with six frame formats), UART-to-I2C bridge (both protocols at once), SPI (controller; CS-aware target; nRF24L01-style register device), I2C (100/400 kHz controller with repeated START; 24C02-style target), USB 1.1 low-speed device, 10BASE-T transmit and receive, JTAG, SWD, PS/2 keyboard, 1-Wire master, CAN 2.0A node, WS2812 / SK6812 LED driver, LIN 2.x responder, SENT transmitter and DMX512-A transmitter (LIN, SENT and DMX512 are not in the PRD), plus a protocol-aware trigger and a logic analyser; each against an independent Python peer model in simulation (`fw/README.md`, `README.md` test table, `docs/STATUS.md`). No silicon, no real USB host, PS/2 controller, 1-Wire device, LED strip, CAN or LIN transceiver |
 | 3 | **Anything unique the architecture enables** | time as an operand: timestamped pin writes and samples, a persistent edge watcher with cycle stamps, anchored serializers, 2-way barrel threading with fixed instruction cost (`README.md`, `docs/spec/ISA.md`, `docs/spec/ARCH.md`; `fw/examples/trigger.s`, `fw/examples/la.s`) |
-| 4 | **How it was designed and verified**, including AI tool use | spec first, ISS vs RTL co-simulation, formal proofs, independent protocol peer models, a 46-fault mutation campaign, gate-level runs of the signed-off netlist (`docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`); AI use in [`docs/AI_USAGE.md`](AI_USAGE.md) |
+| 4 | **How it was designed and verified**, including AI tool use | spec first, ISS vs RTL co-simulation, formal proofs, independent protocol peer models, a 46-fault mutation campaign (45 non-equivalent faults, all caught, `docs/MUTATION.md`), gate-level runs of the signed-off netlist (`docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`); AI use in [`docs/AI_USAGE.md`](AI_USAGE.md) |
 
 ## What to submit: a public repo with ...
 
 | Required item | Where | Status |
 |---|---|---|
-| RTL | `src/` (14 Verilog-2005 modules), `macro/` (IHP SRAM) | done, frozen at `v0.3-signoff` |
-| Tests | `test/` (unit, system, firmware, co-simulation, peer models), `formal/`, `test/mutation/`; CI in `.github/workflows/tempo-ci.yaml` | done |
-| Passing GDS and precheck | tag `v0.3-signoff`, GDS workflow run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696): hardening, RETRACE LVS, gate-level tests, precheck 9/9, viewer all pass (`docs/PRECHECK.md`, `docs/STATUS.md`) | done on the tag, whose artifacts are copied to the pre-release `v0.3-signoff` (published 2026-10-18); dry run on `main` at `9697a2f`, dispatched 2026-10-26 (run [40328753431](https://github.com/elementalcollision/tempo/actions/runs/40328753431)): every job passed, in 4 h 17 min 47 s, and its `viewer` job republished the layout viewer (`docs/STATUS.md`); **final run by about 2027-01-08, artifacts kept in the Release (below)** |
+| RTL | `src/` (14 Verilog-2005 modules and the SRAM macro's blackbox model, 15 files), `macro/` (IHP SRAM; its README documents which views are modified) | done, frozen at `v0.3-signoff` (`src/` and `info.yaml` identical; in `macro/` only the README changed) |
+| Tests | `test/` (unit, system, firmware, co-simulation, peer models), `formal/`, `test/mutation/`; CI in `.github/workflows/tempo-ci.yaml` (unit, system, firmware, toolchain, peer-model and, since 2026-11-11, a `formal` job; all 15 firmware modules under Verilator) and the on-demand `tempo-slow.yaml` (18 Icarus modules) | done; `tempo-ci` passed on `721cb9d` (run 42955195231) |
+| Passing GDS and precheck | the layout of tag `v0.3-signoff` (hardening run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696): RETRACE LVS, gate-level tests, precheck 9/9, viewer all pass; `docs/PRECHECK.md`, `docs/STATUS.md`), kept in `gds/` and put through the custom GDS action and the `ttihp27a` precheck by the `gds` workflow on GitHub-hosted runners | done on a branch: run [42949214523](https://github.com/elementalcollision/tempo/actions/runs/42949214523) (`02c49ed`, 2026-11-11, 32 min): sums OK, packaged, precheck passed, gate-level 6/6, RETRACE LVS 62,262 of 62,262, `viewer` skipped on a branch; the trial run 42928291278 passed the same precheck; the tag run's artifacts are copied to the pre-release `v0.3-signoff` (published 2026-10-18); **the run on `main` is pending: `gds` and `tempo-ci` on the judged commit, artifacts kept in the Release (below)** |
 | Architecture docs | `docs/spec/ARCH.md`, `README.md`, `docs/spec/AREA.md` | done |
 | ISA docs | `docs/spec/ISA.md`, `docs/spec/CHANGELOG.md`, `docs/spec/HOST.md`, `docs/spec/PROGRAMMING.md` | done |
 | Assembler and toolchain with examples | `tools/tempo/` (assembler, disassembler, cycle-accurate simulator, host library), `fw/examples/` and `fw/README.md`; the examples ship as `.s` sources, built with `python -m tools.tempo.asm fw/examples/<name>.s -o build/<name>.bin` | done |
-| Verification write-up | `docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`, [`docs/WRITEUP.md`](WRITEUP.md) | WRITEUP.md refreshed 2026-11-10 (counts up to `912f050`, 2026-11-10); Dave's read pending |
-| Description of AI tool use | [`docs/AI_USAGE.md`](AI_USAGE.md) | refreshed 2026-11-10 (counts up to `912f050`, 2026-11-10); Dave's read pending |
-| Datasheet | `docs/info.md` (Tiny Tapeout publishes it): clock, power and reset, a two-thread demo, external pins and parts | done (last committed change `beec2f9`, 2026-10-19; the list of formal checks in its last section refreshed 2026-10-26) |
+| Verification write-up | `docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`, [`docs/WRITEUP.md`](WRITEUP.md) | WRITEUP.md restructured on 2026-11-11 by other sessions (the counts of the older version were up to `912f050`); Dave's read pending |
+| Description of AI tool use | [`docs/AI_USAGE.md`](AI_USAGE.md) | restructured on 2026-11-11 by other sessions, with a new `docs/PROTOCOLS.md`; Dave's read pending |
+| Datasheet | `docs/info.md` (Tiny Tapeout publishes it): clock, power and reset, a two-thread demo, external pins and parts | done (updated 2026-11-11: the SENT and DMX512 transmitters, the 24-bit pin vector with 19 free pins, the freeze sentence and the verification summary) |
 | Public repository | github.com/elementalcollision/tempo is private; planned for about 2027-01-14 | **TODO (Dave)**, see the order below |
 | Tiny Tapeout portal submission | not done | **TODO (Dave)**; question for the organisers below |
 
 ## Open owner items
 
-Items 2 to 8 are the sequence Dave decided on 2026-10-26, to be done in this
-order; the repository goes public about 2027-01-14. The deadline is
-2027-01-18; the announcement gives no time or timezone (question 5 below), so
-the plan works to 2027-01-17.
+The plan as it stands on 2026-11-11 (Dave's decisions of that day; the details and the record of the day are in `docs/STATUS.md`, "External review and remediation (2026-11-11)" and "Open items"). It replaces the sequence of 2026-10-26: that sequence's item 2, a final hardening run by about 2027-01-08, is superseded, because the layout of `v0.3-signoff` passed the shuttle's precheck unchanged through the custom GDS action (run 42928291278) and a re-hardening run would give a different, unsigned layout on a flow that had drifted. The repository goes public about 2027-01-14. The deadline is 2027-01-18; the announcement gives no time or timezone (question (d) below), so the plan works to 2027-01-17.
 
 1. **GDS artifact expiry, 2026-12-20: copied, checks left.** The GitHub
    Actions artifacts of the `v0.3-signoff` run (35644092696, 2026-09-21)
    expire on that date (they were made under the old 90-day retention). The
    repository's retention was raised to 400 days, the maximum for a private
-   repository, on 2026-10-18. That covers runs made from then on, not this
-   run; a public repository is limited to 90 days. The pre-release
+   repository, on 2026-10-18; that covers runs made from then on, not this
+   run, and a public repository is limited to 90 days. The pre-release
    `v0.3-signoff`, published 2026-10-18, holds the six artifact zips of that
    run and `SHA256SUMS.txt` (583 bytes), so the copies outlive the expiry.
    The zips are `v0.3-signoff_` plus `GDS_logs` (330,681,564 bytes),
    `gatelevel_test_results` (229,858,380), `tt_submission` (21,751,690),
    `gds_render` (19,529,594), `precheck_reports` (6,867) and `lvs_report`
-   (3,158). Left: compare `SHA256SUMS.txt` with the sha256 digests GitHub
-   reports for the assets (the six zips already match the run's artifacts in
-   size and sha256, checked 2026-10-26), and make two corrections to the
-   release notes, which wait for Dave's approval of the edit. The worst
-   setup slack in the notes' `gds` row is the figure of the 17 ns
-   implementation; the slow-corner setup slack re-timed at 20 ns is +3.59 ns
-   (`docs/spec/AREA.md`). The pass count in the notes' `precheck` row is the
-   RETRACE LVS result, 20 passed and 1 skipped; the precheck is 9 of 9
-   (`docs/RUNNER.md`, "Expected job outcomes"). Do the comparison and the
-   corrections before 2026-12-20, while the run's own artifacts can still be
-   compared. The final Release is item 3.
-2. **Final GDS run, by about 2027-01-08.** First check the hardware is still
-   frozen: `git diff v0.3-signoff HEAD -- src info.yaml macro` must be empty
-   (it was on 2026-10-26, at `9697a2f`), otherwise the signoff evidence no
-   longer applies. Then dispatch the full `gds` workflow (hardening, LVS,
-   gate-level tests, precheck, viewer) on `main`, and push a `v*` tag on the
-   judged commit if a tag is wanted (a tag push starts the workflow too). The
-   run is to be done by about 2027-01-08, which keeps time for one rerun
-   before 2027-01-14. Plan for the workflow, not the job: on the tag run
-   (35644092696) the `gds` job took 2 h 20 min 56 s on the self-hosted runner
-   (`docs/RUNNER.md`), and the `precheck` job, which starts after it on a
-   GitHub-hosted runner, took a further 2 h 9 min 59 s, almost all of it the
-   KLayout sg13cmos5l DRC, so the workflow took about 4 h 31 min. A dry run on
-   `main` at `9697a2f` was dispatched on 2026-10-26 at 13:13 UTC (run
-   [40328753431](https://github.com/elementalcollision/tempo/actions/runs/40328753431)),
-   the first `gds` run since the tag run, to show that the runner and the flow
-   still work. It passed, every job green: the `gds` job took 2 h 2 min 36 s,
-   the `precheck` job, which starts after it, 2 h 15 min 5 s, and the whole
-   workflow 4 h 17 min 47 s. Its `tt_submission` artifact is 2,855,192 bytes
-   smaller than the tag run's, which is not explained yet, and whether its
-   GDS, LEF and netlist equal the tag run's has not been checked
-   (`docs/STATUS.md`, "GDS dry run on `main` (2026-10-26)" and "Open items").
-
-   **Official flow (added 2026-11-10; Dave decides).** The template now names
-   the flow for the shuttle, and it is not the one TEMPO signed off on.
-   Template `main` (`4b1204ab`, 2026-10-28; `f3fb33bc`, 2026-10-27, made it
-   target `ihp-sg13cmos5l` and the `ttihp27a` shuttle) uses
-   `TinyTapeout/tt-gds-action@ttihp27a` in `gds.yaml`, and `/precheck`,
-   `/gl_test` and `/viewer` at the same tag. That tag adds official
-   `ihp-sg13cmos5l` support (`68d5dca0`, 2026-10-27) with LibreLane 3.1.0.dev4
-   by default for that PDK, and pins the precheck's PDK to IHP-Open-PDK
-   `89d42ee6` (`precheck/action.yml`). TEMPO's signoff (`v0.3-signoff`) and
-   the dry run of 2026-10-26 used the pre-release ref `ihp-cmos5l` (`3412659`,
-   2026-09-14): LibreLane 3.1.0.dev3, tools-ref `ihp-sg13cmos5l` of
-   `tt-support-tools`, and the PDK from the merged IHP-Open-PDK tree (revision
-   `2bbec755`, per the SRAM macro's `README.md`). The two refs have diverged:
-   `ttihp27a` is 6 commits ahead of `ihp-cmos5l` and 3 behind it. Whether
-   TEMPO passes the official flow (the FAQ asks for a passing run of "the Tiny
-   Tapeout flow") and whether its layout changes is not known yet. Dave
-   approved a trial on 2026-11-10: branch `trial/ttihp27a` (`4b0def7`: `main`
-   with the four action refs of `gds.yaml` moved to `@ttihp27a` and the
-   `viewer` job left out, since the `github-pages` environment deploys only
-   from `main` and `v*` tags), GDS run 42700519007, dispatched 2026-11-09
-   21:13 UTC. It failed in hardening after about 5 minutes,
-   `[DPL-0036] Detailed placement failed` in the post-CTS repair: LibreLane
-   3.1.0.dev4 changed the default `SYNTH_STRATEGY` from `AREA 0` to `DELAY 4`,
-   which TEMPO's `src/config.json` does not set, and the cell area grew from
-   345,828 to 430,015 um^2 (+24 %), above the 65 % placement density the
-   layout was signed off with (`docs/STATUS.md`, "Organisers' update and the
-   official flow (2026-11-10)"). A second trial with `AREA 0` pinned in
-   `src/config.json` on the trial branch only (run 42702325196) routed the
-   design but failed LibreLane's final timing check: setup violations in the
-   slow corner at the 17 ns implementation target (the real clock is 20 ns;
-   the slack figures, in the run's 318 MB `GDS_logs` artifact, were not
-   read). The official flow does not reproduce the signoff with TEMPO's
-   settings; the `ihp-cmos5l` flow passes end to end. Pinning `AREA 0` is a
-   change to `src/config.json`, a frozen path, and moving `main`'s workflow
-   to the tag is a CI-file change; both are Dave's decisions. If the layout changes, the
-   signoff checks (LVS, RETRACE, antenna, STA, gate-level, IR/EM, precheck)
-   are re-run on it before it is adopted; if it does not, the evidence of
-   `v0.3-signoff` is unaffected. The FAQ also says small non-functional fixes,
-   "like re-hardening for a newer flow", are fine after the deadline, which
-   the organisers will work through with winners; the trial is still better
-   made before the final run than after.
-3. **GitHub Release, after the final run.** Publish a Release for the judged
-   commit, on the `v*` tag of item 2 if one was pushed (a new `v*` tag starts
-   the `gds` workflow again), with that run's artifacts, the layout viewer
-   link (<https://elementalcollision.github.io/tempo/>), the precheck log and
-   a pointer to `docs/WRITEUP.md`. The Release has to hold the artifacts
-   because a public repository keeps Actions artifacts only 90 days. The
-   viewer link returned 404 on 2026-10-26 until the dry run's `viewer` job
-   republished the viewer at 15:16 UTC the same day (HTTP 200 at 17:32 UTC):
-   until that day GitHub Pages published the files of `main`; on that day the
-   site was unpublished and re-created in "GitHub Actions" mode, so only the
-   `viewer` job of the `gds` workflow publishes to it now (the `github-pages`
-   environment allows `main` and `v*`). The link shows what the last `viewer`
-   job deployed, the dry run's now and the final run's once it has run; check
-   that it resolves before it goes into the Release.
-4. **Dispatch `tempo-ci` on the judged commit.** A push that touches only
-   paths the filters exclude (documentation, `lanes/`, `test/cosim/`, most of
-   `scripts/`, five other workflow files) starts no run
-   (`.github/workflows/tempo-ci.yaml:17-34`), and a commit that already passed
-   on another ref is not tested again (the `dedup` job, `:51-54`), so the
-   latest green run can belong to an older commit than the one judged. A
-   manual run always tests: dispatch it on the final commit and check the head
-   SHA of the run.
-5. **Runner removal before going public.** The `gds` job runs on the
-   self-hosted runner `mini-orb-tt` (`docs/RUNNER.md`), and a self-hosted
-   runner executes whatever the triggering workflow contains. Once the final
-   run and the Release (items 2 and 3) are done, change `runs-on` in
-   `.github/workflows/gds.yaml` and deregister the runner, before the
-   repository goes public. A GitHub-hosted runner would then have to run the
-   GDS job: `docs/spec/AREA.md` ("CI hardening runtime") projects 5 to 5.5 h
-   on a public 4-core runner against the 6 h cap (a projection, not a
-   measurement), so the January run has to be made on the self-hosted runner
-   first. If the runner stays instead, keep the restrictions in the security
-   note of `docs/RUNNER.md` (`v*` tags and manual dispatch only, no
-   `pull_request` triggers).
-6. **Publish-safety scan, and a logged-out check.** The tracked tree must
-   name no home directory, no build-host address or login and no secret. It
-   is clean except `lanes/` (frozen during this work) and `test/tb.gtkw`
-   (absolute home paths on lines 5 and 8, inherited from the Tiny Tapeout
-   template; not frozen): `lanes/fleet.py` and
-   `lanes/remote.sh` default to the tailnet address and login of the build
-   host, `lanes/netlist.py` to a home-directory PDK path and
-   `lanes/retrace_netlist.py` to a home-relative repo path (`docs/STATUS.md`,
-   "Repository hygiene"). Replacing those four defaults is an owner step that
-   comes before the scan: Dave lifts the `lanes/` freeze, then an agent session
-   edits the files (`docs/STATUS.md`, "Open items"). The scripts elsewhere
-   read their settings from the untracked `scripts/local.env`. Publishing
-   also publishes the whole git history, with its one author identity. Then,
-   logged out, check that the README links and badges resolve for an outside
-   reader. The README's GDS badge follows the default branch, whose completed
-   `gds` runs had all failed or been cancelled before 2026-10-26 (2026-09-16 and
-   2026-09-17); the dry run in item 2 is the latest run on `main` and passed, so
-   the badge should show a pass (not viewed: the repository is private and the
-   badge needs a login; this logged-out check confirms it). It shows the result
-   of the latest `gds` run on `main`, so a failed rerun would turn it red.
+   (3,158). Left, before 2026-12-20: compare `SHA256SUMS.txt` with the sha256
+   digests GitHub reports for the assets (the six zips already match the
+   run's artifacts in size and sha256, checked 2026-10-26), and make two
+   corrections to the release notes, which wait for Dave's approval of the
+   edit. The worst setup slack in the notes' `gds` row is the figure of the
+   17 ns implementation; the slow-corner setup slack re-timed at 20 ns is
+   +3.59 ns (`docs/spec/AREA.md`). The pass count in the notes' `precheck`
+   row is the RETRACE LVS result, 20 passed and 1 skipped; the precheck is
+   9 of 9 (`docs/RUNNER.md`, "Expected job outcomes").
+2. **Documents.** README.md, `docs/WRITEUP.md`, `docs/AI_USAGE.md` and a new
+   `docs/PROTOCOLS.md` are restructured on 2026-11-11, and Dave reads them
+   once. What Dave reviewed is for him to confirm: the documents are not to
+   say that everything was reviewed until he does (`docs/STATUS.md`,
+   decision 9). Every claim must trace to the repo; no silicon result is
+   claimed.
+3. **Final runs on the judged commit.** All tree changes land on `main`
+   first. First check the hardware is still frozen: `git diff v0.3-signoff
+   HEAD -- src info.yaml macro` shows only `macro/.../README.md` (that was so
+   at `721cb9d`, 2026-11-11), otherwise the signoff evidence no longer applies.
+   Then dispatch `gds` and `tempo-ci` on that commit, so that the judged
+   commit, the GDS workflow run and the test run are the same commit. A push
+   that touches only paths the filters exclude (documentation, `lanes/`,
+   `test/cosim/`, most of `scripts/`, `gds/`, five other workflow files)
+   starts no `tempo-ci` run (`.github/workflows/tempo-ci.yaml`, the `paths`
+   list of the push trigger), and a commit that already passed on another ref is not
+   tested again (the `dedup` job), so the latest green run can belong to an
+   older commit; a manual run always tests, and the head SHA of the run is
+   checked. The `gds` workflow (hosted runners only: unpack `gds/`, check the
+   sums, `custom_gds@ttihp27a`, `precheck@ttihp27a`, gate-level tests, RETRACE
+   LVS, viewer) ran 32 min on a branch on 2026-11-11 (run 42949214523, every
+   job passed, `viewer` skipped on a branch by design) and has not run on
+   `main`, so its `viewer` job has not run with it. The layout viewer is at
+   <https://elementalcollision.github.io/tempo/> (GitHub Pages in "GitHub
+   Actions" mode: only a `viewer` job on `main` or a `v*` tag publishes to
+   it; the `github-pages` environment allows those two).
+4. **Final GitHub Release.** A Release for the judged commit with that run's
+   artifacts and a pointer to `docs/WRITEUP.md`; the layout viewer link
+   (check that it resolves) and the precheck log can go in it. A new `v*`
+   tag starts the `gds` workflow again. The Release holds the artifacts
+   because a public repository keeps Actions artifacts only 90 days; the
+   pre-release `v0.3-signoff` already holds the tag run's six artifacts.
+5. **Publish-safety check, logged-out check, branch clean-up.** The tracked
+   tree must name no home directory, no build-host address or login and no
+   secret. The four `lanes/` defaults and `test/tb.gtkw` were fixed on
+   2026-11-11 (`6f7518d`, `b0db939`, `93cf89f`); the check is run again on the
+   judged commit. The history is published as it is (Dave, 2026-11-11): it
+   still contains the build host's login and tailnet address in earlier
+   versions of five files, and no key, token or password; its one author
+   identity becomes public with it. The 331 MB logs release asset was
+   scanned on 2026-11-11 (only generic runner paths); the 230 MB
+   gate-level-results asset is unscanned. Logged out, check that the README
+   links and badges resolve for an outside reader; the README's GDS badge
+   follows the latest `gds` run on `main`, so a failed run there turns it
+   red. Delete `trial/ttihp27a`; `trial/custom-gds-ttihp27a` is kept until the
+   custom-GDS workflow has run on `main`.
+6. **Runner service.** The self-hosted runner `mini-orb-tt` was deregistered
+   on 2026-11-11 (GitHub lists none) and no workflow on `main` uses a
+   self-hosted runner. The service is still installed in the VM on the Mac
+   mini; removing it is Dave's (`docs/RUNNER.md`).
 7. **Make the repository public, about 2027-01-14** (Apache-2.0, already
    licensed), after the steps above and before 2027-01-18.
 8. **Submit** through the Jane Street form, which the organisers add to the
-   announcement page closer to the deadline (not there on 2026-10-26 or 2026-11-10),
-   and through the Tiny Tapeout portal if that turns out to be required
-   (question 1).
-9. **Finish the judge-facing docs** and have the owner read them:
-   `docs/WRITEUP.md` and `docs/AI_USAGE.md` were refreshed on 2026-11-10
-   (counts up to `912f050`, 2026-11-10). Dave's read is pending: he
-   confirms what the `<!-- Dave: -->` comments in `docs/AI_USAGE.md` ask and
-   the "This refresh" paragraph of its section 4 (also described from the
-   workflow, not from the git history), and removes the comments. Every claim
-   must trace to the repo; no silicon result is claimed.
+   announcement page closer to the deadline (not there on 2026-10-26 or
+   2026-11-10), and through the Tiny Tapeout portal if that turns out to be
+   required (question (c) below).
+
+Closed on 2026-11-11 and kept as record: the official-flow decision (the
+trials of 2026-11-09, runs 42700519007 and 42702325196, failed in hardening
+with `ttihp27a`'s defaults and then at the 17 ns target with `SYNTH_STRATEGY`
+`AREA 0`; run 42928291278 passed the precheck on the existing layout;
+`docs/STATUS.md`, "Organisers' update and the official flow (2026-11-10)").
 
 ## Questions for the organisers
 
-Dave sent these five questions to asic-competition@janestreet.com on
-2026-10-26; no reply to that email is recorded. The organisers' update of
-2026-11-09 and the FAQ added to the announcement page (read 2026-11-10) answer
-question 4 and part of question 3; the lines marked "Answer (2026-11-09 update
-and FAQ)" or "Not answered by the 2026-11-09 update" below say what they
-cover. Further answers are recorded in this file when they arrive.
+Two emails to asic-competition@janestreet.com, and what the organisers have
+said on their page and in their update. Further answers are recorded in this
+file when they arrive.
+
+**The email of 2026-11-11 (four questions; no reply yet).** Dave sent these
+after the external review ("Open owner items" above):
+
+* (a) **6x4.** Is a 6x4 entry accepted? The rules say "Set the tile size in
+  info.yaml to 8x4" and give 8x4 as the maximum area; TEMPO is 6x4.
+* (b) **Modified SRAM macro views.** Is the SRAM macro with modified GDS and
+  LEF views (the Metal4 power straps extended; `macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/README.md`
+  lists the sha256 of every view and which are modified), under the foundry
+  cell name, accepted, or substituted by the organisers' own copy?
+* (c) **Portal.** Is a Tiny Tapeout portal submission required in addition to
+  the Jane Street form, and by when?
+* (d) **Deadline.** The time and timezone of the 2027-01-18 deadline.
+
+**The email of 2026-10-26 (five questions).** Dave sent these five questions
+on 2026-10-26; no reply to that email is recorded. The organisers' update of
+2026-11-09 and the FAQ added to the announcement page (read 2026-11-10 and
+2026-11-11) answer question 4 and part of question 3; the lines marked
+"Answer (2026-11-09 update and FAQ)" or "Not answered by the 2026-11-09
+update" say what they cover. Questions 1, 2 and 5 are asked again as (c), (b)
+and (d) above; question 4 is asked again, as a different question, as (a).
+
+**What the FAQ says that the plan rests on** (page fetched 2026-11-11). "Can I
+use my own GDS flow?": "Please stick to the Tiny Tapeout flow ... If your
+design is big enough to hit GitHub Actions' 6-hour limit, you can run the
+flow locally and submit using Tiny Tapeout's custom GDS action instead. It
+still needs to pass precheck." (The ellipsis is in the record of the page,
+not a cut made here.) TEMPO's hardening takes about two hours on a 12-core
+machine and does not finish inside a hosted runner's 6-hour limit, so the
+`gds` workflow packages the layout of `v0.3-signoff` with the custom GDS
+action and runs the shuttle's precheck on it (run 42949214523 on a branch;
+`gds/README.md`). Also from the FAQ: what to submit is "A link to your
+public repository with your RTL, tests and a passing GDS/precheck from the
+Tiny Tapeout flow", with documentation of the architecture and instruction
+set, the assembler or toolchain with example programs, and a write-up of the
+verification approach. The FAQ does not mention modified foundry views,
+portal submission, or a tile size below 8x4.
 
 1. **Tiny Tapeout portal submission.** Is a submission through the Tiny
    Tapeout portal required in addition to the Jane Street form, and by when?
@@ -252,6 +218,7 @@ cover. Further answers are recorded in this file when they arrive.
    mentions a portal submission. The FAQ's "What do I submit?" answer names a
    link to a public repository with a passing GDS and precheck from the Tiny
    Tapeout flow, and the page still says a final submission form will be added.
+   Asked again as (c) on 2026-11-11.
 2. **Patched same-name SRAM macro.** `macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/`
    is the IHP macro with its Metal4 power straps extended (`extend_pdn.py`,
    that directory's `README.md`), under the foundry cell name. Does the final
@@ -261,8 +228,10 @@ cover. Further answers are recorded in this file when they arrive.
    *Not answered by the 2026-11-09 update:* the FAQ allows the IHP SRAM
    macros, more than one, "as long as everything fits in your tiles and passes
    the Tiny Tapeout precheck"; it does not mention modified views or a
-   substituted copy. TEMPO's precheck result (9 of 9) was made on the
-   `ihp-cmos5l` flow, not on `ttihp27a` (open owner item 2).
+   substituted copy. TEMPO's layout passes the `ttihp27a` precheck on the
+   custom-GDS route (run 42928291278, 2026-11-11) and passed 9 of 9 on the
+   `ihp-cmos5l` flow of the tag run, which says nothing about what the
+   shuttle flow does with the macro. Asked again as (b) on 2026-11-11.
 3. **The cut-off FAQ bullet** of 2026-10-10 (owner to quote it): what is
    frozen at the deadline, the tag, the default branch or the form
    submission, and whether later pushes (docs, firmware) count.
@@ -270,7 +239,7 @@ cover. Further answers are recorded in this file when they arrive.
    source says what is frozen at the deadline. The announcement page (rules
    and FAQ, read 2026-11-10) says that after the deadline the organisers will
    work with winners on small non-functional fixes, such as re-hardening for a
-   newer flow; the email as relayed does not mention this.
+   newer flow; the email as relayed does not mention this. Not asked again.
 4. **8x4 tiles.** Is the larger option still planned? Upstream
    `tt-support-tools` added an `ihp-sg13cmos5l` 8x4 size in `d66cf17` on
    2026-09-21. The design fits 6x4 as signed off, so the answer does not block
@@ -280,16 +249,18 @@ cover. Further answers are recorded in this file when they arrive.
    sizes are final. The page does not explicitly say that a smaller size is
    accepted; 6x4 is taken as valid because the rules give 8x4 as the maximum
    and the template's `info.yaml` (`4b1204ab`) and `tt-support-tools` still
-   list it. The FAQ's assurance against re-hardening names 8x4 only. Whether
-   to change the size, or to ask the organisers to confirm 6x4, is Dave's
-   decision (`docs/STATUS.md`, "Open items" 6).
+   list it. The FAQ's assurance against re-hardening names 8x4 only. Moving to
+   8x4 would mean a new floorplan and a full re-signoff with no RTL change to
+   use the extra area, so TEMPO stays 6x4 unless the organisers' answer to
+   (a) says otherwise.
 5. **Deadline time and timezone.** The announcement page, read 2026-10-26,
    gives only "January 18th, 2027" and says the final submission form will be
    added to that page closer to the deadline. At what time, and in which
    timezone, does the deadline fall? Until this is answered the plan works to
    2027-01-17.
    *Not answered by the 2026-11-09 update:* the page (read 2026-11-10) and
-   the email give "January 18th, 2027" with no time or timezone.
+   the email give "January 18th, 2027" with no time or timezone. Asked again
+   as (d) on 2026-11-11.
 
 ## Limits to state plainly in the write-up
 
@@ -301,3 +272,9 @@ cover. Further answers are recorded in this file when they arrive.
   counts (`fw/lib/tempo.inc`).
 * A deselected design loses its SRAM; the program is reloaded after every
   select (`docs/info.md`).
+* The layout was hardened with `tt-gds-action@ihp-cmos5l` (LibreLane
+  3.1.0.dev3), not with the shuttle's `ttihp27a` flow: that flow with TEMPO's
+  settings did not reproduce it (the trials of 2026-11-09), and what the
+  `ttihp27a` precheck checked on 2026-11-11 is the existing layout.
+* Not confirmed by the organisers: that a 6x4 entry is accepted, and that the
+  SRAM macro's modified views are accepted (questions (a) and (b)).
