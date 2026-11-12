@@ -1335,6 +1335,87 @@ def check_ps2_decoder_limit(words=None):
 
 
 # ---------------------------------------------------------------------------
+# WS281x
+# ---------------------------------------------------------------------------
+
+WS_LEDS = [0x123456, 0xFF0080, 0x000000, 0x00FFFF, 0xA55A3C]          # G<<16 | R<<8 | B
+
+
+def _ws_expected(leds):
+    return ["#%02x%02x%02x" % ((w >> 8) & 255, (w >> 16) & 255, w & 255) for w in leds]
+
+
+def _ws_run(words, leds=WS_LEDS):
+    import test_ws2812_iss as T
+    seq = list(leds) + [T.SENT]
+    with recording() as made:
+        r = T.play(words, preload=seq[:4], feed=seq[4:], feed_period=300, max_cycles=80_000)
+    if r.halt is None or r.code != 0:
+        raise RuntimeError(f"ws2812 scenario did not finish cleanly (halt {r.halt}, code {r.code})")
+    return Trace(made[0], {"din": 10}).pad_end(2000)
+
+
+def _ws_decode(name, tr):
+    vcd = Workdir.path(name)
+    tr.write_vcd(vcd)
+    rgb = [a.text for a in sigrok(vcd, ["rgb_led_ws281x:din=din"], ["rgb_led_ws281x=rgb"])]
+    bits = [a.text for a in sigrok(vcd, ["rgb_led_ws281x:din=din"], ["rgb_led_ws281x=bit"])]
+    rst = [a for a in sigrok(vcd, ["rgb_led_ws281x:din=din"], ["rgb_led_ws281x=reset"])]
+    return rgb, bits, rst
+
+
+def check_ws2812_legacy(words=None):
+    """The documented second build (T1H 39, PER 63: the legacy WS2812B sheets, duty of a '1' 0.62).  See
+    check_ws2812_decoder_duty for why the default build is not judged by payload."""
+    import test_ws2812_iss as T
+    tr = _ws_run(words or T.LEGACY)
+    rgb, bits, rst = _ws_decode("ws2812_legacy", tr)
+    exp = _ws_expected(WS_LEDS)
+    problems = []
+    if rgb != exp:
+        problems.append(f"decoded {rgb}, sent {exp}")
+    if len(rst) != 1:
+        problems.append(f"{len(rst)} reset annotations, 1 latch expected")
+    return Result("ws2812_legacy_build", "ws2812.s (T1H 39, PER 63)", "rgb_led_ws281x",
+                  f"{len(rgb)} LEDs {' '.join(rgb)}, then RESET", "24-bit GRB words per LED and the latch/reset", problems)
+
+
+def check_ws2812_decoder_duty(words=None):
+    """The fourth DISAGREEMENT, reduced.  sigrok's rgb_led_ws281x calls a bit '1' when high time / bit period is greater than
+    0.5.  The shipped build sends '1' as 640 ns high in 1280 ns: duty exactly 0.5, inside every V5/V6 window (T1H 580-1000
+    ns, period >= 1250 ns) and the SK6812 one, and the decoder reads every '1' as '0'.  The same happens for an ideal stream
+    written here (32 of 64 cycles) and not for 33 of 64.  The firmware follows the datasheet windows (header of ws2812.s);
+    the decoder assumes a longer T1H."""
+    import test_ws2812_iss as T
+    tr = _ws_run(words or T.SHIPPED)
+    rgb, bits, rst = _ws_decode("ws2812_default", tr)
+    exp = _ws_expected(WS_LEDS)
+
+    def ideal(t1h):
+        ed, t = [(0, 0)], 400
+        for w in WS_LEDS:
+            for i in range(23, -1, -1):
+                hi = t1h if (w >> i) & 1 else 18
+                ed += [(t, 1), (t + hi, 0)]
+                t += 64
+        vcd = Workdir.path(f"ws2812_ideal_{t1h}")
+        vcd.write_text("\n".join(["$timescale 20 ns $end", "$scope module t $end", "$var wire 1 ! din $end", "$upscope $end", "$enddefinitions $end"]
+                                 + [x for c, v in ed for x in (f"#{c}", f"{v}!")] + [f"#{t + 20000}"]) + "\n")
+        return [a.text for a in sigrok(vcd, ["rgb_led_ws281x:din=din"], ["rgb_led_ws281x=rgb"])]
+    i32, i33 = ideal(32), ideal(33)
+    problems = []
+    if rgb == exp:
+        problems.append("decoder now reads the shipped build correctly: the limitation is gone, judge ws2812 payloads on the default build")
+    if i32 == exp:
+        problems.append("decoder reads the ideal 32/64 stream correctly, so the fault is not the decoder's")
+    if i33 != exp:
+        problems.append(f"decoder does not read the ideal 33/64 stream: {i33}")
+    return Result("ws2812_decoder_duty", "ws2812.s (default build)", "rgb_led_ws281x",
+                  f"default build decoded {rgb[:2]}... (sent {exp[:2]}...); ideal 32/64 -> {i32[:2]}..., ideal 33/64 -> correct",
+                  "KNOWN DECODER STRICTNESS (duty > 0.5) reproduced on a TEMPO-independent stream", problems)
+
+
+# ---------------------------------------------------------------------------
 # Registry and main
 # ---------------------------------------------------------------------------
 
@@ -1368,6 +1449,8 @@ CHECKS["jtag_stale_tms"] = check_jtag_stale_tms
 CHECKS["swd_probe"] = check_swd
 CHECKS["ps2_keyboard"] = check_ps2
 CHECKS["ps2_decoder_limit"] = check_ps2_decoder_limit
+CHECKS["ws2812_legacy_build"] = check_ws2812_legacy
+CHECKS["ws2812_decoder_duty"] = check_ws2812_decoder_duty
 for _b, _f in UART_BAUDS:
     CHECKS[f"uart_baud_{_b}_{_f}"] = functools.partial(check_uart_baud, _b, _f)
 
