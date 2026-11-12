@@ -340,3 +340,29 @@ async def test_i_diff_output_top_pin_pair(dut):
         assert (val >> (out_pin + 1)) & 1 == 1 - ((val >> out_pin) & 1), \
             f"out_pin={out_pin}: diff pin not the complement, ovr_val={val:#06x}"
         await sstop(dut, 0)
+
+
+@cocotb.test()
+async def test_j_non_reading_serializer_ops_return_zero(dut):
+    """ISA.md 2 (unused fields): every unit op writes its read data u_rd to rd;
+    "with a non-zero rd it writes that register: 0 for the TIO, SER and SYS
+    ops" other than the ones that return data (SIN, SSTAT). So SCFG, SPER,
+    SSTART, SOUT, SSTOP and the undefined sub-op 7 must return 0 on u_rd, for
+    both units. Provenance: generated fault g085 (default u_rd 1)."""
+    from ser_util import OP_SER, unit_op, SUB_SCFG, SUB_SPER, SUB_SSTART, SUB_SOUT, SUB_SSTOP
+    await setup(dut)
+    for unit in (0, 1):
+        cfg = make_cfg(out_pin=3 + unit, tx_en=1, linecode=LC_NRZ)
+        rd, _, _ = await unit_op(dut, OP_SER, sub=SUB_SCFG, f=unit, a=cfg)
+        assert rd == 0, f"SCFG u{unit}: u_rd={rd:#x}"
+        rd, _, _ = await unit_op(dut, OP_SER, sub=SUB_SPER, f=unit, a=make_period(8, 0))
+        assert rd == 0, f"SPER u{unit}: u_rd={rd:#x}"
+        t0 = (int(dut.time_q.value) + 50) & MASK32
+        rd, _, _ = await unit_op(dut, OP_SER, sub=SUB_SSTART, f=unit, a=t0)
+        assert rd == 0, f"SSTART u{unit}: u_rd={rd:#x}"
+        rd, _, _ = await unit_op(dut, OP_SER, sub=SUB_SOUT, f=unit, a=0x5A, imm=7)
+        assert rd == 0, f"SOUT u{unit}: u_rd={rd:#x}"
+        rd, _, _ = await unit_op(dut, OP_SER, sub=7, f=unit)
+        assert rd == 0, f"undefined sub-op 7 u{unit}: u_rd={rd:#x}"
+        rd, _, _ = await unit_op(dut, OP_SER, sub=SUB_SSTOP, f=unit)
+        assert rd == 0, f"SSTOP u{unit}: u_rd={rd:#x}"
