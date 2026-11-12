@@ -176,7 +176,7 @@ jobs:
           - name: ws2812
             modules: test_fw_ws2812
           - name: sent-dmx512
-            modules: test_fw_sent test_fw_dmx512
+            modules: test_fw_sent test_fw_sent_rx test_fw_dmx512
     name: rtl (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v6
