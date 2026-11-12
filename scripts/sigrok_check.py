@@ -1416,6 +1416,82 @@ def check_ws2812_decoder_duty(words=None):
 
 
 # ---------------------------------------------------------------------------
+# USB low speed
+# ---------------------------------------------------------------------------
+
+USB_PKT = ("usb_packet=packet-out:packet-in:packet-sof:packet-setup:packet-data0:packet-data1:packet-ack:packet-nak:"
+           "packet-stall:packet-pre")
+USB_BAD_PKT = "usb_packet=sync-err:crc5-err:crc16-err:packet-err:packet-invalid:packet-reserved"
+USB_PD = "usb_signalling:dp=dp:dm=dm:signalling=low-speed,usb_packet:signalling=low-speed"
+
+
+def usb_transactions(anns: list[Ann]):
+    """Packet summaries of usb_packet as tuples: ('SETUP'|'IN'|'OUT', addr, ep), ('DATA0'|'DATA1', bytes), ('ACK',), ('NAK',)."""
+    out = []
+    for a in anns:
+        t = a.text
+        if m := re.fullmatch(r"(SETUP|IN|OUT) ADDR (\d+) EP (\d+)", t):
+            out.append((m[1], int(m[2]), int(m[3])))
+        elif m := re.fullmatch(r"(DATA[01]) \[ ?([0-9A-F ]*)\]", t):
+            out.append((m[1], bytes(int(x, 16) for x in m[2].split())))
+        elif t in ("ACK", "NAK", "STALL"):
+            out.append((t,))
+        else:
+            out.append(("?", t))
+    return out
+
+
+def check_usb_ls(words=None):
+    """The enumeration scenario of test_usb_robustness_iss.py (bus reset, GET_DESCRIPTOR, SET_ADDRESS 0x3F, GET_DESCRIPTOR),
+    judged by usb_signalling (low speed) stacked with usb_packet."""
+    import test_usb_robustness_iss as T
+    from tempo_tb.models.usb import UsbLsHostModel
+    w = list(words or tasm.assemble_file(str(T.FW_PATH)))
+    g = T.BASE
+
+    async def sc(h):
+        await h.bus_reset()
+        h.once = g["reset"]
+        d, _ = await h.control_read(0x00, 0, 0x80, 0x06, 0x0100, 0x0000, 64, g)
+        assert d == T.DEVICE_DESC
+        await h.bus_reset(gap_bits=g["next_host"])
+        h.once = g["reset"]
+        assert await h.control_write_no_data(0x00, 0, 0x00, 0x05, 0x003F, 0x0000, g)
+        d, _ = await h.control_read(0x3F, 0, 0x80, 0x06, 0x0100, 0x0000, 18, g)
+        assert d == T.DEVICE_DESC
+
+    with recording() as made:
+        m, h = T._run(w, UsbLsHostModel, {}, sc)
+    tr = Trace(made[0], {"dm": 0, "dp": 1}).pad_end(5000)
+    anns, bad = decode("usb_ls_device", tr, [USB_PD], [USB_PKT], [USB_BAD_PKT])
+    sig_bad = sigrok(Workdir.path("usb_ls_device"), [USB_PD.split(",")[0]], ["usb_signalling=error"])
+    sig_cnt = sigrok(Workdir.path("usb_ls_device"), [USB_PD.split(",")[0]], ["usb_signalling=reset"])
+    tx = usb_transactions(anns)
+    problems = []
+    if h.errors:
+        problems.append(f"host model errors {h.errors[:1]}")
+    setups = [(tx[i], tx[i + 1]) for i in range(len(tx) - 1) if tx[i][0] == "SETUP"]
+    want_setup = [((("SETUP", 0, 0)), ("DATA0", bytes([0x80, 6, 0, 1, 0, 0, 0x40, 0]))),
+                  ((("SETUP", 0, 0)), ("DATA0", bytes([0x00, 5, 0x3F, 0, 0, 0, 0, 0]))),
+                  ((("SETUP", 0x3F, 0)), ("DATA0", bytes([0x80, 6, 0, 1, 0, 0, 0x12, 0])))]
+    if setups != want_setup:
+        problems.append(f"SETUP transactions {setups}, expected {want_setup}")
+    got_desc = b"".join(tx[i + 1][1] for i in range(len(tx) - 1) if tx[i][0] == "IN" and tx[i + 1][0] in ("DATA0", "DATA1"))
+    if got_desc != T.DEVICE_DESC * 2:
+        problems.append(f"device-to-host data {got_desc.hex()}, expected the 18-byte device descriptor twice")
+    if any(t[0] == "?" for t in tx):
+        problems.append(f"unclassified packet {[t for t in tx if t[0] == '?'][0]}")
+    problems += [f"usb_packet error annotation {a}" for a in bad[:3]]
+    problems += [f"usb_signalling error annotation {a}" for a in sig_bad[:3]]
+    if len(sig_cnt) != 2:
+        problems.append(f"{len(sig_cnt)} bus resets decoded, 2 driven")
+    naks = sum(t == ("NAK",) for t in tx)
+    return Result("usb_ls_device", "usb_ls_device.s", "usb_signalling + usb_packet",
+                  f"{len(tx)} packets: 3 SETUP, descriptor read twice ({len(got_desc)} bytes), SET_ADDRESS 0x3F, {naks} NAK, 2 resets",
+                  "SYNC, PID, address, endpoint, CRC5, data bytes, CRC16 (decoder-checked), device-to-host payload, resets", problems)
+
+
+# ---------------------------------------------------------------------------
 # Registry and main
 # ---------------------------------------------------------------------------
 
@@ -1451,6 +1527,7 @@ CHECKS["ps2_keyboard"] = check_ps2
 CHECKS["ps2_decoder_limit"] = check_ps2_decoder_limit
 CHECKS["ws2812_legacy_build"] = check_ws2812_legacy
 CHECKS["ws2812_decoder_duty"] = check_ws2812_decoder_duty
+CHECKS["usb_ls_device"] = check_usb_ls
 for _b, _f in UART_BAUDS:
     CHECKS[f"uart_baud_{_b}_{_f}"] = functools.partial(check_uart_baud, _b, _f)
 
