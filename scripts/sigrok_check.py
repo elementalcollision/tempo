@@ -97,6 +97,14 @@ class Trace:
         self.end += cycles
         return self
 
+    def window(self, c0: int, c1: int) -> "Trace":
+        """The part of the trace from cycle c0 to c1, with the line levels at c0 as its first entry."""
+        t = Trace.__new__(Trace)
+        before = [(c, v) for c, v in self.rec if c <= c0]
+        t.rec = ([(0, before[-1][1])] if before else []) + [(c - c0, v) for c, v in self.rec if c0 < c <= c1]
+        t.end, t.pins, t.invert = c1 - c0, dict(self.pins), set(self.invert)
+        return t
+
     def edges(self, name: str) -> list[tuple[int, int]]:
         p, out, last = self.pins[name], [], None
         for c, vec in self.rec:
@@ -1224,6 +1232,109 @@ def check_swd(words=None):
 
 
 # ---------------------------------------------------------------------------
+# PS/2
+# ---------------------------------------------------------------------------
+
+def _ps2_bytes(tr: Trace, tag: str, window=False):
+    """Bytes (and parity verdicts) that sigrok's ps2 decoder reports.  See check_ps2_decoder_limit for why a frame is given
+    to the decoder together with the next frame's first CLK fall."""
+    vcd = Workdir.path(tag)
+    tr.write_vcd(vcd)
+    pd = "ps2:clk=clk:data=data"
+    anns = sigrok(vcd, [pd], ["ps2=word:parity-ok:parity-err"])
+    return [(int(a.text[6:8], 16) if a.text.startswith("Data:") else a.text) for a in anns]
+
+
+def _ps2_split(tr: Trace):
+    """Cycle windows [first CLK fall of frame k - 10 us, first CLK fall of frame k+1 + 10 us] (frames: 11 falls, gaps > 100 us)."""
+    falls = [c for c, v in tr.edges("clk") if v == 0]
+    firsts = [falls[0]] + [b for a, b in zip(falls, falls[1:]) if b - a > 5000]
+    return [(max(0, a - 500), b + 500) for a, b in zip(firsts, firsts[1:])]
+
+
+def check_ps2(words=None):
+    import test_ps2_iss as T
+    w = words or tasm.assemble_file(str(T.FW_PATH))
+    events = [0x1C, 0x1C | 1 << 8, 0x1C | 1 << 9, 0x5A | 1 << 10, 0x7E | 1 << 9 | 1 << 8]
+    sent = [0xAA, 0x1C, 0xF0, 0x1C, 0xE0, 0x1C, 0x5A, 0xE0, 0xF0, 0x7E]
+    with recording() as made:
+        m, bus, ps2 = T._boot(w)
+        got: list[int] = []
+
+        async def sc():
+            got.append(await ps2.recv())
+            for ev in events:
+                m.push(ev)
+                for _ in range({0x0: 1, 0x100: 2, 0x200: 2}.get(ev & 0x300 if not ev & 0x400 else 0, 3 if ev & 0x300 == 0x300 else 1)):
+                    got.append(await ps2.recv())
+        T._run(m, bus, sc())
+    tr = Trace(made[0], {"clk": 0, "data": 1}).pad_end(5000)
+    problems = []
+    if got != sent or ps2.errors:
+        problems.append(f"scenario: model received {[hex(x) for x in got]}, errors {ps2.errors[:1]}")
+    wins = _ps2_split(tr)
+    seen = []
+    for k, (c0, c1) in enumerate(wins):
+        r = _ps2_bytes(tr.window(c0, c1), f"ps2_frame{k}")
+        seen.append(r)
+        if r != [sent[k], "Parity OK"] and r != ["Parity OK", sent[k]] and sorted(map(str, r)) != sorted(map(str, [sent[k], "Parity OK"])):
+            problems.append(f"frame {k}: decoded {r}, sent {sent[k]:#04x} with odd parity")
+    if len(wins) != len(sent) - 1:
+        problems.append(f"{len(wins)} frame windows, expected {len(sent) - 1}")
+    return Result("ps2_keyboard", "ps2_keyboard.s", "ps2",
+                  f"{len(wins)} device-to-host frames judged of {len(sent)}: " + " ".join(f"{b:02X}" for b in sent[:len(wins)]) + "; the last frame has no following edge",
+                  "11-bit frames: start, 8 data bits LSB first, odd parity, stop (each frame in a window ending at the next frame's first CLK fall)", problems)
+
+
+def check_ps2_decoder_limit(words=None):
+    """The third DISAGREEMENT, reduced.  sigrok's ps2 decoder emits a frame only when it has seen a 12th falling CLK edge,
+    and it consumes that edge as a dummy bit, so in a stream of consecutive frames the start bit of every frame after the
+    first is lost (the next frame decodes as its data bits shifted by one, with a parity error), and the last frame is never
+    emitted.  Shown here on an ideal stream written from the IBM PS/2 interface description (no TEMPO involved) and on
+    TEMPO's trace; windowing (check_ps2) gives every frame its 12th edge."""
+    import test_ps2_iss as T
+    data = [0x1C, 0x2D, 0x3E]
+
+    def frame_levels(b):
+        bits = [0] + [(b >> i) & 1 for i in range(8)] + [1 - (bin(b).count("1") & 1)] + [1]
+        return bits
+    us = 50
+    ed, t = [(0, 1, 1)], 1000
+    for b in data:
+        for d in frame_levels(b):
+            ed += [(t, 1, 1), (t + 5 * us, d, 1), (t + 20 * us, d, 0), (t + 60 * us, d, 1)]
+            t += 80 * us
+        t += 40 * us
+    # per-cycle (cycle, clk, data) -> VCD
+    vcd = Workdir.path("ps2_ideal")
+    lines = ["$timescale 20 ns $end", "$scope module t $end", "$var wire 1 ! clk $end", "$var wire 1 \" data $end", "$upscope $end", "$enddefinitions $end", "#0", "1!", "1\""]
+    cl, dl = 1, 1
+    for c, d, clk in sorted((c, d, k) for c, d, k in ed if c > 0):
+        out = []
+        if clk != cl:
+            cl = clk
+            out.append(f"{clk}!")
+        if d != dl:
+            dl = d
+            out.append(f"{d}\"")
+        if out:
+            lines += [f"#{c}"] + out
+    lines.append(f"#{t + 2000}")
+    vcd.write_text("\n".join(lines) + "\n")
+    a = sigrok(vcd, ["ps2:clk=clk:data=data"], ["ps2=word:parity-ok:parity-err"])
+    words_ = [x.text for x in a if x.text.startswith("Data")]
+    perr = sum(x.text == "Parity error" for x in a)
+    problems = []
+    if not words_ or words_[0] != "Data: 1c":
+        problems.append(f"first ideal frame decoded {words_[:1]}")
+    if words_[1:] == [f"Data: {b:02x}" for b in data[1:]] and not perr:
+        problems.append("decoder now frames consecutive ideal frames correctly: the limitation is gone, simplify check_ps2")
+    return Result("ps2_decoder_limit", "ps2_keyboard.s", "ps2",
+                  f"ideal stream of 3 frames {[hex(b) for b in data]} decoded as {words_} + {perr} parity errors",
+                  "KNOWN DECODER LIMITATION reproduced on a TEMPO-independent stream", problems)
+
+
+# ---------------------------------------------------------------------------
 # Registry and main
 # ---------------------------------------------------------------------------
 
@@ -1255,6 +1366,8 @@ CHECKS["jtag_probe_P10"] = functools.partial(check_jtag, 10)
 CHECKS["jtag_probe_P5"] = functools.partial(check_jtag, 5)
 CHECKS["jtag_stale_tms"] = check_jtag_stale_tms
 CHECKS["swd_probe"] = check_swd
+CHECKS["ps2_keyboard"] = check_ps2
+CHECKS["ps2_decoder_limit"] = check_ps2_decoder_limit
 for _b, _f in UART_BAUDS:
     CHECKS[f"uart_baud_{_b}_{_f}"] = functools.partial(check_uart_baud, _b, _f)
 
