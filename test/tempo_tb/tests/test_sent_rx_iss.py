@@ -843,7 +843,7 @@ def test_e05_tolerance_inside(scale):
     assert_clean(sc_tolerance(SHIPPED, 150, scale))
 
 
-@pytest.mark.parametrize("scale", [0.799, 1.201, 0.5, 2.0])
+@pytest.mark.parametrize("scale", [0.799, 1.201, 0.5, 1.5])
 def test_e05_tolerance_outside(scale):
     assert_clean(sc_tolerance_out(SHIPPED, 150, scale))
 
