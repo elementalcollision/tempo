@@ -771,7 +771,7 @@ def check_random(fw, st: Stream, label: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 # measured (E16) and stated in the firmware header; duplicated here on purpose
-MEAS_BUSY, MEAS_START, MEAS_LAT, MEAS_HEAD, CODE_WORDS = 0, 0, (0, 0), 0, 0
+MEAS_BUSY, MEAS_START, MEAS_LAT, MEAS_HEAD, CODE_WORDS = 102, 3006, (86, 110), 6, 215
 
 
 def test_e00_model_api():

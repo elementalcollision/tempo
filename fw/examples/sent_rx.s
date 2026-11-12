@@ -17,7 +17,7 @@
 ; CRC of J2716 2010 after the data nibbles; the legacy CRC of 2008 is three more zero bits). A table or software CRC was not
 ; needed: the unit does the SENT 4-bit CRC with that seed (checked against the model's crc4 by every test stream).
 ;
-; IMAGE: @@WORDS@@ words of code (0x000-@@END@@), plus the four default configuration words at 0xF00.
+; IMAGE: 215 words of code (0x000-0x35B), plus the four default configuration words at 0xF00.
 ;
 ; THE PROTOCOL (as test/tempo_tb/models/sent.py has it; SAE J2716 itself was not available, see the model for its sources and
 ; disputes)
@@ -55,15 +55,15 @@
 ; In force (scratch): 0xF20-0xF38.
 ;
 ; TIMING BUDGET (50 MHz; measured on the ISS, test_sent_rx_iss.py E16; the RTL is checked in test_fw_sent_rx.py)
-;   per edge   the handler runs from the WAITE that returns an edge to the next WAITE: at most @@BUSY@@ cycles over a stream with every
+;   per edge   the handler runs from the WAITE that returns an edge to the next WAITE: at most 102 cycles over a stream with every
 ;              path (sync, nibbles 0 and 15, good and bad CRC, pause, every error); start-up (counter zeroing, configuration)
-;              takes @@START@@ cycles before the first WAITE, and the first fall is only a reference
+;              takes 3006 cycles before the first WAITE, and the first fall is only a reference
 ;   interval   the shortest interval is 12 ticks: 1440 cycles at the lowest accepted tick (120 cycles), 1800 at the standard
 ;              3 us tick. The watcher latches one fall while the handler runs (ISA.md 4.6, a second one sets overrun and is lost),
 ;              and the handler is far shorter than the interval, so no fall is ever pending for more than one handler run
-;   latency    the C2H record is visible @@LAT1@@ cycles after the closing fall of a good frame on the pad, @@LAT2@@ after a CRC error
-;   headroom   not contract: with NOM_MIN lowered the worst stream (all nibbles 0, 12 ticks) is received down to @@HEAD@@ cycles per tick
-;   range      supported measured tick: @@RANGE@@
+;   latency    the C2H record is visible 86 cycles after the closing fall of a good frame on the pad, 110 after a CRC error
+;   headroom   not contract: with NOM_MIN lowered the worst stream (all nibbles 0, 12 ticks) is received down to 6 cycles per tick
+;   range      supported measured tick: 120 .. 5400 cycles (2.4 us .. 108 us): tested at 120, 150 and 180 (nominal 150), 138 and 207 (nominal 172.5), 3600 and 5400 (nominal 4500); a calibration pulse 0.1 % outside the window is a CAL error
 ;
 ; LIMITS (not done, on purpose): only falling edges are watched, so the low time of a pulse (>= 5 ticks) is not checked; no check
 ; that successive calibration pulses differ by under 1/64; no deglitching: a fall closer than one handler run to the last is
