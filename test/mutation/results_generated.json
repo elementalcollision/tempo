@@ -25,7 +25,7 @@
    "formal": 55
   }
  },
- "wall_seconds": 799,
+ "wall_seconds": 1948,
  "faults": [
   {
    "id": "g001",
@@ -5104,6 +5104,150 @@
    },
    "class": "killed",
    "seconds": 73
+  },
+  {
+   "id": "g054",
+   "module": "tempo_core",
+   "file": "tempo_core.v",
+   "line": 112,
+   "operator": "stuck_at",
+   "old": "~phase",
+   "new": "1'b1",
+   "line_old": "else     phase <= ~phase;",
+   "line_new": "else     phase <= 1'b1;",
+   "unit": "core",
+   "results": {
+    "unit:core": {
+     "seconds": 7,
+     "tests": 23,
+     "verdict": "killed",
+     "detail": "22/23 failed",
+     "failed_tests": [
+      "test_isa.test_alu_binary_ops_random",
+      "test_isa.test_alu_brev_sext_bfe_random",
+      "test_isa.test_alu_immediate_forms",
+      "test_isa.test_bbs_bbc",
+      "test_isa.test_branch_negative_offset_loop",
+      "test_isa.test_branches_taken_and_not_taken",
+      "test_isa.test_djnz_loop",
+      "test_isa.test_jumps_j_jal_jr_jalr_ret",
+      "test_isa.test_load_store_cost_4_cycles",
+      "test_isa.test_load_store_word_and_bytes_little_endian",
+      "test_system.test_alu_result_unaffected_by_unit_stub_state",
+      "test_system.test_blocking_unit_op_stall_count_and_u_first",
+      "test_system.test_dbg_rdata_r0_and_per_thread",
+      "test_system.test_halt_code_readback",
+      "test_system.test_halted_thread_frees_memory_port_for_host",
+      "test_system.test_illegal_opcode_is_nop_and_sticky",
+      "test_system.test_pc_we",
+      "test_system.test_step_completes_exactly_one_instruction",
+      "test_system.test_thread_isolation_and_commit_cadence",
+      "test_system.test_to_flag_write_and_bto_bnto",
+      "test_system.test_treset",
+      "test_system.test_unit_op_always_completes_when_stall_count_zero"
+     ]
+    },
+    "unit:crc": {
+     "seconds": 1,
+     "tests": 12,
+     "verdict": "survived",
+     "detail": "12/12 pass"
+    },
+    "unit:fifo": {
+     "seconds": 1,
+     "tests": 8,
+     "verdict": "survived",
+     "detail": "8/8 pass"
+    },
+    "unit:host": {
+     "seconds": 2,
+     "tests": 33,
+     "verdict": "survived",
+     "detail": "33/33 pass"
+    },
+    "unit:ser": {
+     "seconds": 1,
+     "tests": 35,
+     "verdict": "survived",
+     "detail": "35/35 pass"
+    },
+    "unit:sys": {
+     "seconds": 1,
+     "tests": 19,
+     "verdict": "survived",
+     "detail": "19/19 pass"
+    },
+    "unit:tio": {
+     "seconds": 2,
+     "tests": 58,
+     "verdict": "survived",
+     "detail": "58/58 pass"
+    },
+    "unit:top": {
+     "seconds": 1,
+     "tests": 2,
+     "verdict": "survived",
+     "detail": "2/2 pass"
+    },
+    "system": {
+     "seconds": 20,
+     "tests": 6,
+     "verdict": "killed",
+     "detail": "4/6 failed",
+     "failed_tests": [
+      "test_system.test_fifo_echo",
+      "test_system.test_pins_oe",
+      "test_system.test_run_halt",
+      "test_system.test_uart_tx_bitbang"
+     ]
+    },
+    "formal": {
+     "verdict": "killed",
+     "detail": "isa.sby bmc cover cost_prove cost_prove_cover iso_prove iso_cover: FAIL task isa_cost_prove,isa_cost_prove_cover,isa_cover,isa_iso_prove at cost_props.v:205",
+     "steps_run": 3,
+     "seconds": 1514
+    }
+   },
+   "killed_by": [
+    "unit:core",
+    "system",
+    "formal"
+   ],
+   "killing_tests": {
+    "unit:core": [
+     "test_isa.test_alu_binary_ops_random",
+     "test_isa.test_alu_brev_sext_bfe_random",
+     "test_isa.test_alu_immediate_forms",
+     "test_isa.test_bbs_bbc",
+     "test_isa.test_branch_negative_offset_loop",
+     "test_isa.test_branches_taken_and_not_taken",
+     "test_isa.test_djnz_loop",
+     "test_isa.test_jumps_j_jal_jr_jalr_ret",
+     "test_isa.test_load_store_cost_4_cycles",
+     "test_isa.test_load_store_word_and_bytes_little_endian",
+     "test_system.test_alu_result_unaffected_by_unit_stub_state",
+     "test_system.test_blocking_unit_op_stall_count_and_u_first",
+     "test_system.test_dbg_rdata_r0_and_per_thread",
+     "test_system.test_halt_code_readback",
+     "test_system.test_halted_thread_frees_memory_port_for_host",
+     "test_system.test_illegal_opcode_is_nop_and_sticky",
+     "test_system.test_pc_we",
+     "test_system.test_step_completes_exactly_one_instruction",
+     "test_system.test_thread_isolation_and_commit_cadence",
+     "test_system.test_to_flag_write_and_bto_bnto",
+     "test_system.test_treset",
+     "test_system.test_unit_op_always_completes_when_stall_count_zero"
+    ],
+    "system": [
+     "test_system.test_fifo_echo",
+     "test_system.test_pins_oe",
+     "test_system.test_run_halt",
+     "test_system.test_uart_tx_bitbang"
+    ],
+    "formal": "isa.sby bmc cover cost_prove cost_prove_cover iso_prove iso_cover: FAIL task isa_cost_prove,isa_cost_prove_cover,isa_cover,isa_iso_prove at cost_props.v:205"
+   },
+   "class": "killed",
+   "seconds": 1549
   },
   {
    "id": "g055",
