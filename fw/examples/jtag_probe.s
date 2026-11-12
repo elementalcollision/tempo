@@ -363,9 +363,9 @@ scan_common:
         srli    r4, r4, 5              ; W = (n+65)/32
         sw      r4, [r0 + PARAM_W]
         li      r5, 0                   ; byte offset into TMS_BASE
-sc_zero_tms:
-        srli    r6, r5, 2
-        bgeu    r6, r4, sc_zero_done
+sc_zero_tms:                            ; clear words 0..W inclusive: SER1 runs 16 bits ahead, so the
+        srli    r6, r5, 2               ; last 16 TCK edges read word W, and a stale TMS=1 left there
+        bltu    r4, r6, sc_zero_done    ; by a longer scan would move the TAP after the scan (2026-11-12)
         sw      r0, [r5 + TMS_BASE]
         addi    r5, r5, 4
         b       sc_zero_tms

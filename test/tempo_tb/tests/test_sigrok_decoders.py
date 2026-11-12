@@ -7,8 +7,7 @@ skipped, with that reason, when it is not on PATH.
   test_decoder_check[...]    one test per check of the script; the payload the decoder reports must equal what the
                              scenario sent, with no decoder error or warning annotation
   test_planted_fault_*       firmware faults the decoders must catch: each planted fault makes a check fail
-  test_stale_tms_*           the JTAG defect the cross-check found: strict xfail on the shipped firmware, and the
-                             one-line fix (clear TMS word W too) makes the same check pass
+                             (among them the JTAG defect this cross-check found, fixed in jtag_probe.s on 2026-11-12)
 
 Run: pytest test/tempo_tb/tests/test_sigrok_decoders.py -q
 """
@@ -31,7 +30,7 @@ sc = importlib.util.module_from_spec(_spec)
 sys.modules["sigrok_check"] = sc
 _spec.loader.exec_module(sc)
 
-KNOWN_DEFECT = {"jtag_stale_tms": "firmware defect: scan_common leaves stale TMS bits in word W (docs/SIGROK.md)"}
+KNOWN_DEFECT: dict[str, str] = {}     # none open; jtag_stale_tms was fixed in jtag_probe.s on 2026-11-12
 
 
 def _ids():
@@ -56,8 +55,8 @@ def _fails(result_fn):
     """True if the check reports a problem (or cannot complete: a firmware that hangs fails the scenario too)."""
     try:
         r = result_fn()
-    except Exception:       # noqa: BLE001 - a scenario that cannot run is also a failure of the check
-        return True, ["scenario raised"]
+    except (AssertionError, TimeoutError) as e:     # a rig's own verdict that the scenario could not complete;
+        return True, [f"scenario could not complete: {e}"]   # any other exception type is a broken test and propagates
     return (not r.ok), r.problems
 
 
@@ -101,8 +100,11 @@ def test_planted_fault_i2c_target_ack_missing():
     assert failed
 
 
-def test_stale_tms_fix_makes_the_check_pass():
-    """Clearing TMS word W as well (the loop bound of sc_zero_tms, one instruction) removes the defect the check reports."""
-    fixed = sc.mutant_words("jtag_probe.s", "        bgeu    r6, r4, sc_zero_done\n", "        bltu    r4, r6, sc_zero_done\n")
-    assert sc.check_jtag_stale_tms(words=fixed).ok
-    assert sc.check_jtag_stale_tms(words=fixed, n=129).ok
+def test_planted_fault_jtag_stale_tms():
+    """The defect this cross-check found on 2026-11-12, planted again: scan_common clearing TMS words 0..W-1 only (the
+    loop bound of sc_zero_tms as it was) leaves the TAP outside Run-Test/Idle after a scan that follows a longer one."""
+    assert sc.check_jtag_stale_tms().ok
+    assert sc.check_jtag_stale_tms(n=129).ok
+    old = sc.mutant_words("jtag_probe.s", "        bltu    r4, r6, sc_zero_done", "        bgeu    r6, r4, sc_zero_done")
+    r = sc.check_jtag_stale_tms(words=old)
+    assert not r.ok, "the old loop bound went undetected"

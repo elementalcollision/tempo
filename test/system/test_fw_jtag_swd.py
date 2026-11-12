@@ -166,6 +166,55 @@ async def test_fw_jtag_scan_ir_dr(dut):
 
 
 @cocotb.test(**TIMEOUT)
+async def test_fw_jtag_scan_after_longer_scan_ends_in_idle(dut):
+    """A scan must end in Run-Test/Idle whatever ran before it.  The TMS
+    stream of a scan of n bits occupies TMS words 0..W, W = (n+65)/32,
+    because SER1 runs 16 bits ahead of SER0; scan_common used to clear only
+    words 0..W-1, so a shorter scan whose last 16 TCK edges fall in word W
+    replayed the Exit1/Update TMS=1 bits an earlier, longer scan had left
+    there (DISCOVER's 94-bit BYPASS scan leaves them in word 4, its 158-bit
+    IR flush in word 6).  The TAPs then left Run-Test/Idle after the scan was
+    complete, with status 0 and correct data.  Found on 2026-11-12 by the
+    sigrok cross-check (docs/SIGROK.md); fixed in sc_zero_tms the same day.
+    Lengths: 64 and 127 hit word 4 and word 6; 31 hits word 3."""
+    pins, host = await boot(dut)
+    chain = _two_tap_chain(pins)
+    chain.start()
+    await host.load_program(fw("jtag_probe"))
+    await host.run((0,))
+    await ClockCycles(dut.clk, 100)
+
+    status, _ = await cmd(host, J_SETUP, arg=10)
+    assert status == 0
+    status, _ = await cmd(host, J_DISCOVER)
+    assert status == 0
+    assert chain.states == ["RTI", "RTI"]
+
+    for n in (64, 127, 31, 129, 2):
+        await host.write_mem(J_TDI_BASE + 4, [0] * 5)
+        status, _ = await cmd(host, J_SCAN_DR, arg=n)
+        assert status == 0, f"SCAN_DR {n}: status {status}"
+        await ClockCycles(dut.clk, 2000)       # any stray TCK edges would have run by now
+        assert chain.states == ["RTI", "RTI"], f"after SCAN_DR {n}: TAP states {chain.states}"
+
+    # and the next scan still works: BYPASS on both, two captured zeros come back
+    await host.write_mem(J_TDI_BASE + 4, [0x00000000])
+    status, value = await cmd(host, J_SCAN_IR, arg=9)
+    assert status == 0 and value == 0
+    await host.write_mem(J_TDI_BASE + 4, [0xFFFFFFFF])
+    status, _ = await cmd(host, J_SCAN_DR, arg=2)
+    assert status == 0
+    tdo = (await host.read_mem(J_TDO_BASE + 4, 1))[0]
+    assert (tdo & 0x3) == 0, hex(tdo)
+    assert chain.states == ["RTI", "RTI"]
+    assert chain.errors == [], chain.errors
+
+    await host.push([0xFFFFFFFF])
+    await host.wait_halted(0, timeout_cycles=20_000)
+    assert await host.haltcode(0) == 0
+
+
+@cocotb.test(**TIMEOUT)
 async def test_fw_jtag_p5_floor(dut):
     """SETUP's validated floor, P=5: a plain, direct P-sweep measurement
     (not a hand-derived number -- see jtag_probe.s's module doc) found P=4
