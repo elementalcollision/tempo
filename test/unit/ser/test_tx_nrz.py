@@ -224,3 +224,41 @@ async def _nrzi_probe(dut, period_float, unit=0):
 async def test_c_nrzi_tx(dut):
     await setup(dut)
     await _nrzi_probe(dut, 6.0)
+
+
+async def _tx_one_word_waveform(dut, word, nbits, msb_first, period_float=4.0, unit=0):
+    period_int, period_frac = period_words(period_float)
+    cfg = make_cfg(out_pin=OUT_PIN, tx_en=1, linecode=LC_NRZ, idle=0, msb_first=msb_first)
+    await scfg(dut, unit, cfg)
+    await sper(dut, unit, make_period(period_int, period_frac))
+    mon = Monitor(dut, ovr_val_bit_getter(dut, OUT_PIN)).start()
+    t0 = (int(dut.time_q.value) + 20) & 0xFFFFFFFF
+    await sout(dut, unit, word, nbits - 1)
+    await sstart(dut, unit, t0)
+    boundaries = gen_boundaries(t0, period_int, period_frac, nbits)
+    bits = bit_order(word, nbits, msb_first)
+    expected = compress(expected_nrz_nrzi(bits, boundaries, idle=0, linecode=LC_NRZ), initial=0)
+    await wait_until_time(dut, expected[-1][0])
+    got = mon.since(t0)
+    mon.stop()
+    assert got == expected, f"word {word:#010x} msb_first={msb_first}: got {got} expected {expected}"
+    await sstop(dut, unit)
+
+
+@cocotb.test()
+async def test_a_nrz_tx_full_32_bit_word_lsb_first(dut):
+    """ISA.md 4.7: a SOUT word carries up to 32 bits; LSB first, bit 31 is the
+    last bit on the wire. A word whose bit 31 is the only change at its end
+    (0x80000001: bits 0 and 31 set) must show the final high cell.
+    Provenance: generated fault g088 (transmit word truncated to 31 bits)."""
+    await setup(dut)
+    await _tx_one_word_waveform(dut, 0x80000001, 32, msb_first=0)
+
+
+@cocotb.test()
+async def test_a_nrz_tx_full_32_bit_word_msb_first(dut):
+    """Same word, msb_first: bit 31 is the first bit on the wire.
+    Provenance: generated fault g088."""
+    await setup(dut)
+    await _tx_one_word_waveform(dut, 0x80000001, 32, msb_first=1)
+    await _tx_one_word_waveform(dut, 0xA5C3_0F81, 32, msb_first=1)
