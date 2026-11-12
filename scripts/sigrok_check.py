@@ -1006,6 +1006,224 @@ def check_onewire_decoder_rec():
 
 
 # ---------------------------------------------------------------------------
+# JTAG and SWD: a probe master against the peer models (no ISS rig exists for them: their tests are RTL-only)
+# ---------------------------------------------------------------------------
+
+class ProbeRig:
+    """The firmware on one ISS machine, a peer model (JtagChainModel / SwDpModel) on its pins through the PadBus of the
+    uart rig (test_uart_baud_iss.UBus plus get_output), and the probe commands of test/system/test_fw_jtag_swd.py: one
+    command word [7:0] op, [31:16] arg, optional data words; two C2H words {status, value} back."""
+
+    def __init__(self, words, make_model):
+        import test_uart_baud_iss as U
+
+        class PadBus(U.UBus):
+            def get_output(self, pin):
+                if pin < 8:
+                    return (self.m._pin_drive(pin), 1 if self.m._uio_driving(pin) else 0)
+                return (self.m._pin_drive(pin), 1)
+
+        self.m = iss.Machine()
+        self.m.load_words(list(words))
+        self.bus = PadBus(self.m)
+        self.model = make_model(self.bus)
+        self.m.align_start(0)
+        self.m.threads[0].run = True
+        self.task = self.model.run()
+        self.c2h: list[int] = []
+
+    def tick(self, n=1):
+        for _ in range(n):
+            self.task.send(None)
+            self.bus.tick()
+            while (w := self.m.pop()) is not None:
+                self.c2h.append(w)
+
+    def cmd(self, op, arg=0, data=(), limit=3_000_000):
+        for w in [op | ((arg & 0xFFFF) << 16)] + list(data):
+            while not self.m.push(w):
+                self.tick()
+        n = len(self.c2h)
+        for _ in range(limit):
+            self.tick()
+            if len(self.c2h) >= n + 2:
+                return tuple(self.c2h[n:n + 2])
+        raise TimeoutError(f"no reply to op {op:#x}")
+
+    def words(self, addr, n):
+        return [self.m.read_word(addr + 4 * i) for i in range(n)]
+
+
+JTAG_IDA, JTAG_IDB = 0x1BA00477, 0x2A55A0C7      # the two IDCODEs of test_fw_jtag_swd.py's chain (nearest TDI, nearest TDO)
+J_TDI, J_TDO = 0x0C04, 0x0C94
+JTAG_SETTLED = ("RUN-TEST/IDLE", "UPDATE-DR", "UPDATE-IR")
+JTAG_PD = "jtag:tck=tck:tms=tms:tdi=tdi:tdo=tdo"
+JTAG_STATES = ("test-logic-reset:run-test/idle:select-dr-scan:capture-dr:shift-dr:exit1-dr:pause-dr:exit2-dr:update-dr:"
+               "select-ir-scan:capture-ir:shift-ir:exit1-ir:pause-ir:exit2-ir:update-ir")
+
+
+def _jtag_chain(bus):
+    from tempo_tb.models.jtag import JtagChainModel, JtagTap
+    return JtagChainModel(bus, tck=10, tms=0, tdi=11, tdo=1, taps=[
+        JtagTap(irlen=4, idcode=JTAG_IDA, idcode_instr=0b1110, state="TLR"),
+        JtagTap(irlen=5, idcode=JTAG_IDB, idcode_instr=0b00001, state="TLR")])
+
+
+def jtag_scans(anns: list[Ann]):
+    """[(kind IR|DR, {TDI: (value, nbits), TDO: (value, nbits)})] from the jtag decoder's bitstring annotations."""
+    out, pend = [], {}
+    for a in anns:
+        m = re.match(r"(IR|DR) (TDI|TDO): ([01]+) \(0x([0-9a-f]+)\), (\d+) bits", a.text)
+        if not m:
+            continue
+        key = (a.start, m[1])
+        pend.setdefault(key, {})[m[2]] = (int(m[3], 2), int(m[5]))
+        if len(pend[key]) == 2:
+            out.append((m[1], pend.pop(key)))
+    return out
+
+
+def check_jtag(P=10, words=None):
+    """SETUP, RESET, three host scans, then DISCOVER.  (Host scans after a DISCOVER can leave the TAP in the wrong state:
+    see check_jtag_stale_tms.)"""
+    w = words or fw_words("jtag_probe.s")
+    with recording() as made:
+        r = ProbeRig(w, _jtag_chain)
+        r.tick(100)
+        st = [r.cmd(1, P), r.cmd(2)]                                 # SETUP, RESET
+        for i in range(3):
+            r.m.write_word(J_TDI + 4 * i, 0xFFFFFFFF)
+        st.append(r.cmd(5, 64))                                      # SCAN_DR 64 ones: the IDCODEs come out
+        dr64 = r.words(J_TDO, 2)
+        r.m.write_word(J_TDI, 0)
+        st.append(r.cmd(4, 9))                                       # SCAN_IR 9 zeros: BYPASS on both
+        ir9 = r.words(J_TDO, 1)[0]
+        r.m.write_word(J_TDI, 0xFFFFFFFF)
+        st.append(r.cmd(5, 2))                                       # SCAN_DR 2 ones: two bypass bits
+        dr2 = r.words(J_TDO, 1)[0]
+        disc = r.cmd(3)                                              # DISCOVER
+        r.tick(200)
+    tr = Trace(made[0], {"tck": 10, "tdi": 11, "tdo": 1, "tms": 0})
+    anns, _ = decode(f"jtag_p{P}", tr, [JTAG_PD], ["jtag=bitstring-tdi:bitstring-tdo"], [])
+    states, _ = decode(f"jtag_p{P}_st", tr, [JTAG_PD], [f"jtag={JTAG_STATES}"], [])
+    scans = jtag_scans(anns)
+    problems = []
+    if any(x[0] != 0 for x in st) or disc != (0, 2 | 9 << 8 | 2 << 16):
+        problems.append(f"firmware replies {st}, DISCOVER {disc}")
+    name = f"jtag_probe_P{P}"
+    if len(scans) != 6:
+        return Result(name, "jtag_probe.s", "jtag", f"{len(scans)} scans decoded", "", problems + [f"{len(scans)} scans decoded, 6 expected"])
+    h_dr64, h_ir9, h_dr2, walk, flush, byp = scans
+    idc = (JTAG_IDA << 32) | JTAG_IDB                   # nearest TDO first: B's 32 bits, then A's
+    if h_dr64[0] != "DR" or h_dr64[1]["TDI"] != (2**64 - 1, 64) or h_dr64[1]["TDO"] != ((dr64[1] << 32) | dr64[0], 64) or h_dr64[1]["TDO"][0] != idc:
+        problems.append(f"SCAN_DR 64: decoded {h_dr64[1]}, firmware TDO buffer {dr64[1]:#x}{dr64[0]:08x}, IDCODEs {idc:#x}")
+    if h_ir9[0] != "IR" or h_ir9[1]["TDI"] != (0, 9) or h_ir9[1]["TDO"][1] != 9 or h_ir9[1]["TDO"][0] != ir9 & 0x1FF:
+        problems.append(f"SCAN_IR 9: decoded {h_ir9[1]}, firmware TDO buffer {ir9 & 0x1FF:#x}")
+    if [h_ir9[1]["TDO"][0] >> i & 1 for i in (0, 1, 5, 6)] != [1, 0, 1, 0]:
+        problems.append("captured IR does not start 1,0 in each TAP (IEEE 1149.1 7.2.1)")
+    if h_dr2[0] != "DR" or h_dr2[1]["TDI"] != (3, 2) or h_dr2[1]["TDO"] != (0, 2) or dr2 & 3:
+        problems.append(f"SCAN_DR 2 after BYPASS: decoded {h_dr2[1]}, firmware TDO buffer {dr2 & 3}")
+    if walk[0] != "DR" or walk[1]["TDO"][0] & (2**64 - 1) != idc:
+        problems.append(f"DISCOVER IDCODE walk: TDO low 64 bits {walk[1]['TDO'][0] & (2**64 - 1):#x}, chain holds {idc:#x}")
+    zeros = next((i for i in range(byp[1]["TDO"][1]) if byp[1]["TDO"][0] >> i & 1), -1)
+    if flush[0] != "IR" or byp[0] != "DR" or zeros != 2:
+        problems.append(f"DISCOVER BYPASS scan: {zeros} leading zeros, 2 devices in the chain")
+    if r.model.errors:
+        problems.append(f"model reports {r.model.errors[:2]}")
+    states.sort(key=lambda a: a.start)
+    # the decoder prints a state when it is left, so the final state of a capture is not printed: the last printed one is
+    # RUN-TEST/IDLE or the UPDATE state that precedes it
+    if not any(a.text == "TEST-LOGIC-RESET" for a in states) or not states or states[-1].text not in JTAG_SETTLED:
+        problems.append(f"decoded TAP states: no Test-Logic-Reset, or end in {states[-1].text if states else None}")
+    return Result(name, "jtag_probe.s", "jtag",
+                  f"TCK period {P} clocks: SCAN_DR 64 = IDCODEs {idc:#x}, SCAN_IR 9, SCAN_DR 2, DISCOVER (3 scans)",
+                  "TAP state path, TDI and TDO bit strings of every scan vs the chain and the firmware buffers", problems)
+
+
+def check_jtag_stale_tms(P=10, words=None, n=64):
+    """FIRMWARE DEFECT found by this cross-check, reduced.  SETUP, DISCOVER, RESET, SCAN_DR n=64 (any n with 63 <= n <= 65 or
+    127 <= n <= 129; also n = 31, 32): the scan returns status 0 with correct data, but the TAP is left in CAPTURE-IR instead
+    of RUN-TEST/IDLE (decoder's last state; the project's JtagChainModel agrees), so the next scan starts in the wrong state
+    (a following SCAN_IR 9 shifts 48 bits).  Cause: scan_common zeroes TMS words 0..W-1 (W = (n+65)/32) but SER1 runs 16
+    bits ahead and the last 16 TCK edges use word W, which still holds the tail bits of an earlier, longer scan (DISCOVER's
+    BYPASS scan sets word 4 bits 13-14).  Also reproduced without DISCOVER: RESET, SCAN_DR 158, SCAN_DR 127.  The check
+    fails while the defect exists."""
+    w = words or fw_words("jtag_probe.s")
+    with recording() as made:
+        r = ProbeRig(w, _jtag_chain)
+        r.tick(100)
+        r.cmd(1, P)
+        r.cmd(3)
+        r.cmd(2)
+        for i in range(15):
+            r.m.write_word(J_TDI + 4 * i, 0xFFFFFFFF)
+        st = r.cmd(5, n)
+        r.tick(2000)
+    tr = Trace(made[0], {"tck": 10, "tdi": 11, "tdo": 1, "tms": 0})
+    states, _ = decode(f"jtag_stale_{n}", tr, [JTAG_PD], [f"jtag={JTAG_STATES}"], [])
+    states.sort(key=lambda a: a.start)
+    last = states[-1].text if states else None
+    problems = []
+    if st != (0, 0):
+        problems.append(f"firmware reply {st}")
+    if last not in JTAG_SETTLED:
+        problems.append(f"after SCAN_DR {n} the last decoded TAP state is {last}, not RUN-TEST/IDLE or UPDATE-DR (project model: {r.model.states})")
+    return Result("jtag_stale_tms", "jtag_probe.s", "jtag", f"DISCOVER, RESET, SCAN_DR {n}: last TAP state {last}",
+                  "TAP state after a host scan", problems)
+
+
+SWD_DPIDR = 0x2BA01477
+
+
+def check_swd(words=None):
+    from tempo_tb.models.swd import SwDpModel
+    w = words or fw_words("swd_probe.s")
+    with recording() as made:
+        r = ProbeRig(w, lambda bus: SwDpModel(bus, swclk=10, swdio=0, dpidr=SWD_DPIDR))
+        dp = r.model
+        r.tick(100)
+        rep = {"setup": r.cmd(1, 24), "connect": r.cmd(2), "wr_ctrl": r.cmd(4, 4, [(1 << 28) | (1 << 30)]),
+               "rd_ctrl": r.cmd(3, 4), "abort": r.cmd(8, 0, [0x1E]), "sel0": r.cmd(7, 0, [0]),
+               "wr_tar": r.cmd(6, 4, [0xDEADBEEF]), "rd_tar": r.cmd(5, 4), "selF": r.cmd(7, 0, [0xF0]),
+               "rd_idr": r.cmd(5, 0xC)}
+        dp.wait_count = 3
+        rep["rd_wait3"] = r.cmd(3, 0)
+        dp.fault_once = True
+        rep["rd_fault"] = r.cmd(3, 4)
+        dp.bad_parity_count = 1
+        rep["rd_badpar1"] = r.cmd(3, 0)
+        r.tick(300)
+    tr = Trace(made[0], {"swclk": 10, "swdio": 0})
+    pd = "swd:swclk=swclk:swdio=swdio"
+    anns, _ = decode("swd_probe", tr, [pd], ["swd=reset:enable:read:write:ack:data"], [])
+    par, _ = decode("swd_probe_par", tr, [pd], ["swd=parity"], [])
+    D = f"{SWD_DPIDR:#010x}"
+    # the stale value of the first read of a posted AP read pipeline is the model's (the decoder does not judge it)
+    exp = (["LINERESET", "JTAG->SWD", "LINERESET", "IDCODE", "OK", D,
+            "W CTRL/STAT", "OK", "0x50000000", "R CTRL/STAT", "OK", "0xf0000000", "W ABORT", "OK", "0x0000001e",
+            "W SELECT", "OK", "0x00000000", "W AP4", "OK", "0xdeadbeef", "R AP4", "OK", "0x00000000", "RDBUFF", "OK", "0xdeadbeef",
+            "W SELECT", "OK", "0x000000f0", "R APc", "OK", "0xdeadbeef", "RDBUFF", "OK", "0x24770011"]
+           + ["IDCODE", "WAIT"] * 3 + ["IDCODE", "OK", D]
+           + ["R CTRL/STAT", "FAULT", "W ABORT", "OK", "0x0000001e"]
+           + ["IDCODE", "OK", D, "RESEND", "OK", D])
+    got = [a.text for a in anns]
+    problems = []
+    if got != exp:
+        i = next((k for k, (g, e) in enumerate(zip(got, exp)) if g != e), min(len(got), len(exp)))
+        problems.append(f"annotation {i}: decoded {got[i:i + 5]}, expected {exp[i:i + 5]} ({len(got)} vs {len(exp)})")
+    if len(par) != 1:
+        problems.append(f"{len(par)} data-parity annotations, 1 corrupted reply injected")
+    sts = {k: v[0] for k, v in rep.items() if v[0] != 0}
+    if sts != {"rd_fault": 2}:
+        problems.append(f"firmware statuses {sts}, expected only rd_fault: 2 (FAULT)")
+    if dp.errors:
+        problems.append(f"model reports {dp.errors[:2]}")
+    return Result("swd_probe", "swd_probe.s", "swd",
+                  f"{sum(1 for t in got if t in ('OK', 'WAIT', 'FAULT'))} transactions (3 WAIT, 1 FAULT) + 1 corrupted reply -> {len(par)} parity annotation",
+                  "line reset, JTAG->SWD switch, request, ACK, 32-bit data, data parity; WAIT, FAULT and RESEND flows", problems)
+
+
+# ---------------------------------------------------------------------------
 # Registry and main
 # ---------------------------------------------------------------------------
 
@@ -1033,6 +1251,10 @@ CHECKS["dmx512_decoder_limit"] = check_dmx512_decoder_limit
 CHECKS["onewire_master"] = check_onewire_master
 CHECKS["onewire_search"] = check_onewire_search
 CHECKS["onewire_decoder_rec"] = check_onewire_decoder_rec
+CHECKS["jtag_probe_P10"] = functools.partial(check_jtag, 10)
+CHECKS["jtag_probe_P5"] = functools.partial(check_jtag, 5)
+CHECKS["jtag_stale_tms"] = check_jtag_stale_tms
+CHECKS["swd_probe"] = check_swd
 for _b, _f in UART_BAUDS:
     CHECKS[f"uart_baud_{_b}_{_f}"] = functools.partial(check_uart_baud, _b, _f)
 
