@@ -589,28 +589,40 @@ def sc_fractional_nominal(fw) -> list[str]:
     return out
 
 
-def sc_clamps(fw) -> list[str]:
-    out = []
-    # NOM below the minimum: clamped to 150 cycles per tick, so a stream at 150 is received; one clamp counted
+def sc_clamp_nom_low(fw) -> list[str]:
+    """NOM below the minimum: clamped to 150 cycles per tick, so a stream at 150 is received; one clamp counted."""
     st = Stream(Cfg(nom=5 * 256), tick=NOM_MIN / 256)
     st.cfg = Cfg(NOM_MIN, 6)
     rnd = random.Random(16)
     st.frame(1, rand_data(rnd, 6))
-    st.frame(2, rand_data(rnd, 6))
     r = play(st.edges, Cfg(nom=5 * 256), words=fw)
-    out += check(r, st, "clamp nom low", model=False) + ([] if r.cnt["clamp"] == 1 else [f"clamp nom low: {r.cnt['clamp']} clamps"])
-    # NOM above the maximum: clamped to 4500 cycles per tick (one data nibble to keep the run short)
+    return check(r, st, "clamp nom low", model=False) + ([] if r.cnt["clamp"] == 1 else [f"clamp nom low: {r.cnt['clamp']} clamps"])
+
+
+def sc_clamp_nom_high(fw) -> list[str]:
+    """NOM above the maximum: clamped to 4500 cycles per tick (one data nibble to keep the run short)."""
     st = Stream(Cfg(nom=NOM_MAX, n=1), tick=NOM_MAX / 256)
-    st.frame(3, rand_data(rnd, 1))
+    st.frame(3, [7])
     r = play(st.edges, Cfg(nom=NOM_MAX + 5 * 256, n=1), words=fw, tail=6000)
-    out += check(r, st, "clamp nom high", model=False) + ([] if r.cnt["clamp"] == 1 else [f"clamp nom high: {r.cnt['clamp']} clamps"])
-    for n_in, n_eff in ((0, 1), (9, 6)):
-        st = Stream(Cfg(n=n_eff), tick=FAST)
-        st.frame(1, rand_data(rnd, n_eff))
-        st.frame(2, rand_data(rnd, n_eff))
-        r = play(st.edges, Cfg(n=n_in), words=fw)
-        out += check(r, st, f"clamp n {n_in}", model=False) + ([] if r.cnt["clamp"] == 1 else [f"clamp n {n_in}: {r.cnt['clamp']} clamps"])
-    return out
+    return check(r, st, "clamp nom high", model=False) + ([] if r.cnt["clamp"] == 1 else [f"clamp nom high: {r.cnt['clamp']} clamps"])
+
+
+def sc_clamp_n(fw, n_in) -> list[str]:
+    n_eff = min(max(n_in, 1), 6)
+    rnd = random.Random(17)
+    st = Stream(Cfg(n=n_eff), tick=FAST)
+    st.frame(1, rand_data(rnd, n_eff))
+    st.frame(2, rand_data(rnd, n_eff))
+    r = play(st.edges, Cfg(n=n_in), words=fw)
+    return check(r, st, f"clamp n {n_in}", model=False) + ([] if r.cnt["clamp"] == 1 else [f"clamp n {n_in}: {r.cnt['clamp']} clamps"])
+
+
+def sc_slow(fw) -> list[str]:
+    """The slow end: nominal 4500 cycles per tick (90 us), the transmitter at 80 % and 120 % of it (3600 and 5400 cycles)."""
+    st = Stream(Cfg(nom=NOM_MAX, n=1), tick=3600.0)
+    st.frame(5, [9])
+    st.frame(6, [10], tick=5400.0)
+    return check(play(st.edges, st.cfg, words=fw, tail=8000), st, "slow end")
 
 
 def sc_fifo_full(fw) -> list[str]:

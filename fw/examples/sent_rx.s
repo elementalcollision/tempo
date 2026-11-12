@@ -1,4 +1,79 @@
-; sent_rx.s -- draft
+; sent_rx.s -- SAE J2716 SENT receiver (the ECU side): learns the tick from the 56-tick calibration / synchronisation pulse of every
+; message, decodes the status, 1 to 6 data nibbles and the CRC nibble from the falling-edge-to-falling-edge intervals (12 + value
+; ticks), checks the CRC, handles the optional pause pulse, and reports each good frame and each error class to the host.
+; Thread 0 only; the SENT line (after the line receiver) on ui_in[3] (pin 19).
+;
+; POST-FREEZE WORK, 2026-11-12. The RTL is unchanged since the v0.3-signoff tag (42399f0, 2026-09-21); this firmware, the stream
+; helpers added to the independent peer model test/tempo_tb/models/sent.py (stream_edges, Drive) and its tests
+; (test/tempo_tb/tests/test_sent_rx_iss.py, test_sent_stream.py, test/system/test_fw_sent_rx.py) were added afterwards, with no
+; change to src/, the ISA, the assembler or the ISS. It is the other half of sent_tx.s: that one writes edges at computed times,
+; this one reads them with the edge watcher.
+;
+; WHY. Time is the data, and the receiver has no clock of its own to trust: it measures. WATCH on the falling edge latches every
+; fall and WAITE returns the TIME of it (ISA.md 4.6), so an interval is a subtraction, exact to the cycle, whatever the thread was
+; doing between edges. The calibration pulse is T = 56 ticks in cycles; a nibble is round(56 d / T) - 12 for an interval d, done
+; with shifts, adds and compares (no divider, no loop over the quotient); the CRC runs on the CRC unit (ISA.md 4.8): the same
+; polynomial 0xD and seed 3 as sent_tx.s (seed 3 = 0101 x^4 mod G, so the unit's direct algorithm gives exactly the recommended
+; CRC of J2716 2010 after the data nibbles; the legacy CRC of 2008 is three more zero bits). A table or software CRC was not
+; needed: the unit does the SENT 4-bit CRC with that seed (checked against the model's crc4 by every test stream).
+;
+; IMAGE: @@WORDS@@ words of code (0x000-@@END@@), plus the four default configuration words at 0xF00.
+;
+; THE PROTOCOL (as test/tempo_tb/models/sent.py has it; SAE J2716 itself was not available, see the model for its sources and
+; disputes)
+;   message   sync 56 ticks, status 12 + s, data D1..Dn 12 + d (n = 1..6), CRC 12 + c, optional pause (12..768 ticks); the next
+;             message's sync fall closes the last pulse, no gap. Intervals are measured from fall to fall; a nibble is
+;             round-half-up(d / tick) - 12 and must be 0..15 (11.5 <= d/tick < 27.5)
+;   tick      learnt from every message: T = the interval of its calibration pulse (cycles), which must lie within +-20 % of the
+;             nominal 56 ticks (the model's figure, from the NXP and TI notes; one note says +-25 %: not used), edges inclusive,
+;             exact in integers: 40 T >= 7 NOM and 80 T <= 21 NOM with NOM the nominal tick in 24.8 cycles
+;
+; CONFIGURATION (byte addresses; the host writes them before CTRL.run; they are read once when the thread starts, so a change
+; needs the thread restarted)
+;   0xF00 NOM     nominal tick, 24.8 cycles (default 150 x 256 = 3 us); clamped to 150 x 256 .. 4500 x 256 (3 us .. 90 us) and
+;                 counted. Accepted measured ticks are therefore 0.8 x 150 = 120 .. 1.2 x 4500 = 5400 cycles (2.4 us .. 108 us)
+;   0xF04 NDATA   data nibbles per message 1..6 (default 6); clamped and counted
+;   0xF08 PAUSE   0: no pause pulse after the CRC nibble (default); non-zero: one pause pulse after every message
+;   0xF0C MODE    bit 0: 0 recommended CRC (default), 1 legacy CRC; other bits ignored
+;   The receiver cannot tell a pause pulse from the next calibration pulse by length alone, so PAUSE must match the sender.
+;
+; STATE (r5): HUNT silent, looking for a calibration pulse in the window; EXPECT a calibration pulse is due right after a good
+;   message (one that is not in the window is reported); MSG in a message; PAUSE the pause pulse is due. After any error the
+;   receiver hunts silently, as the model does; a pulse of nibble length that is out of range but in the calibration window (a
+;   message cut short by the next one) is reported and taken as the new calibration pulse.
+;
+; HOST PORT. C2H, one word per event, PUSHNB: a full FIFO (4 entries) drops the record and counts it (0xF54); the counters stay
+; exact. Bits [31:28] are the type:
+;   0 FRAME   good CRC: [3:0] status, [4k+3:4k] data nibble k (k = 1..n, D1 first), as the H2C word of sent_tx.s; unused nibbles 0
+;   1 CRC     [3:0] status, [7:4] received CRC nibble, [11:8] computed CRC nibble, [15:12] n; the data is not delivered
+;   2 CAL     [23:0] the interval (cycles, clipped to 2^24-1) of a pulse that was due to be a calibration pulse and is not
+;   3 NIB     [27:24] position (0 status, 1..n data, n+1 CRC), [23:0] the interval (cycles, clipped): out of 12..27 ticks
+;   4 PAUSE   [23:0] the interval: the pause pulse is outside 12..768 ticks (the frame was reported before)
+; A FRAME / CRC record is pushed when the CRC nibble's closing fall has been seen, before the pause pulse.
+; COUNTERS (SRAM, zeroed at start): 0xF40 good frames, 0xF44 CRC errors, 0xF48 CAL, 0xF4C NIB, 0xF50 PAUSE, 0xF54 records
+;   dropped, 0xF58 configuration fields clamped, 0xF5C calibration pulses accepted, 0xF60 the last accepted calibration interval.
+; In force (scratch): 0xF20-0xF38.
+;
+; TIMING BUDGET (50 MHz; measured on the ISS, test_sent_rx_iss.py E16; the RTL is checked in test_fw_sent_rx.py)
+;   per edge   the handler runs from the WAITE that returns an edge to the next WAITE: at most @@BUSY@@ cycles over a stream with every
+;              path (sync, nibbles 0 and 15, good and bad CRC, pause, every error); start-up (counter zeroing, configuration)
+;              takes @@START@@ cycles before the first WAITE, and the first fall is only a reference
+;   interval   the shortest interval is 12 ticks: 1440 cycles at the lowest accepted tick (120 cycles), 1800 at the standard
+;              3 us tick. The watcher latches one fall while the handler runs (ISA.md 4.6, a second one sets overrun and is lost),
+;              and the handler is far shorter than the interval, so no fall is ever pending for more than one handler run
+;   latency    the C2H record is visible @@LAT1@@ cycles after the closing fall of a good frame on the pad, @@LAT2@@ after a CRC error
+;   headroom   not contract: with NOM_MIN lowered the worst stream (all nibbles 0, 12 ticks) is received down to @@HEAD@@ cycles per tick
+;   range      supported measured tick: @@RANGE@@
+;
+; LIMITS (not done, on purpose): only falling edges are watched, so the low time of a pulse (>= 5 ticks) is not checked; no check
+; that successive calibration pulses differ by under 1/64; no deglitching: a fall closer than one handler run to the last is
+; lost, and any extra fall is an out-of-range interval; a pulse that is not a whole number of ticks is rounded, not flagged (the
+; model flags more than 0.25 tick); no constant-message-length check; the slow serial channel in the status nibble is not decoded
+; (the status is delivered whole); the nominal tick and the pause setting are configuration, not learnt; the electrical layer is
+; the line receiver's; a line stuck low or high gives no edge and so no record.
+;
+; TESTS: test_sent_rx_iss.py (peer-model-driven scenarios, planted faults all killed), test_sent_stream.py (the model helpers),
+; test_fw_sent_rx.py (the RTL).
 .include "fw/lib/tempo.inc"
 
 .equ RXPIN, PIN_UI3             ; ui_in[3] = pin 19: the SENT line (after the line receiver)
@@ -106,11 +181,10 @@ inmsg:  bbs     r5, 0, inpause
         slli    r7, r2, 4
         sub     r1, r1, r7               ; x = 112 d
         lw      r7, [r0 + V_A23]
-        bltu    r1, r7, nibbad
-        sub     r1, r1, r7               ; u = x - 23 T
+        sub     r1, r1, r7               ; u = x - 23 T; x < 23 T wraps to a huge unsigned number: caught below too
         lw      r7, [r0 + V_T]
         slli    r7, r7, 5
-        bgeu    r1, r7, nibbad           ; u >= 32 T
+        bgeu    r1, r7, nibbad           ; u >= 32 T (or wrapped): not a nibble; 11.5 <= d/tick < 27.5 is
         lw      r7, [r0 + V_T]
         slli    r7, r7, 4
         li      r2, 0
