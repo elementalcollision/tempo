@@ -12,7 +12,7 @@ tests, the formal proofs and these documents. One human, Dave Graham, set the
 architecture and scope and made every sign-off, merge and submission decision.
 All results are simulation results or formal proofs; there is no silicon.
 
-Counts are those of `main` at `721cb9d` (2026-11-11).
+Counts are those of `main` at `721cb9d` (2026-11-11), except where a row or paragraph is dated 2026-11-12: those are from branch `review/integ`, which is not yet on `main`.
 
 ## 1. Tools and models
 
@@ -52,7 +52,7 @@ Reproduce the table with
 | RTL | Each block was written from its contract with its own cocotb unit tests (2026-09-15; `docs/RESEARCH.md` §2b). |
 | Golden model and toolchain | The instruction-set simulator (ISS) `tools/tempo/iss.py`, assembler, disassembler, host library (`dac7fb4`); later a vectorised and a C ISS. |
 | Peer models | Python models of UART, SPI, I2C, USB, 10BASE-T, JTAG, SWD, PS/2, 1-Wire, CAN, LIN, WS2812, SENT and DMX512 in `test/tempo_tb/models/`. |
-| Firmware | All 27 programs in `fw/examples/`, from `blink.s` to USB, 10BASE-T, CAN, LIN, SENT and DMX512; no RTL change for any of them. |
+| Firmware | All 28 programs in `fw/examples/`, from `blink.s` to USB, 10BASE-T, CAN, LIN, SENT (transmit and receive) and DMX512; no RTL change for any of them. |
 | Tests and proofs | Unit, system and firmware tests; random co-simulation; the SymbiYosys proofs (`f119374`, `4c99188`). |
 | Mutation and sweeps | The RTL mutation campaign (`test/mutation/campaign.py`); the lane-parallel gate-level co-simulation in `lanes/` (scoped by `docs/lane-parallel-cosim-prompt.md`) and its million-seed sweeps. |
 | CI, scripts, documents | Workflows, hardening and equivalence scripts, `docs/STATUS.md`, `docs/spec/AREA.md`, runbooks, this page. |
@@ -114,7 +114,7 @@ Tapeout precheck, and an independent LVS.
    original are killed by at least one suite (`docs/MUTATION.md`). The first
    run of the campaign killed 88 %; the gaps it showed were closed with new
    tests. The one former survivor, the reset synchronizer bypass, is killed
-   since 2026-11-11 (section 7). Firmware has its own planted faults (e.g. 85 for WS2812, `0670e19`).
+   since 2026-11-11 (section 7). Firmware has its own planted faults (e.g. 85 for WS2812, `0670e19`). On 2026-11-12 96 faults drawn mechanically from the Verilog text were run as well (`docs/MUTATION.md`): 69 were killed (71.9 %), or 81.2 % of those not proven equivalent. That is lower than the hand-written 45 of 45, and it leaves 16 test gaps that are not yet closed.
 5. **Defects pinned, not forgotten.** Fixed defects are pinned on frozen copies
    of the earlier firmware (`test/tempo_tb/tests/data/i2c_master_v1.s`).
 6. **Different representations checked against each other.** The ISS is
@@ -129,13 +129,15 @@ Tapeout precheck, and an independent LVS.
    themselves tested with faults on scratch copies of the RTL: 124 for the
    watcher, 20 for cost and isolation, every verdict as expected.
 
+8. **Decoders written by others.** On 2026-11-12 the sigrok decoders (written by others, not by the project or a Claude model) judged the simulator's pad traces for 13 example groups, 41 checks (`docs/SIGROK.md`). All pass now. One decoder check found a firmware defect that no earlier test had (section 7). The decoders run locally, not in CI, on traces from the simulator.
+
 **Limit of this independence.** All the agents were Claude models. Separate
 sessions, separate inputs and separate instructions reduce the chance of one
 misreading being copied from RTL to model, but they do not make the errors
 statistically independent the way different tool families would. That is why
 the checks that do not rely on a model's judgement matter most: the standards
 as the source of the peer models, formal proofs, gate-level simulation and
-mutation results.
+mutation results. The third-party decoders are the one check in this list whose code none of the project's agents wrote, but they cover only the protocols they have decoders for.
 
 ## 5. The October multi-agent workflow
 
@@ -175,6 +177,12 @@ the ISA text was corrected as v0.1.5, with the ISS and RTL agreeing on every
 case measured. The reviewer is also a Claude model, so the limit of
 independence above applies to it too.
 
+## 6a. The follow-up of 2026-11-12
+
+Agents worked on the 2026-11-11 findings on branch `review/integ`: the 96 generated faults (R-24), the USB endpoint NAK (R-26), the planted-fault kill rule (R-27), the PS/2 sample point (R-33), the 10BASE-T timers (R-35), the sigrok decoders (R-37) and a SENT receiver (R-39). The same day one cost study ended in "does not fit": on-chip USB transmit encoding (R-38) needs 970 words against a 960-word ceiling, so no code was written. One firmware defect was found, by a third-party decoder and not by the project's tests: `jtag_probe.s` (section 7). The generated faults show 16 test gaps that are not yet closed. None of this changes the RTL: `git diff v0.3-signoff HEAD -- src info.yaml macro` shows only the macro README.
+
+Process note. On 2026-11-12 five agents run in parallel started about 28 long CPU-bound jobs on an 18-core laptop. It hung and was rebooted. Uncommitted work in a temporary folder was lost (the fault-campaign run and the later steps of the SENT receiver); commits survived. The work was redone one agent at a time, with at most four heavy jobs and a commit after each step.
+
 ## 7. Defects found by tests and by AI review
 
 The first column gives the source. Review-found rows say so; the others came
@@ -194,6 +202,9 @@ from tests, models or bring-up.
 | `21ab454` (review) | SENT and DMX512 contract statements held only in part (feed boundary depends on parity; configuration read at no fixed point). | Fixed read points, pinned on ISS and RTL; no RTL change. |
 | `61f0827` (2026-11-11, review) | `docs/MUTATION.md` called the reset-synchronizer bypass something only static timing could see. That was wrong and had never been run. | Unit test `test/unit/top/test_top_reset.py` kills it; mutation result 45 of 45. |
 | `60a993d`, `68cd7a2` (2026-11-11, review) | ISA text unclear on which operations set LATE, WAITT/SSTART, late SSTART and the pin level of serializers. | ISA v0.1.5, hardware unchanged; ISS and RTL agree on every case measured. |
+| `f7a76c0` (2026-11-12, third-party decoder) | `jtag_probe.s`: a `SCAN_DR` of 31 or 32, 63 to 65 or 127 to 129 bits after DISCOVER left the TAPs in Capture-IR, not Run-Test/Idle, with status 0 and correct data. The TMS serializer runs 16 bits ahead, so a scan of n bits uses TMS words 0 to W, and `scan_common` cleared only 0 to W-1. No project test checked the TAP state after such a scan: a real gap in our own tests. This is the second firmware defect class found after the freeze by an independent check. | One instruction (the loop bound includes word W); `test_fw_jtag_scan_after_longer_scan_ends_in_idle` failed on the RTL before the fix and passes after it. |
+| `test/tempo_tb/tests` (2026-11-12, review R-27) | 12 planted-fault tests counted any exception as a kill; six faults were "killed" by a crash of the test, not by a check (2 in `test_ws2812_model.py`, 4 in `test_i2c_target_iss.py`). | A kill is now a failed check only; each of the six got a real check and is still killed. `HANG` in `i2c_iss_rig.py` still maps several crash types to a hang verdict: open. |
+| `test_ps2_iss.py` (2026-11-12, review R-33) | The PS/2 sample-point fault `P_SAMP` = 150 passed every test, because no receive test checked the `C_LATE` counter. | Strict host mode, `C_LATE` checks and six planted faults. A late sample of the stop bit alone is still not detected. |
 | README, 2026-11-11 | A README sentence said every ISS-vs-RTL difference "was a bug in the golden model". Several entries are errors in the ISA text, and after the freeze an RTL fix was not an option. | Corrected in the 2026-11-11 rewrite. |
 
 Wrong claims were also made, and the repository records their correction. An
@@ -214,8 +225,7 @@ corrected after review (`7e7c278`).
   history was committed by Dave Graham.
 * **Numbers come from logs.** Commit messages quote the runs behind them;
   documents say when a figure is modelled.
-* **Planted faults are hand-written.** The 46 RTL faults are the project's own
-  list; no machine-generated mutants have been run.
+* **Planted faults.** The 46 hand-written RTL faults are the project's own list. The 96 machine-generated faults of 2026-11-12 are a second, mechanical list; their kill rate (71.9 %) is lower than the hand-written 45 of 45, and 16 of the survivors are real gaps in the tests, not yet closed.
 * **A coverage gap.** The cocotb functional-coverage plan is not implemented
   (`VERIFICATION.md` §5); mutation testing stands in for it.
 * **Common-mode risk.** Every agent and the external reviewer are Claude
