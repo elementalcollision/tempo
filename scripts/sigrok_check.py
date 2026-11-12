@@ -477,7 +477,14 @@ def check_i2c_target(khz: int, words=None):
     if res is None:
         return Result(f"i2c_target_{khz}k", "i2c_target.s", "i2c", "", "", ["firmware hung"])
     name = f"i2c_target_{khz}k"
-    r = _i2c_judge(name, "i2c_target.s", Trace(made[0], {"scl": R.SCL, "sda": R.SDA}), i2c_expected(res))
+    # the scenario's own expectation, not the model's observation: the target ACKs every byte sent to it and its address, and
+    # only the address nobody has (0x51) is NACKed
+    exp = i2c_expected(res)
+    for o, (ops_, rs) in enumerate(res):
+        for (kind, addr, arg), rr in zip(ops_, rs):
+            if rr["addr_ack"] != (addr == A) or (kind == "w" and addr == A and not all(rr["acks"])):
+                exp = ["scenario expectation violated: " + str((ops_, rs))]
+    r = _i2c_judge(name, "i2c_target.s", Trace(made[0], {"scl": R.SCL, "sda": R.SDA}), exp)
     # the controller model's own view of the reads must equal the oracle's (an EEPROM24C02 model written elsewhere)
     from tempo_tb.models.eeprom24 import Eeprom24C02
     ora = Eeprom24C02(A)
