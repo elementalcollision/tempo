@@ -216,7 +216,6 @@ class Stream:
     def records(self) -> list[tuple[int, int]]:
         """[(cycle of the closing fall, expected C2H word)] in report order."""
         out = []
-        cfg = self.cfg
         for key, kind, args in sorted(self.exp, key=lambda e: e[0]):
             d = min(self.interval(key), DCLIP)
             when = self.falls[key + 1]
