@@ -53,6 +53,8 @@ Each row plants one fault in the RTL and reports which suites fail against it. "
 | `mem_lane1_src` | tempo_mem | byte lane 1 written from lane 0 of wdata | killed | killed | killed | killed | killed | n/a | ? | 501 |
 | `top_rst_unsynced` | tt_um_elementalcollision_tempo | reset synchronizer bypassed | killed | **survived** | **survived** | **survived** | **survived** | n/a | unproven | 3682 |
 
+The 45 faults in this table are hand-written, chosen by the people who wrote the tests; the first run killed 88% of them (the "any suite" rate before the three test gaps under Findings were closed), and the 100% below is the state after those gaps were closed. Machine-generated faults nobody chose are in the last section, "Generated faults (2026-11-12)".
+
 ## Kill rates
 
 | suite | applicable | killed | rate |
@@ -192,3 +194,78 @@ sampler) is now the formal job of the five watcher-related `tempo_tio` entries
 `--only tio_ --suites formal --merge --no-equiv`: all five are killed, so the
 formal column covers 23 mutants and kills all 23. `tio_late_never` (the LATE
 flag) has no formal job; the unit tests kill it.
+
+## Generated faults (2026-11-12)
+
+The 45 hand-written faults above were chosen by the authors of the tests, and the rate was measured after the tests had been extended to kill the survivors. This section reports faults chosen by a program, with a fixed seed, before any of them was run. The hand-written catalogue and its results are unchanged.
+
+**Method.** `test/mutation/generate.py` scans the Verilog source text of each module for every site where one of nine operators applies, and draws a fixed number of sites per module:
+
+* operators: `==`/`!=`; `<`/`<=` and `>`/`>=` (relational use only); `&`/`|` and `&&`/`||`; `+`/`-` (binary); inverting an `if` or `?:` condition; stuck-at on the right-hand side of an assignment to a single bit (`1'b0`/`1'b1`) and flipping a `1'b0`/`1'b1` literal; a numeric literal wider than one bit changed by 1; a bit index or either end of a part select changed by 1; swapping the two arms of `?:`.
+* excluded sites: comments, strings, declarations without an initializer, `ifdef TEMPO_FORMAL` regions, the `ifndef SYNTHESIS` initial block, and the IHP-macro branch of `tempo_mem`.
+* draw: seed 20261112; per module a `random.Random("<seed>/<module>")` picks an operator class uniformly among the classes that still have sites, then a site uniformly in the class. A draw whose design does not compile (Icarus `-g2012` on the whole design, then Yosys `hierarchy -check`) is recorded under `discarded` and replaced by the next draw of the same stream.
+* quota: 12 each for `tempo_host`, `tempo_sys`, `tempo_ser`, `tempo_mem` (the thin modules); 6 each for `tempo_core`, `tempo_alu`, `tempo_tio`, `tempo_crc`, `tempo_fifo`, `tempo_arb`, `tempo_ser_block`, `tempo_crc_block`; 96 in all (the brief said about 80; the run took 32 minutes, so 96 was kept). `tempo_top` and the Tiny Tapeout wrapper have no unit suite of their own and were not sampled.
+* the list is `test/mutation/generated.json` (module, line, byte span, original and mutated text, operator, draw number, source hashes). It was committed in `9cbba17`, before any generated fault was run, and has not changed since: `python3 test/mutation/generate.py --check` regenerates it in memory and reports `identical`. In the committed list no draw failed to compile (the compile check discarded 0 of 96 draws). During development of the generator two draws in `tempo_mem` and `tempo_tio` were discarded because the generator took a nonblocking `<=` for a comparison; that was fixed before the list was committed and before any result existed, so the list has no discards.
+* **A first campaign run was lost in a machine reboot on 2026-11-12 before any result was recorded; the list is unchanged from commit `9cbba17`, made before that run.** The numbers below are from the second run.
+
+**Run.** `python3 test/mutation/campaign.py --generated --jobs 4 --gen-out <results file>` copies the repository to a scratch directory per fault, applies the fault by exact byte span (refusing if the text at the span differs from the recorded original) and runs, with no early exit: every `test/unit/*` suite (the module's own and the others, 8 suites), the 6 system tests (`test_system`), and the fast formal steps of `formal/run_fast.sh` that read the mutated file (all five `sby` groups and the `yosys` equivalence scripts; `formal/*/mutants.py` check the proofs against their own planted faults, not the RTL, and are not run). The formal scripts read `../../src` relative to their own directory, so they run on the scratch copy and `src/` is never touched. Faults in `tempo_host`, `tempo_sys`, `tempo_ser`, `tempo_mem`, `tempo_crc` and the two block wrappers have no fast formal job (formal: n/a). The firmware, protocols and cosim suites were not run (too slow). Guards: the unmutated copy first passes every suite with the expected test counts (23, 12, 8, 33, 35, 19, 58, 2 unit tests and 6 system tests; the run stops otherwise); a kill is a cocotb summary with `FAIL > 0` or an `sby` task that ended `FAIL`, never a non-zero exit status; a missing tool, a build error, a changed test count or a timeout is recorded as `error` (0 faults ended as `error`); the failing test names are recorded in `killing_tests`. Wall time 1,948 s at 4 jobs (the baseline run of the unmutated copy took about 3 minutes of that); one `tempo_core` fault spent 1,549 s in the `isa.sby` proofs.
+
+**Survivor equivalence.** For each survivor, `campaign.py --generated --gen-equiv` runs the existing Yosys check (`equiv_simple` + `equiv_induct` on the module alone against the unmutated module, default parameters). "Proven equivalent" below means Yosys printed `Equivalence successfully proven!`; "unproven" means Yosys proved all but some cells, which is not a counterexample. For the unproven ones `--gen-witness` also searched for a counterexample on the module alone (bounded miter, 25 cycles from the all-zero state, every input free). `tempo_mem` (a 1024x32 array) was checked at `AW = 3` for both. Nothing was judged by eye before the run; a survivor that is not proven equivalent is counted as a survivor.
+
+| module | generated | discarded (no compile) | live | killed | by unit | by system | by formal | survivors | proven equivalent | unproven survivors |
+|---|---|---|---|---|---|---|---|---|---|---|
+| tempo_host | 12 | 0 | 12 | 5 | 5 | 3 | 0 | 7 | 0 | 7 |
+| tempo_sys | 12 | 0 | 12 | 11 | 11 | 1 | 0 | 1 | 0 | 1 |
+| tempo_ser | 12 | 0 | 12 | 10 | 10 | 0 | 0 | 2 | 0 | 2 |
+| tempo_mem | 12 | 0 | 12 | 9 | 9 | 8 | 0 | 3 | 2 | 1 |
+| tempo_core | 6 | 0 | 6 | 4 | 4 | 3 | 2 | 2 | 1 | 1 |
+| tempo_alu | 6 | 0 | 6 | 5 | 5 | 1 | 0 | 1 | 1 | 0 |
+| tempo_tio | 6 | 0 | 6 | 5 | 4 | 2 | 5 | 1 | 0 | 1 |
+| tempo_crc | 6 | 0 | 6 | 5 | 5 | 0 | 0 | 1 | 0 | 1 |
+| tempo_fifo | 6 | 0 | 6 | 6 | 6 | 6 | 6 | 0 | 0 | 0 |
+| tempo_arb | 6 | 0 | 6 | 2 | 1 | 1 | 2 | 4 | 4 | 0 |
+| tempo_ser_block | 6 | 0 | 6 | 3 | 3 | 0 | 0 | 3 | 1 | 2 |
+| tempo_crc_block | 6 | 0 | 6 | 4 | 4 | 0 | 0 | 2 | 2 | 0 |
+| **all** | 96 | 0 | 96 | 69 | 67 | 25 | 15 | 27 | 11 | 16 |
+
+("by unit", "by system", "by formal" count faults each family kills, so a fault can be in several columns. Every fault a unit suite killed was killed by the unit suite of its own module; no fault was killed only by another module's unit suite. 40 faults were killed by a unit suite alone; 2 were killed by no unit suite: `g081`, a `tempo_arb` `h_rvalid` stuck at 0, by `test_system.test_mem_roundtrip` and the arbiter proof, and `g062`, below.)
+
+**Rate.** Of the 96 live faults, 69 were killed: **71.9%**. Of the 85 live faults not proven equivalent (96 minus 11), 69 were killed: **81.2%**. For comparison the hand-written catalogue reported 45 of 45 after its gaps were closed and 88% before. One of the 69 deserves a caution: `g062` (`tempo_tio` line 265, a loop bound `<` changed to `<=` over the timed-output queue slots) was killed only by the two `yosys` exposure-equivalence scripts of `formal/tio` (`Found 128 unproven $equiv cells`), which check that the proof harness's exposed copy equals the module, not a property of the design; no unit, system or proof of a property failed. Counting it as a survivor gives 68 of 96 (**70.8%**) and 68 of 85 (**80.0%**). Six faults (`g051`, `g055`, `g056`, `g057`, `g059`, `g060`, in `tempo_core` and `tempo_alu`) made the `isa.sby` `bmc` task end `ERROR` because `abc bmc3` reported a counterexample (`returned FAIL`) but the witness replay failed (`signal not found in design`); this is the failure `formal/isa/mutants.py` works around with `smtbmc`. They are not counted as formal kills in the table; each is killed by a unit suite anyway, so the rates do not depend on this choice.
+
+**Where the misses are.** `tempo_host` alone contributes 7 of the 27 survivors (5 of 12 killed), and `tempo_ser_block` 3 of 6 survivors: the thin modules the review named. The hand-written catalogue had 3 host faults, all killed; 12 drawn faults show that its host unit tests miss reset values, CSR side effects and the free-space field. Of the 27 survivors, 11 are proven equivalent and sit in dead or truncated expressions (out-of-range bit selects, an oversized replicate that is truncated, a loop iteration with no effect, an `&{...}` on a wire named `_unused_ports`); the other 16 are real gaps in the tests, below. Nothing was added to the tests in this task.
+
+**Survivors.** Line numbers are `src/<module>.v` at this commit; "witness" means the bounded miter found an input sequence on the module alone that distinguishes it; "no witness" means none within 25 cycles (the host's serial protocol needs more cycles to reach these states, so this does not show they are unreachable).
+
+| id | module:line | change | equivalence | what it means / the test that would kill it |
+|---|---|---|---|---|
+| g004 | tempo_host:441 | `idx_r == CSR_STATUS` to `!=` | unproven, no witness | a CSR read clears the sticky H2C overflow flag only when the index is STATUS; inverted, any other CSR read clears it. Test: overflow the H2C FIFO, read a different CSR (flag must stay), then read STATUS (flag clears). |
+| g005 | tempo_host:273 | reset value of `illegal_clr` 1'b0 to 1'b1 | unproven, witness | the illegal-instruction flag is cleared by a pulse on reset. Test: assert the reset value of every host output (`illegal_clr` low) after reset. Probably benign at system level. |
+| g006 | tempo_host:196 | `h2c_free = DEPTH - level` to `+` | unproven, no witness | the H2C free-space count is wrong whenever the FIFO is not empty. Test: push 1..3 words into H2C and read the free-space field. |
+| g007 | tempo_host:262 | reset value of `h_be` 4'h0 to 4'h1 | unproven, witness | byte enables on the memory port while `h_req` is low; a don't-care at system level, visible only at the port. Test: reset-state check of the host memory port. |
+| g008 | tempo_host:484 | `illegal_clr <= dreg_shift_in[17]` to 1'b1 | unproven, no witness | every CTRL write clears the illegal flag. Test: set the flag, write CTRL with bit 17 clear, read the flag back (must stay set). |
+| g009 | tempo_host:247 | reset value of `idx_r` 8'h00 to 8'h01 | unproven, witness | the CSR index after reset. Test: read a CSR right after reset without setting the index and expect CSR 0. |
+| g012 | tempo_host:476 | `run[1] <= bit9 ? 1'b0 : bit1` to `1'b1` | unproven, no witness | writing CTRL with thread 1's reset bit set starts thread 1 instead of holding it. Test: write CTRL with bit 9 set and check thread 1 is not running (the run bit for thread 0 is covered). |
+| g021 | tempo_sys:125 | C2H FIFO `WIDTH(32)` to 31 | unproven, witness | bit 31 of every word a thread pushes to the host is lost. Test: push `0x80000000` and `0xFFFFFFFF` and read them back at the host side; the sys test data never sets bit 31. |
+| g025 | tempo_ser:173 | `tl_gate && (time_q == t_q1_q)` to `\|\|` | unproven, witness | the quarter-point event fires whenever the gate is open. Test: a mode that uses the quarter point (Manchester mid-bit placement) checked with the gate open at a time other than `t_q1`. |
+| g034 | tempo_ser:526 | `out_pin2 <= 15` to `< 15` | unproven, witness | the second (differential) output pin is not driven when it is pin 15. Test: differential output with the first pin at 14. |
+| g038 | tempo_mem:103 | reset value of `rdata_r` 32'b0 to 32'b1 | unproven (AW=3), witness | the read data after reset is 1 instead of 0 until the first read. Test: check the memory read data right after reset, or the first fetch after reset. |
+| g043 | tempo_mem:98 | `wdata[31:24]` to `wdata[32:24]` | proven equivalent (AW=3) | out-of-range select, truncated to the 8-bit lane. |
+| g046 | tempo_mem:98 | `mem[addr][31:24]` to `[32:24]` | proven equivalent (AW=3) | out-of-range select on the destination, ignored. |
+| g049 | tempo_core:568 | `fetch_issued && mem_grant` to `\|\|` | unproven, inconclusive (miter timed out) | the pending-fetch flag is set when a fetch was issued without a grant, or granted without issue. Test: run a program while the host steals the memory port during the write-back cycle (arbiter contention) and check no instruction is skipped or repeated. |
+| g050 | tempo_core:289 | `{(32-AW){1'b0}}` to `(32+AW)` | proven equivalent | wider zero extension, truncated by `branch_target32[AW-1:0]`. |
+| g058 | tempo_alu:79 | `i < 32` to `i <= 32` | proven equivalent | one more loop iteration with no effect. |
+| g063 | tempo_tio:459 | `u_f ? ... : 1'b1` to `!u_f ? ... : 1'b1` (CLRP) | unproven, witness | CLRP waits for room in the timed-output queue on the wrong value of `u_f`. Test: CLRP with the queue full, with `u_f` set and clear, expecting a stall in exactly one case. |
+| g070 | tempo_crc:77 | reset value of `poly_l` 0 to 1 | unproven, witness | CRC polynomial register after reset. Test: compute a CRC after reset with no CFG and compare with the reset-state polynomial (0). |
+| g079 | tempo_arb:52 | `STEAL[CW-1:0]` to `[CW+1:0]` | proven equivalent | the wider slice of a small parameter has the same value. |
+| g082 | tempo_arb:59 | replicate `CW-1` to `CW-2` | proven equivalent | the addend is still 1. |
+| g083 | tempo_arb:59 | replicate `CW-1` to `CW+1` | proven equivalent | truncated back to CW bits. |
+| g084 | tempo_arb:59 | replicate `CW-1` to `CW-0` | proven equivalent | truncated back to CW bits. |
+| g085 | tempo_ser_block:126 | default `u_rd` 32'd0 to 32'd1 | unproven, witness | reading a non-read sub-op returns 1. Test: execute an undefined or write-only SER sub-op and check `u_rd` is 0 (probably unobserved by firmware). |
+| g087 | tempo_ser_block:112 | `u_imm[4:0]` to `u_imm[5:0]` | proven equivalent | the port is 5 bits wide; the extra bit is truncated. |
+| g088 | tempo_ser_block:63 | `wire [31:0] wdata` to `[30:0]` | unproven, witness | bit 31 of the transmit word is lost. Test: transmit a 32-bit word with bit 31 set, MSB first. |
+| g094 | tempo_crc_block:40 | `&{...}` to `\|{...}` on `_unused_ports` | proven equivalent | the wire is unused. |
+| g095 | tempo_crc_block:92 | `feed_bits_c` width 8 to 9 | proven equivalent | one extra bit, truncated at the use. |
+
+**Reading the result.** The unit suites are strong where the module is exercised bit by bit (`tempo_fifo` 6 of 6, `tempo_sys` 11 of 12, `tempo_ser` 10 of 12) and weak at reset values and at the ends of ranges (bit 31, pin 15, the last slot of a queue): 8 of the 16 unproven survivors are reset values or an end-of-range bit. The system tests added nothing the unit tests did not already kill except in `tempo_mem` (8 of 12 killed by system) and the arbiter. The 16 recommended tests above are not written; the figures here are the state of the tests at `origin/main`.
+
+**Reproduce.** `source scripts/env.sh`; `python3 test/mutation/generate.py --check` (the list, about 1 minute); `python3 test/mutation/campaign.py --generated --jobs 4 --gen-out <dir>/results.json` (the run, 32 minutes; resumable: finished faults are skipped, harness errors re-run); `python3 test/mutation/campaign.py --generated --gen-equiv --gen-out <dir>/results.json`; `python3 test/mutation/campaign.py --generated --gen-witness --gen-out <dir>/results.json`; `python3 test/mutation/campaign.py --generated --gen-report --gen-out <dir>/results.json` prints the table. The committed results are `test/mutation/results_generated.json`.
