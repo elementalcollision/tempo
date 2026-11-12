@@ -623,6 +623,67 @@ def gen_equiv(res_path: pathlib.Path) -> None:
     res_path.write_text(json.dumps(data, indent=1) + "\n")
 
 
+def gen_witness(res_path: pathlib.Path) -> None:
+    """For each survivor Yosys did not prove equivalent: look for an input sequence on the module alone that tells the
+    mutated module from the original (bounded miter, 25 cycles from the all-zero state, every input free, reset
+    included). tempo_mem is checked at AW=3 (an 8-word array; the mutations are address-width independent), and for it
+    the equivalence proof is retried at AW=3 as well. Recorded as r["module_witness"] and, for tempo_mem, r["equivalent"]."""
+    data = json.loads(res_path.read_text())
+    gen = {f["id"]: f for f in json.loads(GEN_JSON.read_text())["faults"]}
+    for r in data["faults"]:
+        if r["class"] != "survived" or r.get("equivalent") is True:
+            continue
+        f = gen[r["id"]]
+        mod = f["module"]
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"genwit_{f['id']}_"))
+        ws = tmp / "ws"
+        (ws / "src").mkdir(parents=True)
+        for p in (ROOT / "src").glob("*.v*"):
+            shutil.copy(p, ws / "src" / p.name)
+        t = ws / "src" / f["file"]
+        orig = t.read_text()
+        t.write_text(orig[:f["start"]] + f["new"] + orig[f["end"]:])
+        deps = {"tempo_ser_block": ["tempo_ser.v"], "tempo_crc_block": ["tempo_crc.v"], "tempo_sys": ["tempo_fifo.v"]}.get(mod, [])
+        gold_files = " ".join(str(ROOT / "src" / x) for x in deps + [f["file"]])
+        gate_files = " ".join(str(ws / "src" / x) for x in deps + [f["file"]])
+        chp = "-chparam AW 3" if mod == "tempo_mem" else ""
+        prelude = f"""
+read_verilog -I {ROOT / 'src'} {gold_files}
+hierarchy -top {mod} {chp}
+proc; flatten; memory; memory_map; opt_clean
+rename {mod} gold
+design -stash gold
+read_verilog -I {ws / 'src'} {gate_files}
+hierarchy -top {mod} {chp}
+proc; flatten; memory; memory_map; opt_clean
+rename {mod} gate
+design -stash gate
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+"""
+        env = env_for(ws)
+        if mod == "tempo_mem":
+            (ws / "eq.ys").write_text(prelude + "equiv_make gold gate equiv\nhierarchy -top equiv\nasync2sync\nequiv_simple -seq 4\nequiv_induct -seq 4\nequiv_status\n")
+            _rc, out = run(["yosys", "-s", str(ws / "eq.ys")], ws, env, timeout=900)
+            if "Equivalence successfully proven!" in out:
+                r["equivalent"] = True
+            elif re.search(r"Of those cells \d+ are proven and [1-9]\d* are unproven", out):
+                r["equivalent"] = False
+            r["equivalent_note"] = "tempo_mem at AW=3"
+        (ws / "wit.ys").write_text(prelude + "miter -equiv -flatten -make_assert gold gate miter\nhierarchy -top miter\nasync2sync\n"
+                                   "sat -verify -prove-asserts -seq 25 -set-init-zero -show-inputs -timeout 600 miter\n")
+        rc, out = run(["yosys", "-s", str(ws / "wit.ys")], ws, env, timeout=900)
+        if "SAT proof finished - model found" in out or "FAIL" in out and "-prove-asserts" in out and "Verify" in out:
+            r["module_witness"] = "found"
+        elif "SAT proof finished - no model found" in out:
+            r["module_witness"] = "none within 25 cycles"
+        else:
+            r["module_witness"] = "inconclusive"
+        print(f"{f['id']} {mod} line {f['line']}: equivalent={r.get('equivalent')} witness={r['module_witness']}", flush=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+        res_path.write_text(json.dumps(data, indent=1) + "\n")
+
+
 def gen_report(res_path: pathlib.Path) -> None:
     """Print the markdown tables for docs/MUTATION.md from the generated list and its results."""
     gen = json.loads(GEN_JSON.read_text())
@@ -670,6 +731,9 @@ def gen_main(a) -> int:
     out = pathlib.Path(a.gen_out)
     if a.gen_equiv:
         gen_equiv(out)
+        return 0
+    if a.gen_witness:
+        gen_witness(out)
         return 0
     if a.gen_report:
         gen_report(out)
@@ -722,6 +786,7 @@ def main() -> int:
                          "--only filters on fault id or module, --jobs sets the parallelism, results go to --gen-out")
     ap.add_argument("--gen-out", default=str(GEN_RESULTS))
     ap.add_argument("--gen-equiv", action="store_true", help="with --generated: Yosys equivalence of each survivor in --gen-out")
+    ap.add_argument("--gen-witness", action="store_true", help="with --generated: bounded miter witness for unproven survivors")
     ap.add_argument("--gen-report", action="store_true", help="with --generated: print the markdown tables from --gen-out")
     a = ap.parse_args()
     if a.generated:
