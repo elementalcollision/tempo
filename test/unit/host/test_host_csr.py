@@ -10,7 +10,7 @@ from host_common import (
     write_csr_payload, read_csr_payload, read_csr,
     record_pulses, transfer_cycles, assert_single_pulse,
     HCMD_WRITE_CSR, HCMD_READ_CSR, HCMD_STATUS,
-    CSR_CTRL, CSR_PC0, CSR_PC1, CSR_FLAGS, CSR_IRQ_MASK, CSR_SCRATCH,
+    CSR_CTRL, CSR_STATUS, CSR_H2C_FREE, CSR_PC0, CSR_PC1, CSR_FLAGS, CSR_IRQ_MASK, CSR_SCRATCH,
     CSR_T0_R0, CSR_T1_R0,
     CTRL_RUN0, CTRL_RUN1, CTRL_STEP0, CTRL_STEP1, CTRL_RST0, CTRL_RST1,
     CTRL_TIME_RST, CTRL_CLR_ILLEG,
@@ -257,3 +257,115 @@ async def test_ctrl_readback_bit_positions(dut):
     assert (await read_csr(spi, CSR_CTRL)) == 0b11
     await spi.transfer(write_csr_payload(CSR_CTRL, 0))
     assert (await read_csr(spi, CSR_CTRL)) == 0
+
+
+@cocotb.test()
+async def test_status_clear_only_on_status_read(dut):
+    """HOST.md 2: STATUS.h2c_ovf is "cleared by reading STATUS". A READ_CSR of
+    any other index must not pulse h2c_ovf_clr; a READ_CSR of STATUS (idx 3)
+    must pulse it exactly once, like the STATUS command does.
+    Provenance: generated fault g004 (idx_r == CSR_STATUS inverted)."""
+    spi = await setup(dut)
+    dut.h2c_ovf.value = 1
+    await ClockCycles(dut.clk, 2)
+
+    payload = read_csr_payload(CSR_SCRATCH)
+    rec = cocotb.start_soon(record_pulses(dut, lambda: dut.h2c_ovf_clr.value, transfer_cycles(len(payload))))
+    await spi.transfer(payload)
+    other = await rec
+    assert other == [], f"h2c_ovf_clr pulsed on a READ_CSR of SCRATCH: {other}"
+
+    payload = read_csr_payload(CSR_STATUS)
+    rec = cocotb.start_soon(record_pulses(dut, lambda: dut.h2c_ovf_clr.value, transfer_cycles(len(payload))))
+    rsp = await spi.transfer(payload)
+    assert_single_pulse(await rec, 1)
+    assert (from_le_bytes(rsp[3:7]) >> 11) & 1 == 1, "the read that clears still shows h2c_ovf"
+
+
+@cocotb.test()
+async def test_ctrl_write_pulses_only_requested_bits(dut):
+    """HOST.md 2: CTRL bits [4],[5],[8],[9],[16],[17] are pulses issued when the
+    bit is written as 1. A write with only run bits set must pulse none of
+    step, treset, time_rst, illegal_clr; a write with bit 16 only must not
+    pulse illegal_clr (and bit 17 only must not pulse time_rst).
+    Provenance: generated fault g008 (illegal_clr <= 1 on every CTRL write)."""
+    spi = await setup(dut)
+    for value, may_time, may_illegal in (
+        (1 << CTRL_RUN0, False, False),
+        ((1 << CTRL_RUN0) | (1 << CTRL_RUN1), False, False),
+        (1 << CTRL_TIME_RST, True, False),
+        (1 << CTRL_CLR_ILLEG, False, True),
+        (0, False, False),
+    ):
+        payload = write_csr_payload(CSR_CTRL, value)
+        n = transfer_cycles(len(payload))
+        rec_i = cocotb.start_soon(record_pulses(dut, lambda: dut.illegal_clr.value, n))
+        rec_t = cocotb.start_soon(record_pulses(dut, lambda: dut.time_rst.value, n))
+        rec_s = cocotb.start_soon(record_pulses(dut, lambda: dut.step.value, n))
+        rec_r = cocotb.start_soon(record_pulses(dut, lambda: dut.treset.value, n))
+        await spi.transfer(payload)
+        ill, tim, stp, rst = await rec_i, await rec_t, await rec_s, await rec_r
+        assert (ill != []) == may_illegal, f"CTRL={value:#x}: illegal_clr pulses {ill}"
+        assert (tim != []) == may_time, f"CTRL={value:#x}: time_rst pulses {tim}"
+        assert stp == [] and rst == [], f"CTRL={value:#x}: step {stp} treset {rst}"
+
+
+@cocotb.test()
+async def test_ctrl_rst1_clears_run1(dut):
+    """HOST.md 2: rst1 (CTRL bit 9) is a thread-1 reset pulse and the run bit
+    of that thread is cleared; thread 0 is unaffected. A write of rst1 alone
+    leaves run1 at 0, and a write of rst1 together with run1 also leaves 0
+    (reset wins). The same holds for thread 0 (rst0 / run0).
+    Provenance: generated fault g012 (run[1] set to 1 by rst1)."""
+    spi = await setup(dut)
+    await spi.transfer(write_csr_payload(CSR_CTRL, 1 << CTRL_RST1))
+    await ClockCycles(dut.clk, 5)
+    assert int(dut.run.value) == 0b00, "rst1 alone must not start thread 1"
+
+    await spi.transfer(write_csr_payload(CSR_CTRL, 1 << CTRL_RUN1))
+    await ClockCycles(dut.clk, 5)
+    assert int(dut.run.value) == 0b10
+    await spi.transfer(write_csr_payload(CSR_CTRL, 1 << CTRL_RST1))
+    await ClockCycles(dut.clk, 5)
+    assert int(dut.run.value) == 0b00, "rst1 must clear run1"
+
+    await spi.transfer(write_csr_payload(CSR_CTRL, (1 << CTRL_RST1) | (1 << CTRL_RUN1)))
+    await ClockCycles(dut.clk, 5)
+    assert int(dut.run.value) == 0b00, "rst1 with run1 in one write: reset wins"
+    await spi.transfer(write_csr_payload(CSR_CTRL, (1 << CTRL_RST0) | (1 << CTRL_RUN0)))
+    await ClockCycles(dut.clk, 5)
+    assert int(dut.run.value) == 0b00, "rst0 with run0 in one write: reset wins"
+
+
+@cocotb.test()
+async def test_h2c_free_is_depth_minus_level(dut):
+    """HOST.md 2: H2C_FREE [2:0] is the number of free entries in the H2C FIFO,
+    which holds 4 words: free = 4 - level for level 0..4.
+    Provenance: generated fault g006 (DEPTH + level)."""
+    spi = await setup(dut)
+    for level in range(5):
+        dut.h2c_level.value = level
+        await ClockCycles(dut.clk, 2)
+        got = await read_csr(spi, CSR_H2C_FREE)
+        assert got == 4 - level, f"h2c_level={level}: H2C_FREE={got}, expected {4 - level}"
+
+
+@cocotb.test()
+async def test_pulse_outputs_low_after_reset(dut):
+    """HOST.md 2: step, treset, resume, time_rst, illegal_clr and pc_we are
+    pulses issued by a CTRL or PC write; none may be high after reset with no
+    host transaction. Sampled on every clock edge from the cycle reset is
+    released. Provenance: generated fault g005 (illegal_clr reset to 1)."""
+    from cocotb.clock import Clock
+    from cocotb.triggers import RisingEdge
+    from host_common import drive_stub_defaults, CLK_PERIOD_NS
+    cocotb.start_soon(Clock(dut.clk, CLK_PERIOD_NS, units="ns").start())
+    drive_stub_defaults(dut)
+    dut.rst.value = 1
+    await ClockCycles(dut.clk, 5)
+    await RisingEdge(dut.clk)
+    dut.rst.value = 0
+    for i in range(10):
+        await RisingEdge(dut.clk)
+        for name in ("step", "treset", "resume", "pc_we", "time_rst", "illegal_clr", "h2c_ovf_clr"):
+            assert int(getattr(dut, name).value) == 0, f"{name} high {i + 1} cycles after reset release"
