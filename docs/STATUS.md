@@ -238,7 +238,7 @@ Branch `fw/sent-dmx512`, cut from `main` at `293d57b`, merged into `main` by `91
 | `test_fw_dmx512` | laptop, Verilator 5.052 | TESTS=6 PASS=6 | 62 s |
 | `tools/tempo/tests` | laptop | 1324/1324 | 1.1 s |
 
-All 27 `fw/examples/*.s` assemble.
+All 27 `fw/examples/*.s` assemble (since 2026-11-12: 28).
 
 * Not done: the two RTL modules are not in `tempo-ci.yaml` or `tempo-slow.yaml` (a CI-file change, proposed and not pushed; since 2026-11-11 both are in the `tempo-ci` `rtl (sent-dmx512)` job and the `tempo-slow` Icarus matrix, `f2b7c83`); not run at gate level; no SENT receiver (ECU side) (since 2026-11-12: `sent_rx.s` exists); the slow serial channel is the host's; no RDM; `docs/spec/VERIFICATION.md` does not mention the two programs yet (`docs/WRITEUP.md` does) (since 2026-11-12: it does).
 

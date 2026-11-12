@@ -22,8 +22,8 @@ Run `python scripts/sigrok_check.py` (41 checks, 54 s) or `pytest test/tempo_tb/
 
 Decoder limits, each reproduced on a stream built without TEMPO:
 1. dmx512 mis-frames back-to-back slots (mark time 0, the default, legal); 1 clock fixes it.
-2. onewire_link warns "recovery" if the first slot follows tRSTH (480 us) by under 1 us; firmware: 480.06 us.
-3. ps2 takes the next frame's first CLK fall as a dummy 12th bit: later frames shift, the last is lost.
+2. onewire_link warns "recovery" if the slot after the reset follows tRSTH (480 us) by under 1 us; firmware: 480.06 us.
+3. ps2 takes the CLK fall that opens the next frame as a dummy 12th bit: later frames shift, the last is lost.
 4. rgb_led_ws281x reads '1' only above 50 % duty; the default build sends exactly 50 % (inside the V5/V6 windows).
 
 5. **Firmware defect found and fixed (2026-11-12).** After DISCOVER, `SCAN_DR` of 63-65 or 127-129 bits (also 31, 32) left the TAP in Capture-IR, not Run-Test/Idle, with status 0 and correct data. `scan_common` cleared TMS words 0..W-1, but the last 16 TCK edges use word W, which held bits of an earlier, longer scan. The project's own tests had not checked the TAP state after such a scan. `jtag_probe.s` now clears word W; `jtag_stale_tms` passes, the old loop bound is a planted fault here, and `test_fw_jtag_scan_after_longer_scan_ends_in_idle` shows the same on the RTL.
