@@ -207,6 +207,30 @@ async def test_push_pop_basic_levels_and_order(dut):
 
 
 @cocotb.test()
+async def test_fifo_words_are_32_bits_wide_both_directions(dut):
+    """ISA.md (PUSH/POP, 0x1F.0 / 0x1F.1): PUSH rs sends the full 32-bit
+    register to the host FIFO and POP returns a full 32-bit word; the host
+    FIFOs carry 32-bit words (HOST.md PUSH/POP: 4 bytes per word). Words with
+    bit 31 set, bit 0 set and every bit set must come through unchanged in
+    both directions. Provenance: generated fault g021 (C2H FIFO width 31)."""
+    await start_clock(dut)
+    await reset_sys(dut)
+    words = [0x80000000, 0xFFFFFFFF, 0xA5A5A5A5, 0x00000001]
+    for v in words:
+        await do_push(dut, tid=0, val=v)
+    got = [await host_pop_word(dut) for _ in words]
+    assert got == words, [hex(v) for v in got]
+
+    for v in words:
+        assert await host_push_word(dut, v) == 1
+    back = []
+    for _ in words:
+        rd, _, _ = await do_pop(dut, tid=1)
+        back.append(rd)
+    assert back == words, [hex(v) for v in back]
+
+
+@cocotb.test()
 async def test_push_blocking_when_full_host_pop_releases(dut):
     await start_clock(dut)
     await reset_sys(dut)
