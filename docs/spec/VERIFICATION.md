@@ -76,7 +76,8 @@ with and without it gives the same result as the evidence of 2026-10-02.
 | L0 Lint | every RTL file | `verilator --lint-only -Wall`, yosys `read_verilog` | `make lint` |
 | L1 Unit | each module in isolation | cocotb directed + constrained-random | `test/unit/<module>/` |
 | L2 Core co-sim | `tempo_core` + generic memory vs. Python ISS | random instruction streams (ALU/branch/memory subset), lock-step compare of PC, regs, memory after each retired instruction; thread-isolation check by running the same program on thread 0 with thread 1 idle vs. busy | `test/cosim/` |
-| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, SPI master peer with on-edge sampling, set-up/hold checks and CS timing (`SpiMasterPeer`), nRF24L01 register oracle, I2C slave (register model, opt-in UM10204 timing checks), scripted I2C target (NACK injection, per-bit stretching), I2C controller (`I2cMasterModel`), UM10204 timing monitor, 24C02 oracle (`eeprom24.py`), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`), UART at exact fractional bit periods (`UartMonitor(resync=True)`, `UartDriver.send_exact`), UART-to-I2C bridge references and per-command UM10204 monitors (`bridge.py`), LIN master, bus and reference slave (`lin.py`), WS2812-family LED data-line receiver (`ws2812.py`) | `test/system/` |
+| L3 System | full `tt_um_*` with host SPI model, firmware from `fw/` | protocol peer models: UART (tx/rx w/ baud tolerance), SPI master/slave, SPI master peer with on-edge sampling, set-up/hold checks and CS timing (`SpiMasterPeer`), nRF24L01 register oracle, I2C slave (register model, opt-in UM10204 timing checks), scripted I2C target (NACK injection, per-bit stretching), I2C controller (`I2cMasterModel`), UM10204 timing monitor, 24C02 oracle (`eeprom24.py`), USB-LS host (`usb.py`), 10BASE-T monitor / NLP driver / Manchester transmitter (with an independent-clock mode) / link-integrity reference (`eth10.py`), JTAG TAP chain (`jtag.py`), ADIv5 SW-DP (`swd.py`), PS/2 keyboard-controller host (`ps2.py`), 1-Wire bus with DS18B20 and ROM-only devices (`onewire.py`), CAN node and bus (`can.py`), UART at exact fractional bit periods (`UartMonitor(resync=True)`, `UartDriver.send_exact`), UART-to-I2C bridge references and per-command UM10204 monitors (`bridge.py`), LIN master, bus and reference slave (`lin.py`), WS2812-family LED data-line receiver (`ws2812.py`), SENT model (`sent.py`) and DMX512 line model (`dmx512.py`), built from vendor notes and secondary sources because J2716 and E1.11 were not available | `test/system/` |
+| L3b Third-party decoders | the pad traces of the examples on the ISS, judged by decoders written by others | sigrok-cli 0.7.2 and libsigrokdecode 0.5.3; 41 checks and 6 planted faults, all pass on 2026-11-12; local only, skipped in CI; SENT and 10BASE-T have no decoder (`docs/SIGROK.md`) | `scripts/sigrok_check.py`, `test/tempo_tb/tests/test_sigrok_decoders.py` |
 | L4 Formal | properties on contracts | SymbiYosys (smtbmc, k-induction; abc pdr where possible) | `formal/` |
 | L5 Gate level | TT `gl_test` flow on the LibreLane netlist | same cocotb system tests with `GATES=yes` | `test/` (TT Makefile); the flops are X-initialised during reset and the cell models get a 50 ps clock-to-Q (test/README.md) |
 | L5b Independent LVS | the sign-off GDS against its own DEF, netlist and LEF, with an extractor independent of LibreLane's Magic/Netgen | RETRACE (`github.com/elementalcollision/retrace`, pinned commit): placements, net partition vs DEF and vs `nl.v`, pin names and pin geometry vs LEF, electrical sanity (one driver per net; every POWER pin on one net and every GROUND pin on another), cell geometry vs the PDK, and a second (KLayout) extractor; six faults planted in a copy of the GDS (via open, mirrored cell, Metal2 bridge, swapped SRAM labels, VDD-VSS short, rail cut off from the grid) must each be reported where they were planted | `.github/workflows/lvs.yaml`, called by `gds.yaml` after the gds job; runnable by hand against an earlier run; on failure it draws the findings on the die (`lvs_where.png`); a manual run with `drill` plants the six faults and draws them |
@@ -538,10 +539,10 @@ Negative tests exercise each protocol's own error paths against the RTL
 absent device and an out-of-spec presence pulse in `test_fw_onewire`),
 and at gate level (`GATES=yes`, the
 `v0.3-signoff` netlist) against `test/gate_level_netlist.v`:
-`test_fw_usb` 10/10 (the original 4 plus the robustness-round and
+`test_fw_usb` 10/10 (11 tests since 2026-11-12; `test_fw_usb_ep1_nak` has no gate-level run) (the original 4 plus the robustness-round and
 post-round acceptance tests, `docs/USB_BRINGUP.md`; needs `NO_DUMP=yes`
 too, test/Makefile's own note), `test_fw_eth` 8/8 (the two clock-recovery tests skip their 1518-byte frames here by design; their 72-byte -600/+500 ppm cases, the 60-byte reject and the reference frame run; 8/8 again on 2026-10-19 on the current clock-recovery receive firmware), `test_fw_jtag_swd`
-13/13, `test_fw_ps2` 3/3, `test_fw_onewire` 3 of 10
+13/13 (15 tests since 2026-11-12; the 14th and 15th have no gate-level run), `test_fw_ps2` 3/3, `test_fw_onewire` 3 of 10
 (`test_fw_onewire_reset_presence`, `test_fw_onewire_search_two_devices`,
 `test_fw_onewire_convert_and_readsp` — `COCOTB_TESTCASE`, not a
 comma-separated `COCOTB_TEST_FILTER`, since cocotb 2.0.1 treats that as
@@ -566,7 +567,7 @@ gate level). The other firmware images (`usb_ls_device`,
 still 3 of 10 (not re-run).
 
 Every model also has a simulator-free self-test in `test/tempo_tb/tests`
-(3762 tests total at 721cb9d, 2026-11-11 (3321 up to 9697a2f, 2026-10-20); every push runs 2722 of them (4 of these skip by design: the parity-floor cases of the UART sweep, not re-counted on 2026-11-11), and the 1040 on-demand
+(3762 tests total at 721cb9d, 2026-11-11 (3321 up to 9697a2f, 2026-10-20; 3,984 on 2026-11-12, 2,944 per push, 47 of them the sigrok tests, which skip in CI); every push runs 2722 of them (4 of these skip by design: the parity-floor cases of the UART sweep, not re-counted on 2026-11-11), and the 1040 on-demand
 sweep cases, 287 of them SPI, 116 I2C, 102 UART, 121 bridge, 67 LIN, 90 WS2812, 88 1-Wire, 84 10BASE-T, 52 SENT and 33 DMX512, marked slow run with `--runslow` or the manual `tempo-slow`
 workflow, `test/README.md`; 98 strict expected failures among them, all slow), independent of cocotb or Icarus: USB CRC5/CRC16
 catalogue and worked-example checks, NRZI and bit-stuffing round trips, a
@@ -582,7 +583,7 @@ glitch/sync_glitch/hs_fault/miss_dev_hs), each checked against a
 setup/hold checks; SW-DP WAIT/FAULT/parity/RESEND behaviour with
 DPIDR-first after line reset; and the existing UART/SPI/I2C and 10BASE-T
 (Manchester/NLP/FCS) model checks, the independent-clock edge-schedule, driver and frame-builder checks in `test_eth10_model.py`, the WS2812 receiver's pinning to the printed datasheet numbers and its 59 model mutants in `test_ws2812_model.py`, and the static firmware checks of `eth10_rx.s` thread 1 (slot budget, WAITE arm point, SPER slots, CRC-lag initialisation, and the three mutants those checks must catch) in `test_eth10_rx_static.py`.
-`test/tempo_tb/tests/test_usb_robustness_iss.py` (370 tests, pure ISS, no
+`test/tempo_tb/tests/test_usb_robustness_iss.py` (370 tests, 385 since 2026-11-12, pure ISS, no
 simulator) is the wider robustness-round acceptance sweep the RTL/GL
 `test_fw_usb` cases above are representative samples of — see
 `docs/USB_BRINGUP.md` for the measured margins it and the RTL tests found.
@@ -913,6 +914,12 @@ modelled; SK6812 RGBW (32-bit) is not supported; the datasheets are third-party
 copies, none checked against a Worldsemi master file, and they disagree in
 places (the model's docstring carries the disputes).
 
+### SENT and DMX512 (2026-11-10), SENT receiver (2026-11-12)
+
+`sent_tx.s` and `dmx512_tx.s` (2026-11-10) are checked against `sent.py` and `dmx512.py`, peer models written by an agent that did not see the firmware, from vendor application notes and secondary sources; the standards (SAE J2716, ANSI E1.11) were not read, and the disagreements between the sources are model decisions. SENT: `test_sent_model.py` (31 tests, 20 planted model faults), `test_sent_iss.py` (143 per push and 52 on demand; 48 planted firmware faults, each killed by its designated scenario), `test_fw_sent` (7 RTL tests). DMX512: `test_dmx512_model.py` (33, 22 planted model faults), `test_dmx512_iss.py` (148 per push, 33 on demand, 51 planted firmware faults), `test_fw_dmx512` (6). Both RTL modules run in the `rtl (sent-dmx512)` job of `tempo-ci`. Neither was run at gate level. The read points of the configuration and of each slot are measured on the ISS only.
+
+The SENT receiver `sent_rx.s` (2026-11-12) runs on one thread and learns the tick from each calibration pulse, so it tests a different property: that the edge watcher's stamps recover time from the wire alone. The model `sent.py` gained stream helpers that generate a message as edge times; `test_sent_stream.py` (9 tests) checks those helpers. `test_sent_rx_iss.py` (117 tests per push) runs scenarios from the model and plants 47 firmware faults, each killed by a scenario's problem list; a loop test runs `sent_tx.s` on thread 0 into `sent_rx.s` on thread 1, on the ISS only. `test_fw_sent_rx` has 4 RTL tests (Icarus and Verilator). The measured handling cost is at most 102 cycles per edge against a shortest interval of 1,440 cycles at the fastest accepted tick. The receiver takes its protocol rules from the model (its header says so), so these tests show agreement with the model, not with the standard. Not implemented: the 1/64 check between calibration pulses, low-time checks, deglitching, the slow serial channel. No gate-level run.
+
 ## 4b. Mutation testing
 
 `test/mutation/campaign.py` plants one representative fault at a time in the
@@ -1011,6 +1018,10 @@ replacements in the firmware (21 in `spi_slave.s`, 10 in `spi_regdev.s`, 3 in
 while the unmutated text passes. All 34 are killed. Some are visible in one
 configuration only: `cpha_ignored` passes the plain target checks and fails
 only with the `mosi_delay=1` peer.
+
+Machine-generated faults (2026-11-12). The catalogue above was chosen by the authors of the tests. `test/mutation/generate.py` draws 96 faults mechanically from the Verilog text (seed 20261112, nine operator classes, 12 faults each in `tempo_host`, `tempo_sys`, `tempo_ser` and `tempo_mem`, 6 each in the other eight modules); the list was committed in `9cbba17` before any fault was run. They are run against the 8 unit suites, the 6 system tests and the fast formal jobs, not the firmware suites. 69 of 96 are killed (71.9 %); 27 survive, 11 of those are proven equivalent by Yosys, and 16 are real gaps in the tests. Of the 85 faults not proven equivalent, 69 are killed (81.2 %). This is lower than the hand-written 45 of 45, which was reached after an initial run of 88 % and after tests were added for the gaps. Half of the 16 gaps are reset values or an end-of-range bit, and `tempo_host` has 7 survivors of 12. No test was added for them yet. Details and the survivor table: `docs/MUTATION.md`.
+
+Kill rule for the planted faults in firmware and models (2026-11-12). A fault counts as killed only by a failed check (an `AssertionError`, or a rig's `TimeoutError`), not by any exception. Six faults had been counted as killed by a crash; each got a real check. `HANG` in `i2c_iss_rig.py` still maps several crash types to a hang verdict.
 
 ## 5. Coverage
 
