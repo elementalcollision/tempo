@@ -318,3 +318,25 @@ async def test_l_unit1_wins_on_overlap(dut):
     assert (val >> pin) & 1 == 0, "with unit 1 stopped, unit 0's level should show"
 
     await sstop(dut, 0)
+
+
+@cocotb.test()
+async def test_i_diff_output_top_pin_pair(dut):
+    """ISA.md SCFG bit 24 (diff): pin out_pin+1 is driven with the complement
+    of out_pin whenever that pin exists; ARCH.md sec 7 ignores indexes >= 16.
+    So out_pin=14 drives pin 15 (the highest pin), out_pin=0 drives pin 1, and
+    out_pin=15 drives none (covered by the out-of-range test). ovr_mask must
+    claim both pins and ovr_val[out_pin+1] must be ~ovr_val[out_pin].
+    Provenance: generated fault g034 (pin 15 left undriven by diff)."""
+    await setup(dut)
+    for out_pin in (0, 13, 14):
+        cfg = make_cfg(out_pin=out_pin, tx_en=1, diff=1, idle=1, linecode=LC_NRZ)
+        await scfg(dut, 0, cfg)
+        await sper(dut, 0, make_period(4, 0))
+        mask = await read_word(dut, "ovr_mask")
+        assert mask == (1 << out_pin) | (1 << (out_pin + 1)), \
+            f"out_pin={out_pin}: ovr_mask={mask:#06x}"
+        val = int(dut.ovr_val.value)
+        assert (val >> (out_pin + 1)) & 1 == 1 - ((val >> out_pin) & 1), \
+            f"out_pin={out_pin}: diff pin not the complement, ovr_val={val:#06x}"
+        await sstop(dut, 0)
