@@ -851,6 +851,14 @@ def B16_eeprom(w):
     except (TimeoutError,) + HANG:
         return [f"B16: hang, replies {rig.tx_bytes().hex()}"]
     out = []
+    # the oracle needs one START per command that reaches the bus and one STOP per group of joined commands: a bridge
+    # that produced fewer has already failed, and is reported here and not by an index error inside eeprom_expect
+    valid = [c for c in B16_CMDS if (c[0] & 0xDF == 0x57 and c[2] <= MAXN) or (c[0] & 0xDF == 0x52 and 1 <= c[2] <= MAXN)]
+    groups = sum(1 for c in valid if not c[0] & 0x20)
+    n_st, n_win = len(i2c_starts(rig.bus.trace)), len(i2c_windows(rig.bus.trace))
+    if n_st < len(valid) or n_win < groups:
+        return [f"B16: the bus shows {n_st} START and {n_win} START-to-STOP windows for {len(valid)} commands in {groups} groups; "
+                f"replies {rig.tx_bytes().hex()}"]
     exp, ora = eeprom_expect(B16_CMDS, rig.bus.trace, TWR)
     got = rig.tx_bytes()
     if got != exp:
@@ -943,8 +951,11 @@ def lat_run(w, kind, *, bit=BAUD, phase=0):
         await idle(rig.bus, 700)
     s.run(main(), maxc=1_000_000)
     sw = rig.host.windows[-1][0]
-    edge = next(c for c, lv in rig.bus.rx_events if lv == 0 and c >= sw)
-    return dict(edge=edge, end=end[0], start=i2c_starts(rig.bus.trace)[0], echo=next(c for c, lv in rig.bus.tx_events if lv == 0))
+    edge = next(c for c, lv in rig.bus.rx_events if lv == 0 and c >= sw)        # the host's own edge: always there
+    starts = i2c_starts(rig.bus.trace)
+    # None = the bridge never produced that event (no I2C START, no reply byte): B15 reports it as a problem
+    return dict(edge=edge, end=end[0], start=starts[0] if starts else None,
+                echo=next((c for c, lv in rig.bus.tx_events if lv == 0), None))
 
 
 def B15_latency(w):
@@ -960,13 +971,20 @@ def B15_latency(w):
         for bit in LAT_BITS:
             for ph in (0, 1):
                 r = lat_run(w, kind, bit=bit, phase=ph)
+                if r["start"] is None:
+                    out.append(f"B15 {kind} at {bit:.0f} clocks per bit, phase {ph}: no I2C START at all")
+                    continue
                 d = r["start"] - r["edge"]
                 if d not in START_FROM_EDGE[kind]:
                     out.append(f"B15 {kind} at {bit:.0f} clocks per bit, phase {ph}: START {d} clocks after the last start edge (want {START_FROM_EDGE[kind]})")
                 a = r["start"] - r["end"]
                 if a not in START_AFTER_STOP[kind, bit] or (bit == BAUD and a > START_LATENCY):
                     out.append(f"B15 {kind} at {bit:.0f} clocks per bit: START {a} clocks after the last stop bit (want {START_AFTER_STOP[kind, bit]}, <= {START_LATENCY} at 115200)")
-        echo = [(lambda r: r["echo"] - r["end"])(lat_run(w, kind, phase=ph)) for ph in ECHO_PHASES[kind]]
+        runs = [lat_run(w, kind, phase=ph) for ph in ECHO_PHASES[kind]]
+        if any(r["echo"] is None for r in runs):
+            out.append(f"B15 {kind}: no reply byte (echo) at {sum(r['echo'] is None for r in runs)} of {len(runs)} phases")
+            continue
+        echo = [r["echo"] - r["end"] for r in runs]
         if (min(echo), max(echo)) != ECHO_RANGE[kind]:
             out.append(f"B15 {kind}: echo {min(echo)} .. {max(echo)} clocks after the stop bit (want {ECHO_RANGE[kind][0]} .. {ECHO_RANGE[kind][1]}): {echo}")
     return out

@@ -344,7 +344,20 @@ Work on the open review items of 2026-11-11, on branch `review/integ` (not on `m
 
 **Runs.**
 
-RUNS: (coordinator fills in)
+Local runs of 2026-11-12 on the integration branch (laptop, Icarus unless stated; no GitHub run yet at the time of writing):
+
+| What | Result |
+|---|---|
+| `python -m pytest tools/tempo/tests -q` | 1392 passed |
+| every example assembled | 28 |
+| `make unit` | 190 of 190 (core 23, crc 12, fifo 8, host 33, ser 35, sys 19, tio 58, top 2) |
+| RTL modules | `test_system` 6/6, `test_firmware` 11/11, `test_fw_usb` 11/11, `test_fw_jtag_swd` 15/15, `test_fw_sent` 7/7, `test_fw_sent_rx` 4/4 (also 4/4 under Verilator), `test_fw_i2c` 5/5, `test_fw_ps2` 3/3, `test_fw_eth` 8/8. The other firmware modules were not re-run locally |
+| `formal/run_fast.sh` | all jobs passed; 10 of 10 planted ISA bugs caught |
+| peer-model and ISS files touched today, without `--runslow` | all pass: ps2_iss 33, ps2_model 16, eth10_rx_static 31, dmx512_model 33, ws2812_model 15 (2 skipped), sent_model 31, bridge_iss 89, uart_baud_iss 184, lin_iss 170, ws2812_iss 247, sent_iss 143, i2c_master_iss 141, spi_target_iss 227, dmx512_iss 148, usb_robustness_iss 385, usb_model 79, sent_rx_iss 117, sent_stream 9 |
+| slow planted-fault matrices (`--runslow`) | `test_i2c_target_iss.py` whole file 117 passed; `test_bridge_iss.py -k kill_matrix` 52 of 52; `test_i2c_master_iss.py -k kill_matrix` 22 passed; `test_ws2812_iss.py -k s13` 11 passed |
+| `test_sigrok_decoders.py`, `scripts/sigrok_check.py` | 47 passed; 41 of 41 checks |
+
+The slow matrices found more of R-27 after the first fix: with a crash no longer counted as a kill, 5 planted faults of the I2C target matrix and 6 of the bridge matrix ended in `IndexError` or `StopIteration` inside a check (a bus that stopped early gave a shorter result list than the check indexed). Each check now reports the short result as its own failure; all 11 faults are still killed, now by a check. Not re-run with `--runslow` after the R-27 change: the slow tests of `test_uart_baud_iss.py`, `test_lin_iss.py`, `test_ws2812_iss.py` (other than `s13`), `test_spi_target_iss.py`, `test_sent_iss.py`, `test_dmx512_iss.py`, and the non-matrix slow tests of the bridge and the I2C controller; `tempo-slow` runs them.
 
 **By review item.**
 
