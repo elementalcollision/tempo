@@ -11,7 +11,9 @@ from cocotb.triggers import ReadOnly
 
 from tio_util import (
     OP_OUTP,
+    OP_CLRP,
     OP_OUTT,
+    OP_SETP,
     issue,
     predict_done_time,
     reached,
@@ -286,3 +288,49 @@ async def test_outtb_broadcast_exactness(dut):
             assert (po & mask) == mask, f"clr: changed early at t={tm}"
         else:
             assert (po & mask) == 0, f"clr: rs=0 must broadcast-clear every masked pin by t={tm}"
+
+
+async def _full_fifo_case(dut, op, f):
+    """ISA.md 4.5: SETPT and CLRPT (f=1) append an entry to the timed-output
+    FIFO, so with the FIFO full they block like OUTT; SETP and CLRP (f=0) are
+    immediate, never touch the FIFO and complete in one attempt even when it
+    is full (2-deep FIFO filled with two OUTT)."""
+    name = "SETP" if op == OP_SETP else "CLRP"
+    sim = await setup(dut)
+    await ReadOnly()
+    now = int(dut.time_q.value)
+    tid = 0
+    _, _, aA, _ = await issue(sim, OP_OUTT, tid, a=0x0001, b=u32(now + 60), imm=0x0001)
+    _, _, aB, _ = await issue(sim, OP_OUTT, tid, a=0x0002, b=u32(now + 70), imm=0x0002)
+    assert aA == 1 and aB == 1
+    assert (int(dut.toq_level.value) >> (tid * 2)) & 0x3 == 2, "FIFO must be full"
+    if f:
+        _, _, att, _ = await issue(sim, op, tid, a=u32(now + 90), imm=0x0004, f=1)
+        assert att > 1, f"{name}T into a full timed-output FIFO must block"
+    else:
+        _, _, att, _ = await issue(sim, op, tid, imm=0x0004, f=0)
+        assert att == 1, f"{name} (immediate) must not wait for the FIFO, took {att} attempts"
+
+
+@cocotb.test()
+async def test_setpt_blocks_when_fifo_full(dut):
+    """Provenance: generated fault g063 family (SETP/CLRP wait condition)."""
+    await _full_fifo_case(dut, OP_SETP, 1)
+
+
+@cocotb.test()
+async def test_clrpt_blocks_when_fifo_full(dut):
+    """Provenance: generated fault g063 (CLRP's wait condition on f inverted)."""
+    await _full_fifo_case(dut, OP_CLRP, 1)
+
+
+@cocotb.test()
+async def test_setp_immediate_does_not_wait_when_fifo_full(dut):
+    """Provenance: generated fault g063 family (SETP/CLRP wait condition)."""
+    await _full_fifo_case(dut, OP_SETP, 0)
+
+
+@cocotb.test()
+async def test_clrp_immediate_does_not_wait_when_fifo_full(dut):
+    """Provenance: generated fault g063 (CLRP's wait condition on f inverted)."""
+    await _full_fifo_case(dut, OP_CLRP, 0)
