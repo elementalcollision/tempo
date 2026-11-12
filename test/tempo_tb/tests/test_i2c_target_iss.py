@@ -88,6 +88,13 @@ SCEN = [
 ]
 
 
+def _op(results, i):
+    """Result of operation `i`, or {} when the bus did not get that far (or the run gave no result at all).  A missing
+    operation then compares unequal to whatever the check expects, so a fault that stops the bus early is rejected by
+    the check itself and not by an IndexError (review R-27: a crash is not a kill)."""
+    return results[i] if results is not None and 0 <= i < len(results) else {}
+
+
 def T1_scenarios(words, khz=400):
     out = []
     pre = {0xFD: 1, 0xFE: 2, 0xFF: 3, 0: 4, 1: 5, 2: 6, 0x10: 1, 0x11: 2, 0x12: 3}
@@ -140,7 +147,7 @@ def T4_midbyte_stop(words):
             out.append(f"T4 STOP after {k} data bits: hang")
             continue
         a1, a2, r = res
-        if not (a1 and a2 and rig.m.mem[0x420] == 0xFF and r[0]["data"] == [0xFF, 0xFF] and not mm.errors
+        if not (a1 and a2 and rig.m.mem[0x420] == 0xFF and _op(r, 0).get("data") == [0xFF, 0xFF] and not mm.errors
                 and list(rig.tokens) == [0x20, 0x222]):
             out.append(f"T4 STOP after {k} data bits: {a1, a2, r, [hex(t) for t in rig.tokens]}")
     for k in (1, 4, 7):
@@ -184,7 +191,9 @@ def T6_foreign(words):
         rig, mm, r = run_target(words, FOREIGN_OPS, khz=400, others=[(0x30, bytearray(16))], maxc=900_000)
     except HANG:
         return ["T6 foreign: hang"]
-    if not (r[3]["data"] == [0xC3, 0x3C] and r[6]["data"] == [0x5A] and len(rig.tokens) == 1 and not mm.errors
+    if len(r) != len(FOREIGN_OPS):                      # the bus did not complete every operation: a detected fault
+        return [f"T6 foreign traffic @400: {len(r)} of {len(FOREIGN_OPS)} operations completed: {r}"]
+    if not (_op(r, 3).get("data") == [0xC3, 0x3C] and _op(r, 6).get("data") == [0x5A] and len(rig.tokens) == 1 and not mm.errors
             and not rig.m.threads[0].late):
         return [f"T6 foreign traffic @400: {r} tokens {[hex(t) for t in rig.tokens]} {mm.errors[:1]}"]
     return []
@@ -204,7 +213,9 @@ def T6b_foreign_state(words):
         out.append("T6b array differs from the oracle")
     if list(rig.tokens) != ora.tokens:
         out.append(f"T6b tokens {[hex(t) for t in rig.tokens]} != {[hex(t) for t in ora.tokens]}")
-    if r[6].get("data") != [0x5A]:
+    if len(r) != len(FOREIGN_OPS):                      # fewer results than operations is itself the failed check
+        out.append(f"T6b {len(r)} of {len(FOREIGN_OPS)} operations completed: {r}")
+    elif r[6].get("data") != [0x5A]:
         out.append(f"T6b read {r[6]}")
     return out
 
@@ -228,7 +239,8 @@ def T7_busy(words, time0=0, idle_first=0, label="T7"):
     if res is None:
         return [f"{label} hang"]
     r1, r2, r3 = res
-    if not (r1[0]["acks"] == [True, True] and r2[0]["addr_ack"] is False and len(r3) > 1 and r3[1]["data"] == [0xAB] and not mm.errors):
+    if not (_op(r1, 0).get("acks") == [True, True] and _op(r2, 0).get("addr_ack") is False
+            and _op(r3, 1).get("data") == [0xAB] and not mm.errors):
         return [f"{label} ACK polling: {r1} {r2} {r3}"]
     return []
 
@@ -258,7 +270,7 @@ def J7_busy_minima(words):
     out = []
     if r1[0]["acks"] != [True, True, True]:
         out.append(f"J7 write {r1}")
-    if r2[1]["addr_ack"] is not False or r3[0]["addr_ack"] is not False:
+    if _op(r2, 1).get("addr_ack") is not False or _op(r3, 0).get("addr_ack") is not False:
         out.append(f"J7 busy not NACKed: {r2} {r3}")
     if r4[2].get("data") != [0xAB, 0xCD]:
         out.append(f"J7 after tWR: {r4}")
@@ -272,7 +284,7 @@ def T8_boot(words):
     async def body(mm, rig):
         return await mm.transfer([("w", 0x30, [1, 2]), ("w", A, [0x60, 0x99]), ("w", A, [0x60]), ("r", A, 1)])
     rig, mm, r = custom(words, body, boot=0, idle=2, others=[(0x30, None)])
-    if r is None or r[3].get("data") != [0x99]:
+    if _op(r, 3).get("data") != [0x99]:
         return [f"T8 boot into a running bus: {r}"]
     return []
 
@@ -304,8 +316,8 @@ def T8b_boot_nacking_bus(words):
             res = rig.run(main(), maxc=500_000)
         except HANG:
             return ["T8b hang"]
-        if res[0]["acks"] != [False] * 6 or sl.received != [0xA5] * 6 or rig.tokens:
-            out.append(f"T8b started at {delay}: received {[hex(b) for b in sl.received]} acks {res[0]['acks']} "
+        if _op(res, 0).get("acks") != [False] * 6 or sl.received != [0xA5] * 6 or rig.tokens:
+            out.append(f"T8b started at {delay}: received {[hex(b) for b in sl.received]} acks {_op(res, 0).get('acks')} "
                        f"tokens {rig.tokens}")
     return out
 
@@ -377,7 +389,7 @@ def T10_thread1(words):
     except HANG:
         return ["T10 hang"]
     gaps = {b - a for a, b in zip(edges, edges[1:])}
-    if res[2].get("data") != [0xA1, 0xA2]:
+    if _op(res, 2).get("data") != [0xA1, 0xA2]:
         out.append(f"T10 target result {res}")
     if gaps != {100} or len(edges) < 10:
         out.append(f"T10 thread-1 wave gaps {sorted(gaps)} ({len(edges)} edges)")
