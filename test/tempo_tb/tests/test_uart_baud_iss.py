@@ -623,7 +623,7 @@ def problems_of(fn, *a, **kw):
     """Run a scenario; its first failure (or a crash of a broken mutant) as a one-item list, [] when it holds."""
     try:
         fn(*a, **kw)
-    except Exception as e:      # noqa: BLE001 -- a broken mutant may break the scenario itself
+    except (AssertionError, TimeoutError) as e:     # a failed assertion, or the rig's own no-completion error; anything else propagates
         return [f"{type(e).__name__}: {str(e).splitlines()[0][:160] if str(e) else ''}"]
     return []
 

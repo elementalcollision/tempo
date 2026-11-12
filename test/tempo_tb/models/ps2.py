@@ -99,6 +99,10 @@ class Ps2HostModel:
         for _ in range(int(n)):
             await self.bus.wait_cycle()
 
+    def _drive(self, bit: int) -> None:
+        """Open drain: 0 pulls DATA low, 1 releases it."""
+        self.bus.set_input(self.data, 0 if bit == 0 else None)
+
     async def _wait_until(self, predicate, timeout_cycles: int, what: str) -> int:
         for _ in range(int(timeout_cycles)):
             await self.bus.wait_cycle()
@@ -211,10 +215,25 @@ class Ps2HostModel:
 
     async def send(self, byte: int, *, bad_parity: bool = False, framing_error: bool = False,
                     inhibit_us: float = 100, abort_after: int | None = None,
-                    sample_at_us: float | None = None) -> bool | None:
+                    sample_at_us: float | None = None,
+                    data_window: tuple[float, float] | None = None) -> bool | None:
         """Host -> device frame (Figure 9 / "System Sending Data"). Returns
         True/False for ACK (the line-control bit), or None if the host
-        aborted its own transmission (`abort_after`)."""
+        aborted its own transmission (`abort_after`).
+
+        `data_window=(lo_us, hi_us)` (normally `SAMPLE_WINDOW`) is the strict
+        host: after each device CLK rise it drives the *complement* of the
+        bit, switches to the bit at `lo_us` after the rise, holds it through
+        `hi_us` (inclusive, to the cycle) and switches back to the
+        complement one cycle later. The standard promises the bit only
+        inside the 5-25 us window the device samples in (Figure 9), so a
+        device that samples before `lo_us` or after `hi_us` reads the wrong
+        value on bits 0 to 8. The stop bit is held through the end of the
+        window and then released, as in the default mode, so a late sample
+        of the stop bit alone is not detected.
+        Without it (the default) DATA is set `sample_at_us` (default 5) after
+        the fall and held until the next fall, so any sample point in the
+        high phase reads the right bit."""
         self._host_active = True
         self.bus.set_input(self.clk, 0)               # inhibit: request to send
         await self._cycles(inhibit_us * self.us)
@@ -229,6 +248,7 @@ class Ps2HostModel:
         bits = [(byte >> i) & 1 for i in range(8)] + [parity, 0 if framing_error else 1]
 
         last_rise = None
+        held = 0                        # cycles after the last rise for which the stop bit was already held
         for k in range(10):
             f = await self._wait_until(lambda: self._c() == 0, LEAD_MAX_MS * 1000 * self.us,
                                         f"device CLK fall {k + 1}")
@@ -246,7 +266,17 @@ class Ps2HostModel:
                 self._host_active = False
                 self.log.append(("host_abort", self.bus.cycle, k))
                 return None
-            if sample_at_us == "late":                  # data settles just under the 1 us ceiling
+            if data_window is not None:
+                lo_us, hi_us = data_window
+                r = await self._wait_until(lambda: self._c() == 1, 100 * self.us, f"device CLK rise {k + 1}")
+                self._drive(1 - bits[k])
+                await self._cycles(lo_us * self.us)
+                self._drive(bits[k])
+                await self._cycles(int(hi_us * self.us) - int(lo_us * self.us) + 1)   # the bit is on the line through r + hi_us * us
+                held = int(hi_us * self.us) + 1
+                if k < 9:
+                    self._drive(1 - bits[k])
+            elif sample_at_us == "late":                  # data settles just under the 1 us ceiling
                 r = await self._wait_until(lambda: self._c() == 1, 100 * self.us, f"device CLK rise {k + 1}")
                 await self._cycles(0.9 * self.us)
                 self.bus.set_input(self.data, 0 if bits[k] == 0 else None)
@@ -262,7 +292,7 @@ class Ps2HostModel:
         # releasing DATA for the device's line-control bit -- releasing
         # right at the rise would let a framing_error=True stop bit (0,
         # actively driven) read back as 1 by the time the device samples it.
-        await self._cycles((SAMPLE_WINDOW[1] + 1) * self.us)
+        await self._cycles(max(0, (SAMPLE_WINDOW[1] + 1) * self.us - held))
         self.bus.set_input(self.data, None)
 
         # A well-formed frame's line-control bit is on the very next clock.

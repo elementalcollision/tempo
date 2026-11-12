@@ -441,6 +441,330 @@ def write_report(results: list[Result], suites: tuple[str, ...], cosim_seeds: in
     out_md.write_text("\n".join(lines) + "\n")
 
 
+# ---------------------------------------------------------------------------
+# Generated faults (test/mutation/generate.py): a second catalogue, drawn mechanically from the
+# source text with a fixed seed. The hand-written CATALOGUE and its results.json are not touched;
+# these faults are applied by exact character span and the results go to results_generated.json.
+#   python3 test/mutation/campaign.py --generated --jobs 9
+# Suites per fault: the module's own unit suite ("unit_own"), every other unit suite ("unit_other"),
+# the six system tests ("system"), and the fast formal jobs ("formal", the sby and yosys steps of
+# formal/run_fast.sh that read the mutated file; formal/*/mutants.py check the proofs against their
+# own planted faults, not the RTL, and are not run). Before any fault runs, the unmutated copy runs
+# every suite; the campaign stops unless all pass with the expected test counts. A kill needs a
+# cocotb summary with FAIL > 0 or an sby task that ended FAIL (or a yosys proof step that errored
+# with a proof message); a missing tool, a wrong path, a build error or a timeout is "error",
+# never a kill.
+# ---------------------------------------------------------------------------
+GEN_JSON = ROOT / "test" / "mutation" / "generated.json"
+GEN_RESULTS = ROOT / "test" / "mutation" / "results_generated.json"
+UNIT_DIRS = ("core", "crc", "fifo", "host", "ser", "sys", "tio", "top")
+GEN_TIMEOUT = 1500
+# (label, cwd under the workspace, command, source files whose change the step can see)
+FORMAL_STEPS = [
+    ("arb.sby", "formal/arb", ["sby", "-f", "arb.sby"], ["tempo_arb.v"]),
+    ("fifo.sby prove cover prove32 cover32", "formal/fifo", ["sby", "-f", "fifo.sby", "prove", "cover", "prove32", "cover32"],
+     ["tempo_fifo.v"]),
+    ("fifo/expose_equiv.ys", ".", ["yosys", "-q", "formal/fifo/expose_equiv.ys"], ["tempo_fifo.v"]),
+    ("outt_exact.sby prove cover", "formal/tio", ["sby", "-f", "outt_exact.sby", "prove", "cover"], ["tempo_tio.v"]),
+    ("tio/expose_equiv.ys", ".", ["yosys", "-q", "formal/tio/expose_equiv.ys"], ["tempo_tio.v"]),
+    ("watcher.sby prove cover model_prove model_cover", "formal/tio",
+     ["sby", "-f", "watcher.sby", "prove", "cover", "model_prove", "model_cover"], ["tempo_tio.v"]),
+    ("tio/watcher_expose_equiv.ys", ".", ["yosys", "-q", "formal/tio/watcher_expose_equiv.ys"], ["tempo_tio.v"]),
+    ("isa.sby bmc cover cost_prove cost_prove_cover iso_prove iso_cover", "formal/isa",
+     ["sby", "-f", "isa.sby", "bmc", "cover", "cost_prove", "cost_prove_cover", "iso_prove", "iso_cover"],
+     ["tempo_core.v", "tempo_alu.v"]),
+    ("isa/equiv.ys", ".", ["yosys", "-q", "formal/isa/equiv.ys"], ["tempo_core.v", "tempo_alu.v"]),
+    ("isa/expose_equiv.ys", ".", ["yosys", "-q", "formal/isa/expose_equiv.ys"], ["tempo_core.v", "tempo_alu.v"]),
+]
+FAILED_TEST = re.compile(r"\*\*\s+(\S+)\s+FAIL\b")
+
+
+def gen_cocotb(cmd: list[str], ws: pathlib.Path, env: dict, expect: int | None) -> dict:
+    t0 = time.time()
+    rc, out = run(cmd, ws, env, timeout=GEN_TIMEOUT)
+    m = COCOTB_SUMMARY.search(out)
+    r: dict = {"seconds": round(time.time() - t0)}
+    if out.endswith("TIMEOUT"):
+        r.update(verdict="error", detail="timeout")
+    elif not m:
+        r.update(verdict="error", detail=f"no cocotb summary (rc {rc}): " + " | ".join(out.strip().splitlines()[-2:])[:200])
+    else:
+        tests, passed, failed = map(int, m.groups())
+        r["tests"] = tests
+        if expect is not None and tests != expect:
+            r.update(verdict="error", detail=f"{tests} tests ran, baseline {expect}")
+        elif failed:
+            r.update(verdict="killed", detail=f"{failed}/{tests} failed", failed_tests=sorted(set(FAILED_TEST.findall(out))))
+        else:
+            r.update(verdict="survived", detail=f"{tests}/{tests} pass")
+    return r
+
+
+def gen_formal(ws: pathlib.Path, env: dict, file: str | None) -> dict:
+    """Run the formal steps that read `file` (all steps when file is None, for the baseline)."""
+    steps = [st for st in FORMAL_STEPS if file is None or file in st[3]]
+    t0 = time.time()
+    if not steps:
+        return {"verdict": "n/a", "detail": "no fast formal job reads this file", "seconds": 0}
+    killed, errors, passed = [], [], []
+    for label, cwd, cmd, _files in steps:
+        rc, out = run(cmd, ws / cwd, env, timeout=GEN_TIMEOUT)
+        if cmd[0] == "sby":
+            done = re.findall(r"DONE \((\w+), rc=(\d+)\)", out)
+            fails = re.findall(r"summary: .*|Assert failed in [\w./]+: [\w./:]+", out)
+            if any(d[0] == "FAIL" for d in done):
+                where = re.search(r"Assert failed in \w+: ([\w./]+:\d+)", out)
+                tasks = sorted(set(re.findall(r"\[(\w+)\] DONE \(FAIL", out)))
+                killed.append(f"{label}: FAIL" + (f" task {','.join(tasks)}" if tasks else "") + (f" at {where.group(1)}" if where else ""))
+            elif out.endswith("TIMEOUT") or rc != 0 or not done or any(d[0] != "PASS" for d in done):
+                errors.append(f"{label}: rc {rc}, DONE {done}")
+            else:
+                passed.append(label)
+        else:                                            # yosys -q script that asserts
+            if rc == 0 and not out.endswith("TIMEOUT"):
+                passed.append(label)
+            elif re.search(r"ERROR|assert|unproven|Equivalence", out) and not re.search(r"command not found|No such file|can't open", out):
+                killed.append(f"{label}: yosys rc {rc}: " + next((l for l in out.splitlines() if "ERROR" in l or "unproven" in l), "")[:160])
+            else:
+                errors.append(f"{label}: rc {rc}")
+    if killed:
+        return {"verdict": "killed", "detail": "; ".join(killed), "steps_run": len(steps), "seconds": round(time.time() - t0)}
+    if errors:
+        return {"verdict": "error", "detail": "; ".join(errors), "steps_run": len(steps), "seconds": round(time.time() - t0)}
+    return {"verdict": "survived", "detail": f"{len(steps)} steps pass", "steps_run": len(steps), "seconds": round(time.time() - t0)}
+
+
+def gen_suites(ws: pathlib.Path, env: dict, unit_own: str | None, file: str | None, expect: dict | None) -> dict:
+    res: dict = {}
+    own = unit_own
+    for d in UNIT_DIRS:
+        res[f"unit:{d}"] = gen_cocotb(["make", "-C", str(ws / "test" / "unit" / d)], ws, env, (expect or {}).get(f"unit:{d}"))
+    res["system"] = gen_cocotb(["make", "-C", str(ws / "test"), "COCOTB_TEST_MODULES=test_system"], ws, env, (expect or {}).get("system"))
+    res["formal"] = gen_formal(ws, env, file)
+    res["_own"] = own
+    return res
+
+
+def gen_workspace(prefix: str) -> tuple[pathlib.Path, pathlib.Path]:
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix=prefix))
+    ws = tmp / "ws"
+    subprocess.run(["rsync", "-a"] + EXCLUDE + [str(ROOT) + "/", str(ws) + "/"], check=True)
+    return tmp, ws
+
+
+def gen_baseline() -> dict:
+    """Every suite on the unmutated copy. Returns the expected test counts, or exits."""
+    tmp, ws = gen_workspace("genbase_")
+    try:
+        env = env_for(ws)
+        for tool in ("iverilog", "yosys", "sby", "python"):
+            rc, out = run(["which", tool], ws, env)
+            if rc != 0:
+                sys.exit(f"baseline: {tool} not found on PATH ({env['PATH'][:200]})")
+        res = gen_suites(ws, env, None, None, None)
+        bad = {k: v for k, v in res.items() if k != "_own" and v["verdict"] not in ("survived",)}
+        if bad:
+            sys.exit("baseline: the unmutated copy does not pass: " + json.dumps(bad, indent=1))
+        return {"counts": {k: v["tests"] for k, v in res.items() if k != "_own" and "tests" in v},
+                "seconds": {k: v["seconds"] for k, v in res.items() if k != "_own"}}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def gen_run_one(f: dict, expect: dict) -> dict:
+    t0 = time.time()
+    tmp, ws = gen_workspace(f"gen_{f['id']}_")
+    out = {"id": f["id"], "module": f["module"], "file": f["file"], "line": f["line"], "operator": f["operator"],
+           "old": f["old"], "new": f["new"], "line_old": f["line_old"], "line_new": f["line_new"], "unit": f["unit"]}
+    try:
+        target = ws / "src" / f["file"]
+        text = target.read_text()
+        if text[f["start"]:f["end"]] != f["old"]:
+            out["results"] = {"harness": {"verdict": "error", "detail": "the recorded span does not match the source"}}
+            out["class"] = "error"
+            return out
+        target.write_text(text[:f["start"]] + f["new"] + text[f["end"]:])
+        env = env_for(ws)
+        res = gen_suites(ws, env, f["unit"], f["file"], expect)
+        out["results"] = {k: v for k, v in res.items() if k != "_own"}
+        verdicts = [v["verdict"] for v in out["results"].values()]
+        killers = [k for k, v in out["results"].items() if v["verdict"] == "killed"]
+        out["killed_by"] = killers
+        out["killing_tests"] = {k: out["results"][k].get("failed_tests") or out["results"][k]["detail"] for k in killers}
+        out["class"] = "killed" if killers else ("error" if "error" in verdicts else "survived")
+    except Exception as e:                                # noqa: BLE001
+        out["results"] = {"harness": {"verdict": "error", "detail": f"{type(e).__name__}: {e}"}}
+        out["class"] = "error"
+    finally:
+        out["seconds"] = round(time.time() - t0)
+        shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
+def gen_equiv(res_path: pathlib.Path) -> None:
+    """Yosys equivalence of each survivor (module alone) against the original; recorded in the results."""
+    data = json.loads(res_path.read_text())
+    gen = {f["id"]: f for f in json.loads(GEN_JSON.read_text())["faults"]}
+    for r in data["faults"]:
+        if r["class"] != "survived":
+            continue
+        f = gen[r["id"]]
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"geneq_{f['id']}_"))
+        ws = tmp / "ws"
+        (ws / "src").mkdir(parents=True)
+        for p in (ROOT / "src").glob("*.v*"):
+            shutil.copy(p, ws / "src" / p.name)
+        t = ws / "src" / f["file"]
+        t.write_text(t.read_text()[:f["start"]] + f["new"] + t.read_text()[f["end"]:])
+        m = Mutant(f["id"], f["file"], f["operator"], f["old"], f["new"], None, None)
+        r["equivalent"] = equivalence(m, ws, env_for(ws))
+        shutil.rmtree(tmp, ignore_errors=True)
+        print(f"{f['id']} {f['module']} line {f['line']}: equivalent={r['equivalent']}", flush=True)
+    res_path.write_text(json.dumps(data, indent=1) + "\n")
+
+
+def gen_witness(res_path: pathlib.Path) -> None:
+    """For each survivor Yosys did not prove equivalent: look for an input sequence on the module alone that tells the
+    mutated module from the original (bounded miter, 25 cycles from the all-zero state, every input free, reset
+    included). tempo_mem is checked at AW=3 (an 8-word array; the mutations are address-width independent), and for it
+    the equivalence proof is retried at AW=3 as well. Recorded as r["module_witness"] and, for tempo_mem, r["equivalent"]."""
+    data = json.loads(res_path.read_text())
+    gen = {f["id"]: f for f in json.loads(GEN_JSON.read_text())["faults"]}
+    for r in data["faults"]:
+        if r["class"] != "survived" or r.get("equivalent") is True:
+            continue
+        f = gen[r["id"]]
+        mod = f["module"]
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"genwit_{f['id']}_"))
+        ws = tmp / "ws"
+        (ws / "src").mkdir(parents=True)
+        for p in (ROOT / "src").glob("*.v*"):
+            shutil.copy(p, ws / "src" / p.name)
+        t = ws / "src" / f["file"]
+        orig = t.read_text()
+        t.write_text(orig[:f["start"]] + f["new"] + orig[f["end"]:])
+        deps = {"tempo_ser_block": ["tempo_ser.v"], "tempo_crc_block": ["tempo_crc.v"], "tempo_sys": ["tempo_fifo.v"]}.get(mod, [])
+        gold_files = " ".join(str(ROOT / "src" / x) for x in deps + [f["file"]])
+        gate_files = " ".join(str(ws / "src" / x) for x in deps + [f["file"]])
+        chp = "-chparam AW 3" if mod == "tempo_mem" else ""
+        prelude = f"""
+read_verilog -I {ROOT / 'src'} {gold_files}
+hierarchy -top {mod} {chp}
+proc; flatten; memory; memory_map; opt_clean
+rename {mod} gold
+design -stash gold
+read_verilog -I {ws / 'src'} {gate_files}
+hierarchy -top {mod} {chp}
+proc; flatten; memory; memory_map; opt_clean
+rename {mod} gate
+design -stash gate
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+"""
+        env = env_for(ws)
+        if mod == "tempo_mem":
+            (ws / "eq.ys").write_text(prelude + "equiv_make gold gate equiv\nhierarchy -top equiv\nasync2sync\nequiv_simple -seq 4\nequiv_induct -seq 4\nequiv_status\n")
+            _rc, out = run(["yosys", "-s", str(ws / "eq.ys")], ws, env, timeout=900)
+            if "Equivalence successfully proven!" in out:
+                r["equivalent"] = True
+            elif re.search(r"Of those cells \d+ are proven and [1-9]\d* are unproven", out):
+                r["equivalent"] = False
+            r["equivalent_note"] = "tempo_mem at AW=3"
+        (ws / "wit.ys").write_text(prelude + "miter -equiv -flatten -make_assert gold gate miter\nhierarchy -top miter\nasync2sync\n"
+                                   "sat -verify -prove-asserts -seq 25 -set-init-zero -show-inputs -timeout 600 miter\n")
+        rc, out = run(["yosys", "-s", str(ws / "wit.ys")], ws, env, timeout=900)
+        if "SAT proof finished - model found" in out or "FAIL" in out and "-prove-asserts" in out and "Verify" in out:
+            r["module_witness"] = "found"
+        elif "SAT proof finished - no model found" in out:
+            r["module_witness"] = "none within 25 cycles"
+        else:
+            r["module_witness"] = "inconclusive"
+        print(f"{f['id']} {mod} line {f['line']}: equivalent={r.get('equivalent')} witness={r['module_witness']}", flush=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+        res_path.write_text(json.dumps(data, indent=1) + "\n")
+
+
+def gen_report(res_path: pathlib.Path) -> None:
+    """Print the markdown tables for docs/MUTATION.md from the generated list and its results."""
+    gen = json.loads(GEN_JSON.read_text())
+    res = json.loads(res_path.read_text())["faults"]
+    rows = {}
+    for r in res:
+        k = rows.setdefault(r["module"], dict(live=0, killed=0, unit=0, system=0, formal=0, only_unit=0, only_system=0,
+                                              only_formal=0, surv=0, eq=0, err=0))
+        k["live"] += 1
+        by = r.get("killed_by", [])
+        u, sy, fo = any(b.startswith("unit") for b in by), "system" in by, "formal" in by
+        k["unit"] += u
+        k["system"] += sy
+        k["formal"] += fo
+        k["only_unit"] += u and not sy and not fo
+        k["only_system"] += sy and not u and not fo
+        k["only_formal"] += fo and not u and not sy
+        k["killed"] += bool(by)
+        k["err"] += r["class"] == "error"
+        if r["class"] == "survived":
+            k["surv"] += 1
+            k["eq"] += r.get("equivalent") is True
+    disc = {m: sum(1 for d in gen["discarded"] if d["module"] == m) for m in gen["summary"]}
+    print("| module | drawn | discarded (no compile) | live | killed | by unit | by system | by formal | survivors | proven equivalent | unproven survivors |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|")
+    tot = dict.fromkeys(["live", "killed", "unit", "system", "formal", "surv", "eq", "err"], 0)
+    for m in gen["summary"]:
+        k = rows.get(m)
+        if not k:
+            continue
+        print(f"| {m} | {k['live'] + disc[m]} | {disc[m]} | {k['live']} | {k['killed']} | {k['unit']} | {k['system']} | {k['formal']} | "
+              f"{k['surv']} | {k['eq']} | {k['surv'] - k['eq']} |")
+        for t in tot:
+            tot[t] += k[t]
+    d = sum(disc.values())
+    print(f"| **all** | {tot['live'] + d} | {d} | {tot['live']} | {tot['killed']} | {tot['unit']} | {tot['system']} | {tot['formal']} | "
+          f"{tot['surv']} | {tot['eq']} | {tot['surv'] - tot['eq']} |")
+    print(f"\nharness errors: {tot['err']}")
+    only = {c: sum(r_[f'only_{c}'] for r_ in rows.values()) for c in ("unit", "system", "formal")}
+    print("killed by exactly one family:", only)
+
+
+def gen_main(a) -> int:
+    gen = json.loads(GEN_JSON.read_text())
+    out = pathlib.Path(a.gen_out)
+    if a.gen_equiv:
+        gen_equiv(out)
+        return 0
+    if a.gen_witness:
+        gen_witness(out)
+        return 0
+    if a.gen_report:
+        gen_report(out)
+        return 0
+    faults = [f for f in gen["faults"] if not a.only or a.only in f["id"] or a.only in f["module"]]
+    t0 = time.time()
+    print(f"baseline: unmutated copy through every suite ...", flush=True)
+    base = gen_baseline()
+    print(f"baseline passes: {base['counts']} in {sum(base['seconds'].values())}s of suite time", flush=True)
+    results = []
+    if out.exists():                                    # resume: keep finished faults, re-run harness errors
+        results = [r for r in json.loads(out.read_text())["faults"] if r["class"] != "error"]
+        done = {r["id"] for r in results}
+        faults = [f for f in faults if f["id"] not in done]
+        print(f"resuming: {len(done)} faults already recorded in {out.name}, {len(faults)} to run", flush=True)
+    with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
+        futs = [ex.submit(gen_run_one, f, base["counts"]) for f in faults]
+        for fu in cf.as_completed(futs):
+            r = fu.result()
+            results.append(r)
+            print(f"{r['id']} {r['module']:16s} line {r['line']:4d} {r['operator']:17s} {r['class']:9s} "
+                  f"{','.join(r.get('killed_by', []))} ({r['seconds']}s)", flush=True)
+            results.sort(key=lambda x: x["id"])
+            tmpf = out.with_suffix(".tmp")
+            tmpf.write_text(json.dumps({"seed": gen["seed"], "baseline": base, "wall_seconds": round(time.time() - t0),
+                                        "faults": results}, indent=1) + "\n")
+            tmpf.replace(out)
+    print(f"done in {time.time() - t0:.0f}s -> {out}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--list", action="store_true")
@@ -457,7 +781,16 @@ def main() -> int:
                     help="update the existing JSON with the suites run now (other suites and the equivalence verdicts kept); "
                          "the report then shows every suite in the JSON")
     ap.add_argument("--no-equiv", action="store_true", help="skip the Yosys equivalence check (with --merge: keep the old verdict)")
+    ap.add_argument("--generated", action="store_true",
+                    help="run the machine-generated faults of test/mutation/generated.json (generate.py) instead of the catalogue; "
+                         "--only filters on fault id or module, --jobs sets the parallelism, results go to --gen-out")
+    ap.add_argument("--gen-out", default=str(GEN_RESULTS))
+    ap.add_argument("--gen-equiv", action="store_true", help="with --generated: Yosys equivalence of each survivor in --gen-out")
+    ap.add_argument("--gen-witness", action="store_true", help="with --generated: bounded miter witness for unproven survivors")
+    ap.add_argument("--gen-report", action="store_true", help="with --generated: print the markdown tables from --gen-out")
     a = ap.parse_args()
+    if a.generated:
+        return gen_main(a)
     suites = tuple(s for s in a.suites.split(",") if s)
     if a.equiv_only:
         data = json.loads(pathlib.Path(a.json).read_text())

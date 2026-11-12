@@ -25,6 +25,10 @@ directly, from the machine code, on every push.
      the standard 0xFFFFFFFF, and the whole receive procedure equals zlib's.
   6. The checker has teeth: a mutant with four NOPs added to p1_b fails (2),
      and mutants that move the WAITE or the SPER fail (3) and (4).
+  7. The default link timers shipped in the images (eth10_rx.s P_LTMIN,
+     P_LTMAX, P_LCMAX, P_LLOSS; eth10_tx.s P_NLP) lie inside the IEEE 802.3
+     clause 14 windows. Every simulation test overrides these words with short
+     values, so nothing else reads the shipped defaults.
 
 Run: pytest test/tempo_tb/tests/test_eth10_rx_static.py -q
 """
@@ -49,11 +53,25 @@ from tools.tempo import isa
 from tempo_tb.models.eth10 import frame_with_length
 
 FW_PATH = REPO_ROOT / "fw" / "examples" / "eth10_rx.s"
+TX_PATH = REPO_ROOT / "fw" / "examples" / "eth10_tx.s"
 V0_PATH = pathlib.Path(__file__).resolve().parent / "data" / "eth10_rx_v0.s"
 
 # `git show HEAD:fw/examples/eth10_rx.s` assembled (1452 bytes) when the clock
 # recovery work began; the snapshot is only a valid baseline while it is this.
 V0_IMAGE_SHA256 = "ad9e4a908c2e8a05ffaf6398b9925b37b094ac643924cd6fa41cc8261ca6f267"
+
+# IEEE 802.3 clause 14 link-integrity windows, in ms (14.2.1.1 link test pulse
+# spacing 16 ms +/- 8 ms; 14.2.1.7 / Figure 14-6 timers and lc_max). These are
+# the windows named in the review of 2026-11-11; the standard's text is not in
+# the repository and was not re-read for this test.
+CYCLES_PER_MS = 50_000                      # 50 MHz core clock
+LINK_WINDOWS_MS = {
+    "P_LTMIN": (2, 7),                      # link_test_min
+    "P_LTMAX": (25, 150),                   # link_test_max
+    "P_LLOSS": (50, 150),                   # link_loss_timer
+}
+LC_MAX_WINDOW = (2, 10)                     # lc_max, a count
+NLP_WINDOW_MS = (8, 24)                     # link test pulse spacing, 16 ms +/- 8 ms
 
 MAX_SLOTS = 17          # SPEC 5: 17 of the 20 slots a byte allows (40 cycles)
 TWO_SLOT_OPS = {"LW", "SW", "LB", "SB"}
@@ -437,3 +455,68 @@ def test_mutants_never_touch_thread_0(fw_source):
     head, tail = _thread1_text(fw_source)
     assert re.search(r"^\s+li\s+r2,\s*1\b", head, re.M), "expected the thread-0 idiom to exist"
     assert len(re.findall(r"^\s+li\s+r2,\s*1\b", tail, re.M)) == 2     # p1_c, p2_c
+
+
+# ---------------------------------------------------------------------------
+# 7. The shipped default link timers
+# ---------------------------------------------------------------------------
+
+def _word(img: Image, label: str) -> int:
+    return img.words[img.symbols[label] // 4]
+
+
+def link_timer_violations(rx: Image, tx: Image) -> list[str]:
+    """Every default timer word outside its window, as text; [] when all are inside."""
+    bad = []
+    for label, (lo, hi) in LINK_WINDOWS_MS.items():
+        ms = _word(rx, label) / CYCLES_PER_MS
+        if not lo <= ms <= hi:
+            bad.append(f"{label} = {_word(rx, label)} cycles = {ms:g} ms, window [{lo}, {hi}] ms")
+    lc = _word(rx, "P_LCMAX")
+    if not LC_MAX_WINDOW[0] <= lc <= LC_MAX_WINDOW[1]:
+        bad.append(f"P_LCMAX = {lc}, window {LC_MAX_WINDOW}")
+    if not _word(rx, "P_LTMIN") < _word(rx, "P_LTMAX") < _word(rx, "P_LLOSS"):
+        bad.append("link_test_min < link_test_max < link_loss does not hold")
+    nlp = _word(tx, "P_NLP") / CYCLES_PER_MS
+    if not NLP_WINDOW_MS[0] <= nlp <= NLP_WINDOW_MS[1]:
+        bad.append(f"P_NLP = {_word(tx, 'P_NLP')} cycles = {nlp:g} ms, window {NLP_WINDOW_MS} ms")
+    return bad
+
+
+@pytest.fixture(scope="module")
+def tx() -> Image:
+    return Image(TX_PATH.read_text(), str(TX_PATH))
+
+
+def test_default_link_timers_are_inside_the_standards_windows(fw, tx):
+    """The words a shipped image carries when nobody overrides them."""
+    assert link_timer_violations(fw, tx) == []
+
+
+def test_default_link_timers_are_the_documented_values(fw, tx):
+    """5 ms, 50 ms, 4 pulses, 100 ms and 16 ms: the numbers the headers print."""
+    assert [_word(fw, k) for k in ("P_LTMIN", "P_LTMAX", "P_LCMAX", "P_LLOSS")] == [250_000, 2_500_000, 4, 5_000_000]
+    assert _word(tx, "P_NLP") == 800_000
+
+
+@pytest.mark.parametrize("label,value", [
+    ("P_LTMIN", 50_000),            # 1 ms: below link_test_min's 2 ms
+    ("P_LTMIN", 400_000),           # 8 ms: above its 7 ms
+    ("P_LTMAX", 500_000),           # 10 ms: the old comment's number, below 25 ms
+    ("P_LTMAX", 7_500_001),         # one cycle above 150 ms
+    ("P_LLOSS", 2_000_000),         # 40 ms
+    ("P_LLOSS", 8_000_000),         # 160 ms
+    ("P_LCMAX", 1),
+    ("P_LCMAX", 11),
+])
+def test_the_timer_check_has_teeth_on_the_receiver(fw_source, tx, label, value):
+    text = re.sub(rf"^({label}:\s+\.word\s+)\d+", rf"\g<1>{value}", fw_source, count=1, flags=re.M)
+    assert text != fw_source
+    assert link_timer_violations(Image(text, "<mutant>"), tx), (label, value)
+
+
+@pytest.mark.parametrize("value", [300_000, 1_300_000])         # 6 ms and 26 ms
+def test_the_timer_check_has_teeth_on_the_link_pulse_period(fw, value):
+    text = re.sub(r"^(P_NLP:\s+\.word\s+)\d+", rf"\g<1>{value}", TX_PATH.read_text(), count=1, flags=re.M)
+    assert text != TX_PATH.read_text()
+    assert link_timer_violations(fw, Image(text, "<mutant>")), value

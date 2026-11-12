@@ -396,6 +396,9 @@ def check_m03_b6(W):
     r = W.decode([(100, 1)], v, end=5000)
     assert r.kinds() == ["STUCK_HIGH"] and r.bits == [] and r.frames == [] and r.unlatched is False
     assert r.violations == [W.Violation("STUCK_HIGH", 0, 0, 100, 98000, None, None)]
+    # a line already high at t_start is an open pulse from t_start: with no edge at all it is stuck high from cycle 0
+    r = W.decode([], v, end=5000, start_level=1)
+    assert r.kinds() == ["STUCK_HIGH"] and r.violations == [W.Violation("STUCK_HIGH", 0, 0, 0, 100000, None, None)]
     r = W.decode([(100, 0)], v, end=5000, start_level=1)
     assert r.kinds() == ["HIGH_ABOVE"] and r.bits[0].high_ns == 2000 and r.bits[0].rise == 0
     assert r.frames[0].lead_low_ns is None
@@ -440,15 +443,24 @@ def check_m03_b7(W):
     assert end == edges[-1][0] + 400000 // 20
 
 
+def _decode_accepting(W, *args, **kw):
+    """`W.decode`, with the model's own refusal of a waveform (ValueError, its documented argument error) reported
+    as a failed check: a waveform that is valid must be decoded, not refused."""
+    try:
+        return W.decode(*args, **kw)
+    except ValueError as e:
+        raise AssertionError(f"decode refused a valid waveform: {e}") from e
+
+
 def check_m03_b8(W):
     v = W.VARIANTS[K_V6]
-    r = W.decode([(10, 1), (10, 0), (50, 1), (68, 0)], v, end=60000)
+    r = _decode_accepting(W, [(10, 1), (10, 0), (50, 1), (68, 0)], v, end=60000)
     assert len(r.bits) == 1 and r.bits[0].high_ns == 360 and r.bits[0].rise == 50
-    r = W.decode([(10, 1), (12, 1), (28, 0)], v, end=60000)
+    r = _decode_accepting(W, [(10, 1), (12, 1), (28, 0)], v, end=60000)
     assert len(r.bits) == 1 and r.bits[0].rise == 10 and r.bits[0].high_ns == 360
-    r = W.decode([(10, 1), (10, 0), (10, 1), (28, 0)], v, end=60000)
+    r = _decode_accepting(W, [(10, 1), (10, 0), (10, 1), (28, 0)], v, end=60000)
     assert len(r.bits) == 1 and r.bits[0].rise == 10
-    r = W.decode([(10, 0), (10, 1), (28, 0)], v, end=60000)
+    r = _decode_accepting(W, [(10, 0), (10, 1), (28, 0)], v, end=60000)
     assert len(r.bits) == 1 and r.bits[0].rise == 10
     # an edge after `end` is ignored, an edge AT end counts
     r = W.decode([(10, 1), (28, 0), (70, 1)], v, end=60)
@@ -1070,7 +1082,7 @@ def _killed(source: str, old: str, new: str, check, name: str) -> bool:
     try:
         try:
             check(mod)
-        except Exception:
+        except AssertionError:      # the check rejected the result; any other exception type is a harness error and propagates
             return True
         return False
     finally:

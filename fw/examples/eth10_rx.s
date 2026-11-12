@@ -38,9 +38,9 @@
 ; Memory map (byte addresses, thread 0):
 ;   0x000 j start
 ;   0x004 P_LTMIN   link_test_min, cycles (IEEE: 2-7 ms; default here 250000 = 5 ms)
-;   0x008 P_LTMAX   link_test_max, cycles (IEEE: 10-25 ms; default here 2500000 = 50 ms)
+;   0x008 P_LTMAX   link_test_max, cycles (IEEE: 25-150 ms; default here 2500000 = 50 ms)
 ;   0x00C P_LCMAX   consecutive good pulses required (IEEE Figure 14-6: 2-10; default 4)
-;   0x010 P_LLOSS   link_loss, cycles of silence that drops the link (IEEE ~50-150 ms;
+;   0x010 P_LLOSS   link_loss, cycles of silence that drops the link (IEEE: 50-150 ms;
 ;                   default here 5000000 = 100 ms)
 ;   0x014 S_LINK    0/1, current link state
 ;   0x018 S_LC      current consecutive-good-pulse count (debug)

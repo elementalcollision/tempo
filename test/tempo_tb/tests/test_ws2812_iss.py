@@ -1271,7 +1271,7 @@ def _guard(fn):
     def run(build):
         try:
             return list(fn(build))
-        except Exception as e:                  # noqa: BLE001
+        except (AssertionError, TimeoutError) as e:     # a failed assertion or the rig's own timeout; anything else propagates
             return [f"{type(e).__name__}: {str(e)[:160]}"]
     return run
 

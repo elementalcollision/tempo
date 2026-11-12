@@ -871,7 +871,7 @@ def _killed(source: str, old: str, new: str, name: str) -> bool:
     try:
         try:
             run_battery(mod)
-        except Exception:
+        except AssertionError:      # the battery rejected the result; any other exception type is a harness error and propagates
             return True
         return False
     finally:
