@@ -92,6 +92,11 @@ class Trace:
         self.rec, self.end, self.pins = list(m.rec), m.rc, dict(pins)
         self.invert = set(invert)
 
+    def pad_end(self, cycles: int) -> "Trace":
+        """Extend the capture by `cycles` of unchanged lines: decoders that close an item on a timeout need it."""
+        self.end += cycles
+        return self
+
     def edges(self, name: str) -> list[tuple[int, int]]:
         p, out, last = self.pins[name], [], None
         for c, vec in self.rec:
@@ -847,6 +852,160 @@ def check_dmx512_decoder_limit(words=None):
 
 
 # ---------------------------------------------------------------------------
+# 1-Wire
+# ---------------------------------------------------------------------------
+
+def dallas_crc8(data: bytes) -> int:
+    """CRC-8/MAXIM, written here for the ROM and scratchpad CRC bytes (the sigrok 1-Wire decoders do not check CRCs)."""
+    crc = 0
+    for b in data:
+        for _ in range(8):
+            mix = (crc ^ b) & 1
+            crc >>= 1
+            if mix:
+                crc ^= 0x8C
+            b >>= 1
+    return crc
+
+
+OW_REC = "Recovery time not long enough"
+
+
+def _ow_decode(name, tr):
+    vcd = Workdir.path(name)
+    tr.write_vcd(vcd)
+    net = sigrok(vcd, ["onewire_link:owr=dq,onewire_network"], ["onewire_network=text"])
+    link = sigrok(vcd, ["onewire_link:owr=dq"], ["onewire_link=reset:presence:warnings"])
+    return net, link
+
+
+def _ow_link_problems(link: list[Ann]):
+    """Problems among the link annotations.  One warning is expected and counted: 'Recovery time not long enough' on the
+    first slot after a reset (see check_onewire_decoder_rec); returns (problems, number of those)."""
+    probs, rec = [], 0
+    resets = [a for a in link if a.text.startswith("Reset")]
+    for a in link:
+        if a.text.startswith(OW_REC):
+            if not any(0 <= a.start - (r.end + 24000) <= 10 for r in resets):
+                probs.append(f"link warning not at the tRSTH boundary: {a}")
+            rec += 1
+        elif a.text.startswith(("Reset", "Presence: true")):
+            continue
+        else:
+            probs.append(f"link annotation {a}")
+    return probs, rec
+
+
+def _ow_net_events(net: list[Ann]):
+    ev = []
+    for a in net:
+        t = a.text
+        if t.startswith("Reset/presence"):
+            ev.append(("reset", t.endswith("true")))
+        elif m := re.match(r"ROM command: 0x([0-9a-f]{2}) '(.*)'", t):
+            ev.append(("cmd", int(m[1], 16)))
+        elif m := re.match(r"ROM: 0x([0-9a-f]{16})", t):
+            ev.append(("rom", int(m[1], 16)))
+        elif m := re.match(r"Data: 0x([0-9a-f]{2})", t):
+            ev.append(("data", int(m[1], 16)))
+        else:
+            ev.append(("?", t))
+    return ev
+
+
+def check_onewire_master(words=None):
+    """READ ROM, then MATCH ROM + READ SCRATCHPAD of one DS18B20 model (scenarios of test_onewire_iss.py)."""
+    import test_onewire_iss as T
+    from tempo_tb.models.onewire import Ds18b20Model
+    w = words or tasm.assemble_file(str(T.FW_PATH))
+    dev = Ds18b20Model(bytes([1, 0x11, 0x22, 0x33, 0x44, 0x55]), temperature_c=10.0)
+    with recording() as made:
+        r = T.Rig(w, [dev])
+        r.push(0x04)
+        st, lo, hi = r.pop_n(3)
+        r.push(0x07, lo, hi)
+        sp = r.pop_n(1 + 3)
+    tr = Trace(made[0], {"dq": T.OW_PIN}).pad_end(10_000)         # the decoder closes the last slot on a timeout
+    net, link = _ow_decode("onewire_master", tr)
+    ev = _ow_net_events(net)
+    rom = (hi << 32) | lo
+    spb = b"".join(x.to_bytes(4, "little") for x in sp[1:3]) + sp[3].to_bytes(1, "little")
+    exp = [("reset", True), ("cmd", 0x33), ("rom", rom), ("reset", True), ("cmd", 0x55), ("rom", rom), ("data", 0xBE)] + [("data", b) for b in spb]
+    problems = []
+    if st != 0 or sp[0] != 0:
+        problems.append(f"firmware status words {st}, {sp[0]}")
+    if ev != exp:
+        i = next((k for k, (g, e) in enumerate(zip(ev, exp)) if g != e), min(len(ev), len(exp)))
+        problems.append(f"event {i}: decoded {ev[i:i + 3]}, expected {exp[i:i + 3]}")
+    if dallas_crc8(rom.to_bytes(8, "little")[:7]) != rom >> 56 or dallas_crc8(spb[:8]) != spb[8]:
+        problems.append("ROM or scratchpad CRC-8 does not match (computed here)")
+    lp, rec = _ow_link_problems(link)
+    problems += lp
+    return Result("onewire_master", "onewire_master.s", "onewire_link + _network",
+                  f"2 resets+presence, READ ROM {rom:016X}, MATCH ROM, READ SCRATCHPAD {len(spb)} bytes, CRC-8 ok; {rec} recovery warnings at tRSTH",
+                  "reset/presence, ROM command, 64-bit ROM, function command and scratchpad bytes (CRC-8 by this script)", problems)
+
+
+def check_onewire_search(words=None):
+    """SEARCH ROM over two devices (Maxim AN187): the decoder rebuilds each pass's ROM from the bit triplets."""
+    import test_onewire_iss as T
+    from tempo_tb.models.onewire import Ds18b20Model
+    w = words or tasm.assemble_file(str(T.FW_PATH))
+    devs = [Ds18b20Model(bytes([i + 1, 0x11, 0x22, 0x33, 0x44, 0x55]), temperature_c=10.0 + i) for i in range(2)]
+    with recording() as made:
+        r = T.Rig(w, devs)
+        r.push(0x02)
+        out = r.pop_n(2 + 2 * 2)
+        for _ in range(20_000):          # the firmware answers before its last queued slot edges have run
+            r._tick()
+    tr = Trace(made[0], {"dq": T.OW_PIN}).pad_end(10_000)
+    net, link = _ow_decode("onewire_search", tr)
+    ev = _ow_net_events(net)
+    roms = [(out[3 + 2 * i] << 32) | out[2 + 2 * i] for i in range(out[0])]
+    exp = [x for rom in roms for x in (("reset", True), ("cmd", 0xF0), ("rom", rom))]
+    problems = []
+    if out[0] != 2 or out[1] != 0:
+        problems.append(f"firmware reports {out[0]} devices, truncated {out[1]}")
+    if sorted(roms) != sorted(int.from_bytes(d.rom, "little") for d in devs):
+        problems.append("firmware ROM list differs from the devices'")
+    if ev != exp:
+        i = next((k for k, (g, e) in enumerate(zip(ev, exp)) if g != e), min(len(ev), len(exp)))
+        problems.append(f"event {i}: decoded {ev[i:i + 3]}, expected {exp[i:i + 3]}")
+    lp, rec = _ow_link_problems(link)
+    problems += lp
+    return Result("onewire_search", "onewire_master.s", "onewire_link + _network",
+                  f"SEARCH ROM, {len(roms)} passes -> " + ", ".join(f"{x:016X}" for x in roms) + f"; {rec} recovery warnings at tRSTH",
+                  "reset/presence, command F0, ROM chosen per pass (AN187 triplets) vs the devices", problems)
+
+
+def check_onewire_decoder_rec():
+    """DISAGREEMENT, reduced.  sigrok's onewire_link warns 'Recovery time not long enough' when the first slot after a reset
+    starts less than 1 us after the 480 us tRSTH window (it takes tREC from the end of that window).  The DS18B20 datasheet's
+    tRSTH is 480 us minimum from the master's release to the next slot, which the firmware meets (480.06 us); tREC is a
+    slot-to-slot time and the presence pulse ended at least 180 us earlier.  An ideal stream built here, no TEMPO involved,
+    gives the same warning at 480.06 us and none at 481.00 us.  (At exactly 480.00 us the decoder loses the slot.)"""
+    def stream(first_slot_cycles):
+        us = 50
+        rel = 100 + 500 * us
+        ed = [(0, 1), (100, 0), (rel, 1), (rel + 30 * us, 0), (rel + 130 * us, 1)]
+        slot = rel + first_slot_cycles
+        ed += [(slot, 0), (slot + 6 * us, 1)]
+        vcd = Workdir.path(f"onewire_ideal_{first_slot_cycles}")
+        vcd.write_text("\n".join(["$timescale 20 ns $end", "$scope module t $end", "$var wire 1 ! dq $end", "$upscope $end",
+                                  "$enddefinitions $end"] + [x for c, v in ed for x in (f"#{c}", f"{v}!")] + [f"#{slot + 200 * us}"]) + "\n")
+        return sigrok(vcd, ["onewire_link:owr=dq"], ["onewire_link=warnings"])
+    w480, w481 = stream(24003), stream(24050)
+    problems = []
+    if not any(a.text.startswith(OW_REC) for a in w480):
+        problems.append("decoder no longer warns at 480.06 us: the limitation is gone, drop the allowance in _ow_link_problems")
+    if w481:
+        problems.append(f"decoder warns on the ideal stream at 481 us: {w481[0]}")
+    return Result("onewire_decoder_rec", "onewire_master.s (tRSTH)", "onewire_link",
+                  f"ideal stream: first slot 480.06 us after release -> {len(w480)} warning, at 481.00 us -> {len(w481)}",
+                  "KNOWN DECODER STRICTNESS reproduced on a TEMPO-independent stream", problems)
+
+
+# ---------------------------------------------------------------------------
 # Registry and main
 # ---------------------------------------------------------------------------
 
@@ -871,6 +1030,9 @@ for _b in (19200, 10417):
 CHECKS["dmx512_tx"] = check_dmx512
 CHECKS["dmx512_tx_floors"] = functools.partial(check_dmx512, 4600, 600, 12, name="dmx512_tx_floors")
 CHECKS["dmx512_decoder_limit"] = check_dmx512_decoder_limit
+CHECKS["onewire_master"] = check_onewire_master
+CHECKS["onewire_search"] = check_onewire_search
+CHECKS["onewire_decoder_rec"] = check_onewire_decoder_rec
 for _b, _f in UART_BAUDS:
     CHECKS[f"uart_baud_{_b}_{_f}"] = functools.partial(check_uart_baud, _b, _f)
 
