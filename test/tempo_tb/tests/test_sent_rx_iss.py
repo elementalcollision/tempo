@@ -1084,3 +1084,54 @@ def test_e17_mutant_is_killed(name):
         probs = KILLERS[killer](words)
         print(f"E17 {name}: {killer} -> {'KILLED: ' + probs[0][:120] if probs else 'SURVIVED'}")
         assert probs, f"{name} survived {killer}"
+
+
+# ---------------------------------------------------------------------------
+# E18 loop: sent_tx.s (thread 0) feeding sent_rx.s (thread 1) through a wire, on the ISS
+# ---------------------------------------------------------------------------
+
+def _rx_text_relocated() -> str:
+    """sent_rx.s with its scratch / counter / configuration words moved from 0xF00.. to 0xE00.. (sent_tx.s keeps 0xF00..) and
+    its code placed at word 256 (byte 0x400), where thread 1 starts it."""
+    text = re.sub(r"^(\.equ (?:V|C)_\w+,\s+)0xF", r"\g<1>0xE", FW_TEXT, flags=re.M)
+    text = text.replace(".include \"fw/lib/tempo.inc\"", ".include \"fw/lib/tempo.inc\"\n.org 256", 1)
+    return text
+
+
+def test_e18_loop_sent_tx_into_sent_rx():
+    """The transmitter's pad (uo_out[2], pin 10) copied to the receiver's pin (ui_in[3], pin 19) every cycle: the frames the
+    transmitter was given come out of the receiver's C2H.  Nothing is shared between the two images but the wire: the
+    transmitter's tick is 172.5 cycles (3.45 us, 15 % over the receiver's nominal 3 us), the receiver learns it."""
+    tx_words = tasm.assemble_file(str(REPO_ROOT / "fw" / "examples" / "sent_tx.s"))
+    rx_words = text_words(_rx_text_relocated())
+    m = iss.Machine()
+    m.load_words(list(tx_words))
+    m.load_words(list(rx_words[256:]), 256)
+    msgs = [(0, [1, 2, 3, 4, 5, 6]), (0xA, [15, 14, 13, 12, 11, 10]), (5, [0, 0, 0, 0, 0, 0])]
+    for a, v in {0xF00: 172 * 256 + 128, 0xF04: 6, 0xF08: 5, 0xF0C: 0, 0xF10: 0}.items():      # tx: tick, n, low, no pause, one-shot
+        m.write_word(a, v)
+    for a, v in {0xE00: NOM_DEF, 0xE04: 6, 0xE08: 0, 0xE0C: 0}.items():                          # rx
+        m.write_word(a, v)
+    m.align_start(TIME0)
+    m.write_csr(0x0C, 0x200)
+    for st_, data in msgs:
+        assert m.push(word(st_, data))
+    m.threads[0].run = True
+    m.threads[1].pc = 256
+    m.threads[1].run = True
+    got = []
+    for _ in range(600_000):
+        m._ext_drive[PIN] = (m.pout >> 10) & 1
+        m.step_cycle()
+        while (w := m.pop()) is not None:
+            got.append(w)
+        if m.threads[0].halted:
+            break
+    for _ in range(4000):
+        m._ext_drive[PIN] = (m.pout >> 10) & 1
+        m.step_cycle()
+    while (w := m.pop()) is not None:
+        got.append(w)
+    assert m.threads[0].halted
+    assert got == [word(s_, d_) for s_, d_ in msgs], [hex(g) for g in got]
+    assert m.read_word(0xE40) == 3 and m.read_word(0xE48) == 0 and m.read_word(0xE54) == 0
