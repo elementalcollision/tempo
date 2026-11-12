@@ -342,3 +342,57 @@ async def test_illegal_opcode_is_nop_and_sticky(dut):
     dut.illegal_clr.value = 0
     await RisingEdge(dut.clk)
     assert int(dut.illegal.value) == 0
+
+
+@cocotb.test()
+async def test_program_unaffected_by_host_port_contention(dut):
+    """ARCH.md section 4 (arbiter) and NOTES-core.md: the host may take the
+    memory port from the core after STEAL=16 cycles of waiting; a request the
+    core makes and is not granted is simply made again, so a program computes
+    the same result however host accesses interleave with its loads and
+    fetches. Thread 0 sums 12 words with LW/ADD pairs, thread 1 spins (so the core
+    requests every cycle and the host can reach its steal), while the host reads
+    continuously (h_req held), for every start phase of the host against the
+    program (0..35 cycles); the host's steal falls on a different cycle of the
+    load sequence in each, including the cycle after a load, in which the
+    core's next fetch request can be denied.
+    Provenance: generated fault g049 (fetch_pending set by `||` instead of
+    `&&` of fetch_issued and mem_grant in the load write-back cycle)."""
+    vals = [3 * i + 1 for i in range(12)]
+    expected = sum(vals) & 0xFFFFFFFF
+    a_ = Asm()
+    a_.emit(enc.li(2, 0x200))
+    for i in range(12):
+        a_.emit(enc.lw(1, 2, 4 * i))
+        a_.emit(enc.add(3, 3, 1))
+    a_.emit(enc.halt(0))
+    words = a_.resolve()
+    spin = Asm()
+    spin.label("spin")
+    spin.jump(enc.j, "spin")
+    words1 = spin.resolve()
+
+    await start_clock(dut)
+    for phase in range(36):
+        await begin_reset(dut)
+        dut.pc_init_1.value = 0x100
+        load_program(dut, words)
+        load_program(dut, words1, base=0x100)
+        load_program(dut, vals, base=0x80)
+        await end_reset(dut)
+        dut.run.value = 0b11     # thread 1 spins, so the core requests every cycle
+        for _ in range(phase):
+            await RisingEdge(dut.clk)
+        dut.h_req.value = 1
+        dut.h_we.value = 0
+        dut.h_addr.value = 0x3F0 >> 2
+        n = 0
+        while not halted_bit(dut, 0):
+            await RisingEdge(dut.clk)
+            n += 1
+            assert n < 4000, f"phase {phase}: thread 0 did not halt under host contention"
+        dut.h_req.value = 0
+        assert haltcode_of(dut, 0) == 0, f"phase {phase}: halt code {haltcode_of(dut, 0)}"
+        got = await read_reg(dut, 0, 3)
+        assert got == expected, f"phase {phase}: r3={got} expected {expected}"
+        dut.run.value = 0
