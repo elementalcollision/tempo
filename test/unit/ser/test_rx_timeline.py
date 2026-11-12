@@ -220,3 +220,75 @@ async def test_f_manchester_rx_viol(dut):
     await driver
 
     await sstop(dut, unit)
+
+
+@cocotb.test()
+async def test_f_manchester_rx_valid_stream_sets_no_viol(dut):
+    """ISA.md 4.7: Manchester RX samples at T_k + period/4 and T_k + 3*period/4,
+    the bit is the second sample, and viol is set only if both samples are
+    equal. A valid stream, whose level changes at T_k and at T_k + period/2,
+    must therefore decode correctly and leave viol clear, and a cell that holds
+    one level must set it. Here the pin is written cycle by cycle from TIME,
+    so every level change is a full quarter period (4 cycles) away from both
+    sample points; the first sample must be the level at T_k + period/4, not
+    the level of the cycle before the second sample.
+    Provenance: generated fault g025 (the first-sample event fired every cycle
+    while running)."""
+    from cocotb.triggers import RisingEdge
+    await setup(dut)
+    unit = 0
+    period_int, period_frac = period_words(16.0)
+    half = half_offset(period_int, period_frac)
+    nbits = 8
+    word = 0b10110010
+
+    cfg = make_cfg(in_pin=IN_PIN, rx_en=1, linecode=LC_MANCH)
+    await scfg(dut, unit, cfg)
+    await sper(dut, unit, make_period(period_int, period_frac))
+    t0 = (int(dut.time_q.value) + 20) & 0xFFFFFFFF
+    await sstart(dut, unit, t0)
+    await rx_arm_only(dut, unit, nbits - 1)
+
+    bounds = gen_boundaries(t0, period_int, period_frac, nbits + 1)
+    bits = bit_order(word, nbits, msb_first=0)
+
+    async def driver(corrupt):
+        # the value written after an edge is seen by the block at the next
+        # edge, when time_q is one more than the value read now
+        shadow = 0
+        while True:
+            await RisingEdge(dut.clk)
+            t = (int(dut.time_q.value) + 1) & 0xFFFFFFFF
+            k = max((i for i in range(nbits) if t >= bounds[i]), default=None)
+            if k is None or t >= bounds[nbits]:
+                lvl = 0
+            else:
+                bit = bits[k]
+                lvl = (1 - bit) if t < bounds[k] + half else bit      # IEEE 802.3
+                if k == corrupt:
+                    lvl = 1 - bit                                       # no mid-cell change
+            shadow = await drive_pin(dut, IN_PIN, lvl, shadow)
+            if t > bounds[nbits] + 2:
+                return
+
+    drv = cocotb.start_soon(driver(corrupt=None))
+    rd = await sin(dut, unit, nbits - 1)
+    await drv
+    assert rd == word, f"got {rd:#x} expected {word:#x}"
+    status = await sstat(dut, unit)
+    assert stbit(status, ST_MANCH_VIOL) == 0, f"valid stream flagged as a violation, status={status:#x}"
+    await sstop(dut, unit)
+
+    # the same stream with one cell held at a single level must set viol
+    await scfg(dut, unit, cfg)
+    await sper(dut, unit, make_period(period_int, period_frac))
+    t0 = (int(dut.time_q.value) + 20) & 0xFFFFFFFF
+    await sstart(dut, unit, t0)
+    await rx_arm_only(dut, unit, nbits - 1)
+    bounds = gen_boundaries(t0, period_int, period_frac, nbits + 1)
+    drv = cocotb.start_soon(driver(corrupt=3))
+    await sin(dut, unit, nbits - 1)
+    await drv
+    status = await sstat(dut, unit)
+    assert stbit(status, ST_MANCH_VIOL) == 1, f"held cell not flagged, status={status:#x}"
+    await sstop(dut, unit)
