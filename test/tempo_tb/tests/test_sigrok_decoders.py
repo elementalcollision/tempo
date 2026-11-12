@@ -71,7 +71,6 @@ def test_planted_fault_uart_bit_time():
 
 def test_planted_fault_uart_parity():
     """uart_baud 8O1 with the odd-parity inversion removed: the bridge sends even parity, the decoder says parity error."""
-    import test_uart_baud_iss as T
     w = sc.mutant_words("uart_baud.s", "        xor     r2, r2, r4              ; odd parity: inverted\n", "        nop\n")
     assert sc.check_uart_baud(230400, "8O1").ok
     failed, why = _fails(lambda: sc.check_uart_baud(230400, "8O1", words=w))

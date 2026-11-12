@@ -1299,7 +1299,6 @@ def check_ps2_decoder_limit(words=None):
     first is lost (the next frame decodes as its data bits shifted by one, with a parity error), and the last frame is never
     emitted.  Shown here on an ideal stream written from the IBM PS/2 interface description (no TEMPO involved) and on
     TEMPO's trace; windowing (check_ps2) gives every frame its 12th edge."""
-    import test_ps2_iss as T
     data = [0x1C, 0x2D, 0x3E]
 
     def frame_levels(b):
