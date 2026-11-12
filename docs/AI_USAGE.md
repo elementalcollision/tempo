@@ -114,7 +114,7 @@ Tapeout precheck, and an independent LVS.
    original are killed by at least one suite (`docs/MUTATION.md`). The first
    run of the campaign killed 88 %; the gaps it showed were closed with new
    tests. The one former survivor, the reset synchronizer bypass, is killed
-   since 2026-11-11 (section 7). Firmware has its own planted faults (e.g. 85 for WS2812, `0670e19`). On 2026-11-12 96 faults drawn mechanically from the Verilog text were run as well (`docs/MUTATION.md`): 69 were killed (71.9 %), or 81.2 % of those not proven equivalent. That is lower than the hand-written 45 of 45, and it leaves 16 test gaps that are not yet closed.
+   since 2026-11-11 (section 7). Firmware has its own planted faults (e.g. 85 for WS2812, `0670e19`). On 2026-11-12 96 faults drawn mechanically from the Verilog text were run as well (`docs/MUTATION.md`): 69 were killed (71.9 %), or 81.2 % of those not proven equivalent, which is lower than the hand-written 45 of 45 and left 16 test gaps. Tests were then written for them; a re-run killed 82 (85.4 %), or 96.5 % of those not proven equivalent. The second figure was measured after the tests were written, as the 45 of 45 was.
 5. **Defects pinned, not forgotten.** Fixed defects are pinned on frozen copies
    of the earlier firmware (`test/tempo_tb/tests/data/i2c_master_v1.s`).
 6. **Different representations checked against each other.** The ISS is
@@ -179,7 +179,7 @@ independence above applies to it too.
 
 ## 6a. The follow-up of 2026-11-12
 
-Agents worked on the 2026-11-11 findings on branch `review/integ`: the 96 generated faults (R-24), the USB endpoint NAK (R-26), the planted-fault kill rule (R-27), the PS/2 sample point (R-33), the 10BASE-T timers (R-35), the sigrok decoders (R-37) and a SENT receiver (R-39). The same day one cost study ended in "does not fit": on-chip USB transmit encoding (R-38) needs 970 words against a 960-word ceiling, so no code was written. One firmware defect was found, by a third-party decoder and not by the project's tests: `jtag_probe.s` (section 7). The generated faults show 16 test gaps that are not yet closed. None of this changes the RTL: `git diff v0.3-signoff HEAD -- src info.yaml macro` shows only the macro README.
+Agents worked on the 2026-11-11 findings on branch `review/integ`: the 96 generated faults (R-24), the USB endpoint NAK (R-26), the planted-fault kill rule (R-27), the PS/2 sample point (R-33), the 10BASE-T timers (R-35), the sigrok decoders (R-37) and a SENT receiver (R-39). The same day one cost study ended in "does not fit": on-chip USB transmit encoding (R-38) needs 970 words against a 960-word ceiling, so no code was written. One firmware defect was found, by a third-party decoder and not by the project's tests: `jtag_probe.s` (section 7). The generated faults showed 16 test gaps; later the same day 13 got tests (207 unit tests, was 190) and 3 stay untested because the specification does not define them. None of this changes the RTL: `git diff v0.3-signoff HEAD -- src info.yaml macro` shows only the macro README.
 
 Process note. On 2026-11-12 five agents run in parallel started about 28 long CPU-bound jobs on an 18-core laptop. It hung and was rebooted. Uncommitted work in a temporary folder was lost (the fault-campaign run and the later steps of the SENT receiver); commits survived. The work was redone one agent at a time, with at most four heavy jobs and a commit after each step.
 
@@ -225,7 +225,7 @@ corrected after review (`7e7c278`).
   history was committed by Dave Graham.
 * **Numbers come from logs.** Commit messages quote the runs behind them;
   documents say when a figure is modelled.
-* **Planted faults.** The 46 hand-written RTL faults are the project's own list. The 96 machine-generated faults of 2026-11-12 are a second, mechanical list; their kill rate (71.9 %) is lower than the hand-written 45 of 45, and 16 of the survivors are real gaps in the tests, not yet closed.
+* **Planted faults.** The 46 hand-written RTL faults are the project's own list. The 96 machine-generated faults of 2026-11-12 are a second, mechanical list; their initial kill rate (71.9 %) was lower than the hand-written 45 of 45, with 16 real gaps in the tests; after tests for those, 85.4 % (measured after the tests, not on a fresh draw), with 3 faults untested as unspecified.
 * **A coverage gap.** The cocotb functional-coverage plan is not implemented
   (`VERIFICATION.md` §5); mutation testing stands in for it.
 * **Common-mode risk.** Every agent and the external reviewer are Claude

@@ -74,7 +74,7 @@ source scripts/env.sh
 mkdir -p build && python -m tools.tempo.asm fw/examples/blink.s -o build/blink.bin
 python -m tools.tempo.iss build/blink.bin --pin-log     # the exact pad edges of blink.s
 python -m pytest tools/tempo/tests -q                   # toolchain: 1,392 tests, a few seconds
-make unit                                               # 190 unit tests on the RTL
+make unit                                               # 207 unit tests on the RTL
 make -C test                                            # 6 system tests through the SPI host port
 make -C test COCOTB_TEST_MODULES=test_fw_lin            # one protocol's firmware on the RTL
 formal/run_fast.sh                                      # the proofs that take seconds
