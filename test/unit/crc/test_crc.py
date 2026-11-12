@@ -394,3 +394,20 @@ async def test_undefined_subop_is_harmless_nop(dut):
 
     after = await crc_rd(dut, 0)
     assert after == before, "undefined sub-opcode must not change CRC state"
+
+
+@cocotb.test()
+async def test_reset_polynomial_is_zero(dut):
+    """ISA.md 4.8: "Reset: width 32, poly 0, value 0, refin 0". With poly 0 a
+    one bit step only shifts, so feeding ones into a freshly reset unit, with
+    no CRCPOLY issued, leaves the value at 0 for both threads; a non-zero
+    reset polynomial would show in the value. Provenance: generated fault g070
+    (poly reset to 1)."""
+    await start_clock(dut)
+    await reset_unit(dut)
+    for tid in (0, 1):
+        await crc_feed(dut, tid, 0xFFFFFFFF, 32)
+        rd = await crc_rd(dut, tid)
+        assert rd == 0, f"tid={tid}: value 0x{rd:08x} after feeding ones with the reset polynomial"
+        await crc_feed(dut, tid, 0xFF, 8)
+        assert await crc_rd(dut, tid) == 0
