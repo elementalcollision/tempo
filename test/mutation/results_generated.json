@@ -2,30 +2,30 @@
  "seed": 20261112,
  "baseline": {
   "counts": {
-   "unit:core": 23,
-   "unit:crc": 12,
+   "unit:core": 24,
+   "unit:crc": 13,
    "unit:fifo": 8,
-   "unit:host": 33,
-   "unit:ser": 35,
-   "unit:sys": 19,
-   "unit:tio": 58,
+   "unit:host": 38,
+   "unit:ser": 40,
+   "unit:sys": 20,
+   "unit:tio": 62,
    "unit:top": 2,
    "system": 6
   },
   "seconds": {
-   "unit:core": 2,
-   "unit:crc": 1,
-   "unit:fifo": 1,
-   "unit:host": 2,
-   "unit:ser": 1,
-   "unit:sys": 1,
-   "unit:tio": 1,
-   "unit:top": 1,
-   "system": 7,
-   "formal": 55
+   "unit:core": 5,
+   "unit:crc": 3,
+   "unit:fifo": 3,
+   "unit:host": 7,
+   "unit:ser": 4,
+   "unit:sys": 2,
+   "unit:tio": 5,
+   "unit:top": 2,
+   "system": 25,
+   "formal": 141
   }
  },
- "wall_seconds": 1948,
+ "wall_seconds": 2190,
  "faults": [
   {
    "id": "g001",
@@ -40,16 +40,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -59,11 +59,12 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "killed",
-     "detail": "4/33 failed",
+     "detail": "5/38 failed",
      "failed_tests": [
       "test_host_csr.test_ctrl_readback_bit_positions",
+      "test_host_csr.test_ctrl_rst1_clears_run1",
       "test_host_csr.test_ctrl_run_level_persists",
       "test_host_csr.test_pc1_write_updates_pc_init_1_and_gated_pc_we",
       "test_host_csr.test_status_layout"
@@ -71,21 +72,21 @@
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 1,
-     "tests": 58,
+     "seconds": 2,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -94,7 +95,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -111,13 +112,14 @@
    "killing_tests": {
     "unit:host": [
      "test_host_csr.test_ctrl_readback_bit_positions",
+     "test_host_csr.test_ctrl_rst1_clears_run1",
      "test_host_csr.test_ctrl_run_level_persists",
      "test_host_csr.test_pc1_write_updates_pc_init_1_and_gated_pc_we",
      "test_host_csr.test_status_layout"
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 19
   },
   {
    "id": "g002",
@@ -132,16 +134,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -151,30 +153,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "killed",
-     "detail": "1/33 failed",
+     "detail": "1/38 failed",
      "failed_tests": [
       "test_host_csr.test_ctrl_step_pulse"
      ]
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 1,
-     "tests": 58,
+     "seconds": 2,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -183,7 +185,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -203,7 +205,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 19
   },
   {
    "id": "g003",
@@ -218,16 +220,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -237,9 +239,9 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "killed",
-     "detail": "2/33 failed",
+     "detail": "2/38 failed",
      "failed_tests": [
       "test_host_mem.test_read_mem_alignment_low_bits_ignored",
       "test_host_mem.test_write_read_roundtrip_grant0"
@@ -247,21 +249,21 @@
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 1,
-     "tests": 58,
+     "seconds": 2,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -270,7 +272,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "killed",
      "detail": "1/6 failed",
@@ -298,7 +300,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 19
   },
   {
    "id": "g004",
@@ -313,16 +315,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -332,27 +334,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
-     "verdict": "survived",
-     "detail": "33/33 pass"
+     "tests": 38,
+     "verdict": "killed",
+     "detail": "1/38 failed",
+     "failed_tests": [
+      "test_host_csr.test_status_clear_only_on_status_read"
+     ]
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 1,
-     "tests": 58,
+     "seconds": 2,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -361,7 +366,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -372,12 +377,16 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 17,
-   "equivalent": false,
-   "module_witness": "none within 25 cycles"
+   "killed_by": [
+    "unit:host"
+   ],
+   "killing_tests": {
+    "unit:host": [
+     "test_host_csr.test_status_clear_only_on_status_read"
+    ]
+   },
+   "class": "killed",
+   "seconds": 19
   },
   {
    "id": "g005",
@@ -392,16 +401,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -411,27 +420,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
-     "verdict": "survived",
-     "detail": "33/33 pass"
+     "tests": 38,
+     "verdict": "killed",
+     "detail": "1/38 failed",
+     "failed_tests": [
+      "test_host_csr.test_pulse_outputs_low_after_reset"
+     ]
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 1,
-     "tests": 58,
+     "seconds": 2,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -451,12 +463,16 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 17,
-   "equivalent": false,
-   "module_witness": "found"
+   "killed_by": [
+    "unit:host"
+   ],
+   "killing_tests": {
+    "unit:host": [
+     "test_host_csr.test_pulse_outputs_low_after_reset"
+    ]
+   },
+   "class": "killed",
+   "seconds": 18
   },
   {
    "id": "g006",
@@ -471,16 +487,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -490,27 +506,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
-     "verdict": "survived",
-     "detail": "33/33 pass"
+     "tests": 38,
+     "verdict": "killed",
+     "detail": "1/38 failed",
+     "failed_tests": [
+      "test_host_csr.test_h2c_free_is_depth_minus_level"
+     ]
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 1,
-     "tests": 58,
+     "seconds": 2,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -519,7 +538,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -530,12 +549,16 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 17,
-   "equivalent": false,
-   "module_witness": "none within 25 cycles"
+   "killed_by": [
+    "unit:host"
+   ],
+   "killing_tests": {
+    "unit:host": [
+     "test_host_csr.test_h2c_free_is_depth_minus_level"
+    ]
+   },
+   "class": "killed",
+   "seconds": 18
   },
   {
    "id": "g007",
@@ -550,16 +573,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -569,27 +592,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -612,7 +635,7 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17,
+   "seconds": 18,
    "equivalent": false,
    "module_witness": "found"
   },
@@ -629,16 +652,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -648,27 +671,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
-     "verdict": "survived",
-     "detail": "33/33 pass"
+     "tests": 38,
+     "verdict": "killed",
+     "detail": "1/38 failed",
+     "failed_tests": [
+      "test_host_csr.test_ctrl_write_pulses_only_requested_bits"
+     ]
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -677,7 +703,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -688,12 +714,16 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 17,
-   "equivalent": false,
-   "module_witness": "none within 25 cycles"
+   "killed_by": [
+    "unit:host"
+   ],
+   "killing_tests": {
+    "unit:host": [
+     "test_host_csr.test_ctrl_write_pulses_only_requested_bits"
+    ]
+   },
+   "class": "killed",
+   "seconds": 18
   },
   {
    "id": "g009",
@@ -708,16 +738,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -727,27 +757,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -770,7 +800,7 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17,
+   "seconds": 18,
    "equivalent": false,
    "module_witness": "found"
   },
@@ -787,16 +817,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -806,9 +836,9 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "killed",
-     "detail": "18/33 failed",
+     "detail": "20/38 failed",
      "failed_tests": [
       "test_host_basic.test_cs_abort_mid_write_no_partial",
       "test_host_basic.test_id",
@@ -817,8 +847,10 @@
       "test_host_basic.test_sck_rate_clk_div_6",
       "test_host_csr.test_ctrl_readback_bit_positions",
       "test_host_csr.test_debug_register_read",
+      "test_host_csr.test_h2c_free_is_depth_minus_level",
       "test_host_csr.test_irq_mask_rw",
       "test_host_csr.test_scratch_rw",
+      "test_host_csr.test_status_clear_only_on_status_read",
       "test_host_csr.test_status_clears_h2c_ovf",
       "test_host_csr.test_status_layout",
       "test_host_fifo.test_pop_level_1",
@@ -832,21 +864,21 @@
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -887,8 +919,10 @@
      "test_host_basic.test_sck_rate_clk_div_6",
      "test_host_csr.test_ctrl_readback_bit_positions",
      "test_host_csr.test_debug_register_read",
+     "test_host_csr.test_h2c_free_is_depth_minus_level",
      "test_host_csr.test_irq_mask_rw",
      "test_host_csr.test_scratch_rw",
+     "test_host_csr.test_status_clear_only_on_status_read",
      "test_host_csr.test_status_clears_h2c_ovf",
      "test_host_csr.test_status_layout",
      "test_host_fifo.test_pop_level_1",
@@ -909,7 +943,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 36
+   "seconds": 37
   },
   {
    "id": "g011",
@@ -924,16 +958,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -943,16 +977,18 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "killed",
-     "detail": "12/33 failed",
+     "detail": "14/38 failed",
      "failed_tests": [
       "test_host_csr.test_ctrl_readback_bit_positions",
       "test_host_csr.test_ctrl_resume_pulse_on_run_write",
+      "test_host_csr.test_ctrl_rst1_clears_run1",
       "test_host_csr.test_ctrl_rst_pulse_clears_run",
       "test_host_csr.test_ctrl_run_level_persists",
       "test_host_csr.test_ctrl_step_pulse",
       "test_host_csr.test_ctrl_time_rst_and_clr_illegal_pulse",
+      "test_host_csr.test_ctrl_write_pulses_only_requested_bits",
       "test_host_csr.test_flags_w1c",
       "test_host_csr.test_irq_mask_rw",
       "test_host_csr.test_pc0_write_gated_by_run",
@@ -963,21 +999,21 @@
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1012,10 +1048,12 @@
     "unit:host": [
      "test_host_csr.test_ctrl_readback_bit_positions",
      "test_host_csr.test_ctrl_resume_pulse_on_run_write",
+     "test_host_csr.test_ctrl_rst1_clears_run1",
      "test_host_csr.test_ctrl_rst_pulse_clears_run",
      "test_host_csr.test_ctrl_run_level_persists",
      "test_host_csr.test_ctrl_step_pulse",
      "test_host_csr.test_ctrl_time_rst_and_clr_illegal_pulse",
+     "test_host_csr.test_ctrl_write_pulses_only_requested_bits",
      "test_host_csr.test_flags_w1c",
      "test_host_csr.test_irq_mask_rw",
      "test_host_csr.test_pc0_write_gated_by_run",
@@ -1047,16 +1085,16 @@
    "unit": "host",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1066,27 +1104,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
-     "verdict": "survived",
-     "detail": "33/33 pass"
+     "tests": 38,
+     "verdict": "killed",
+     "detail": "1/38 failed",
+     "failed_tests": [
+      "test_host_csr.test_ctrl_rst1_clears_run1"
+     ]
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1106,12 +1147,16 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 17,
-   "equivalent": false,
-   "module_witness": "none within 25 cycles"
+   "killed_by": [
+    "unit:host"
+   ],
+   "killing_tests": {
+    "unit:host": [
+     "test_host_csr.test_ctrl_rst1_clears_run1"
+    ]
+   },
+   "class": "killed",
+   "seconds": 18
   },
   {
    "id": "g013",
@@ -1126,16 +1171,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1145,22 +1190,23 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "5/19 failed",
+     "detail": "6/20 failed",
      "failed_tests": [
+      "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
       "test_sys.test_pop_blocking_until_host_pushes",
       "test_sys.test_popnb",
       "test_sys.test_random_push_pop_interleave",
@@ -1170,9 +1216,9 @@
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1197,6 +1243,7 @@
    ],
    "killing_tests": {
     "unit:sys": [
+     "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
      "test_sys.test_pop_blocking_until_host_pushes",
      "test_sys.test_popnb",
      "test_sys.test_random_push_pop_interleave",
@@ -1205,7 +1252,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g014",
@@ -1220,16 +1267,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1239,30 +1286,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "1/19 failed",
+     "detail": "1/20 failed",
      "failed_tests": [
       "test_sys.test_irq_flags_w1c"
      ]
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1291,7 +1338,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g015",
@@ -1306,16 +1353,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1325,30 +1372,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "1/19 failed",
+     "detail": "1/20 failed",
      "failed_tests": [
       "test_sys.test_irq_output_mask_bits"
      ]
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1392,16 +1439,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1411,30 +1458,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "1/19 failed",
+     "detail": "1/20 failed",
      "failed_tests": [
       "test_sys.test_irq_output_mask_bits"
      ]
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1463,7 +1510,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g017",
@@ -1478,16 +1525,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1497,21 +1544,21 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "3/19 failed",
+     "detail": "3/20 failed",
      "failed_tests": [
       "test_sys.test_host_ovf",
       "test_sys.test_reset_state",
@@ -1520,9 +1567,9 @@
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1560,7 +1607,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g018",
@@ -1575,16 +1622,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1594,30 +1641,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "1/19 failed",
+     "detail": "1/20 failed",
      "failed_tests": [
       "test_sys.test_irq_flags_w1c"
      ]
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1661,16 +1708,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1680,30 +1727,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "1/19 failed",
+     "detail": "1/20 failed",
      "failed_tests": [
       "test_sys.test_host_ovf"
      ]
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1747,16 +1794,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1766,30 +1813,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "1/19 failed",
+     "detail": "1/20 failed",
      "failed_tests": [
       "test_sys.test_rdstat_fields"
      ]
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1818,7 +1865,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 17
   },
   {
    "id": "g021",
@@ -1833,16 +1880,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1852,27 +1899,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
-     "verdict": "survived",
-     "detail": "19/19 pass"
+     "tests": 20,
+     "verdict": "killed",
+     "detail": "1/20 failed",
+     "failed_tests": [
+      "test_sys.test_fifo_words_are_32_bits_wide_both_directions"
+     ]
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1892,12 +1942,16 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 17,
-   "equivalent": false,
-   "module_witness": "found"
+   "killed_by": [
+    "unit:sys"
+   ],
+   "killing_tests": {
+    "unit:sys": [
+     "test_sys.test_fifo_words_are_32_bits_wide_both_directions"
+    ]
+   },
+   "class": "killed",
+   "seconds": 17
   },
   {
    "id": "g022",
@@ -1912,16 +1966,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -1931,30 +1985,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "1/19 failed",
+     "detail": "1/20 failed",
      "failed_tests": [
       "test_sys.test_rdstatc_late_clr_pulse"
      ]
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -1983,7 +2037,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 17
   },
   {
    "id": "g023",
@@ -1998,16 +2052,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -2017,30 +2071,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "1/19 failed",
+     "detail": "1/20 failed",
      "failed_tests": [
       "test_sys.test_rdstat_fields"
      ]
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -2049,7 +2103,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 7,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -2069,7 +2123,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 17
   },
   {
    "id": "g024",
@@ -2084,16 +2138,16 @@
    "unit": "sys",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -2103,22 +2157,23 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "5/19 failed",
+     "detail": "6/20 failed",
      "failed_tests": [
+      "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
       "test_sys.test_host_ovf",
       "test_sys.test_pop_blocking_until_host_pushes",
       "test_sys.test_popnb",
@@ -2128,9 +2183,9 @@
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -2155,6 +2210,7 @@
    ],
    "killing_tests": {
     "unit:sys": [
+     "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
      "test_sys.test_host_ovf",
      "test_sys.test_pop_blocking_until_host_pushes",
      "test_sys.test_popnb",
@@ -2163,7 +2219,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 17
   },
   {
    "id": "g025",
@@ -2178,16 +2234,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -2197,27 +2253,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
-     "verdict": "survived",
-     "detail": "35/35 pass"
+     "tests": 40,
+     "verdict": "killed",
+     "detail": "1/40 failed",
+     "failed_tests": [
+      "test_rx_timeline.test_f_manchester_rx_valid_stream_sets_no_viol"
+     ]
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -2237,12 +2296,16 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 18,
-   "equivalent": false,
-   "module_witness": "found"
+   "killed_by": [
+    "unit:ser"
+   ],
+   "killing_tests": {
+    "unit:ser": [
+     "test_rx_timeline.test_f_manchester_rx_valid_stream_sets_no_viol"
+    ]
+   },
+   "class": "killed",
+   "seconds": 17
   },
   {
    "id": "g026",
@@ -2257,16 +2320,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -2276,15 +2339,15 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "6/35 failed",
+     "detail": "6/40 failed",
      "failed_tests": [
       "test_clocked.test_g_clocked_cpol0_cpha0",
       "test_clocked.test_g_clocked_cpol0_cpha1",
@@ -2296,15 +2359,15 @@
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 1,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -2338,7 +2401,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 17
   },
   {
    "id": "g027",
@@ -2353,16 +2416,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -2372,15 +2435,15 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "2/35 failed",
+     "detail": "2/40 failed",
      "failed_tests": [
       "test_master.test_h_master_tx_cpha0",
       "test_master.test_h_master_tx_cpha1"
@@ -2388,15 +2451,15 @@
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -2426,7 +2489,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 17
   },
   {
    "id": "g028",
@@ -2441,16 +2504,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -2460,30 +2523,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "1/35 failed",
+     "detail": "1/40 failed",
      "failed_tests": [
       "test_misc.test_j_status_fields"
      ]
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -2527,16 +2590,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -2546,15 +2609,15 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "4/35 failed",
+     "detail": "4/40 failed",
      "failed_tests": [
       "test_clocked.test_g_clocked_cpol0_cpha0",
       "test_clocked.test_g_clocked_cpol0_cpha1",
@@ -2564,15 +2627,15 @@
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -2604,7 +2667,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 17
   },
   {
    "id": "g030",
@@ -2619,16 +2682,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -2638,31 +2701,32 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "2/35 failed",
+     "detail": "3/40 failed",
      "failed_tests": [
       "test_misc.test_i_diff_output",
+      "test_misc.test_i_diff_output_top_pin_pair",
       "test_misc.test_l_ovr_mask_contents_no_overlap"
      ]
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -2688,11 +2752,12 @@
    "killing_tests": {
     "unit:ser": [
      "test_misc.test_i_diff_output",
+     "test_misc.test_i_diff_output_top_pin_pair",
      "test_misc.test_l_ovr_mask_contents_no_overlap"
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 17
   },
   {
    "id": "g031",
@@ -2707,16 +2772,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -2725,16 +2790,16 @@
      "detail": "8/8 pass"
     },
     "unit:host": {
-     "seconds": 2,
-     "tests": 33,
+     "seconds": 7,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 20,
-     "tests": 35,
+     "seconds": 79,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "33/35 failed",
+     "detail": "37/40 failed",
      "failed_tests": [
       "test_below_floor.test_period_0p5_runs_at_one_bit_per_cycle",
       "test_below_floor.test_period_1p0_is_used_as_written",
@@ -2754,15 +2819,19 @@
       "test_master.test_h_master_tx_cpha1",
       "test_misc.test_i_diff_output",
       "test_misc.test_i_diff_output_out_of_range",
+      "test_misc.test_i_diff_output_top_pin_pair",
       "test_misc.test_k_sstop_clears_everything",
       "test_misc.test_l_ovr_mask_contents_no_overlap",
       "test_misc.test_l_unit1_wins_on_overlap",
       "test_rx_timeline.test_e_rx_nrz_back_to_back",
       "test_rx_timeline.test_e_rx_nrz_overrun",
       "test_rx_timeline.test_f_manchester_rx",
+      "test_rx_timeline.test_f_manchester_rx_valid_stream_sets_no_viol",
       "test_rx_timeline.test_f_manchester_rx_viol",
       "test_tx_manchester.test_d_manchester_tx_mode2",
       "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
       "test_tx_nrz.test_a_nrz_tx_period_2p5",
       "test_tx_nrz.test_a_nrz_tx_period_3p75",
       "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -2772,25 +2841,25 @@
      ]
     },
     "unit:sys": {
-     "seconds": 1,
-     "tests": 19,
+     "seconds": 3,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 7,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
-     "seconds": 1,
+     "seconds": 3,
      "tests": 2,
      "verdict": "survived",
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 14,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -2824,15 +2893,19 @@
      "test_master.test_h_master_tx_cpha1",
      "test_misc.test_i_diff_output",
      "test_misc.test_i_diff_output_out_of_range",
+     "test_misc.test_i_diff_output_top_pin_pair",
      "test_misc.test_k_sstop_clears_everything",
      "test_misc.test_l_ovr_mask_contents_no_overlap",
      "test_misc.test_l_unit1_wins_on_overlap",
      "test_rx_timeline.test_e_rx_nrz_back_to_back",
      "test_rx_timeline.test_e_rx_nrz_overrun",
      "test_rx_timeline.test_f_manchester_rx",
+     "test_rx_timeline.test_f_manchester_rx_valid_stream_sets_no_viol",
      "test_rx_timeline.test_f_manchester_rx_viol",
      "test_tx_manchester.test_d_manchester_tx_mode2",
      "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
      "test_tx_nrz.test_a_nrz_tx_period_2p5",
      "test_tx_nrz.test_a_nrz_tx_period_3p75",
      "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -2842,7 +2915,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 36
+   "seconds": 117
   },
   {
    "id": "g032",
@@ -2857,34 +2930,34 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
-     "seconds": 1,
-     "tests": 12,
+     "seconds": 3,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
-     "seconds": 1,
+     "seconds": 3,
      "tests": 8,
      "verdict": "survived",
      "detail": "8/8 pass"
     },
     "unit:host": {
-     "seconds": 2,
-     "tests": 33,
+     "seconds": 8,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 31,
-     "tests": 35,
+     "seconds": 110,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "26/35 failed",
+     "detail": "29/40 failed",
      "failed_tests": [
       "test_below_floor.test_period_0p5_runs_at_one_bit_per_cycle",
       "test_below_floor.test_period_1p0_is_used_as_written",
@@ -2903,9 +2976,12 @@
       "test_rx_timeline.test_e_rx_nrz_back_to_back",
       "test_rx_timeline.test_e_rx_nrz_overrun",
       "test_rx_timeline.test_f_manchester_rx",
+      "test_rx_timeline.test_f_manchester_rx_valid_stream_sets_no_viol",
       "test_rx_timeline.test_f_manchester_rx_viol",
       "test_tx_manchester.test_d_manchester_tx_mode2",
       "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
       "test_tx_nrz.test_a_nrz_tx_period_2p5",
       "test_tx_nrz.test_a_nrz_tx_period_3p75",
       "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -2916,15 +2992,15 @@
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 1,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -2933,7 +3009,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 7,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -2966,9 +3042,12 @@
      "test_rx_timeline.test_e_rx_nrz_back_to_back",
      "test_rx_timeline.test_e_rx_nrz_overrun",
      "test_rx_timeline.test_f_manchester_rx",
+     "test_rx_timeline.test_f_manchester_rx_valid_stream_sets_no_viol",
      "test_rx_timeline.test_f_manchester_rx_viol",
      "test_tx_manchester.test_d_manchester_tx_mode2",
      "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
      "test_tx_nrz.test_a_nrz_tx_period_2p5",
      "test_tx_nrz.test_a_nrz_tx_period_3p75",
      "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -2978,7 +3057,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 48
+   "seconds": 135
   },
   {
    "id": "g033",
@@ -2993,34 +3072,34 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
-     "seconds": 1,
-     "tests": 12,
+     "seconds": 3,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
-     "seconds": 1,
+     "seconds": 3,
      "tests": 8,
      "verdict": "survived",
      "detail": "8/8 pass"
     },
     "unit:host": {
-     "seconds": 2,
-     "tests": 33,
+     "seconds": 8,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 1,
-     "tests": 35,
+     "seconds": 4,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "4/35 failed",
+     "detail": "4/40 failed",
      "failed_tests": [
       "test_clocked.test_g_clocked_cpol0_cpha0",
       "test_clocked.test_g_clocked_cpol0_cpha1",
@@ -3029,25 +3108,25 @@
      ]
     },
     "unit:sys": {
-     "seconds": 1,
-     "tests": 19,
+     "seconds": 2,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 5,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
-     "seconds": 1,
+     "seconds": 2,
      "tests": 2,
      "verdict": "survived",
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 29,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -3070,7 +3149,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 59
   },
   {
    "id": "g034",
@@ -3085,55 +3164,58 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 4,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
-     "seconds": 1,
-     "tests": 12,
+     "seconds": 3,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
-     "seconds": 1,
+     "seconds": 3,
      "tests": 8,
      "verdict": "survived",
      "detail": "8/8 pass"
     },
     "unit:host": {
-     "seconds": 2,
-     "tests": 33,
+     "seconds": 8,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 1,
-     "tests": 35,
-     "verdict": "survived",
-     "detail": "35/35 pass"
+     "seconds": 4,
+     "tests": 40,
+     "verdict": "killed",
+     "detail": "1/40 failed",
+     "failed_tests": [
+      "test_misc.test_i_diff_output_top_pin_pair"
+     ]
     },
     "unit:sys": {
-     "seconds": 1,
-     "tests": 19,
+     "seconds": 3,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 5,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
-     "seconds": 1,
+     "seconds": 2,
      "tests": 2,
      "verdict": "survived",
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 29,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -3144,12 +3226,16 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 18,
-   "equivalent": false,
-   "module_witness": "found"
+   "killed_by": [
+    "unit:ser"
+   ],
+   "killing_tests": {
+    "unit:ser": [
+     "test_misc.test_i_diff_output_top_pin_pair"
+    ]
+   },
+   "class": "killed",
+   "seconds": 61
   },
   {
    "id": "g035",
@@ -3164,34 +3250,34 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 6,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
-     "seconds": 1,
-     "tests": 12,
+     "seconds": 3,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
-     "seconds": 1,
+     "seconds": 3,
      "tests": 8,
      "verdict": "survived",
      "detail": "8/8 pass"
     },
     "unit:host": {
-     "seconds": 2,
-     "tests": 33,
+     "seconds": 8,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 1,
-     "tests": 35,
+     "seconds": 5,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "26/35 failed",
+     "detail": "29/40 failed",
      "failed_tests": [
       "test_below_floor.test_period_0p5_runs_at_one_bit_per_cycle",
       "test_below_floor.test_period_1p0_is_used_as_written",
@@ -3209,10 +3295,13 @@
       "test_master.test_h_master_tx_cpha1",
       "test_misc.test_i_diff_output",
       "test_misc.test_i_diff_output_out_of_range",
+      "test_misc.test_i_diff_output_top_pin_pair",
       "test_misc.test_l_ovr_mask_contents_no_overlap",
       "test_misc.test_l_unit1_wins_on_overlap",
       "test_tx_manchester.test_d_manchester_tx_mode2",
       "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
       "test_tx_nrz.test_a_nrz_tx_period_2p5",
       "test_tx_nrz.test_a_nrz_tx_period_3p75",
       "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -3222,25 +3311,25 @@
      ]
     },
     "unit:sys": {
-     "seconds": 1,
-     "tests": 19,
+     "seconds": 3,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 6,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
-     "seconds": 1,
+     "seconds": 3,
      "tests": 2,
      "verdict": "survived",
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 16,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -3272,10 +3361,13 @@
      "test_master.test_h_master_tx_cpha1",
      "test_misc.test_i_diff_output",
      "test_misc.test_i_diff_output_out_of_range",
+     "test_misc.test_i_diff_output_top_pin_pair",
      "test_misc.test_l_ovr_mask_contents_no_overlap",
      "test_misc.test_l_unit1_wins_on_overlap",
      "test_tx_manchester.test_d_manchester_tx_mode2",
      "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
      "test_tx_nrz.test_a_nrz_tx_period_2p5",
      "test_tx_nrz.test_a_nrz_tx_period_3p75",
      "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -3285,7 +3377,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 55
   },
   {
    "id": "g036",
@@ -3300,34 +3392,34 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 6,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
-     "seconds": 1,
-     "tests": 12,
+     "seconds": 3,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
-     "seconds": 1,
+     "seconds": 3,
      "tests": 8,
      "verdict": "survived",
      "detail": "8/8 pass"
     },
     "unit:host": {
-     "seconds": 2,
-     "tests": 33,
+     "seconds": 8,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 1,
-     "tests": 35,
+     "seconds": 5,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "22/35 failed",
+     "detail": "25/40 failed",
      "failed_tests": [
       "test_below_floor.test_period_0p5_runs_at_one_bit_per_cycle",
       "test_below_floor.test_period_1p0_is_used_as_written",
@@ -3341,10 +3433,13 @@
       "test_master.test_h_master_tx_cpha1",
       "test_misc.test_i_diff_output",
       "test_misc.test_i_diff_output_out_of_range",
+      "test_misc.test_i_diff_output_top_pin_pair",
       "test_misc.test_l_ovr_mask_contents_no_overlap",
       "test_misc.test_l_unit1_wins_on_overlap",
       "test_tx_manchester.test_d_manchester_tx_mode2",
       "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
       "test_tx_nrz.test_a_nrz_tx_period_2p5",
       "test_tx_nrz.test_a_nrz_tx_period_3p75",
       "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -3354,25 +3449,25 @@
      ]
     },
     "unit:sys": {
-     "seconds": 1,
-     "tests": 19,
+     "seconds": 3,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 7,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
-     "seconds": 1,
+     "seconds": 3,
      "tests": 2,
      "verdict": "survived",
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 14,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -3400,10 +3495,13 @@
      "test_master.test_h_master_tx_cpha1",
      "test_misc.test_i_diff_output",
      "test_misc.test_i_diff_output_out_of_range",
+     "test_misc.test_i_diff_output_top_pin_pair",
      "test_misc.test_l_ovr_mask_contents_no_overlap",
      "test_misc.test_l_unit1_wins_on_overlap",
      "test_tx_manchester.test_d_manchester_tx_mode2",
      "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
      "test_tx_nrz.test_a_nrz_tx_period_2p5",
      "test_tx_nrz.test_a_nrz_tx_period_3p75",
      "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -3413,7 +3511,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 52
   },
   {
    "id": "g037",
@@ -3429,9 +3527,9 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "4/23 failed",
+     "detail": "4/24 failed",
      "failed_tests": [
       "test_isa.test_alu_binary_ops_random",
       "test_isa.test_alu_brev_sext_bfe_random",
@@ -3441,9 +3539,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -3453,27 +3551,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 1,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -3482,7 +3580,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 22,
+     "seconds": 20,
      "tests": 6,
      "verdict": "killed",
      "detail": "5/6 failed",
@@ -3520,7 +3618,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 31
+   "seconds": 29
   },
   {
    "id": "g038",
@@ -3536,15 +3634,15 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -3554,27 +3652,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 1,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -3583,7 +3681,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 7,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -3597,7 +3695,7 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 18,
+   "seconds": 17,
    "equivalent": false,
    "equivalent_note": "tempo_mem at AW=3",
    "module_witness": "found"
@@ -3616,9 +3714,9 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "17/23 failed",
+     "detail": "18/24 failed",
      "failed_tests": [
       "test_isa.test_alu_binary_ops_random",
       "test_isa.test_alu_brev_sext_bfe_random",
@@ -3633,6 +3731,7 @@
       "test_system.test_halt_code_readback",
       "test_system.test_halted_thread_frees_memory_port_for_host",
       "test_system.test_illegal_opcode_is_nop_and_sticky",
+      "test_system.test_program_unaffected_by_host_port_contention",
       "test_system.test_step_completes_exactly_one_instruction",
       "test_system.test_thread_isolation_and_commit_cadence",
       "test_system.test_to_flag_write_and_bto_bnto",
@@ -3641,9 +3740,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -3653,27 +3752,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 1,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -3682,7 +3781,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 27,
+     "seconds": 25,
      "tests": 6,
      "verdict": "killed",
      "detail": "5/6 failed",
@@ -3719,6 +3818,7 @@
      "test_system.test_halt_code_readback",
      "test_system.test_halted_thread_frees_memory_port_for_host",
      "test_system.test_illegal_opcode_is_nop_and_sticky",
+     "test_system.test_program_unaffected_by_host_port_contention",
      "test_system.test_step_completes_exactly_one_instruction",
      "test_system.test_thread_isolation_and_commit_cadence",
      "test_system.test_to_flag_write_and_bto_bnto",
@@ -3733,7 +3833,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 36
+   "seconds": 34
   },
   {
    "id": "g040",
@@ -3748,10 +3848,10 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 9,
-     "tests": 23,
+     "seconds": 8,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "22/23 failed",
+     "detail": "23/24 failed",
      "failed_tests": [
       "test_isa.test_alu_binary_ops_random",
       "test_isa.test_alu_brev_sext_bfe_random",
@@ -3770,6 +3870,7 @@
       "test_system.test_halted_thread_frees_memory_port_for_host",
       "test_system.test_illegal_opcode_is_nop_and_sticky",
       "test_system.test_pc_we",
+      "test_system.test_program_unaffected_by_host_port_contention",
       "test_system.test_step_completes_exactly_one_instruction",
       "test_system.test_thread_isolation_and_commit_cadence",
       "test_system.test_to_flag_write_and_bto_bnto",
@@ -3779,9 +3880,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -3791,27 +3892,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 1,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -3820,7 +3921,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 27,
+     "seconds": 25,
      "tests": 6,
      "verdict": "killed",
      "detail": "5/6 failed",
@@ -3861,6 +3962,7 @@
      "test_system.test_halted_thread_frees_memory_port_for_host",
      "test_system.test_illegal_opcode_is_nop_and_sticky",
      "test_system.test_pc_we",
+     "test_system.test_program_unaffected_by_host_port_contention",
      "test_system.test_step_completes_exactly_one_instruction",
      "test_system.test_thread_isolation_and_commit_cadence",
      "test_system.test_to_flag_write_and_bto_bnto",
@@ -3876,7 +3978,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 44
+   "seconds": 41
   },
   {
    "id": "g041",
@@ -3892,9 +3994,9 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "4/23 failed",
+     "detail": "4/24 failed",
      "failed_tests": [
       "test_isa.test_alu_binary_ops_random",
       "test_isa.test_alu_brev_sext_bfe_random",
@@ -3904,9 +4006,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -3916,27 +4018,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 1,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -3945,7 +4047,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 30,
+     "seconds": 27,
      "tests": 6,
      "verdict": "killed",
      "detail": "5/6 failed",
@@ -3983,7 +4085,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 40
+   "seconds": 37
   },
   {
    "id": "g042",
@@ -3999,18 +4101,18 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "1/23 failed",
+     "detail": "1/24 failed",
      "failed_tests": [
       "test_isa.test_load_store_word_and_bytes_little_endian"
      ]
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4020,27 +4122,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 1,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4049,7 +4151,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 9,
+     "seconds": 7,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -4069,7 +4171,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 19
+   "seconds": 17
   },
   {
    "id": "g043",
@@ -4084,16 +4186,16 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4103,27 +4205,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 1,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4146,7 +4248,7 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 19,
+   "seconds": 17,
    "equivalent": true,
    "equivalent_note": "tempo_mem at AW=3",
    "module_witness": "none within 25 cycles"
@@ -4165,22 +4267,23 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "5/23 failed",
+     "detail": "6/24 failed",
      "failed_tests": [
       "test_isa.test_branch_negative_offset_loop",
       "test_isa.test_djnz_loop",
       "test_isa.test_load_store_word_and_bytes_little_endian",
       "test_system.test_host_steal_after_16_cycles",
+      "test_system.test_program_unaffected_by_host_port_contention",
       "test_system.test_thread_isolation_and_commit_cadence"
      ]
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4190,27 +4293,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 2,
-     "tests": 58,
+     "seconds": 1,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4244,6 +4347,7 @@
      "test_isa.test_djnz_loop",
      "test_isa.test_load_store_word_and_bytes_little_endian",
      "test_system.test_host_steal_after_16_cycles",
+     "test_system.test_program_unaffected_by_host_port_contention",
      "test_system.test_thread_isolation_and_commit_cadence"
     ],
     "system": [
@@ -4252,7 +4356,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 19
+   "seconds": 18
   },
   {
    "id": "g045",
@@ -4268,9 +4372,9 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "4/23 failed",
+     "detail": "4/24 failed",
      "failed_tests": [
       "test_isa.test_alu_binary_ops_random",
       "test_isa.test_alu_brev_sext_bfe_random",
@@ -4280,9 +4384,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4292,27 +4396,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4370,16 +4474,16 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4389,27 +4493,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4451,9 +4555,9 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "4/23 failed",
+     "detail": "4/24 failed",
      "failed_tests": [
       "test_isa.test_alu_binary_ops_random",
       "test_isa.test_alu_brev_sext_bfe_random",
@@ -4463,9 +4567,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4475,27 +4579,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4558,9 +4662,9 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "4/23 failed",
+     "detail": "4/24 failed",
      "failed_tests": [
       "test_isa.test_alu_binary_ops_random",
       "test_isa.test_alu_brev_sext_bfe_random",
@@ -4570,9 +4674,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4582,27 +4686,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4665,15 +4769,18 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
-     "verdict": "survived",
-     "detail": "23/23 pass"
+     "tests": 24,
+     "verdict": "killed",
+     "detail": "1/24 failed",
+     "failed_tests": [
+      "test_system.test_program_unaffected_by_host_port_contention"
+     ]
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4683,27 +4790,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
-     "seconds": 1,
-     "tests": 58,
+     "seconds": 2,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4721,15 +4828,19 @@
      "verdict": "survived",
      "detail": "3 steps pass",
      "steps_run": 3,
-     "seconds": 50
+     "seconds": 51
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 67,
-   "equivalent": false,
-   "module_witness": "inconclusive"
+   "killed_by": [
+    "unit:core"
+   ],
+   "killing_tests": {
+    "unit:core": [
+     "test_system.test_program_unaffected_by_host_port_contention"
+    ]
+   },
+   "class": "killed",
+   "seconds": 68
   },
   {
    "id": "g050",
@@ -4744,16 +4855,16 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4763,27 +4874,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 2,
-     "tests": 35,
+     "seconds": 1,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4792,7 +4903,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 9,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -4824,9 +4935,9 @@
    "results": {
     "unit:core": {
      "seconds": 3,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "4/23 failed",
+     "detail": "4/24 failed",
      "failed_tests": [
       "test_isa.test_branch_negative_offset_loop",
       "test_isa.test_branches_taken_and_not_taken",
@@ -4836,9 +4947,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4847,28 +4958,28 @@
      "detail": "8/8 pass"
     },
     "unit:host": {
-     "seconds": 2,
-     "tests": 33,
+     "seconds": 3,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 1,
-     "tests": 35,
+     "seconds": 2,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4877,7 +4988,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 11,
+     "seconds": 10,
      "tests": 6,
      "verdict": "killed",
      "detail": "2/6 failed",
@@ -4910,7 +5021,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 66
+   "seconds": 67
   },
   {
    "id": "g052",
@@ -4926,9 +5037,9 @@
    "results": {
     "unit:core": {
      "seconds": 2,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "2/23 failed",
+     "detail": "2/24 failed",
      "failed_tests": [
       "test_system.test_blocking_unit_op_stall_count_and_u_first",
       "test_system.test_unit_op_always_completes_when_stall_count_zero"
@@ -4936,9 +5047,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -4948,27 +5059,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 1,
-     "tests": 35,
+     "seconds": 2,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -4986,7 +5097,7 @@
      "verdict": "survived",
      "detail": "3 steps pass",
      "steps_run": 3,
-     "seconds": 48
+     "seconds": 47
     }
    },
    "killed_by": [
@@ -5015,9 +5126,9 @@
    "results": {
     "unit:core": {
      "seconds": 8,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "21/23 failed",
+     "detail": "21/24 failed",
      "failed_tests": [
       "test_isa.test_alu_binary_ops_random",
       "test_isa.test_alu_brev_sext_bfe_random",
@@ -5044,9 +5155,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -5056,27 +5167,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -5085,7 +5196,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 7,
      "tests": 6,
      "verdict": "killed",
      "detail": "1/6 failed",
@@ -5097,7 +5208,7 @@
      "verdict": "killed",
      "detail": "isa.sby bmc cover cost_prove cost_prove_cover iso_prove iso_cover: FAIL task isa_iso_prove at iso_props.v:255",
      "steps_run": 3,
-     "seconds": 49
+     "seconds": 48
     }
    },
    "killed_by": [
@@ -5135,7 +5246,7 @@
     "formal": "isa.sby bmc cover cost_prove cost_prove_cover iso_prove iso_cover: FAIL task isa_iso_prove at iso_props.v:255"
    },
    "class": "killed",
-   "seconds": 73
+   "seconds": 72
   },
   {
    "id": "g054",
@@ -5151,9 +5262,9 @@
    "results": {
     "unit:core": {
      "seconds": 7,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "22/23 failed",
+     "detail": "23/24 failed",
      "failed_tests": [
       "test_isa.test_alu_binary_ops_random",
       "test_isa.test_alu_brev_sext_bfe_random",
@@ -5172,6 +5283,7 @@
       "test_system.test_halted_thread_frees_memory_port_for_host",
       "test_system.test_illegal_opcode_is_nop_and_sticky",
       "test_system.test_pc_we",
+      "test_system.test_program_unaffected_by_host_port_contention",
       "test_system.test_step_completes_exactly_one_instruction",
       "test_system.test_thread_isolation_and_commit_cadence",
       "test_system.test_to_flag_write_and_bto_bnto",
@@ -5181,9 +5293,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -5193,27 +5305,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -5237,7 +5349,7 @@
      "verdict": "killed",
      "detail": "isa.sby bmc cover cost_prove cost_prove_cover iso_prove iso_cover: FAIL task isa_cost_prove,isa_cost_prove_cover,isa_cover,isa_iso_prove at cost_props.v:205",
      "steps_run": 3,
-     "seconds": 1514
+     "seconds": 1550
     }
    },
    "killed_by": [
@@ -5264,6 +5376,7 @@
      "test_system.test_halted_thread_frees_memory_port_for_host",
      "test_system.test_illegal_opcode_is_nop_and_sticky",
      "test_system.test_pc_we",
+     "test_system.test_program_unaffected_by_host_port_contention",
      "test_system.test_step_completes_exactly_one_instruction",
      "test_system.test_thread_isolation_and_commit_cadence",
      "test_system.test_to_flag_write_and_bto_bnto",
@@ -5279,7 +5392,7 @@
     "formal": "isa.sby bmc cover cost_prove cost_prove_cover iso_prove iso_cover: FAIL task isa_cost_prove,isa_cost_prove_cover,isa_cover,isa_iso_prove at cost_props.v:205"
    },
    "class": "killed",
-   "seconds": 1549
+   "seconds": 1585
   },
   {
    "id": "g055",
@@ -5295,9 +5408,9 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "2/23 failed",
+     "detail": "2/24 failed",
      "failed_tests": [
       "test_isa.test_branch_negative_offset_loop",
       "test_isa.test_branches_taken_and_not_taken"
@@ -5305,9 +5418,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -5317,27 +5430,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 2,
-     "tests": 35,
+     "seconds": 1,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -5346,7 +5459,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 7,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -5355,7 +5468,7 @@
      "verdict": "error",
      "detail": "isa.sby bmc cover cost_prove cost_prove_cover iso_prove iso_cover: rc 16, DONE [('ERROR', '16'), ('PASS', '0'), ('PASS', '0'), ('PASS', '0'), ('PASS', '0'), ('PASS', '0')]",
      "steps_run": 3,
-     "seconds": 34
+     "seconds": 33
     }
    },
    "killed_by": [
@@ -5368,7 +5481,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 52
+   "seconds": 51
   },
   {
    "id": "g056",
@@ -5383,19 +5496,19 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "1/23 failed",
+     "detail": "1/24 failed",
      "failed_tests": [
       "test_isa.test_alu_brev_sext_bfe_random"
      ]
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -5405,27 +5518,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -5455,7 +5568,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 41
+   "seconds": 42
   },
   {
    "id": "g057",
@@ -5471,9 +5584,9 @@
    "results": {
     "unit:core": {
      "seconds": 1,
-     "tests": 23,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "3/23 failed",
+     "detail": "3/24 failed",
      "failed_tests": [
       "test_isa.test_alu_binary_ops_random",
       "test_isa.test_alu_brev_sext_bfe_random",
@@ -5482,9 +5595,9 @@
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -5494,27 +5607,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -5523,7 +5636,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "killed",
      "detail": "1/6 failed",
@@ -5553,7 +5666,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 39
+   "seconds": 40
   },
   {
    "id": "g058",
@@ -5568,16 +5681,16 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -5587,27 +5700,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -5631,7 +5744,7 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 65,
+   "seconds": 66,
    "equivalent": true
   },
   {
@@ -5647,19 +5760,19 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "1/23 failed",
+     "detail": "1/24 failed",
      "failed_tests": [
       "test_isa.test_alu_brev_sext_bfe_random"
      ]
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -5669,27 +5782,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 2,
-     "tests": 35,
+     "seconds": 1,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -5719,7 +5832,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 42
+   "seconds": 43
   },
   {
    "id": "g060",
@@ -5734,19 +5847,19 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "1/23 failed",
+     "detail": "1/24 failed",
      "failed_tests": [
       "test_isa.test_alu_brev_sext_bfe_random"
      ]
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -5756,27 +5869,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -5806,7 +5919,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 112
+   "seconds": 113
   },
   {
    "id": "g061",
@@ -5822,15 +5935,15 @@
    "results": {
     "unit:core": {
      "seconds": 2,
-     "tests": 23,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -5840,27 +5953,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
-     "seconds": 1,
-     "tests": 35,
+     "seconds": 2,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "killed",
-     "detail": "6/58 failed",
+     "detail": "6/62 failed",
      "failed_tests": [
       "test_watch.test_waite_rs_zero_disables_timeout",
       "test_watch.test_waitp_one_shot_event_then_disabled",
@@ -5877,7 +5990,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -5920,16 +6033,16 @@
    "unit": "tio",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -5939,27 +6052,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -5987,7 +6100,7 @@
     "formal": "tio/expose_equiv.ys: yosys rc 1: ERROR: Found 128 unproven $equiv cells in 'equiv_status -assert'.; tio/watcher_expose_equiv.ys: yosys rc 1: ERROR: Found 128 unproven $equiv cells in 'equiv_status -assert'."
    },
    "class": "killed",
-   "seconds": 42
+   "seconds": 43
   },
   {
    "id": "g063",
@@ -6002,16 +6115,16 @@
    "unit": "tio",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -6021,27 +6134,31 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
-     "verdict": "survived",
-     "detail": "58/58 pass"
+     "tests": 62,
+     "verdict": "killed",
+     "detail": "2/62 failed",
+     "failed_tests": [
+      "test_outt.test_clrp_immediate_does_not_wait_when_fifo_full",
+      "test_outt.test_clrpt_blocks_when_fifo_full"
+     ]
     },
     "unit:top": {
      "seconds": 1,
@@ -6062,12 +6179,17 @@
      "seconds": 14
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 32,
-   "equivalent": false,
-   "module_witness": "found"
+   "killed_by": [
+    "unit:tio"
+   ],
+   "killing_tests": {
+    "unit:tio": [
+     "test_outt.test_clrp_immediate_does_not_wait_when_fifo_full",
+     "test_outt.test_clrpt_blocks_when_fifo_full"
+    ]
+   },
+   "class": "killed",
+   "seconds": 33
   },
   {
    "id": "g064",
@@ -6083,15 +6205,15 @@
    "results": {
     "unit:core": {
      "seconds": 2,
-     "tests": 23,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -6101,27 +6223,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 1,
-     "tests": 58,
+     "tests": 62,
      "verdict": "killed",
-     "detail": "14/58 failed",
+     "detail": "14/62 failed",
      "failed_tests": [
       "test_late.test_clrpt_late_rule",
       "test_late.test_entry_overdue_behind_the_head_is_not_late",
@@ -6146,7 +6268,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "killed",
      "detail": "1/6 failed",
@@ -6204,16 +6326,16 @@
    "unit": "tio",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -6223,27 +6345,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 1,
-     "tests": 58,
+     "tests": 62,
      "verdict": "killed",
-     "detail": "6/58 failed",
+     "detail": "6/62 failed",
      "failed_tests": [
       "test_int.test_int_arm_and_capture_basic",
       "test_int.test_int_capture_exact_cycle",
@@ -6288,7 +6410,7 @@
     "formal": "watcher.sby prove cover model_prove model_cover: FAIL task watcher_cover,watcher_model_cover,watcher_model_prove,watcher_prove"
    },
    "class": "killed",
-   "seconds": 30
+   "seconds": 31
   },
   {
    "id": "g066",
@@ -6304,15 +6426,15 @@
    "results": {
     "unit:core": {
      "seconds": 2,
-     "tests": 23,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -6322,27 +6444,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "killed",
-     "detail": "9/58 failed",
+     "detail": "9/62 failed",
      "failed_tests": [
       "test_late.test_clrpt_late_rule",
       "test_misc.test_ser_override_merging",
@@ -6362,7 +6484,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "killed",
      "detail": "2/6 failed",
@@ -6417,16 +6539,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "killed",
-     "detail": "9/12 failed",
+     "detail": "10/13 failed",
      "failed_tests": [
       "test_crc.test_crc16_ccitt_false_known_value",
       "test_crc.test_crc16_usb_random",
@@ -6436,7 +6558,8 @@
       "test_crc.test_crc8_known_value",
       "test_crc.test_crc8_maxim_random",
       "test_crc.test_interleaved_threads_independent",
-      "test_crc.test_reset_defaults"
+      "test_crc.test_reset_defaults",
+      "test_crc.test_reset_polynomial_is_zero"
      ]
     },
     "unit:fifo": {
@@ -6447,27 +6570,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -6500,7 +6623,8 @@
      "test_crc.test_crc8_known_value",
      "test_crc.test_crc8_maxim_random",
      "test_crc.test_interleaved_threads_independent",
-     "test_crc.test_reset_defaults"
+     "test_crc.test_reset_defaults",
+     "test_crc.test_reset_polynomial_is_zero"
     ]
    },
    "class": "killed",
@@ -6519,16 +6643,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "killed",
-     "detail": "10/12 failed",
+     "detail": "10/13 failed",
      "failed_tests": [
       "test_crc.test_crc16_ccitt_false_known_value",
       "test_crc.test_crc16_usb_random",
@@ -6550,27 +6674,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -6623,16 +6747,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "killed",
-     "detail": "10/12 failed",
+     "detail": "10/13 failed",
      "failed_tests": [
       "test_crc.test_crc16_ccitt_false_known_value",
       "test_crc.test_crc16_usb_random",
@@ -6654,27 +6778,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -6712,7 +6836,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g070",
@@ -6727,16 +6851,19 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
-     "verdict": "survived",
-     "detail": "12/12 pass"
+     "tests": 13,
+     "verdict": "killed",
+     "detail": "1/13 failed",
+     "failed_tests": [
+      "test_crc.test_reset_polynomial_is_zero"
+     ]
     },
     "unit:fifo": {
      "seconds": 1,
@@ -6746,27 +6873,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -6775,7 +6902,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -6786,12 +6913,16 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 17,
-   "equivalent": false,
-   "module_witness": "found"
+   "killed_by": [
+    "unit:crc"
+   ],
+   "killing_tests": {
+    "unit:crc": [
+     "test_crc.test_reset_polynomial_is_zero"
+    ]
+   },
+   "class": "killed",
+   "seconds": 18
   },
   {
    "id": "g071",
@@ -6806,16 +6937,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "killed",
-     "detail": "9/12 failed",
+     "detail": "9/13 failed",
      "failed_tests": [
       "test_crc.test_crc16_ccitt_false_known_value",
       "test_crc.test_crc16_usb_random",
@@ -6836,27 +6967,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -6865,7 +6996,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -6893,7 +7024,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g072",
@@ -6908,16 +7039,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "killed",
-     "detail": "10/12 failed",
+     "detail": "10/13 failed",
      "failed_tests": [
       "test_crc.test_crc16_ccitt_false_known_value",
       "test_crc.test_crc16_usb_random",
@@ -6939,27 +7070,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -6968,7 +7099,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -6997,7 +7128,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g073",
@@ -7012,16 +7143,16 @@
    "unit": "fifo",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -7039,22 +7170,23 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "5/19 failed",
+     "detail": "6/20 failed",
      "failed_tests": [
+      "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
       "test_sys.test_push_blocking_when_full_host_pop_releases",
       "test_sys.test_push_pop_basic_levels_and_order",
       "test_sys.test_random_push_pop_interleave",
@@ -7064,9 +7196,9 @@
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -7106,6 +7238,7 @@
      "test_fifo.test_simultaneous_push_pop_partial"
     ],
     "unit:sys": [
+     "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
      "test_sys.test_push_blocking_when_full_host_pop_releases",
      "test_sys.test_push_pop_basic_levels_and_order",
      "test_sys.test_random_push_pop_interleave",
@@ -7118,7 +7251,7 @@
     "formal": "fifo.sby prove cover prove32 cover32: FAIL task fifo_cover,fifo_cover32,fifo_prove,fifo_prove32 at fifo_props.v:121"
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 19
   },
   {
    "id": "g074",
@@ -7133,16 +7266,16 @@
    "unit": "fifo",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -7162,22 +7295,23 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "9/19 failed",
+     "detail": "10/20 failed",
      "failed_tests": [
+      "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
       "test_sys.test_irq_output_mask_bits",
       "test_sys.test_pop_blocking_until_host_pushes",
       "test_sys.test_popnb",
@@ -7191,9 +7325,9 @@
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -7235,6 +7369,7 @@
      "test_fifo.test_simultaneous_push_pop_partial"
     ],
     "unit:sys": [
+     "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
      "test_sys.test_irq_output_mask_bits",
      "test_sys.test_pop_blocking_until_host_pushes",
      "test_sys.test_popnb",
@@ -7266,16 +7401,16 @@
    "unit": "fifo",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -7293,22 +7428,23 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "5/19 failed",
+     "detail": "6/20 failed",
      "failed_tests": [
+      "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
       "test_sys.test_push_blocking_when_full_host_pop_releases",
       "test_sys.test_push_pop_basic_levels_and_order",
       "test_sys.test_random_push_pop_interleave",
@@ -7318,9 +7454,9 @@
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -7329,7 +7465,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "killed",
      "detail": "1/6 failed",
@@ -7360,6 +7496,7 @@
      "test_fifo.test_simultaneous_push_pop_partial"
     ],
     "unit:sys": [
+     "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
      "test_sys.test_push_blocking_when_full_host_pop_releases",
      "test_sys.test_push_pop_basic_levels_and_order",
      "test_sys.test_random_push_pop_interleave",
@@ -7372,7 +7509,7 @@
     "formal": "fifo.sby prove cover prove32 cover32: FAIL task fifo_cover,fifo_cover32,fifo_prove,fifo_prove32 at fifo_props.v:121"
    },
    "class": "killed",
-   "seconds": 18
+   "seconds": 19
   },
   {
    "id": "g076",
@@ -7387,16 +7524,16 @@
    "unit": "fifo",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -7416,22 +7553,23 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "13/19 failed",
+     "detail": "14/20 failed",
      "failed_tests": [
+      "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
       "test_sys.test_host_ovf",
       "test_sys.test_irq_output_mask_bits",
       "test_sys.test_pop_blocking_until_host_pushes",
@@ -7449,9 +7587,9 @@
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -7494,6 +7632,7 @@
      "test_fifo.test_simultaneous_push_pop_partial"
     ],
     "unit:sys": [
+     "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
      "test_sys.test_host_ovf",
      "test_sys.test_irq_output_mask_bits",
      "test_sys.test_pop_blocking_until_host_pushes",
@@ -7530,16 +7669,16 @@
    "unit": "fifo",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -7556,22 +7695,23 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "5/19 failed",
+     "detail": "6/20 failed",
      "failed_tests": [
+      "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
       "test_sys.test_push_blocking_when_full_host_pop_releases",
       "test_sys.test_push_pop_basic_levels_and_order",
       "test_sys.test_random_push_pop_interleave",
@@ -7581,9 +7721,9 @@
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -7622,6 +7762,7 @@
      "test_fifo.test_simultaneous_push_pop_partial"
     ],
     "unit:sys": [
+     "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
      "test_sys.test_push_blocking_when_full_host_pop_releases",
      "test_sys.test_push_pop_basic_levels_and_order",
      "test_sys.test_random_push_pop_interleave",
@@ -7649,16 +7790,16 @@
    "unit": "fifo",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -7676,22 +7817,23 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "killed",
-     "detail": "11/19 failed",
+     "detail": "12/20 failed",
      "failed_tests": [
+      "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
       "test_sys.test_host_ovf",
       "test_sys.test_irq_output_mask_bits",
       "test_sys.test_pop_blocking_until_host_pushes",
@@ -7707,9 +7849,9 @@
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -7749,6 +7891,7 @@
      "test_fifo.test_simultaneous_push_pop_partial"
     ],
     "unit:sys": [
+     "test_sys.test_fifo_words_are_32_bits_wide_both_directions",
      "test_sys.test_host_ovf",
      "test_sys.test_irq_output_mask_bits",
      "test_sys.test_pop_blocking_until_host_pushes",
@@ -7782,16 +7925,16 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -7801,27 +7944,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -7861,19 +8004,19 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "killed",
-     "detail": "1/23 failed",
+     "detail": "1/24 failed",
      "failed_tests": [
       "test_system.test_host_steal_after_16_cycles"
      ]
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -7883,27 +8026,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -7912,7 +8055,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 7,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -7950,16 +8093,16 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -7969,27 +8112,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -8039,16 +8182,16 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -8058,27 +8201,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -8118,16 +8261,16 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -8137,27 +8280,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -8197,16 +8340,16 @@
    "unit": "core",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -8216,27 +8359,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -8245,7 +8388,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -8276,16 +8419,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -8295,27 +8438,30 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
-     "verdict": "survived",
-     "detail": "35/35 pass"
+     "tests": 40,
+     "verdict": "killed",
+     "detail": "1/40 failed",
+     "failed_tests": [
+      "test_misc.test_j_non_reading_serializer_ops_return_zero"
+     ]
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -8335,12 +8481,16 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 17,
-   "equivalent": false,
-   "module_witness": "found"
+   "killed_by": [
+    "unit:ser"
+   ],
+   "killing_tests": {
+    "unit:ser": [
+     "test_misc.test_j_non_reading_serializer_ops_return_zero"
+    ]
+   },
+   "class": "killed",
+   "seconds": 18
   },
   {
    "id": "g086",
@@ -8355,16 +8505,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -8374,15 +8524,15 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "33/35 failed",
+     "detail": "37/40 failed",
      "failed_tests": [
       "test_below_floor.test_period_0p5_runs_at_one_bit_per_cycle",
       "test_below_floor.test_period_1p0_is_used_as_written",
@@ -8402,15 +8552,19 @@
       "test_master.test_h_master_tx_cpha1",
       "test_misc.test_i_diff_output",
       "test_misc.test_i_diff_output_out_of_range",
+      "test_misc.test_i_diff_output_top_pin_pair",
       "test_misc.test_k_sstop_clears_everything",
       "test_misc.test_l_ovr_mask_contents_no_overlap",
       "test_misc.test_l_unit1_wins_on_overlap",
       "test_rx_timeline.test_e_rx_nrz_back_to_back",
       "test_rx_timeline.test_e_rx_nrz_overrun",
       "test_rx_timeline.test_f_manchester_rx",
+      "test_rx_timeline.test_f_manchester_rx_valid_stream_sets_no_viol",
       "test_rx_timeline.test_f_manchester_rx_viol",
       "test_tx_manchester.test_d_manchester_tx_mode2",
       "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
       "test_tx_nrz.test_a_nrz_tx_period_2p5",
       "test_tx_nrz.test_a_nrz_tx_period_3p75",
       "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -8421,15 +8575,15 @@
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -8438,7 +8592,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 7,
+     "seconds": 8,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -8472,15 +8626,19 @@
      "test_master.test_h_master_tx_cpha1",
      "test_misc.test_i_diff_output",
      "test_misc.test_i_diff_output_out_of_range",
+     "test_misc.test_i_diff_output_top_pin_pair",
      "test_misc.test_k_sstop_clears_everything",
      "test_misc.test_l_ovr_mask_contents_no_overlap",
      "test_misc.test_l_unit1_wins_on_overlap",
      "test_rx_timeline.test_e_rx_nrz_back_to_back",
      "test_rx_timeline.test_e_rx_nrz_overrun",
      "test_rx_timeline.test_f_manchester_rx",
+     "test_rx_timeline.test_f_manchester_rx_valid_stream_sets_no_viol",
      "test_rx_timeline.test_f_manchester_rx_viol",
      "test_tx_manchester.test_d_manchester_tx_mode2",
      "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
      "test_tx_nrz.test_a_nrz_tx_period_2p5",
      "test_tx_nrz.test_a_nrz_tx_period_3p75",
      "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -8490,7 +8648,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g087",
@@ -8505,16 +8663,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -8524,27 +8682,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -8567,7 +8725,7 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17,
+   "seconds": 18,
    "equivalent": true
   },
   {
@@ -8583,16 +8741,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -8602,27 +8760,31 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
-     "verdict": "survived",
-     "detail": "35/35 pass"
+     "tests": 40,
+     "verdict": "killed",
+     "detail": "2/40 failed",
+     "failed_tests": [
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first"
+     ]
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -8642,12 +8804,17 @@
      "seconds": 0
     }
    },
-   "killed_by": [],
-   "killing_tests": {},
-   "class": "survived",
-   "seconds": 17,
-   "equivalent": false,
-   "module_witness": "found"
+   "killed_by": [
+    "unit:ser"
+   ],
+   "killing_tests": {
+    "unit:ser": [
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first"
+    ]
+   },
+   "class": "killed",
+   "seconds": 18
   },
   {
    "id": "g089",
@@ -8662,16 +8829,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -8681,15 +8848,15 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "26/35 failed",
+     "detail": "29/40 failed",
      "failed_tests": [
       "test_below_floor.test_period_0p5_runs_at_one_bit_per_cycle",
       "test_below_floor.test_period_1p0_is_used_as_written",
@@ -8706,11 +8873,14 @@
       "test_master.test_h_master_tx_cpha0",
       "test_master.test_h_master_tx_cpha1",
       "test_misc.test_i_diff_output",
+      "test_misc.test_i_diff_output_top_pin_pair",
       "test_misc.test_k_sstop_clears_everything",
       "test_misc.test_l_ovr_mask_contents_no_overlap",
       "test_misc.test_l_unit1_wins_on_overlap",
       "test_tx_manchester.test_d_manchester_tx_mode2",
       "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
       "test_tx_nrz.test_a_nrz_tx_period_2p5",
       "test_tx_nrz.test_a_nrz_tx_period_3p75",
       "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -8721,15 +8891,15 @@
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -8769,11 +8939,14 @@
      "test_master.test_h_master_tx_cpha0",
      "test_master.test_h_master_tx_cpha1",
      "test_misc.test_i_diff_output",
+     "test_misc.test_i_diff_output_top_pin_pair",
      "test_misc.test_k_sstop_clears_everything",
      "test_misc.test_l_ovr_mask_contents_no_overlap",
      "test_misc.test_l_unit1_wins_on_overlap",
      "test_tx_manchester.test_d_manchester_tx_mode2",
      "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
      "test_tx_nrz.test_a_nrz_tx_period_2p5",
      "test_tx_nrz.test_a_nrz_tx_period_3p75",
      "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -8783,7 +8956,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g090",
@@ -8798,16 +8971,16 @@
    "unit": "ser",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -8817,15 +8990,15 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "killed",
-     "detail": "33/35 failed",
+     "detail": "37/40 failed",
      "failed_tests": [
       "test_below_floor.test_period_0p5_runs_at_one_bit_per_cycle",
       "test_below_floor.test_period_1p0_is_used_as_written",
@@ -8845,15 +9018,19 @@
       "test_master.test_h_master_tx_cpha1",
       "test_misc.test_i_diff_output",
       "test_misc.test_i_diff_output_out_of_range",
+      "test_misc.test_i_diff_output_top_pin_pair",
       "test_misc.test_k_sstop_clears_everything",
       "test_misc.test_l_ovr_mask_contents_no_overlap",
       "test_misc.test_l_unit1_wins_on_overlap",
       "test_rx_timeline.test_e_rx_nrz_back_to_back",
       "test_rx_timeline.test_e_rx_nrz_overrun",
       "test_rx_timeline.test_f_manchester_rx",
+      "test_rx_timeline.test_f_manchester_rx_valid_stream_sets_no_viol",
       "test_rx_timeline.test_f_manchester_rx_viol",
       "test_tx_manchester.test_d_manchester_tx_mode2",
       "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+      "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
       "test_tx_nrz.test_a_nrz_tx_period_2p5",
       "test_tx_nrz.test_a_nrz_tx_period_3p75",
       "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -8864,15 +9041,15 @@
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -8915,15 +9092,19 @@
      "test_master.test_h_master_tx_cpha1",
      "test_misc.test_i_diff_output",
      "test_misc.test_i_diff_output_out_of_range",
+     "test_misc.test_i_diff_output_top_pin_pair",
      "test_misc.test_k_sstop_clears_everything",
      "test_misc.test_l_ovr_mask_contents_no_overlap",
      "test_misc.test_l_unit1_wins_on_overlap",
      "test_rx_timeline.test_e_rx_nrz_back_to_back",
      "test_rx_timeline.test_e_rx_nrz_overrun",
      "test_rx_timeline.test_f_manchester_rx",
+     "test_rx_timeline.test_f_manchester_rx_valid_stream_sets_no_viol",
      "test_rx_timeline.test_f_manchester_rx_viol",
      "test_tx_manchester.test_d_manchester_tx_mode2",
      "test_tx_manchester.test_d_manchester_tx_mode3_inverted",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_lsb_first",
+     "test_tx_nrz.test_a_nrz_tx_full_32_bit_word_msb_first",
      "test_tx_nrz.test_a_nrz_tx_period_2p5",
      "test_tx_nrz.test_a_nrz_tx_period_3p75",
      "test_tx_nrz.test_a_nrz_tx_period_434",
@@ -8933,7 +9114,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g091",
@@ -8948,16 +9129,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "killed",
-     "detail": "5/12 failed",
+     "detail": "5/13 failed",
      "failed_tests": [
       "test_crc.test_crc16_ccitt_false_known_value",
       "test_crc.test_crc8_known_value",
@@ -8974,27 +9155,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -9027,7 +9208,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g092",
@@ -9042,16 +9223,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "killed",
-     "detail": "10/12 failed",
+     "detail": "10/13 failed",
      "failed_tests": [
       "test_crc.test_crc16_ccitt_false_known_value",
       "test_crc.test_crc16_usb_random",
@@ -9073,27 +9254,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -9131,7 +9312,7 @@
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g093",
@@ -9146,16 +9327,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "killed",
-     "detail": "11/12 failed",
+     "detail": "12/13 failed",
      "failed_tests": [
       "test_crc.test_crc16_ccitt_false_known_value",
       "test_crc.test_crc16_usb_random",
@@ -9167,6 +9348,7 @@
       "test_crc.test_feed_n_clamp",
       "test_crc.test_interleaved_threads_independent",
       "test_crc.test_reset_defaults",
+      "test_crc.test_reset_polynomial_is_zero",
       "test_crc.test_undefined_subop_is_harmless_nop"
      ]
     },
@@ -9178,27 +9360,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -9233,11 +9415,12 @@
      "test_crc.test_feed_n_clamp",
      "test_crc.test_interleaved_threads_independent",
      "test_crc.test_reset_defaults",
+     "test_crc.test_reset_polynomial_is_zero",
      "test_crc.test_undefined_subop_is_harmless_nop"
     ]
    },
    "class": "killed",
-   "seconds": 17
+   "seconds": 18
   },
   {
    "id": "g094",
@@ -9252,16 +9435,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -9271,27 +9454,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -9314,7 +9497,7 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17,
+   "seconds": 18,
    "equivalent": true
   },
   {
@@ -9330,16 +9513,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "survived",
-     "detail": "12/12 pass"
+     "detail": "13/13 pass"
     },
     "unit:fifo": {
      "seconds": 1,
@@ -9349,27 +9532,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 2,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
@@ -9378,7 +9561,7 @@
      "detail": "2/2 pass"
     },
     "system": {
-     "seconds": 8,
+     "seconds": 7,
      "tests": 6,
      "verdict": "survived",
      "detail": "6/6 pass"
@@ -9392,7 +9575,7 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17,
+   "seconds": 18,
    "equivalent": true
   },
   {
@@ -9408,16 +9591,16 @@
    "unit": "crc",
    "results": {
     "unit:core": {
-     "seconds": 1,
-     "tests": 23,
+     "seconds": 2,
+     "tests": 24,
      "verdict": "survived",
-     "detail": "23/23 pass"
+     "detail": "24/24 pass"
     },
     "unit:crc": {
      "seconds": 1,
-     "tests": 12,
+     "tests": 13,
      "verdict": "killed",
-     "detail": "5/12 failed",
+     "detail": "5/13 failed",
      "failed_tests": [
       "test_crc.test_crc16_usb_random",
       "test_crc.test_crc32_known_value",
@@ -9434,27 +9617,27 @@
     },
     "unit:host": {
      "seconds": 2,
-     "tests": 33,
+     "tests": 38,
      "verdict": "survived",
-     "detail": "33/33 pass"
+     "detail": "38/38 pass"
     },
     "unit:ser": {
      "seconds": 1,
-     "tests": 35,
+     "tests": 40,
      "verdict": "survived",
-     "detail": "35/35 pass"
+     "detail": "40/40 pass"
     },
     "unit:sys": {
      "seconds": 1,
-     "tests": 19,
+     "tests": 20,
      "verdict": "survived",
-     "detail": "19/19 pass"
+     "detail": "20/20 pass"
     },
     "unit:tio": {
      "seconds": 1,
-     "tests": 58,
+     "tests": 62,
      "verdict": "survived",
-     "detail": "58/58 pass"
+     "detail": "62/62 pass"
     },
     "unit:top": {
      "seconds": 1,
