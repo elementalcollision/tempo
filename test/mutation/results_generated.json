@@ -375,7 +375,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "none within 25 cycles"
   },
   {
    "id": "g005",
@@ -452,7 +454,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "found"
   },
   {
    "id": "g006",
@@ -529,7 +533,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "none within 25 cycles"
   },
   {
    "id": "g007",
@@ -606,7 +612,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "found"
   },
   {
    "id": "g008",
@@ -683,7 +691,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "none within 25 cycles"
   },
   {
    "id": "g009",
@@ -760,7 +770,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "found"
   },
   {
    "id": "g010",
@@ -1097,7 +1109,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "none within 25 cycles"
   },
   {
    "id": "g013",
@@ -1881,7 +1895,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "found"
   },
   {
    "id": "g022",
@@ -2224,7 +2240,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 18
+   "seconds": 18,
+   "equivalent": false,
+   "module_witness": "found"
   },
   {
    "id": "g026",
@@ -3129,7 +3147,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 18
+   "seconds": 18,
+   "equivalent": false,
+   "module_witness": "found"
   },
   {
    "id": "g035",
@@ -3577,7 +3597,10 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 18
+   "seconds": 18,
+   "equivalent": false,
+   "equivalent_note": "tempo_mem at AW=3",
+   "module_witness": "found"
   },
   {
    "id": "g039",
@@ -4123,7 +4146,10 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 19
+   "seconds": 19,
+   "equivalent": true,
+   "equivalent_note": "tempo_mem at AW=3",
+   "module_witness": "none within 25 cycles"
   },
   {
    "id": "g044",
@@ -4406,7 +4432,10 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 18
+   "seconds": 18,
+   "equivalent": true,
+   "equivalent_note": "tempo_mem at AW=3",
+   "module_witness": "none within 25 cycles"
   },
   {
    "id": "g047",
@@ -4698,7 +4727,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 67
+   "seconds": 67,
+   "equivalent": false,
+   "module_witness": "inconclusive"
   },
   {
    "id": "g050",
@@ -4776,7 +4807,8 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 67
+   "seconds": 67,
+   "equivalent": true
   },
   {
    "id": "g051",
@@ -5599,7 +5631,8 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 65
+   "seconds": 65,
+   "equivalent": true
   },
   {
    "id": "g059",
@@ -6032,7 +6065,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 32
+   "seconds": 32,
+   "equivalent": false,
+   "module_witness": "found"
   },
   {
    "id": "g064",
@@ -6754,7 +6789,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "found"
   },
   {
    "id": "g071",
@@ -7808,7 +7845,8 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 18
+   "seconds": 18,
+   "equivalent": true
   },
   {
    "id": "g080",
@@ -8064,7 +8102,8 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 18
+   "seconds": 18,
+   "equivalent": true
   },
   {
    "id": "g083",
@@ -8142,7 +8181,8 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 18
+   "seconds": 18,
+   "equivalent": true
   },
   {
    "id": "g084",
@@ -8220,7 +8260,8 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 18
+   "seconds": 18,
+   "equivalent": true
   },
   {
    "id": "g085",
@@ -8297,7 +8338,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "found"
   },
   {
    "id": "g086",
@@ -8524,7 +8567,8 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": true
   },
   {
    "id": "g088",
@@ -8601,7 +8645,9 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": false,
+   "module_witness": "found"
   },
   {
    "id": "g089",
@@ -9268,7 +9314,8 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": true
   },
   {
    "id": "g095",
@@ -9345,7 +9392,8 @@
    "killed_by": [],
    "killing_tests": {},
    "class": "survived",
-   "seconds": 17
+   "seconds": 17,
+   "equivalent": true
   },
   {
    "id": "g096",
