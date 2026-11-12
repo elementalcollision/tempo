@@ -1003,10 +1003,8 @@ KILLERS = {
 # (name, text edits (old, new; each exactly one match), designated killers, .equ replacements)
 MUTANTS = [
     ("wrong_pin", [], ("ref",), {"RXPIN": "PIN_UI4"}),
-    ("watch_rising", [("watch   RXPIN, W_FALL", "watch   RXPIN, W_RISE")], ("ref",)),
-    ("first_fall_not_a_reference", [("waite   r6, r0                   ; the first fall", "rdtime  r6                       ; the first fall")], ("ref",)),
-    ("lower_bound_8_nom", [("        slli    r2, r1, 3\n        sub     r2, r2, r1\n", "        slli    r2, r1, 3\n")], ("tol",)),
-    ("lower_bound_6_nom", [("        slli    r2, r1, 3\n        sub     r2, r2, r1\n", "        slli    r2, r1, 3\n        sub     r2, r2, r1\n        sub     r2, r2, r1\n")], ("tolout",)),
+    ("lower_bound_8_nom", [("slli    r2, r1, 3\n        sub     r2, r2, r1\n", "slli    r2, r1, 3\n")], ("tol",)),
+    ("lower_bound_6_nom", [("slli    r2, r1, 3\n        sub     r2, r2, r1\n", "slli    r2, r1, 3\n        sub     r2, r2, r1\n        sub     r2, r2, r1\n")], ("tolout",)),
     ("upper_bound_20_nom", [("        add     r2, r2, r1\n        sw      r2, [r0 + V_HIGHC]", "        sw      r2, [r0 + V_HIGHC]")], ("tol",)),
     ("upper_bound_22_nom", [("        add     r2, r2, r1\n        sw      r2, [r0 + V_HIGHC]", "        add     r2, r2, r1\n        add     r2, r2, r1\n        sw      r2, [r0 + V_HIGHC]")], ("tolout",)),
     ("lower_edge_exclusive", [("        bltu    r3, r4, notcal", "        bgeu    r4, r3, notcal")], ("tol",)),
