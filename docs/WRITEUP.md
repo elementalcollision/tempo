@@ -3,18 +3,18 @@
 TEMPO is an entry to the Jane Street Protocol Emulator ASIC Competition: a small
 two-thread CPU whose pin instructions take a time as an operand, so that
 protocols are firmware. This page says what the chip is, why it can be
-reprogrammed for protocols it was not designed for, what its timing limits are,
-how it was verified, and what is weak. It takes about fifteen minutes to read.
+reprogrammed for protocols it was not designed for, its timing limits, how it
+was verified, and what is weak. It takes about fifteen minutes to read.
 
 **Everything here is simulation or formal proof. Nothing has run on silicon or
-on an FPGA board.** Numbers are those of the tree on 2026-11-11 unless a row
+on an FPGA board.** Numbers are those of the tree on 2026-11-12 unless a row
 says otherwise; each links to the file that holds the evidence.
 
 | You want | Go to |
 |---|---|
 | RTL, layout, precheck | `src/` (14 Verilog modules and the IHP 1024x32 SRAM macro); [`gds/`](../gds/README.md) (the signed-off layout); the `gds` workflow (precheck, gate-level test, independent LVS) |
 | Instruction set, architecture, host port | [`spec/ISA.md`](spec/ISA.md), [`spec/ARCH.md`](spec/ARCH.md), [`spec/HOST.md`](spec/HOST.md), [`spec/PROGRAMMING.md`](spec/PROGRAMMING.md) |
-| Toolchain and examples | `tools/tempo/` (assembler, disassembler, simulator, host library), `fw/examples/` (27 programs), [`../fw/README.md`](../fw/README.md) |
+| Toolchain and examples | `tools/tempo/` (assembler, disassembler, simulator, host library), `fw/examples/` (28 programs), [`../fw/README.md`](../fw/README.md) |
 | Evidence per protocol | [`PROTOCOLS.md`](PROTOCOLS.md) |
 | Verification in detail | [`spec/VERIFICATION.md`](spec/VERIFICATION.md), [`../formal/README.md`](../formal/README.md), [`MUTATION.md`](MUTATION.md) |
 | How AI tools were used | [`AI_USAGE.md`](AI_USAGE.md) |
@@ -36,11 +36,11 @@ sstart 0, r2               ; serializer 0: bit k at r2 + k * 434.03 cycles
 
 The timestamp is an ordinary register, so firmware computes it with ordinary
 arithmetic. Hardware next to the pins acts on it: a two-entry queue of timed
-writes per thread, a sampler, an edge watcher that records the cycle of an edge,
+writes per thread, a sampler, an edge watcher that records an edge's cycle,
 and two bit serializers whose bit period is a 24.8 fixed-point number of cycles.
-The CPU only has to stay ahead of the wire. It is therefore small and slow: two
-hardware threads take alternate clock cycles (a barrel core), there are no
-pipeline hazards, and every instruction has a fixed cost. One thread can run a
+The CPU only has to stay ahead of the wire. It is therefore small: two
+hardware threads take alternate clock cycles (a barrel core), with no pipeline
+hazards and a fixed cost per instruction. One thread can run a
 transmitter while the other runs a receiver, or two protocols can run at once.
 
 **A worked example.** A LIN responder must answer at the master's bit rate,
@@ -110,16 +110,17 @@ into SRAM at run time.
 | 2026-10-18 | UART at any baud rate; UART-to-I2C bridge; LIN responder | the bit rate as data (300 baud to 1 Mbaud from one image); two protocols at once; a bit rate learned from the bus |
 | 2026-10-19 | WS2812 driver rewritten | every edge a timed write inside the datasheet windows |
 | 2026-11-10 | SENT (SAE J2716) transmitter; DMX512-A transmitter | pulse widths and gaps set by the host to the clock cycle |
+| 2026-11-12 | SENT receiver | the edge watcher as an input: 215 words, the tick learnt from each frame |
 
 Stated plainly: the hardware was designed knowing the competition's list.
 USB, 10BASE-T, JTAG, SWD, PS/2, 1-Wire, CAN and WS2812 are named in the
-requirements document, written six days before the freeze, and the
-differential, Manchester, CRC and open-drain features exist because of them.
+requirements document, written six days before the freeze; the differential,
+Manchester, CRC and open-drain features exist because of them.
 What the table shows is that none of them needed a hardware change, and that
-LIN, SENT, DMX512, the two emulated parts, the target roles and the clock
-recovery were not on that list. Where the hardware did limit us: SPI read data
-reaches clk/6 as controller and clk/8 as target, not the clk/4 we aimed for,
-because the path through the input synchronizer costs three cycles.
+LIN, SENT (both directions), DMX512, the two emulated parts, the target roles and the clock
+recovery were not on that list. Where the hardware did limit us: SPI read data reaches clk/6 as
+controller and clk/8 as target, not the clk/4 we aimed for (the input
+synchronizer path costs three cycles).
 
 ## 4. Protocols demonstrated
 
@@ -134,23 +135,25 @@ and the known gaps for each.
 | SPI | controller, modes 0-3, to clk/6 (8.33 MHz); target to clk/8; a register device | 7 + 1 |
 | I2C | controller at 100 kHz, 400 kHz, 1 MHz, clock stretching; EEPROM target at 100 and 400 kHz | 5 + 1 |
 | UART-to-I2C bridge | both at once, one per thread | 10 |
-| USB 1.1 low speed | device, enumeration on endpoint 0, 1.5 Mb/s | 10 |
+| USB 1.1 low speed | device, enumeration on endpoint 0, 1.5 Mb/s, a NAK on endpoint 1 | 11 |
 | 10BASE-T | transmit; receive with link integrity and clock recovery, 10 Mb/s | 8 |
-| JTAG, SWD | masters (debug probes) | 14 |
+| JTAG, SWD | masters (debug probes) | 15 |
 | PS/2, 1-Wire, CAN 2.0A | keyboard device; bus master; node at 500 kbit/s | 3, 10, 9 |
 | LIN 2.x | responder, bit rate learned, 952 bit/s to 20.8 kbit/s | 7 |
-| WS2812, SENT, DMX512-A | transmitters | 10, 7, 6 |
+| WS2812, DMX512-A | transmitters | 10, 6 |
+| SENT | transmitter; receiver (2026-11-12) | 7, 4 |
 | Trigger, logic analyser | a pulse placed from an edge's timestamp; two-channel capture | 3 |
 | Blink, FIFO echo | the two smallest programs | 2 |
 
-That is 128 tests in 15 modules. The peer models have 3,762 tests of their own
+That is 134 tests in 16 modules. The peer models have 3,984 tests of their own
 that need no simulator, including runs of the firmware on the instruction-set
-simulator; 2,722 run on every push. The largest gaps, in one place: no real
+simulator; 2,944 are the per-push set (47 of them, the decoder checks of
+section 6, skip in CI). The largest gaps, in one place: no real
 device was ever connected; USB transmit packets are encoded and CRC'd by a host
-tool at build time, while receive is done on the chip; USB declares one endpoint
-it does not answer; SENT and DMX512 are transmit-only, with models built from
-secondary sources because the standards are sold; 300 baud is shown on the
-simulator only.
+tool at build time, while receive is done on the chip, because an on-chip
+encoder needs 970 words and 960 are available; DMX512 is transmit-only; the
+SENT and DMX512 models are built from secondary sources because the standards
+are sold; 300 baud is shown on the simulator only.
 
 ## 5. Timing envelope
 
@@ -173,7 +176,7 @@ round trip through pads and mux, which is not modelled.
 | Time base | `TIME` wraps after 85.9 s; a stamp may lie up to 42.9 s ahead |
 | Effect of the other thread | none on any number above (RTL for the response latency). A host memory access that has waited 16 cycles takes one slot from a thread, the one documented exception |
 
-These are limits of the loops we wrote, not proofs that nothing faster exists.
+These are limits of the loops we wrote, not proof that nothing faster exists.
 
 ## 6. How it was verified
 
@@ -185,20 +188,28 @@ agent. No single layer is the only evidence for anything.
 |---|---|---|
 | Unit tests | each block alone, cocotb | 190 |
 | System tests | the chip through its SPI port | 6, also on the gate-level netlist in CI |
-| Firmware against peer models | section 4 | 128 on the RTL; most modules also by hand on the gate-level netlist ([`PROTOCOLS.md`](PROTOCOLS.md) says which) |
+| Firmware against peer models | section 4 | 134 on the RTL; most modules also by hand on the gate-level netlist ([`PROTOCOLS.md`](PROTOCOLS.md) says which) |
 | Simulator against RTL | constrained-random two-thread programs, every pad edge compared | 272 seeds with 35,434 pad edges identical; then 1,200,000 programs against three gate-level netlists |
 | Formal | table below | all pass; 17 tasks run on every push |
-| Planted faults in the RTL | 46 hand-written faults, every suite run on each | 45 of 45 non-equivalent faults caught; the first run caught 88 % and the gaps it showed were closed |
-| Planted faults in firmware and models | text faults that a named check must catch | 426 in firmware, 101 in models, all caught |
+| Planted faults in the RTL, by hand | 46 hand-written faults, every suite run on each | 45 of 45 non-equivalent faults caught; the initial run caught 88 % and the gaps it showed were closed |
+| Planted faults in the RTL, generated | 96 faults drawn mechanically from the Verilog text (2026-11-12), fixed before any run | 69 killed (71.9 %); 81.2 % of the 85 not proven equivalent; 16 gaps in our tests, not yet closed. Lower than the 45 of 45 |
+| Planted faults in firmware and models | text faults that a named check must catch; since 2026-11-12 a crash of the test does not count as a catch | 426 in firmware, 101 in models, all caught |
+| Third-party decoders | sigrok decoders judge simulator traces of 13 example groups | 41 checks pass; run locally, not in CI |
 | Layout | Tiny Tapeout precheck; an independent LVS | precheck passes on the shuttle's flow; 62,262 of 62,262 placements match |
 
-The comparison of simulator and RTL recorded 26 differences. None led to an
-RTL change: the simulator was corrected, the specification's text was also
-corrected or extended for several, a few are corners of the RTL that are now
-documented and not fixed, and one reserved configuration is recorded and left
-([`spec/VERIFICATION.md`](spec/VERIFICATION.md) section 8 lists which). After
-the freeze an RTL fix was not on the table, so these entries do not show that
-the RTL has no defect.
+The decoders (sigrok, written by others) found one firmware defect on
+2026-11-12: after a longer scan, `jtag_probe.s` left the TAPs in Capture-IR, not
+Run-Test/Idle. It was a real gap in our own tests, which never checked the TAP
+state after such a scan. One instruction fixes it, and a test that failed on the
+RTL before the fix pins it. [`SIGROK.md`](SIGROK.md) has the method and four
+decoder limits, each reproduced without TEMPO.
+
+The simulator-versus-RTL comparison recorded 26 differences. None led to an
+RTL change: the simulator was corrected, the specification's text for several,
+a few RTL corners are documented and not fixed, and one reserved configuration
+is recorded and left ([`spec/VERIFICATION.md`](spec/VERIFICATION.md) section 8).
+After the freeze an RTL fix was not on the table, so these entries do not show
+that the RTL has no defect.
 
 | Proof | Method | Holds within |
 |---|---|---|
@@ -210,62 +221,60 @@ the RTL has no defect.
 | Thread isolation: a thread's PC, registers and requests do not depend on the other thread | k-induction and PDR | the core alone; shared memory contents and shared units are outside it |
 | Edge watcher, both threads | k-induction in two formulations and PDR, 66, 69 and 92 covers | only a reset in the first cycle is assumed |
 
-All are proofs of the RTL in `src/`, not of the netlist.
+All are proofs of the RTL, not of the netlist.
 
 ## 7. Techniques worth a look
 
 * **Faults planted in the proofs and the models, not only in the RTL.** Every
   proof is run against scratch copies of the RTL with a fault planted (124 for
   the watcher), and must fail where expected. Every peer model and firmware
-  suite has its own planted faults. A check that cannot fail is found this way.
-* **Gate-level co-simulation in lanes** ([`../lanes/README.md`](../lanes/README.md)).
-  The netlist is compiled once to array operations, and thousands of random
-  programs run side by side on the CPU or a GPU, each compared with the
-  simulator. This found the last dozen of the 26 differences.
-* **A second LVS by a separate extractor** (RETRACE, written independently of
-  the flow's own tools), with six faults planted in a copy of the layout, each
-  reported where it was planted.
-* **An outside review before submission.** A model that had not worked on the
-  project reviewed the repository from the repository alone
-  ([`AI_USAGE.md`](AI_USAGE.md)). Among 39 points it found that the signed-off
-  layout had never been run through the shuttle's flow, and two sentences in
-  these documents that the evidence did not support. Both were dealt with the
-  same day.
+  suite has its own planted faults. This finds a check that cannot fail.
+* **Gate-level co-simulation in lanes** ([`../lanes/README.md`](../lanes/README.md)):
+  the netlist is compiled once to array operations, and thousands of random
+  programs run side by side, each compared with the simulator. It found the last
+  dozen of the 26 differences.
+* **A second LVS by a separate extractor** (RETRACE), with six faults planted in
+  a copy of the layout, each reported where it was planted.
+* **An outside review before submission** by a model that had not worked on the
+  project ([`AI_USAGE.md`](AI_USAGE.md)). Of its 39 points, the main one was that
+  the signed-off layout had never been run through the shuttle's flow. Its open
+  items were closed or answered by 2026-11-12 ([`STATUS.md`](STATUS.md)).
 
 ## 8. Limits
 
 * **Simulation only.** Every protocol is shown against a model this project
   wrote, not a real host, bus or device. The models are independent of the
-  firmware, not of us.
+  firmware, not of us. Decoders written by others now
+  agree with the simulator traces of 13 example groups: framing and content
+  only, run locally, none for SENT or 10BASE-T.
 * **No electrical model.** Pad delay and slew, thresholds, 5 V levels,
   transceivers and termination are outside simulation. 10 Mb/s Manchester is a
   20 MHz edge rate, near what the pads are estimated to carry.
-* **Common-mode risk.** Every agent was a Claude model. Separate sessions and
-  inputs reduce shared mistakes; they do not make them independent. The checks
-  that do not rest on a model's judgement carry the weight: proofs, gate-level
-  runs, planted faults, the foundry DRC.
+* **Common-mode risk.** Every agent was a Claude model. Separate sessions reduce
+  shared mistakes; they do not make them independent. The checks that do not
+  rest on a model's judgement carry the weight: proofs, gate-level runs, planted
+  faults, the foundry DRC, the third-party decoders.
 * **Gate level is partial.** CI runs the 6 system tests there. The firmware
-  modules were run by hand on the same netlist, except SENT and DMX512, 7 of
-  the 10 1-Wire tests and the demo-board host driver.
+  modules were run by hand on the same netlist, except SENT (both
+  directions) and DMX512, 7 of the 10 1-Wire tests, the newest JTAG, USB and
+  SENT tests, and the demo-board host driver.
 * **The planted faults are ours.** 46 hand-written faults are not a random
   sample, and the co-simulation and system tests alone each catch only 7 of 45.
-* **Not an FPGA design.** It needs 10,543 logic cells and the Tiny Tapeout FPGA
-  part has 5,280.
+  The mechanical list gives 71.9 %, with 16 gaps open.
+* **Not an FPGA design.** It needs 10,543 logic cells; the iCE40UP5K has 5,280.
 * **Tile size.** The rules say to set 8x4; the entry is 6x4. We have asked the
-  organisers whether that is accepted ([`COMPETITION.md`](COMPETITION.md)).
+  organisers ([`COMPETITION.md`](COMPETITION.md)).
 
 ## 9. The layout
 
 The layout was hardened once, for `v0.3-signoff`, with the Tiny Tapeout
 LibreLane flow: 62,262 cells at 71 % utilisation, +3.59 ns of setup slack in the
-slow corner at 20 ns, hold met in every corner. Hardening takes two hours on a
-12-core machine and does not finish inside a GitHub-hosted runner's six-hour
-limit, so the repository follows the route the competition FAQ gives for that
-case: the layout files are in [`gds/`](../gds/README.md) with their checksums,
-and the `gds` workflow packages them with Tiny Tapeout's custom GDS action, runs
-the shuttle's precheck, the gate-level tests and the independent LVS, all on
-hosted runners. The IHP SRAM macro's power straps are extended so that the
-power grid reaches them; the macro's README has the checksums and the recipe.
+slow corner at 20 ns, hold met in every corner. Hardening does not finish inside
+a GitHub-hosted runner's six-hour limit, so the repository follows the route the
+competition FAQ gives: the layout files are in [`gds/`](../gds/README.md) with
+checksums, and the `gds` workflow packages them with the custom GDS action and
+runs the precheck, the gate-level tests and the independent LVS on hosted
+runners. The SRAM macro's power straps are extended; its README has the recipe.
 
 ## 10. Reproduce it
 
@@ -280,13 +289,13 @@ make -C test COCOTB_TEST_MODULES=test_fw_lin               # one protocol on the
 formal/run_fast.sh                                         # the fast proofs (needs the OSS CAD Suite)
 ```
 
-The README lists the prerequisites and every other suite.
+The README lists the prerequisites and the other suites.
 
 ## 11. AI tools
 
-TEMPO was built by Claude models under one human, Dave Graham, who set the
+Claude models built TEMPO under one human, Dave Graham, who set the
 architecture and scope and made every sign-off and merge decision. The agents
-wrote the specification drafts, the RTL, the simulator, the firmware, the tests,
-the proofs and this page. Every commit names the models that worked on it.
-[`AI_USAGE.md`](AI_USAGE.md) says what was delegated, what the human reviewed,
-how the agents' work was kept independent, and where it was wrong.
+wrote the specification drafts, RTL, simulator, firmware, tests, proofs and this
+page; every commit names the models. [`AI_USAGE.md`](AI_USAGE.md) says what was
+delegated, what the human reviewed, how independence was kept, and where the
+agents were wrong.

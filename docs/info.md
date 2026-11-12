@@ -11,7 +11,7 @@ keyboard device, a 1-Wire bus master, a CAN 2.0A node and a WS2812 / SK6812
 LED driver) are implemented
 in firmware loaded after fabrication; so are a UART at any baud rate from 300
 to 1 Mbaud, a UART-to-I2C bridge, a LIN 2.x responder, a SENT (SAE J2716)
-transmitter and a DMX512-A transmitter. The hardware only knows about pins,
+transmitter and receiver and a DMX512-A transmitter. The hardware only knows about pins,
 time and bits. Every result quoted here is from simulation (RTL, and for
 part of the suite the routed `v0.3-signoff` gate-level netlist); the chip
 has not been fabricated, and no silicon result is claimed.
@@ -24,8 +24,8 @@ register device, the I2C 400 kHz controller with repeated START and the
 24C02-style EEPROM target, a UART with a host-selected baud rate and frame
 format, a UART-to-I2C bridge that runs both protocols at once (one per
 hardware thread), a LIN 2.x responder that learns the bus bit rate from the
-sync field, and the SENT and DMX512-A transmitters were all written after that
-date, as firmware only.
+sync field, and the SENT transmitter and receiver and the DMX512-A transmitter were all written after that
+date, as firmware only. Endpoint 1 of the USB device answers an IN token with a NAK once configured.
 
 ![Block diagram of TEMPO: two hardware threads and the core's unit bus fan
 out to the TIME/pin unit (tempo_tio), two serializer units, a per-thread
@@ -254,7 +254,7 @@ frame format), a UART-to-I2C bridge, SPI controller and a CS-aware SPI target
 (plus an nRF24L01-style register device), I2C controller and target
 (24C02-style EEPROM), a LIN 2.x responder, a USB low-speed device, 10BASE-T transmit/receive, JTAG/SWD debug
 probes, a PS/2 keyboard device, a 1-Wire bus master, a CAN 2.0A node, a SENT
-transmitter and a DMX512-A transmitter (`fw/`, pin table in `fw/README.md`); an assembler and cycle-accurate
+transmitter and receiver and a DMX512-A transmitter (`fw/`, pin table in `fw/README.md`); an assembler and cycle-accurate
 simulator (`tools/tempo/`); and the MicroPython host driver and board demo
 (`tools/tempo/rp2040_host.py`, `tools/tempo/board/`). Only one
 protocol image is loaded at a time, and several protocols use the same pins.
@@ -281,6 +281,7 @@ are TEMPO pin-space (0-7 = `uio[0..7]`, 10-15 = `uo_out[2..7]`, 19-23 =
 | CAN 2.0A (`can_node.s`) | TX 0 (push-pull, recessive 1), RX 19 | an external CAN transceiver forms the bus |
 | LIN 2.x responder (`lin_node.s`) | TXD 0 (push-pull, recessive 1), RXD 19 | an external LIN transceiver forms the bus (its 12 V side, pull-up and wake-up pin are its own). The firmware reads its own transmission back, so RXD must show the bus level including the node's own TXD |
 | SENT transmitter, the sensor side (`sent_tx.s`) | SENT 10 (push-pull, idle high) | a SENT line driver: the 5 V level, slopes and filter are the driver's (`sent_tx.s` header). The repo documents no other part |
+| SENT receiver, the ECU side (`sent_rx.s`) | SENT 19 (`ui_in[3]`, input) | a SENT line receiver: the pin takes the line after it, at logic level (`sent_rx.s` header: "after the line receiver"); the 5 V level, pull-up and filtering are the receiver's. The repo documents no other part. Only falling edges are watched; there is no deglitching |
 | DMX512-A transmitter (`dmx512_tx.s`) | TX 10 (push-pull, mark = 1) | an EIA-485 transceiver, TX to its DI with DE tied high; the transceiver, its DE line and the cable are outside the chip (`dmx512_tx.s` header). The repo documents no termination or biasing |
 | WS2812 / SK6812 LED driver (`ws2812.s`) | DIN 10 | the LED strip's data input. Whether a 3.3 V pad meets a 5 V part's input-high threshold (legacy 0.7 VDD, V5 2.7 V, V6 0.55 VDD) is a board matter, not modelled |
 
@@ -296,10 +297,10 @@ timed-output exactness, fixed instruction cost, thread isolation and the
 watcher (`formal/README.md` gives the scope of each; 6 SymbiYosys files, 38
 tasks), independent protocol peer models, and a mutation campaign
 (`docs/spec/VERIFICATION.md`, `docs/MUTATION.md`); write-up:
-`docs/WRITEUP.md`. Counts on 2026-11-11: 190 unit tests; 128 RTL
-firmware tests across 15 modules, plus 6 system tests; 1392 toolchain tests;
-3762 peer-model tests (2722 on every push, 1040 on demand); 46 planted RTL
-faults, 45 of the 45 not proven equivalent killed by at least one suite. The design, firmware, tests
+`docs/WRITEUP.md`. Counts on 2026-11-12: 190 unit tests; 134 RTL
+firmware tests across 16 modules, plus 6 system tests; 1392 toolchain tests;
+3984 peer-model tests (2944 on every push, of which 47 skip in CI, 1040 on demand); 46 planted RTL
+faults, 45 of the 45 not proven equivalent killed by at least one suite; 96 machine-generated RTL faults, 69 killed (71.9 %), a lower rate with 16 gaps open. The design, firmware, tests
 and documentation were produced by Dave Graham working with Claude (Anthropic)
 models as coding and verification assistants; commits carry `Co-Authored-By`
 trailers for the models used. Details: `docs/AI_USAGE.md`.

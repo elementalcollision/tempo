@@ -57,8 +57,8 @@ through serializer 0 at 434 cycles per bit.](docs/tempo_timing.png)
 
 UART (fixed rate, and any rate from 300 baud to 1 Mbaud), SPI controller and
 target, I2C controller and target, a UART-to-I2C bridge running both at once,
-a USB 1.1 low-speed device, 10BASE-T transmit and receive with clock recovery,
-JTAG and SWD debug probes, PS/2, 1-Wire, CAN 2.0A, LIN, WS2812, SENT and
+a USB 1.1 low-speed device (endpoint 0, and a NAK for its declared endpoint 1), 10BASE-T transmit and receive with clock recovery,
+JTAG and SWD debug probes, PS/2, 1-Wire, CAN 2.0A, LIN, WS2812, SENT (transmit and receive) and
 DMX512-A, plus a protocol-aware trigger and a logic analyser. Most of them were
 written after the hardware froze, with no hardware change.
 [docs/PROTOCOLS.md](docs/PROTOCOLS.md) has the evidence and the gaps for each.
@@ -92,8 +92,8 @@ Other suites follow the same pattern. Firmware modules: `test_firmware`,
 `test_fw_uart`, `test_fw_spi`, `test_fw_i2c`, `test_fw_bridge`, `test_fw_usb`,
 `test_fw_eth`, `test_fw_jtag_swd`, `test_fw_ps2`, `test_fw_onewire`,
 `test_fw_can`, `test_fw_lin`, `test_fw_ws2812`, `test_fw_sent`,
-`test_fw_dmx512`. The peer-model tests need no simulator:
-`python -m pytest test/tempo_tb/tests -q` (2,722 tests, about 35 minutes;
+`test_fw_sent_rx`, `test_fw_dmx512`. The peer-model tests need no simulator:
+`python -m pytest test/tempo_tb/tests -q` (2,944 tests, about 35 minutes;
 `--runslow` adds 1,040 more). [test/README.md](test/README.md) has every
 option, and [formal/README.md](formal/README.md) every proof.
 
@@ -106,15 +106,16 @@ option, and [formal/README.md](formal/README.md) every proof.
 | `macro/` | the IHP 1024x32 SRAM macro, with its power straps extended; the README there has the checksums and the recipe |
 | `docs/spec/` | instruction set (`ISA.md`, normative), architecture, host port, programming guide, verification plan |
 | `tools/tempo/` | assembler, disassembler, cycle-accurate simulator, host library, and a MicroPython driver for the Tiny Tapeout demo board (tested against the RTL, not yet on a board) |
-| `fw/` | 27 example programs and the shared include file; [fw/README.md](fw/README.md) |
+| `fw/` | 28 example programs and the shared include file; [fw/README.md](fw/README.md) |
 | `test/` | unit, system and firmware tests (cocotb), protocol peer models and their own tests, simulator-versus-RTL co-simulation, the fault-planting campaign |
+| `scripts/` | helpers; `sigrok_check.py` has third-party protocol decoders judge simulator traces ([docs/SIGROK.md](docs/SIGROK.md)) |
 | `formal/` | SymbiYosys properties and their planted-fault checks |
 | `lanes/` | gate-level co-simulation of many random programs side by side, on CPU or GPU |
 | `docs/` | the write-up, protocol evidence, AI use, the dated status record, the datasheet page (`info.md`) |
 
 **Workflows.** `tempo-ci` runs on every push that touches code: lint, the
 toolchain tests, every example assembled, unit and system tests, the fast
-proofs, the 15 firmware modules under Verilator, and the per-push peer-model
+proofs, the 16 firmware modules under Verilator, and the per-push peer-model
 tests. `tempo-slow` (manual) adds the long sweeps and every RTL module under
 Icarus. `gds` packages the layout in `gds/` with Tiny Tapeout's custom GDS
 action and runs the shuttle's precheck, the gate-level tests, an independent
@@ -133,6 +134,7 @@ cells and that part has 5,280.
   of IHP's standard-cell models (Apache-2.0); each file states its changes.
 * `test/Makefile`, `test/tb.v` and the `test`, `docs` and `fpga` workflows
   derive from the Tiny Tapeout Verilog template (Apache-2.0).
+* sigrok-cli and libsigrokdecode are used locally by `scripts/sigrok_check.py`; they are not vendored and not installed in CI.
 * The power-grid approach for the macro follows
   [Liamolucko/ttihp0p4-sram-test](https://github.com/Liamolucko/ttihp0p4-sram-test).
 

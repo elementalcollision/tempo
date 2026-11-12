@@ -51,12 +51,14 @@ Each firmware module runs one or more programs from `fw/examples/` on the RTL
 against its peer models: `make -C test NO_DUMP=yes
 COCOTB_TEST_MODULES=<module> COCOTB_RESULTS_FILE=results_<module>.xml`.
 `test_firmware` (11 tests: the original UART, SPI, I2C, trigger and
-logic-analyser programs), `test_fw_usb` (10), `test_fw_eth` (8),
-`test_fw_jtag_swd` (13), `test_fw_ps2` (3), `test_fw_onewire` (10),
+logic-analyser programs), `test_fw_usb` (11), `test_fw_eth` (8),
+`test_fw_jtag_swd` (15), `test_fw_ps2` (3), `test_fw_onewire` (10),
 `test_fw_can` (9), `test_fw_spi` (7), `test_fw_i2c` (5),
 `test_fw_uart` (11: `uart_baud.s`, a UART at a host-selected baud rate and
 frame format), `test_fw_bridge` (10: `uart_i2c_bridge.s`, UART and I2C at once on
-the two threads), `test_fw_lin` (7: `lin_node.s`, a LIN 2.x responder) and
+the two threads), `test_fw_lin` (7: `lin_node.s`, a LIN 2.x responder), `test_fw_sent` (7:
+`sent_tx.s`), `test_fw_sent_rx` (4: `sent_rx.s`, a SENT receiver on pin 19, driven by
+the model `models/sent.py`), `test_fw_dmx512` (6: `dmx512_tx.s`) and
 `test_fw_ws2812` (10: `ws2812.s`, a WS2812B-V5 / V6, WS2812 and SK6812 LED
 driver on pin 10, judged by the datasheet receiver `models/ws2812.py`; its
 TIME-wrap test deposits the TIME register, so it runs on Icarus RTL only and is
@@ -76,7 +78,10 @@ about the load on the machine. Under Verilator on the laptop (`REC=yes`):
 job of `tempo-ci` runs all 15 firmware modules under Verilator, in nine
 matrix jobs, `rtl (sent-dmx512)` among them, and `tempo-slow` runs 18 modules
 under Icarus: `test_system`, `test_firmware`, the 14 `test_fw_*`,
-`test_rp2040_host_rtl` and `test_errata_v015`.)
+`test_rp2040_host_rtl` and `test_errata_v015`.) (Since 2026-11-12 `rtl
+(sent-dmx512)` also runs `test_fw_sent_rx`, so `tempo-ci` runs 16 firmware
+modules; `tempo-slow` has 19, with 15 `test_fw_*`. The RTL firmware tests number
+134 across the 16 modules.)
 
 ### Variables
 
@@ -353,6 +358,18 @@ defect fixed so far when that defect is put back (`test_onewire_iss.py`'s
 `_per_push`). The rest run with `--runslow` locally and in the manual
 `tempo-slow` CI workflow (`test/tempo_tb/tests/conftest.py`).
 
+### Third-party decoder checks (sigrok)
+
+`test/tempo_tb/tests/test_sigrok_decoders.py` (47 tests: 41 checks and 6 planted
+faults) runs `scripts/sigrok_check.py`, which feeds the ISS pad traces of the
+examples to the decoders of sigrok-cli (0.7.2, libsigrokdecode 0.5.3) and
+compares what they decode with what was sent. `python scripts/sigrok_check.py`
+runs the 41 checks alone (54 s on 2026-11-12). Without `sigrok-cli` on `PATH`
+the tests skip with a stated reason, so they run on a developer's machine and
+skip in CI; they are counted in the per-push set (2,944 on 2026-11-12) but do
+not run there. [`docs/SIGROK.md`](../docs/SIGROK.md) has the table and the
+decoder limits. Not covered: SENT and 10BASE-T (no decoder).
+
 These validate `test/tempo_tb/ascii_wave.py` (golden-file rendering) and
 the independent protocol peer models and oracles in `test/tempo_tb/models/`
 (the Layout tree below lists them) against each other and against a
@@ -423,7 +440,7 @@ their totals add up to the collection count. The exit status is non-zero if any
 job failed or the totals differ.
 
 Measured on 2026-10-26 (`docs/data/dagger-slow-2026-10-26/report.md`): the
-whole workflow at `9697a2f` (the Icarus matrix has 18 modules since 2026-11-11), 24 shards and the 15 modules at once on an Apple
+whole workflow at `9697a2f` (the Icarus matrix has 18 modules since 2026-11-11, 19 since 2026-11-12), 24 shards and the 15 modules at once on an Apple
 M5 Max whose OrbStack VM gives the engine 18 CPUs, passed in 58 min 10 s. The
 peer-model shards gave 3219 passed, 98 strict xfails and 4 skips by design,
 3321 in all, the collection count; the 15 modules passed with 128 testcases.
@@ -455,6 +472,29 @@ mutant, so a survivor runs all twelve: about an hour under Icarus (3,536 to
 4,230 s each on the Mac mini, 10 mutants at a time). A module with no result
 after 5,400 s counts as a kill and is named in the detail.
 
+### Generated faults and what counts as a kill
+
+The 96 machine-generated RTL faults of 2026-11-12 (`docs/MUTATION.md`, "Generated
+faults") are made and run with:
+
+```bash
+python3 test/mutation/generate.py --check        # the committed list regenerates identically (about 1 minute)
+python3 test/mutation/campaign.py --generated --jobs 4 --gen-out <dir>/results.json   # the run, 32 minutes
+python3 test/mutation/campaign.py --generated --gen-equiv --gen-out <dir>/results.json
+python3 test/mutation/campaign.py --generated --gen-witness --gen-out <dir>/results.json
+python3 test/mutation/campaign.py --generated --gen-report --gen-out <dir>/results.json
+```
+
+It runs the 8 unit suites, the 6 system tests and the fast formal jobs, not the
+firmware suites. The committed results are `test/mutation/results_generated.json`.
+
+Planted faults in the peer models and the firmware (the `*_iss.py` and
+`*_model.py` files) count as killed only by a failed check: an
+`AssertionError`, or a rig's `TimeoutError`. Since 2026-11-12 any other
+exception, a crash of the test itself, does not count (six faults had been
+"killed" that way). One weak spot is known: `HANG` in `i2c_iss_rig.py` still
+maps several crash types to a hang verdict.
+
 ## Layout
 
 ```
@@ -469,7 +509,7 @@ test/
     spi_host.py         SpiHost: HOST.md SPI master + boot-sequence helpers
     ascii_wave.py       waveform rendering + golden-file expect()
     models/             independent peer models: UART, SPI, I2C, USB, 10BASE-T, JTAG, SWD, PS/2,
-                        1-Wire, CAN, LIN, WS2812, plus the nRF24L01 and 24C02 oracles and the bridge reference
+                        1-Wire, CAN, LIN, WS2812, SENT, DMX512, plus the nRF24L01 and 24C02 oracles and the bridge reference
     tests/              pytest unit tests for everything above (no simulator)
   system/
     test_system.py      the L3 cocotb tests
