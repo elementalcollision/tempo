@@ -344,7 +344,9 @@ Work on the open review items of 2026-11-11, on branch `review/integ` (not on `m
 
 **Runs.**
 
-Local runs of 2026-11-12 on the integration branch (laptop, Icarus unless stated; no GitHub run yet at the time of writing):
+GitHub: `tempo-ci` run 43146297083 on `9286fd4` (branch `review/integ`, 2026-11-12) passed in all 21 jobs, among them `rtl (sent-dmx512)` with `test_fw_sent_rx`, `rtl (firmware)` with the new JTAG and USB tests, `formal` and the six peer-model shards; `test` and `docs` passed. `gds` and `tempo-slow` were not run on this commit.
+
+Local runs of 2026-11-12 on the integration branch (laptop, Icarus unless stated):
 
 | What | Result |
 |---|---|
@@ -357,7 +359,7 @@ Local runs of 2026-11-12 on the integration branch (laptop, Icarus unless stated
 | slow planted-fault matrices (`--runslow`) | `test_i2c_target_iss.py` whole file 117 passed; `test_bridge_iss.py -k kill_matrix` 52 of 52; `test_i2c_master_iss.py -k kill_matrix` 22 passed; `test_ws2812_iss.py -k s13` 11 passed |
 | `test_sigrok_decoders.py`, `scripts/sigrok_check.py` | 47 passed; 41 of 41 checks |
 
-The slow matrices found more of R-27 after the first fix: with a crash no longer counted as a kill, 5 planted faults of the I2C target matrix and 6 of the bridge matrix ended in `IndexError` or `StopIteration` inside a check (a bus that stopped early gave a shorter result list than the check indexed). Each check now reports the short result as its own failure; all 11 faults are still killed, now by a check. Not re-run with `--runslow` after the R-27 change: the slow tests of `test_uart_baud_iss.py`, `test_lin_iss.py`, `test_ws2812_iss.py` (other than `s13`), `test_spi_target_iss.py`, `test_sent_iss.py`, `test_dmx512_iss.py`, and the non-matrix slow tests of the bridge and the I2C controller; `tempo-slow` runs them.
+The slow matrices found more of R-27 after the first fix: with a crash no longer counted as a kill, 5 planted faults of the I2C target matrix and 6 of the bridge matrix ended in `IndexError` or `StopIteration` inside a check (a bus that stopped early gave a shorter result list than the check indexed). Each check now reports the short result as its own failure; all 11 faults are still killed, now by a check. The slow tests of the other files the R-27 change touched were then run locally (`--runslow -m slow`) and pass with no further case of this kind: `test_sent_iss.py` 52, `test_dmx512_iss.py` 33, `test_uart_baud_iss.py` 102, `test_ws2812_iss.py` 88, `test_lin_iss.py` 67, `test_spi_target_iss.py` 189 (plus 98 expected failures, from `xfail` marks already on `main`), `test_i2c_master_iss.py` 58, `test_bridge_iss.py` without the matrix 69.
 
 **By review item.**
 
