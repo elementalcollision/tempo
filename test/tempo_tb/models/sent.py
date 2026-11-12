@@ -78,14 +78,13 @@ Rules implemented (R1..R10; test_sent_model.py pins each):
   R10  violations are recorded in time order (stable by cycle), never raised; decode() raises ValueError only for API misuse
        (arguments), never for a waveform; after a message with a violation the receiver hunts silently for the next calibration pulse
 
-Receive-direction input (added 2026-11-12, for the firmware that is the receiver, fw/examples/sent_rx.s): stream_edges() builds
+Receive-direction input (added 2026-11-12, for tests of a receiver): stream_edges() builds
 the edges of a stream whose tick differs from message to message and Drive turns an edge list into the pin level at any cycle.
 They only generate waveforms; the judgement of what a receiver should have reported stays with decode().
 """
 
 from __future__ import annotations
 
-import bisect
 import math
 from dataclasses import dataclass, field
 from typing import Iterable, Optional
@@ -237,18 +236,21 @@ class Drive:
     the last wins).  level(c) for any integer c, in O(log n)."""
 
     def __init__(self, edges):
-        merged: list[list] = []
+        last = {}
         for cycle, level in sorted(((c, 1 if lv else 0) for c, lv in edges), key=lambda e: e[0]):
-            if merged and merged[-1][0] == cycle:
-                merged[-1][1] = level
-            else:
-                merged.append([cycle, level])
-        self._t = [c for c, _ in merged]
-        self._v = [lv for _, lv in merged]
+            last[cycle] = level                      # of several edges at one cycle the last wins
+        self._t = list(last)
+        self._v = list(last.values())
 
     def level(self, cycle) -> int:
-        k = bisect.bisect_right(self._t, cycle) - 1
-        return 1 if k < 0 else self._v[k]
+        lo, hi = 0, len(self._t)                     # the last edge at or before `cycle`
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if self._t[mid] <= cycle:
+                lo = mid + 1
+            else:
+                hi = mid
+        return 1 if lo == 0 else self._v[lo - 1]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
