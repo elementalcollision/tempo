@@ -764,3 +764,325 @@ def check_random(fw, st: Stream, label: str) -> list[str]:
     if r.other or r.late or r.illegal or r.cnt["drop"]:
         p.append(f"{label}: pins {sorted(r.other)} late {r.late} illegal {r.illegal} dropped {r.cnt['drop']}")
     return p
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+# measured (E16) and stated in the firmware header; duplicated here on purpose
+MEAS_BUSY, MEAS_START, MEAS_LAT, MEAS_HEAD, CODE_WORDS = 0, 0, (0, 0), 0, 0
+
+
+def test_e00_model_api():
+    for name in ("stream_edges", "Drive", "decode", "message_ticks", "ideal_edges", "crc4"):
+        assert hasattr(S, name), name
+    edges = S.stream_edges([(S.message_ticks(1, [2, 3]), 150.0)])
+    res = S.decode(edges, n_data=2, tick_nominal=150)
+    assert [(m.status, tuple(m.data), m.crc_ok) for m in res.messages] == [(1, (2, 3), True)]
+
+
+def test_e00_header_matches_code():
+    equs = dict(re.findall(r"^\.equ\s+(\w+),\s*([^;\n]*?)\s*(?:;.*)?$", FW_TEXT, re.M))
+    want = {"RXPIN": "PIN_UI3", "CRC_POLY": "0xD", "CRC_SEED": "3", "NOM_DEF": "150*256", "NOM_MIN": "150*256",
+            "NOM_MAX": "4500*256", "N_MAX": "6", "DCLIP": "0xFFFFFF"}
+    for k, v in want.items():
+        assert equs.get(k) == v, (k, equs.get(k), v)
+    flat = re.sub(r"\s*\n;\s*", " ", HEADER)
+    for x in ("ui_in[3] (pin 19)", f"at most {MEAS_BUSY} cycles", f"takes {MEAS_START} cycles",
+              f"visible {MEAS_LAT[0]} cycles after the closing fall of a good frame", f"{MEAS_LAT[1]} after a CRC error",
+              f"down to {MEAS_HEAD} cycles per tick", "120 .. 5400 cycles (2.4 us .. 108 us)",
+              "40 T >= 7 NOM and 80 T <= 21 NOM", "0xF00 NOM", "0xF04 NDATA", "0xF08 PAUSE", "0xF0C MODE",
+              f"{CODE_WORDS} words of code"):
+        assert x in flat, x
+    code_words = max(i for i, w in enumerate(SHIPPED[:0xF00 // 4]) if w) + 1
+    assert code_words == CODE_WORDS, code_words
+    m = iss.Machine()
+    m.load_words(list(SHIPPED))
+    assert [m.read_word(a) for a in (V_NOM, V_NDATA, V_PAUSE, V_MODE)] == [NOM_DEF, 6, 0, 0]
+
+
+def test_e00_crc_unit_matches_model():
+    """The CRC unit with the firmware's polynomial and seed against the model's crc4, every one- and two-nibble message."""
+    for data in [[a] for a in range(16)] + [[a, b] for a in range(16) for b in range(16)]:
+        src = ["li r1, 3", "crccfg r1", "li r1, 0xD", "crcpoly r1", "li r1, 3", "crcinit r1"]
+        for d in data:
+            src += [f"li r1, {d}", "crcfeed r1, 4"]
+        src += ["crcrd r2", "crcfeed r0, 3", "crcrd r3", "halt 0"]
+        m = iss.Machine()
+        m.load_words(tasm.assemble("\n".join(src)))
+        m.threads[0].run = True
+        assert m.run_until_halted(10_000)
+        r = m.regs(0)
+        assert (r[2], r[3]) == (S.crc4(data, "recommended"), S.crc4(data, "legacy")), data
+
+
+@pytest.mark.parametrize("time0,flip", [(1000, False), (1000, True), (1001, False), (1001, True)],
+                         ids=["t1000", "t1000-flip", "t1001", "t1001-flip"])
+def test_e01_reference(time0, flip):
+    assert_clean(sc_reference(SHIPPED, flip, time0))
+
+
+@pytest.mark.parametrize("scale", [0.8, 1.2])
+def test_e02_every_nibble_value(scale):
+    assert_clean(sc_values(SHIPPED, scale))
+
+
+@pytest.mark.parametrize("mode", [0, 1])
+def test_e03_crc_methods_and_every_wrong_nibble(mode):
+    assert_clean(sc_crc(SHIPPED, mode))
+
+
+@pytest.mark.parametrize("n", range(1, 7))
+def test_e04_data_nibbles(n):
+    assert_clean(sc_ndata(SHIPPED, n))
+
+
+@pytest.mark.parametrize("scale", [0.8, 1.0, 1.2])
+def test_e05_tolerance_inside(scale):
+    assert_clean(sc_tolerance(SHIPPED, 150, scale))
+
+
+@pytest.mark.parametrize("scale", [0.799, 1.201, 0.5, 2.0])
+def test_e05_tolerance_outside(scale):
+    assert_clean(sc_tolerance_out(SHIPPED, 150, scale))
+
+
+def test_e05_fractional_nominal():
+    assert_clean(sc_fractional_nominal(SHIPPED))
+
+
+def test_e05_clock_walk():
+    assert_clean(sc_walk(SHIPPED))
+
+
+def test_e05_slow_end():
+    assert_clean(sc_slow(SHIPPED))
+
+
+def test_e06_bad_calibration_pulse():
+    assert_clean(sc_bad_cal(SHIPPED))
+
+
+def test_e06_hunt_is_silent():
+    assert_clean(sc_hunt(SHIPPED))
+
+
+def test_e07_nibble_range():
+    assert_clean(sc_nibble_range(SHIPPED))
+
+
+def test_e07_resync():
+    assert_clean(sc_resync(SHIPPED))
+
+
+def test_e08_pause_present():
+    assert_clean(sc_pause(SHIPPED))
+
+
+def test_e08_pause_absent():
+    assert_clean(sc_no_pause(SHIPPED))
+
+
+def test_e08_pause_out_of_range():
+    assert_clean(sc_pause_bad(SHIPPED))
+
+
+def test_e08_pause_after_crc_error():
+    assert_clean(sc_pause_crc(SHIPPED))
+
+
+def test_e09_rounding_jitter():
+    assert_clean(sc_jitter(SHIPPED))
+
+
+def test_e10_clamps():
+    assert_clean(sc_clamp_nom_low(SHIPPED) + sc_clamp_nom_high(SHIPPED) + sc_clamp_n(SHIPPED, 0) + sc_clamp_n(SHIPPED, 9))
+
+
+def test_e11_fifo_full():
+    assert_clean(sc_fifo_full(SHIPPED))
+
+
+def test_e12_long_gap():
+    assert_clean(sc_gap(SHIPPED))
+
+
+def test_e13_time_wrap():
+    assert_clean(sc_wrap(SHIPPED))
+
+
+def test_e14_neighbour():
+    assert_clean(sc_neighbour(SHIPPED))
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_e15_random(seed):
+    assert_clean(sc_random(SHIPPED, seed, k=9))
+
+
+def timing_stream() -> Stream:
+    st = Stream(Cfg(pause=1), tick=120.0)
+    st.frame(0, [0] * 6, pause=12)
+    st.frame(15, [15] * 6, pause=100)
+    st.frame(3, [1, 2, 3, 4, 5, 6], pause=30, bad_crc=2)
+    pl = S.message_ticks(3, [1] * 6, pause=30)
+    pl[4] = 40
+    st.raw(pl)
+    pl = S.message_ticks(3, [1] * 6, pause=30)
+    pl[0] = 40
+    st.raw(pl, tick=150)
+    st.frame(1, [2] * 6, pause=11, pause_bad=True)
+    st.frame(2, [2] * 6, pause=800, pause_bad=True)
+    return st
+
+
+def test_e16_timing():
+    """Handler time per edge (pc measured) over a stream with every path, and the record latency, against the header."""
+    st = timing_stream()
+    r = play(st.edges, st.cfg, measure=True, tail=5000)
+    startup, per_edge = r.busy[0], r.busy[1:]
+    print(f"E16 start-up {startup} cycles, handler per edge max {max(per_edge)}, median {sorted(per_edge)[len(per_edge) // 2]}")
+    assert (startup, max(per_edge)) == (MEAS_START, MEAS_BUSY), (startup, max(per_edge))
+    assert max(per_edge) < 12 * 120, "handler longer than the shortest interval at the lowest tick"
+    st = Stream(tick=120.0)
+    st.frame(1, [1, 2, 3, 4, 5, 6])
+    st.frame(2, [1, 2, 3, 4, 5, 6], bad_crc=1)
+    r = play(st.edges, st.cfg)
+    lat = tuple(rt - w for (rt, _), (w, _) in zip(r.recs, st.records()))
+    print(f"E16 latency good / CRC error {lat}")
+    assert lat == MEAS_LAT, lat
+
+
+def test_e16_headroom():
+    """Not contract: with NOM_MIN lowered the worst stream (all nibbles 0, the shortest intervals) is received down to
+    MEAS_HEAD cycles per tick and not at one less."""
+    def ok(c):
+        fw = patched({"NOM_MIN": f"{c}*256"})
+        cfg = Cfg(nom=c * 256)
+        st = Stream(cfg, tick=float(c))
+        st.cfg = cfg
+        for _ in range(4):
+            st.frame(0, [0] * 6)
+        st.frame(1, [0] * 6, bad_crc=1)
+        st.frame(0, [0] * 6)
+        return not check(play(st.edges, cfg, words=fw), st, "h", model=False)
+    res = {c: ok(c) for c in (MEAS_HEAD - 1, MEAS_HEAD, MEAS_HEAD + 1, 12)}
+    print("E16 headroom", res)
+    assert res == {MEAS_HEAD - 1: False, MEAS_HEAD: True, MEAS_HEAD + 1: True, 12: True}, res
+
+
+# ---------------------------------------------------------------------------
+# E17 planted faults
+# ---------------------------------------------------------------------------
+
+KILLERS = {
+    "ref": lambda w: sc_reference(w),
+    "values": lambda w: sc_values(w, 0.8),
+    "crc": lambda w: sc_crc(w, 0, k=1, offs=(1, 9)),
+    "crcleg": lambda w: sc_crc(w, 1, k=1, offs=(1,)),
+    "n1": lambda w: sc_ndata(w, 1),
+    "tol": lambda w: sc_tolerance(w, 150, 0.8) + sc_tolerance(w, 150, 1.2),
+    "tolout": lambda w: sc_tolerance_out(w, 150, 0.799) + sc_tolerance_out(w, 150, 1.201),
+    "badcal": sc_bad_cal,
+    "hunt": sc_hunt,
+    "nib": sc_nibble_range,
+    "resync": sc_resync,
+    "pause": sc_pause,
+    "pausebad": sc_pause_bad,
+    "pausecrc": sc_pause_crc,
+    "jitter": sc_jitter,
+    "frac": sc_fractional_nominal,
+    "fifo": sc_fifo_full,
+    "gap": sc_gap,
+    "clamp_n0": lambda w: sc_clamp_n(w, 0),
+    "clamp_n9": lambda w: sc_clamp_n(w, 9),
+    "clamp_nom": sc_clamp_nom_low,
+}
+
+# (name, text edits (old, new; each exactly one match), designated killers, .equ replacements)
+MUTANTS = [
+    ("wrong_pin", [], ("ref",), {"RXPIN": "PIN_UI4"}),
+    ("watch_rising", [("watch   RXPIN, W_FALL", "watch   RXPIN, W_RISE")], ("ref",)),
+    ("first_fall_not_a_reference", [("waite   r6, r0                   ; the first fall", "rdtime  r6                       ; the first fall")], ("ref",)),
+    ("lower_bound_8_nom", [("        slli    r2, r1, 3\n        sub     r2, r2, r1\n", "        slli    r2, r1, 3\n")], ("tol",)),
+    ("lower_bound_6_nom", [("        slli    r2, r1, 3\n        sub     r2, r2, r1\n", "        slli    r2, r1, 3\n        sub     r2, r2, r1\n        sub     r2, r2, r1\n")], ("tolout",)),
+    ("upper_bound_20_nom", [("        add     r2, r2, r1\n        sw      r2, [r0 + V_HIGHC]", "        sw      r2, [r0 + V_HIGHC]")], ("tol",)),
+    ("upper_bound_22_nom", [("        add     r2, r2, r1\n        sw      r2, [r0 + V_HIGHC]", "        add     r2, r2, r1\n        add     r2, r2, r1\n        sw      r2, [r0 + V_HIGHC]")], ("tolout",)),
+    ("lower_edge_exclusive", [("        bltu    r3, r4, notcal", "        bgeu    r4, r3, notcal")], ("tol",)),
+    ("upper_edge_exclusive", [("        bltu    r4, r3, notcal", "        bgeu    r3, r4, notcal")], ("tol",)),
+    ("nominal_fraction_dropped", [("cf2:    slli    r2, r1, 3", "cf2:    andi    r1, r1, 0xFF00\n        slli    r2, r1, 3")], ("frac",)),
+    ("interval_not_clipped", [("        bz      r7, noclip", "        b       noclip")], ("gap",)),
+    ("clip_value_wrong", [], ("gap",), {"DCLIP": "0xFFFFF"}),
+    ("tick_not_stored", [("        sw      r2, [r0 + V_T]           ; a calibration", "        nop                              ; a calibration")], ("ref",)),
+    ("last_interval_not_stored", [("        sw      r2, [r0 + V_LAST]\n        slli", "        nop\n        slli")], ("ref",)),
+    ("sync_counter_is_good_counter", [("        li      r1, C_SYNC", "        li      r1, C_GOOD")], ("ref",)),
+    ("threshold_22_t", [("        add     r1, r1, r4\n        add     r1, r1, r2\n        sw      r1, [r0 + V_A23]", "        add     r1, r1, r4\n        sw      r1, [r0 + V_A23]")], ("values",)),
+    ("rounding_is_truncation", [("        add     r1, r1, r4\n        add     r1, r1, r2\n        sw      r1, [r0 + V_A23]", "        add     r1, r1, r4\n        add     r1, r1, r4\n        sw      r1, [r0 + V_A23]")], ("jitter",)),
+    ("x_is_144_d", [("        sub     r1, r1, r7               ; x = 112 d", "        add     r1, r1, r7               ; x = 144 d")], ("values",)),
+    ("high_range_unchecked", [("        bgeu    r1, r7, nibbad", "        nop")], ("nib",)),
+    ("quotient_bit8_is_4", [("        ori     r2, r2, 8", "        ori     r2, r2, 4")], ("values",)),
+    ("quotient_bit1_is_2", [("        ori     r2, r2, 1", "        ori     r2, r2, 2")], ("values",)),
+    ("nibble_position_shift_1", [("        slli    r1, r4, 2\n        sll", "        slli    r1, r4, 1\n        sll")], ("ref",)),
+    ("status_lost", [("        or      r3, r3, r1\n        bz      r4, nextp", "        nop\n        bz      r4, nextp")], ("ref",)),
+    ("crc_position_off_by_one", [("        addi    r1, r1, 1\n        beq     r4, r1, crcnib", "        beq     r4, r1, crcnib")], ("n1",)),
+    ("status_in_crc", [("        bz      r4, nextp\n", "        nop\n")], ("crc",)),
+    ("crc_three_bits_per_nibble", [("        crcfeed r2, 4", "        crcfeed r2, 3")], ("crc",)),
+    ("crc_poly_wrong", [], ("crc",), {"CRC_POLY": "0xB"}),
+    ("crc_seed_5", [], ("crc",), {"CRC_SEED": "5"}),
+    ("crc_compare_inverted", [("        bne     r1, r2, crcbad", "        beq     r1, r2, crcbad")], ("crc",)),
+    ("legacy_is_recommended", [("        crcfeed r0, 3", "        nop")], ("crcleg",)),
+    ("legacy_four_zero_bits", [("        crcfeed r0, 3", "        crcfeed r0, 4")], ("crcleg",)),
+    ("mode_ignored", [("        andi    r1, r1, 1", "        andi    r1, r1, 0")], ("crcleg",)),
+    ("crc_record_count_shift", [("        lw      r2, [r0 + V_N]\n        slli    r2, r2, 12", "        lw      r2, [r0 + V_N]\n        slli    r2, r2, 11")], ("crc",)),
+    ("nib_position_shift", [("nibbad: slli    r1, r4, 24", "nibbad: slli    r1, r4, 23")], ("nib",)),
+    ("no_resync_after_range_error", [("        li      r5, S_HUNT\n        b       caltest", "        li      r5, S_HUNT\n        b       main")], ("resync",)),
+    ("no_cal_error_after_good_frame", [("noP:    li      r5, S_EXPECT", "noP:    li      r5, S_HUNT")], ("badcal",)),
+    ("cal_error_while_hunting", [("notcal: bz      r5, main", "notcal: nop")], ("hunt",)),
+    ("pause_not_expected", [("        li      r5, S_PAUSE\n", "        li      r5, S_EXPECT\n")], ("pause",)),
+    ("hunting_flag_lost_after_crc_error", [("        li      r3, 1\nafterm", "        li      r3, 0\nafterm")], ("hunt",)),
+    ("pause_low_unchecked", [("        bltu    r1, r7, pbad", "        nop")], ("pausebad",)),
+    ("pause_high_unchecked", [("        bgeu    r1, r4, pbad", "        nop")], ("pausebad",)),
+    ("pause_limit_2048", [("        slli    r4, r7, 10", "        slli    r4, r7, 11")], ("pausebad",)),
+    ("state_dispatch_wrong_bit", [("inmsg:  bbs     r5, 0, inpause", "inmsg:  bbs     r5, 1, inpause")], ("pause",)),
+    ("push_blocks_when_full", [("report: pushnb  r1\n        bnto    rp1", "report: push   r1\n        b       rp1")], ("fifo",)),
+    ("drop_not_counted", [("        addi    r3, r3, 1\n        sw      r3, [r0 + C_DROP]", "        nop\n        sw      r3, [r0 + C_DROP]")], ("fifo",)),
+    ("good_counter_is_crc_counter", [("        li      r1, C_GOOD", "        li      r1, C_CRC")], ("ref",)),
+    ("nom_low_unclamped", [("        bgeu    r1, r2, cf1", "        b       cf1")], ("clamp_nom",)),
+    ("ndata_low_unclamped", [("        bgeu    r1, r2, cf3", "        b       cf3")], ("clamp_n0",)),
+    ("ndata_high_unclamped", [("        bgeu    r2, r1, cf4", "        b       cf4")], ("clamp_n9",)),
+]
+NAMES = [m[0] for m in MUTANTS]
+
+
+def mutant_words(name):
+    row = next(m for m in MUTANTS if m[0] == name)
+    return patched(row[3] if len(row) > 3 else None, row[1])
+
+
+def test_e17_every_mutant_builds_and_differs():
+    seen = set()
+    for row in MUTANTS:
+        w = mutant_words(row[0])
+        assert w != SHIPPED and w not in seen, row[0]
+        seen.add(w)
+        for k in row[2]:
+            assert k in KILLERS, (row[0], k)
+    assert len(set(NAMES)) == len(NAMES)
+
+
+@pytest.mark.parametrize("killer", sorted(KILLERS))
+def test_e17_firmware_passes_every_killer(killer):
+    assert KILLERS[killer](SHIPPED) == [], killer
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_e17_mutant_is_killed(name):
+    """Killed = a designated scenario returns a non-empty problem list.  Nothing is caught here: an exception raised by the
+    harness is an error of this test, not a kill."""
+    row = next(m for m in MUTANTS if m[0] == name)
+    words = mutant_words(name)
+    for killer in row[2]:
+        probs = KILLERS[killer](words)
+        print(f"E17 {name}: {killer} -> {'KILLED: ' + probs[0][:120] if probs else 'SURVIVED'}")
+        assert probs, f"{name} survived {killer}"
