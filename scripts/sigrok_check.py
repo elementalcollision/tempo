@@ -1492,6 +1492,55 @@ def check_usb_ls(words=None):
 
 
 # ---------------------------------------------------------------------------
+# UART <-> I2C bridge: both decoders on one trace
+# ---------------------------------------------------------------------------
+
+def check_bridge(words=None):
+    """uart_i2c_bridge.s: commands on the UART (pin 19), replies on the UART (pin 10) and the I2C transfers (pins 2, 3),
+    all in one trace; sigrok's uart decoder judges both UART lines (115200 8N1, the header) and its i2c decoder the bus."""
+    import test_bridge_iss as T
+    w = words or T.bridge_words()
+    A = T.A
+    cmds = [bytes([0x57, A, 4, 0x10, 0xAA, 0xBB, 0xCC]), bytes([0x77, A, 1, 0x10]), bytes([0x52, A, 3]),
+            bytes([0x57, 0x51, 0]), bytes([0x57, A | 0x80, 2, 0x20, 0x77]), bytes([0x58, A, 0])]
+    with recording() as made:
+        r = T.run_cmds(w, cmds)
+    exp_reply, _ref = T.expect(cmds)
+    problems = []
+    if not r.complete or r.got != exp_reply:
+        problems.append(f"scenario itself: complete {r.complete}, reply {r.got.hex()} vs {exp_reply.hex()}")
+    tr = Trace(made[0], {"scl": 2, "sda": 3, "bridge_tx": 10, "host_tx": 19}).pad_end(2000)
+    vcd = Workdir.path("uart_i2c_bridge")
+    tr.write_vcd(vcd)
+    uart = "uart:baudrate=115200:parity=none:stop_bits=1"
+    host = bytes(int(a.text, 16) for a in sigrok(vcd, [uart + ":rx=host_tx"], ["uart=rx-data"]))
+    back = bytes(int(a.text, 16) for a in sigrok(vcd, [uart + ":tx=bridge_tx"], ["uart=tx-data"]))
+    ubad = sigrok(vcd, [uart + ":rx=host_tx"], ["uart=rx-warnings:rx-parity-err:rx-break"]) + \
+        sigrok(vcd, [uart + ":tx=bridge_tx"], ["uart=tx-warnings:tx-parity-err:tx-break"])
+    ianns = sigrok(vcd, ["i2c:scl=scl:sda=sda"], [I2C_DATA])
+    iwarn = sigrok(vcd, ["i2c:scl=scl:sda=sda"], ["i2c=warnings"])
+    if host != b"".join(cmds):
+        problems.append(f"UART host-to-bridge decoded {host.hex()}, sent {b''.join(cmds).hex()}")
+    if back != exp_reply:
+        problems.append(f"UART bridge-to-host decoded {back.hex()}, expected {exp_reply.hex()}")
+    a = f"{A:02X}"
+    rd = exp_reply[exp_reply.index(0x52) + 1:][:3]            # the R reply: CMD d0 d1 d2 STATUS
+    exp_i2c = (["S", f"A{a}w", "ACK"] + [x for b in (0x10, 0xAA, 0xBB, 0xCC) for x in (f"W{b:02X}", "ACK")] + ["P"]
+               + ["S", f"A{a}w", "ACK", "W10", "ACK", "Sr", f"A{a}r", "ACK"]
+               + [x for i, b in enumerate(rd) for x in (f"R{b:02X}", "ACK" if i < 2 else "NACK")] + ["P"]
+               + ["S", "A51w", "NACK", "P"]
+               + ["S", f"A{a}w", "ACK", "W20", "ACK", "W77", "ACK", "P"])
+    got = i2c_tokens(ianns)
+    if got != exp_i2c:
+        i = next((k for k, (g, e) in enumerate(zip(got, exp_i2c)) if g != e), min(len(got), len(exp_i2c)))
+        problems.append(f"I2C token {i}: decoded {got[i:i + 5]}, expected {exp_i2c[i:i + 5]} ({len(got)} vs {len(exp_i2c)})")
+    problems += [f"uart annotation {x}" for x in ubad[:2]] + [f"i2c warning {x}" for x in iwarn[:2]]
+    return Result("uart_i2c_bridge", "uart_i2c_bridge.s", "uart (x2) + i2c",
+                  f"UART in {len(host)} bytes, out {len(back)} bytes; I2C {got.count('S')} S, {got.count('Sr')} Sr, {got.count('P')} P, {got.count('NACK')} NACK",
+                  "command and reply bytes on both UART lines, every I2C transfer, ACK/NACK, no warning, one trace", problems)
+
+
+# ---------------------------------------------------------------------------
 # Registry and main
 # ---------------------------------------------------------------------------
 
@@ -1528,6 +1577,7 @@ CHECKS["ps2_decoder_limit"] = check_ps2_decoder_limit
 CHECKS["ws2812_legacy_build"] = check_ws2812_legacy
 CHECKS["ws2812_decoder_duty"] = check_ws2812_decoder_duty
 CHECKS["usb_ls_device"] = check_usb_ls
+CHECKS["uart_i2c_bridge"] = check_bridge
 for _b, _f in UART_BAUDS:
     CHECKS[f"uart_baud_{_b}_{_f}"] = functools.partial(check_uart_baud, _b, _f)
 
