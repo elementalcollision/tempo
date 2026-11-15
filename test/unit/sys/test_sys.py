@@ -689,3 +689,43 @@ async def test_random_push_pop_interleave(dut):
     assert int(dut.h_c2h_level.value) == len(c2h)
     assert int(dut.h_h2c_level.value) == len(h2c)
     await RisingEdge(dut.clk)
+
+
+async def _waitsig_attempt(dut, tid, mask, first):
+    """One attempt of WAITSIG on the unit bus (one cycle, then an idle cycle); returns u_done."""
+    dut.u_op.value, dut.u_sub.value, dut.u_tid.value, dut.u_f.value = OP_SYS, SUB_WAITSIG, tid, 0
+    dut.u_a.value, dut.u_b.value, dut.u_imm.value = 0, 0, mask
+    dut.u_req.value, dut.u_first.value = 1, first
+    await ReadOnly()
+    done = bool(dut.u_done.value)
+    await RisingEdge(dut.clk)
+    dut.u_req.value, dut.u_first.value = 0, 0
+    await RisingEdge(dut.clk)
+    return done
+
+
+@cocotb.test()
+async def test_waitsig_not_done_while_no_masked_bit_is_set(dut):
+    """ISA.md (WAITSIG): the instruction completes only once a signal bit in
+    its mask is set. test_waitsig_blocks_until_set awaits the completion but
+    does not check that it had not come earlier. Here every attempt is driven
+    and its u_done read: not done with no bit set, not done after every bit
+    outside the mask is set (by the other thread, between attempts, as the
+    barrel interleaves them), done after one bit of the mask is set.
+    Provenance: generated fault g020 of the second draw (wsig_hit forced
+    to 1)."""
+    await start_clock(dut)
+    await reset_sys(dut)
+    mask = 0b0001_0100
+
+    assert not await _waitsig_attempt(dut, 0, mask, 1), "WAITSIG done with no signal bit set"
+    for _ in range(3):
+        assert not await _waitsig_attempt(dut, 0, mask, 0), "WAITSIG done with no signal bit set"
+
+    await do_sigset(dut, tid=1, mask=0xFF & ~mask)
+    for _ in range(3):
+        assert not await _waitsig_attempt(dut, 0, mask, 0), "WAITSIG done on bits outside its mask"
+
+    await do_sigset(dut, tid=1, mask=0b0000_0100)
+    assert await _waitsig_attempt(dut, 0, mask, 0), "WAITSIG not done although a bit of its mask is set"
+    assert int(dut.sig_q.value) == 0xFF & ~0b0001_0000, "WAITSIG (f=0) must not change the signal bits"

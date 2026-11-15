@@ -396,3 +396,71 @@ async def test_program_unaffected_by_host_port_contention(dut):
         got = await read_reg(dut, 0, 3)
         assert got == expected, f"phase {phase}: r3={got} expected {expected}"
         dut.run.value = 0
+
+
+@cocotb.test()
+async def test_unit_op_sub_field_all_eight_values(dut):
+    """ISA.md: in the SER, CRC and SYS groups the rt field is the sub-opcode,
+    which the core passes to the units as the 3-bit u_sub. Eight SYS
+    instructions with rt = 5, 2, 7, 0, 4, 1, 6, 3 must reach the unit bus
+    with those values, in that order.
+    Provenance: generated fault g052 of the second draw (rt_f declared two
+    bits wide, so sub-opcodes 4..7 arrived as 0..3)."""
+    subs = [5, 2, 7, 0, 4, 1, 6, 3]
+    words = prog(*[enc.enc(enc.OP_SYS, rt=s) for s in subs], enc.halt(0))
+    await setup(dut, program=words)
+    dut.u_stub.stall_count.value = 0
+    dut.run.value = 1
+    seen = []
+    n = 0
+    while not halted_bit(dut, 0):
+        await RisingEdge(dut.clk)
+        n += 1
+        if int(dut.u_req.value) == 1:
+            seen.append((int(dut.u_op.value), int(dut.u_sub.value)))
+        assert n < 2000, "timed out waiting for HALT"
+    assert seen == [(enc.OP_SYS, s) for s in subs], "u_op/u_sub seen on the unit bus: %r" % (seen,)
+
+
+@cocotb.test()
+async def test_memory_read_data_holds_between_reads(dut):
+    """src/tempo_mem.v (header) and ARCH.md section 4: rdata is registered
+    and holds its value until the next enabled read. A program of loads and
+    stores runs on thread 0 and then halts (thread 1 is not started), so the
+    memory sees reads, writes and many cycles in which it is not enabled.
+    Checked on every clock edge: unless the cycle was an enabled read, rdata
+    after the edge equals rdata before it. The loop also requires that it saw
+    a disabled cycle whose address held a word different from rdata, so the
+    check is not vacuous.
+    Provenance: generated fault g041 of the second draw (rdata_r loaded on
+    `en || !we` instead of `en && !we`)."""
+    a_ = Asm()
+    a_.emit(enc.li(2, 0x200))
+    for i in range(6):
+        a_.emit(enc.lw(1, 2, 4 * i))
+        a_.emit(enc.add(3, 3, 1))
+        a_.emit(enc.sw(3, 2, 4 * (i + 8)))
+    a_.emit(enc.halt(0))
+    words = a_.resolve()
+    await start_clock(dut)
+    await begin_reset(dut)
+    load_program(dut, words)
+    load_program(dut, [0x1000_0001 * (i + 3) & 0xFFFFFFFF for i in range(8)], base=0x200 // 4)
+    await end_reset(dut)
+    dut.run.value = 1
+    mem = dut.u_mem
+    could_show = 0
+    prev = None
+    for n in range(600):
+        await RisingEdge(dut.clk)
+        en, we, addr, rdata = int(mem.en.value), int(mem.we.value), int(mem.addr.value), int(mem.rdata.value)
+        if prev is not None:
+            p_en, p_we, p_addr, p_rdata, p_word = prev
+            if not (p_en and not p_we):
+                assert rdata == p_rdata, "cycle %d: rdata changed from %#x to %#x without an enabled read (en=%d we=%d addr=%#x)" % (
+                    n, p_rdata, rdata, p_en, p_we, p_addr)
+                if not p_en and not p_we and p_word != p_rdata:
+                    could_show += 1
+        prev = (en, we, addr, rdata, int(mem.mem[addr].value))
+    assert halted_bit(dut, 0), "the program did not halt"
+    assert could_show > 0, "no disabled cycle addressed a word different from rdata: the check cannot fail"

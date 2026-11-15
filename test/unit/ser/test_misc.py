@@ -20,6 +20,7 @@ from ser_util import (
     make_period,
     observed,
     period_words,
+    read_bit,
     read_word,
     rx_arm_only,
     scfg,
@@ -366,3 +367,53 @@ async def test_j_non_reading_serializer_ops_return_zero(dut):
         assert rd == 0, f"undefined sub-op 7 u{unit}: u_rd={rd:#x}"
         rd, _, _ = await unit_op(dut, OP_SER, sub=SUB_SSTOP, f=unit)
         assert rd == 0, f"SSTOP u{unit}: u_rd={rd:#x}"
+
+
+@cocotb.test()
+async def test_k_units_start_and_stop_separately(dut):
+    """ISA.md sec 4.7: SSTART and SSTOP act on the serializer the f bit
+    selects. Neither runs after reset; starting unit 0 leaves unit 1 stopped;
+    unit 1 runs after its own SSTART and stays stopped after its own SSTOP,
+    while unit 0 keeps running.
+    Provenance: generated fault g086 of the second draw (serializer 1's start
+    write enable forced to 1)."""
+    await setup(dut)
+    assert stbit(await sstat(dut, 0), ST_RUNNING) == 0
+    assert stbit(await sstat(dut, 1), ST_RUNNING) == 0, "unit 1 runs after reset"
+
+    for unit in (0, 1):
+        await scfg(dut, unit, make_cfg(out_pin=3 + unit, tx_en=1, linecode=LC_NRZ))
+        await sper(dut, unit, make_period(10, 0))
+    await sstart(dut, 0, (int(dut.time_q.value) + 20) & MASK32)
+    assert stbit(await sstat(dut, 0), ST_RUNNING) == 1
+    assert stbit(await sstat(dut, 1), ST_RUNNING) == 0, "SSTART of unit 0 started unit 1"
+
+    await sstart(dut, 1, (int(dut.time_q.value) + 20) & MASK32)
+    assert stbit(await sstat(dut, 1), ST_RUNNING) == 1
+    await sstop(dut, 1)
+    await wait_cycles(dut, 4)
+    assert stbit(await sstat(dut, 1), ST_RUNNING) == 0, "unit 1 runs again after its SSTOP"
+    assert stbit(await sstat(dut, 0), ST_RUNNING) == 1, "SSTOP of unit 1 stopped unit 0"
+
+
+@cocotb.test()
+async def test_m_period_top_integer_bit_is_used(dut):
+    """ISA.md sec 4.7: the period is 24.8 fixed point, so its integer part
+    has 24 bits. With a period of 2**23 + 16 cycles the first bit of a word
+    must still be on the pin 400 cycles after its start, and no bit may have
+    been consumed; a design that drops the top integer bit shows the second
+    bit after 16 cycles. The full cell (8.4 million cycles) is not simulated.
+    Provenance: generated fault g030 of the second draw (period_q[31:8] read
+    as period_q[30:8] in the boundary adder)."""
+    await setup(dut)
+    await scfg(dut, 0, make_cfg(out_pin=3, tx_en=1, linecode=LC_NRZ, idle=0))
+    await sper(dut, 0, make_period((1 << 23) + 16, 0))
+    t0 = (int(dut.time_q.value) + 20) & MASK32
+    await sout(dut, 0, 0b01, 1)            # two bits, LSB first: 1 then 0
+    await sstart(dut, 0, t0)
+    await wait_until_time(dut, t0 + 4)
+    left = st_tx_bits_left(await sstat(dut, 0))
+    for _ in range(200):
+        assert await read_bit(dut, "ovr_val", 3) == 1, "the first bit left the pin before its cell ended"
+        await wait_cycles(dut, 1)
+    assert st_tx_bits_left(await sstat(dut, 0)) == left, "a bit was consumed before the first cell ended"
