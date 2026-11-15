@@ -766,6 +766,7 @@ def gen_main(a) -> int:
 
 
 def main() -> int:
+    global GEN_JSON
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--only", help="substring filter on mutant names")
@@ -785,11 +786,14 @@ def main() -> int:
                     help="run the machine-generated faults of test/mutation/generated.json (generate.py) instead of the catalogue; "
                          "--only filters on fault id or module, --jobs sets the parallelism, results go to --gen-out")
     ap.add_argument("--gen-out", default=str(GEN_RESULTS))
+    ap.add_argument("--gen-list", default=str(GEN_JSON),
+                    help="with --generated: the fault list to run (default generated.json; a later draw is a separate file)")
     ap.add_argument("--gen-equiv", action="store_true", help="with --generated: Yosys equivalence of each survivor in --gen-out")
     ap.add_argument("--gen-witness", action="store_true", help="with --generated: bounded miter witness for unproven survivors")
     ap.add_argument("--gen-report", action="store_true", help="with --generated: print the markdown tables from --gen-out")
     a = ap.parse_args()
     if a.generated:
+        GEN_JSON = pathlib.Path(a.gen_list).resolve()
         return gen_main(a)
     suites = tuple(s for s in a.suites.split(",") if s)
     if a.equiv_only:
