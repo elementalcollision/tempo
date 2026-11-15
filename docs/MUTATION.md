@@ -314,3 +314,54 @@ Re-run of the whole generated campaign after the new tests (`python3 test/mutati
 | **all** | 96 | 0 | 96 | 82 | 80 | 25 | 15 | 14 | 11 | 3 |
 
 **Rate after tests were written for the survivors (measured after the tests, not on a fresh draw).** Of 96 live faults, 82 were killed: **85.4%**. Of the 85 live faults not proven equivalent, 82 were killed: **96.5%**. With `g062` (killed only by the `formal/tio` exposure-equivalence scripts, see above) counted as a survivor: 81 of 96 (**84.4%**) and 81 of 85 (**95.3%**). The 14 survivors are the 11 proven equivalent and the 3 above (`g007`, `g009`, `g038`), which the specification does not define and which no consumer in the design reads. The unit test total went from 190 to 207 (`make unit`: core 23 to 24, crc 12 to 13, host 33 to 38, ser 35 to 40, sys 19 to 20, tio 58 to 62, fifo 8 and top 2 unchanged); the 6 system tests pass. The hand-written catalogue and its `results.json` were not re-run and are unchanged by this work.
+
+## Second draw (2026-11-15)
+
+The 96.5 % above was measured after tests had been written for the survivors of the same list. This section reports a second list, drawn with a new seed and committed before any of its faults was run, against the tests as they stood (`main` at `30e1bf7`, 207 unit tests). No test was added or changed for it.
+
+**List.** `python3 test/mutation/generate.py --seed 20261115 --out test/mutation/generated_draw2.json`: same generator, operators, exclusions and quotas as the first draw; 96 faults. One draw in `tempo_tio` did not compile and was replaced by the next of the same stream (97 draws). The list was committed in `e3f4562` (2026-11-15), before the run. 13 of the 96 are the same fault as one of the first draw (same module, byte span and replacement): 7 in `tempo_mem`, which has only 47 sites, and one each in `tempo_sys`, `tempo_ser`, `tempo_alu`, `tempo_tio`, `tempo_crc` and `tempo_crc_block`. 83 are new.
+
+**Run.** `python3 test/mutation/campaign.py --generated --jobs 4 --gen-list test/mutation/generated_draw2.json --gen-out test/mutation/results_generated_draw2.json` (`--gen-list` is new in `e3f4562`), then `--gen-equiv` and `--gen-witness` as for the first draw. 2,023 s on the laptop. A first attempt stopped at the baseline check after 61 s, before any fault was run, because the worktree had no Python environment; it left no result.
+
+| module | drawn | discarded (no compile) | live | killed | by unit | by system | by formal | survivors | proven equivalent | unproven survivors |
+|---|---|---|---|---|---|---|---|---|---|---|
+| tempo_host | 12 | 0 | 12 | 11 | 10 | 7 | 0 | 1 | 0 | 1 |
+| tempo_sys | 12 | 0 | 12 | 11 | 11 | 2 | 0 | 1 | 0 | 1 |
+| tempo_ser | 12 | 0 | 12 | 9 | 9 | 0 | 0 | 3 | 0 | 3 |
+| tempo_mem | 12 | 0 | 12 | 9 | 9 | 9 | 0 | 3 | 1 | 2 |
+| tempo_core | 6 | 0 | 6 | 5 | 5 | 4 | 2 | 1 (harness error, below) | 0 | 1 |
+| tempo_alu | 6 | 0 | 6 | 5 | 5 | 1 | 0 | 1 | 1 | 0 |
+| tempo_tio | 7 | 1 | 6 | 4 | 3 | 1 | 3 | 2 | 1 | 1 |
+| tempo_crc | 6 | 0 | 6 | 4 | 4 | 0 | 0 | 2 | 2 | 0 |
+| tempo_fifo | 6 | 0 | 6 | 5 | 5 | 5 | 5 | 1 | 1 | 0 |
+| tempo_arb | 6 | 0 | 6 | 6 | 6 | 3 | 5 | 0 | 0 | 0 |
+| tempo_ser_block | 6 | 0 | 6 | 4 | 4 | 0 | 0 | 2 | 1 | 1 |
+| tempo_crc_block | 6 | 0 | 6 | 5 | 5 | 0 | 0 | 1 | 1 | 0 |
+| **all** | 97 | 1 | 96 | 78 | 76 | 32 | 15 | 18 | 8 | 10 |
+
+**Rate.** Of the 96 live faults, 78 were killed: **81.2 %**. 18 were not: 8 are proven equivalent by Yosys, 10 are not. Of the 88 faults not proven equivalent, 78 were killed: **88.6 %**. On the 83 faults that are not repeats of the first draw: 67 killed (80.7 %), 7 proven equivalent, 67 of 76 (88.2 %). The 13 repeats: 11 killed, and the two not killed are the two that were not killed in the first draw either (`rdata_r`'s reset value in `tempo_mem`, unspecified; one equivalent fault in `tempo_crc_block`).
+
+For comparison, on faults not proven equivalent: the first draw gave 81.2 % before any test was written for it and 96.5 % after; this draw gives 88.6 %. Two of the 78 kills (`g004` and `g006`, both in `tempo_host`) are by tests added after the first draw and by no other test; without those the figure is 76 of 88 (86.4 %). So the 17 tests of 2026-11-12 carry over to two new faults, and the rate on a fresh list is 8 points below the rate measured on the list the tests were written for.
+
+**The 10 faults not killed and not proven equivalent.** Ids are those of `generated_draw2.json`. "Witness" is the bounded miter on the module alone, as above.
+
+| id | module:line | change | equivalence check | note |
+|---|---|---|---|---|
+| g001 | tempo_host:343 | `bw <= 2'd0` to `2'd1` | unproven, no witness in 25 cycles | a value assigned to the host port's `bw` register |
+| g020 | tempo_sys:166 | `wsig_hit = \|(sig_q & u_imm[7:0])` to `1'b1` | not equivalent, witness found | WAITSIG's "a waited-for signal is set" is always true |
+| g025 | tempo_ser:330 | `t_half_q <= 32'd0` to `32'd1` | unproven, witness search inconclusive | a reset or load value in the serializer |
+| g030 | tempo_ser:135 | `period_q[31:8]` to `period_q[30:8]` | not equivalent, witness found | the top bit of the serializer period is dropped; it differs only for a period of 2^31 or more |
+| g032 | tempo_ser:107 | `wire [4:0] out_pin` to `[4:1]` | not equivalent, witness found | the output pin number loses its top bit; it differs only for pin 16 and above |
+| g037 | tempo_mem:103 | `rdata_r <= 32'b0` to `32'b1` on reset | not equivalent, witness found | the same fault as `g038` of the first draw: the reset value is not specified |
+| g041 | tempo_mem:104 | `en && !we` to `en \|\| !we` | not equivalent, witness found | the read register also loads when the memory is not enabled |
+| g052 | tempo_core:230 | `wire [2:0] rt_f` to `[2:1]` | not checked (harness error) | see below |
+| g061 | tempo_tio:353 | `w_cond_q <= 2'd0` to `2'd1` | unproven, witness search inconclusive | a reset or load value of the watcher's condition |
+| g086 | tempo_ser_block:79 | `start_we_1 = is_sstart && sel1` to `1'b1` | not equivalent, witness found | serializer 1's start write enable is always on |
+
+The notes say what the changed line does, read from the source. Whether each fault can be observed at the chip's pins was not worked out, and no test was written.
+
+**The harness error, `g052`.** With `rt_f` cut to two bits, all 8 unit suites and the 6 system tests pass. In the formal step, `isa.sby` task `bmc` ended `DONE (ERROR, rc=16)`: the `abc bmc3` engine returned FAIL, and `yosys-smtbmc` then stopped with "Yosys witness signal mismatch for dut.mem_grant[0]: signal not found in design" while replaying the trace, so sby reported an error and not a failed assertion. The campaign counts only a FAIL as a kill, so `g052` is counted as not killed. Run by hand on the same mutated source, `test_firmware` fails 5 of 11 tests (`make -C test NO_DUMP=yes COCOTB_TEST_MODULES=test_firmware`), so the firmware suite, which the generated campaign does not run, does detect it. `rt_f` carries the register field that is also the sub-opcode of the unit instructions; the core's unit tests and the system tests pass with its top bit gone.
+
+**Reading the result.** The fresh figure, 88.6 %, is the one to quote for "how many mechanically chosen faults do the unit, system and fast formal checks catch". The 10 open faults fall into three groups: reset or load values (`g001`, `g025`, `g037`, `g061`), the top bit of a field (`g030`, `g032`, `g052`), and enables or conditions forced on (`g020`, `g041`, `g086`). The first two groups are the same kinds as in the first draw.
+
+**Reproduce.** `source scripts/env.sh`; `python3 test/mutation/generate.py --seed 20261115 --out test/mutation/generated_draw2.json --check`; then the run command above with another `--gen-out`. Results: `test/mutation/results_generated_draw2.json`.

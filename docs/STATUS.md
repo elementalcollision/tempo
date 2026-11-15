@@ -382,7 +382,7 @@ The slow matrices found more of R-27 after the first fix: with a crash no longer
 * Unit tests 207 (was 190: core 24, crc 13, fifo 8, host 38, ser 40, sys 20, tio 62, top 2) and system tests 6, unchanged. Toolchain tests 1,392, unchanged. Formal unchanged (38 tasks, 17 in `run_fast.sh`).
 * Firmware RTL tests: 134 across 16 modules, was 128 across 15 (`grep -c '^@cocotb.test' test/system/<m>.py`): `test_firmware` 11, bridge 10, can 9, dmx512 6, eth 8, i2c 5, jtag_swd 15 (was 14), lin 7, onewire 10, ps2 3, sent 7, sent_rx 4 (new), spi 7, uart 11, usb 11 (was 10), ws2812 10.
 * Peer-model and ISS tests: 3,984 collected, was 3,762: 2,944 without `--runslow` (was 2,722) and 1,040 slow, unchanged (`python -m pytest test/tempo_tb/tests --collect-only -q [-m slow]`). Of the 2,944, 47 are the sigrok tests, which skip in CI.
-* RTL faults: hand-written 45 of 45; generated 69 of 96 initially, 82 of 96 after tests were written for the survivors.
+* RTL faults: hand-written 45 of 45; generated 69 of 96 initially, 82 of 96 after tests were written for the survivors. (A second list drawn on 2026-11-15: 78 of 96, see "Second generated-fault draw (2026-11-15)".)
 * CI (`6dfbb8e`): `tempo-ci` `rtl (sent-dmx512)` now runs `test_fw_sent`, `test_fw_sent_rx` and `test_fw_dmx512`; the `tempo-slow` Icarus matrix gains `test_fw_sent_rx` and has 19 modules.
 
 **Tests for the generated survivors (2026-11-12, later, branch `review/gaps`, not yet in CI).** Unit tests were written for 13 of the 16 real gaps: each asserts behaviour the specification states, passes on the unchanged RTL and fails against its fault. No test failed on the unmutated RTL, so no RTL-versus-specification difference was found; `src/` is unchanged. Unit tests 207 (was 190). A re-run of the generated campaign after the tests: 82 of 96 killed (85.4 %), 14 survivors (11 proven equivalent, 3 unproven), 82 of 85 not proven equivalent (96.5 %); counting the one kill that only a proof-harness script catches as a survivor, 81 of 96 (84.4 %) and 81 of 85 (95.3 %). These second figures were measured after the tests, not on a fresh draw; the initial result (69 of 96, 71.9 %) stands as measured before any test. Two gaps were invisible for structural reasons (`docs/MUTATION.md`). System tests 6 of 6; the hand-written catalogue was not re-run.
@@ -412,6 +412,14 @@ The other tests of `test_fw_usb` and `test_fw_jtag_swd` were not repeated; their
 **I2C rig.** `HANG` in `test/tempo_tb/tests/i2c_iss_rig.py` listed `IndexError`, `KeyError`, `AttributeError` and `TypeError` next to `TimeoutError`, so a planted fault could be counted as killed by a crash (the last known case of review finding R-27). It is now `TimeoutError` only. With that change the three files that use it pass with `--runslow`, one process each: `test_i2c_master_iss.py` 199 passed (524 s), `test_i2c_target_iss.py` 117 passed (1,118 s), `test_bridge_iss.py` 210 passed (16,260 s). No test failed, so no fault in these files was being killed by one of the four crash types, and no check had to be added. `test_i2c_model.py`, which imports the rig, passes too.
 
 **Not done.** `tempo-ci` was not run on this change on GitHub. The comment at `.github/workflows/tempo-slow.yaml:18` still quotes the 2,935-test run of 2026-10-18 (a CI file, left for Dave).
+
+## Second generated-fault draw (2026-11-15)
+
+Agent session, laptop. No RTL, firmware or test change; `test/mutation/campaign.py` gains `--gen-list`.
+
+A second list of 96 faults was drawn with seed 20261115 and committed in `e3f4562` before the run (`test/mutation/generated_draw2.json`; 13 repeat a fault of the first draw, 83 are new). Run against `main` at `30e1bf7` in 2,023 s: 78 of 96 killed (81.2 %); 8 of the 18 others are proven equivalent; 78 of the 88 not proven equivalent (88.6 %). The first draw gave 81.2 % of 85 before tests were written for it and 96.5 % after. Two kills are by the tests of 2026-11-12 alone; without them 76 of 88 (86.4 %).
+
+Not done: no test was written for the 10 faults that are neither killed nor proven equivalent (`docs/MUTATION.md`, "Second draw", lists them). One of them, `g052` in `tempo_core`, ended as a harness error in the formal step (the engine returned FAIL and the trace replay crashed) and is counted as not killed; `test_firmware` fails 5 of 11 on it when run by hand. `tempo-ci` on GitHub does not run the campaign.
 
 ## Key design decisions (see PRD §3)
 

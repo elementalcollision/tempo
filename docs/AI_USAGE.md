@@ -114,7 +114,7 @@ Tapeout precheck, and an independent LVS.
    original are killed by at least one suite (`docs/MUTATION.md`). The first
    run of the campaign killed 88 %; the gaps it showed were closed with new
    tests. The one former survivor, the reset synchronizer bypass, is killed
-   since 2026-11-11 (section 7). Firmware has its own planted faults (e.g. 85 for WS2812, `0670e19`). On 2026-11-12 96 faults drawn mechanically from the Verilog text were run as well (`docs/MUTATION.md`): 69 were killed (71.9 %), or 81.2 % of those not proven equivalent, which is lower than the hand-written 45 of 45 and left 16 test gaps. Tests were then written for them; a re-run killed 82 (85.4 %), or 96.5 % of those not proven equivalent. The second figure was measured after the tests were written, as the 45 of 45 was.
+   since 2026-11-11 (section 7). Firmware has its own planted faults (e.g. 85 for WS2812, `0670e19`). On 2026-11-12 96 faults drawn mechanically from the Verilog text were run as well (`docs/MUTATION.md`): 69 were killed (71.9 %), or 81.2 % of those not proven equivalent, which is lower than the hand-written 45 of 45 and left 16 test gaps. Tests were then written for them; a re-run killed 82 (85.4 %), or 96.5 % of those not proven equivalent. The second figure was measured after the tests were written, as the 45 of 45 was. A second list drawn on 2026-11-15 and run with no test added gave 78 of 96 (81.2 %), or 88.6 % of those not proven equivalent.
 5. **Defects pinned, not forgotten.** Fixed defects are pinned on frozen copies
    of the earlier firmware (`test/tempo_tb/tests/data/i2c_master_v1.s`).
 6. **Different representations checked against each other.** The ISS is
