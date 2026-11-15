@@ -539,7 +539,7 @@ Negative tests exercise each protocol's own error paths against the RTL
 absent device and an out-of-spec presence pulse in `test_fw_onewire`),
 and at gate level (`GATES=yes`, the
 `v0.3-signoff` netlist) against `test/gate_level_netlist.v`:
-`test_fw_usb` 10/10 (11 tests since 2026-11-12; `test_fw_usb_ep1_nak` has no gate-level run) (the original 4 plus the robustness-round and
+`test_fw_usb` 10/10 (11 tests since 2026-11-12; `test_fw_usb_ep1_nak` passed at gate level on 2026-11-15) (the original 4 plus the robustness-round and
 post-round acceptance tests, `docs/USB_BRINGUP.md`; needs `NO_DUMP=yes`
 too, test/Makefile's own note), `test_fw_eth` 8/8 (the two clock-recovery tests skip their 1518-byte frames here by design; their 72-byte -600/+500 ppm cases, the 60-byte reject and the reference frame run; 8/8 again on 2026-10-19 on the current clock-recovery receive firmware), `test_fw_jtag_swd`
 13/13 (15 tests since 2026-11-12; the 14th and 15th have no gate-level run), `test_fw_ps2` 3/3, `test_fw_onewire` 3 of 10

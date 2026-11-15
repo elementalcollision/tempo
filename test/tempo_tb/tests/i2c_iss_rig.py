@@ -42,7 +42,7 @@ SCL, SDA = 2, 3
 FM, SM, FMP = I2cTiming.fm(), I2cTiming.sm(), I2cTiming.fmplus()
 ALL = ("low", "high", "su_dat", "hd_dat", "su_sta", "hd_sta", "su_sto", "buf", "period", "glitch")
 NOPER = ("low", "high", "su_dat", "hd_dat", "su_sta", "hd_sta", "su_sto", "buf", "glitch")
-HANG = (TimeoutError, IndexError, KeyError, AttributeError, TypeError)     # what a broken (mutant) firmware may raise
+HANG = (TimeoutError,)     # the rig's own timeout only: a crash (IndexError, KeyError, ...) must fail the test, not count as a hang (R-27, 2026-11-15)
 
 
 @lru_cache(maxsize=None)
