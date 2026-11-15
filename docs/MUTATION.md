@@ -365,3 +365,47 @@ The notes say what the changed line does, read from the source. Whether each fau
 **Reading the result.** The fresh figure, 88.6 %, is the one to quote for "how many mechanically chosen faults do the unit, system and fast formal checks catch". The 10 open faults fall into three groups: reset or load values (`g001`, `g025`, `g037`, `g061`), the top bit of a field (`g030`, `g032`, `g052`), and enables or conditions forced on (`g020`, `g041`, `g086`). The first two groups are the same kinds as in the first draw.
 
 **Reproduce.** `source scripts/env.sh`; `python3 test/mutation/generate.py --seed 20261115 --out test/mutation/generated_draw2.json --check`; then the run command above with another `--gen-out`. Results: `test/mutation/results_generated_draw2.json`.
+
+## After tests were written for the second draw (2026-11-15)
+
+As for the first draw, the figure in this section is measured after tests were written for the list; the fresh figure is the 88.6 % above.
+
+Of the 10 open faults, five got a unit test (`ca477f4`). Each asserts behaviour the specification or the module's own header states, fails on its fault and passes on the unchanged RTL:
+
+| fault | test | what it asserts |
+|---|---|---|
+| g020 | `test/unit/sys/test_sys.py::test_waitsig_not_done_while_no_masked_bit_is_set` | every attempt of a WAITSIG is driven and `u_done` read: not done with no bit set, not done with every bit outside the mask set, done once a bit of the mask is set. The older `test_waitsig_blocks_until_set` awaited the completion without checking that it had not come earlier |
+| g086 | `test/unit/ser/test_misc.py::test_k_units_start_and_stop_separately` | neither serializer runs after reset; SSTART and SSTOP of one leave the other as it was |
+| g030 | `test/unit/ser/test_misc.py::test_m_period_top_integer_bit_is_used` | with a period of 2^23 + 16 cycles the first bit is still on the pin, and no bit consumed, 400 cycles after the start. The full cell of 8.4 million cycles is not simulated |
+| g052 | `test/unit/core/test_system.py::test_unit_op_sub_field_all_eight_values` | eight SYS instructions with rt = 5, 2, 7, 0, 4, 1, 6, 3 reach the unit bus with those `u_sub` values |
+| g041 | `test/unit/core/test_system.py::test_memory_read_data_holds_between_reads` | on every clock edge of a program of loads and stores, `rdata` changes only after an enabled read (the contract in the header of `src/tempo_mem.v`); the test also requires that it saw a cycle in which the fault would have shown |
+
+Five have no test:
+
+| fault | why |
+|---|---|
+| g001 (`tempo_host`, `bw` at chip-select release) | every entry to the two states that read `bw` assigns it first (`src/tempo_host.v:355-440`, `:553`), so the value given at chip-select release is never read. By reading the source; Yosys did not prove equivalence and the 25-cycle witness search found nothing |
+| g025 (`tempo_ser`, reset value of `t_half_q`) | read only while `running_q` is set, and SSTART writes it in the cycle that sets `running_q`. By reading the source; not proven |
+| g061 (`tempo_tio`, reset value of `w_cond_q`) | used only together with `w_en_q`, and every write that sets `w_en_q` writes `w_cond_q` too. By reading the source; not proven |
+| g037 (`tempo_mem`, reset value of `rdata_r`) | the same fault as `g038` of the first draw: the specification does not define the value |
+| g032 (`tempo_ser`, `out_pin` cut to four bits) | differs only for `out_pin` 16 to 31, which `docs/spec/ISA.md` (SCFG bit table) reserves as undefined |
+
+Re-run of the whole second list with the 212 unit tests (2,032 s, 0 harness errors; `test/mutation/results_generated_draw2_after.json`):
+
+| module | drawn | discarded (no compile) | live | killed | by unit | by system | by formal | survivors | proven equivalent | unproven survivors |
+|---|---|---|---|---|---|---|---|---|---|---|
+| tempo_host | 12 | 0 | 12 | 11 | 10 | 7 | 0 | 1 | 0 | 1 |
+| tempo_sys | 12 | 0 | 12 | 12 | 12 | 2 | 0 | 0 | 0 | 0 |
+| tempo_ser | 12 | 0 | 12 | 10 | 10 | 0 | 0 | 2 | 0 | 2 |
+| tempo_mem | 12 | 0 | 12 | 10 | 10 | 9 | 0 | 2 | 1 | 1 |
+| tempo_core | 6 | 0 | 6 | 6 | 6 | 4 | 2 | 0 | 0 | 0 |
+| tempo_alu | 6 | 0 | 6 | 5 | 5 | 1 | 0 | 1 | 1 | 0 |
+| tempo_tio | 7 | 1 | 6 | 4 | 3 | 1 | 3 | 2 | 1 | 1 |
+| tempo_crc | 6 | 0 | 6 | 4 | 4 | 0 | 0 | 2 | 2 | 0 |
+| tempo_fifo | 6 | 0 | 6 | 5 | 5 | 5 | 5 | 1 | 1 | 0 |
+| tempo_arb | 6 | 0 | 6 | 6 | 6 | 3 | 5 | 0 | 0 | 0 |
+| tempo_ser_block | 6 | 0 | 6 | 5 | 5 | 0 | 0 | 1 | 1 | 0 |
+| tempo_crc_block | 6 | 0 | 6 | 5 | 5 | 0 | 0 | 1 | 1 | 0 |
+| **all** | 97 | 1 | 96 | 83 | 81 | 32 | 15 | 13 | 8 | 5 |
+
+**Rate after the tests.** 83 of 96 killed (**86.5 %**); 83 of the 88 not proven equivalent (**94.3 %**). `g052` is now killed by `unit:core`. Its formal step still ends with the same tool error as before; the fault is classed as killed because a suite fails on it, so the run reports 0 harness errors.

@@ -186,13 +186,13 @@ agent. No single layer is the only evidence for anything.
 
 | Layer | What | Result |
 |---|---|---|
-| Unit tests | each block alone, cocotb | 207 |
+| Unit tests | each block alone, cocotb | 212 |
 | System tests | the chip through its SPI port | 6, also on the gate-level netlist in CI |
 | Firmware against peer models | section 4 | 134 on the RTL; most modules also by hand on the gate-level netlist ([`PROTOCOLS.md`](PROTOCOLS.md) says which) |
 | Simulator against RTL | constrained-random two-thread programs, every pad edge compared | 272 seeds with 35,434 pad edges identical; then 1,200,000 programs against three gate-level netlists |
 | Formal | table below | all pass; 17 tasks run on every push |
 | Planted faults in the RTL, by hand | 46 hand-written faults, every suite run on each | 45 of 45 non-equivalent faults caught; the initial run caught 88 % and the gaps it showed were closed |
-| Planted faults in the RTL, generated | 96 faults drawn mechanically from the Verilog text, fixed before any run | initially 69 killed (71.9 %), 81.2 % of 85 not proven equivalent, 16 test gaps; after tests for them 82 (85.4 %), 96.5 %, 3 untested as unspecified; a second list of 96 drawn on 2026-11-15 and run with no test added: 78 killed (81.2 %), 88.6 % of 88 not proven equivalent |
+| Planted faults in the RTL, generated | 96 faults drawn mechanically from the Verilog text, fixed before any run | initially 69 killed (71.9 %), 81.2 % of 85 not proven equivalent, 16 test gaps; after tests for them 82 (85.4 %), 96.5 %, 3 untested as unspecified; a second list of 96 drawn on 2026-11-15 and run with no test added: 78 killed (81.2 %), 88.6 % of 88 not proven equivalent; after 5 tests for it 83, 94.3 % |
 | Planted faults in firmware and models | text faults that a named check must catch; since 2026-11-12 a crash of the test does not count as a catch | 426 in firmware, 101 in models, all caught |
 | Third-party decoders | sigrok decoders judge simulator traces of 13 example groups | 41 checks pass; run locally, not in CI |
 | Layout | Tiny Tapeout precheck; an independent LVS | precheck passes on the shuttle's flow; 62,262 of 62,262 placements match |
@@ -284,7 +284,7 @@ source scripts/env.sh
 mkdir -p build && python -m tools.tempo.asm fw/examples/blink.s -o build/blink.bin
 python -m tools.tempo.iss build/blink.bin --pin-log        # the exact pad edges, no simulator needed
 python -m pytest tools/tempo/tests -q                      # toolchain, 1,392 tests, seconds
-make unit                                                  # 207 unit tests (needs Icarus Verilog)
+make unit                                                  # 212 unit tests (needs Icarus Verilog)
 make -C test COCOTB_TEST_MODULES=test_fw_lin               # one protocol on the RTL
 formal/run_fast.sh                                         # the fast proofs (needs the OSS CAD Suite)
 ```
