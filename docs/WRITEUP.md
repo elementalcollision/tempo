@@ -262,8 +262,9 @@ All are proofs of the RTL, not of the netlist.
   sample, and the co-simulation and system tests alone each catch only 7 of 45.
   The mechanical list initially gave 71.9 %; 85.4 % is after tests for its survivors. Two gaps were structurally invisible: Manchester tests moved the pin exactly on the sample cycles, and a core fault needed the host to win memory on a load's write-back cycle, which never happened.
 * **Not an FPGA design.** It needs 10,543 logic cells; the iCE40UP5K has 5,280.
-* **Tile size.** The rules say to set 8x4; the entry is 6x4. We have asked the
-  organisers ([`COMPETITION.md`](COMPETITION.md)).
+* **Tile size.** The rules say to set 8x4; the entry is 6x4. The organisers
+  have answered that 6x4 is fine as it is and that 8x4 is the maximum, not a
+  requirement (reply received by 2026-11-19; [`COMPETITION.md`](COMPETITION.md)).
 
 ## 9. The layout
 

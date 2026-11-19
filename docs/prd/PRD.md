@@ -4,7 +4,7 @@
 **Competition:** Jane Street Protocol Emulator ASIC Competition
 (https://blog.janestreet.com/protocol-emulator-asic-competition/)
 **Process / vehicle:** IHP SG13CMOS5L (130 nm) via Tiny Tapeout, 6x4 tiles
-**Deadline:** design submission 2027-01-18; target shuttle March 2027 CMOS5L
+**Deadline:** design submission 2027-01-18, 23:59 AoE (organisers' reply received by 2026-11-19); target shuttle March 2027 CMOS5L
 **Status:** v0.1 — architecture frozen for first implementation pass (2026-09-15)
 **License:** Apache-2.0 (open source)
 
