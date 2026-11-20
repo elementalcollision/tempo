@@ -665,5 +665,7 @@ Remaining (2026-10-26): the final GDS run on `main` (by about 2027-01-08) and
 the final Release with its artifacts, then the submission through the Jane
 Street form and, if the organisers require it as well, the Tiny Tapeout portal
 (a question for them in "Questions for the organisers" of `docs/COMPETITION.md`;
-sent 2026-10-26 and again on 2026-11-11 as (c); not answered: in their reply,
-received by 2026-11-19, the organisers say they are checking with Tiny Tapeout).
+sent 2026-10-26 and again on 2026-11-11 as (c); not answered: their reply
+received by 2026-11-19 said they were checking with Tiny Tapeout, and the one
+received by 2026-11-20 says only "We'll send details on submitting closer to
+the deadline.").
