@@ -539,10 +539,10 @@ Negative tests exercise each protocol's own error paths against the RTL
 absent device and an out-of-spec presence pulse in `test_fw_onewire`),
 and at gate level (`GATES=yes`, the
 `v0.3-signoff` netlist) against `test/gate_level_netlist.v`:
-`test_fw_usb` 10/10 (11 tests since 2026-11-12; `test_fw_usb_ep1_nak` passed at gate level on 2026-11-15) (the original 4 plus the robustness-round and
+`test_fw_usb` 10/10 (11 tests since 2026-11-12; `test_fw_usb_ep1_nak` passed at gate level on 2026-11-15, and the 10 again on 2026-12-27 on `usb_ls_device.s` as changed in `dbd4adb`) (the original 4 plus the robustness-round and
 post-round acceptance tests, `docs/USB_BRINGUP.md`; needs `NO_DUMP=yes`
 too, test/Makefile's own note), `test_fw_eth` 8/8 (the two clock-recovery tests skip their 1518-byte frames here by design; their 72-byte -600/+500 ppm cases, the 60-byte reject and the reference frame run; 8/8 again on 2026-10-19 on the current clock-recovery receive firmware), `test_fw_jtag_swd`
-13/13 (15 tests since 2026-11-12; the 14th and 15th passed at gate level on 2026-11-15, one test per run, `docs/STATUS.md`), `test_fw_ps2` 3/3, `test_fw_onewire` 3 of 10
+13/13 (15 tests since 2026-11-12; the 14th and 15th passed at gate level on 2026-11-15, one test per run, and the 5 JTAG tests of the 13 again on 2026-12-27 on `jtag_probe.s` as changed in `f7a76c0`, `docs/STATUS.md`), `test_fw_ps2` 3/3, `test_fw_onewire` 3 of 10
 (`test_fw_onewire_reset_presence`, `test_fw_onewire_search_two_devices`,
 `test_fw_onewire_convert_and_readsp` — `COCOTB_TESTCASE`, not a
 comma-separated `COCOTB_TEST_FILTER`, since cocotb 2.0.1 treats that as
@@ -561,8 +561,13 @@ register, so it runs on Icarus RTL only and is skipped under Verilator and at
 gate level). The other firmware images (`usb_ls_device`,
 `eth10_tx`, `jtag_probe`, `swd_probe`, `ps2_keyboard`, `onewire_master`,
 `can_node`, `blink`, `fifo_echo`, `uart_tx_bitbang`, `uart_tx_ser`, `uart_rx`,
-`uart_echo`, `trigger`, `la`) assemble byte-identical at HEAD and at `03cf3db`
-(2026-09-29), so their September gate-level results stand.
+`uart_echo`, `trigger`, `la`) assembled byte-identical on 2026-10-19 and at `03cf3db`
+(2026-09-29), so their September gate-level results stood on that date. Two of
+them changed on 2026-11-12 (`usb_ls_device`, `jtag_probe`), and their
+gate-level tests were run again on 2026-12-27 (above); the others, and the
+October images, are byte-identical on 2026-12-27 to the images that were run
+(`docs/STATUS.md`, "Gate-level runs on the current USB and JTAG programs
+(2026-12-27)").
 `test_rp2040_host_rtl` was not run at gate level, and `test_fw_onewire` is
 still 3 of 10 (not re-run).
 

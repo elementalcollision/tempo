@@ -411,15 +411,14 @@ what the proofs leave out.
   have no proof; nor has the order of the timed-write queue.
 * **Gate level is partial.** CI runs the 6 system tests there. The firmware
   modules were run by hand on the same netlist, except the SENT transmitter,
-  DMX512, 7 of the 10 1-Wire tests and the demo-board host driver. The SENT
-  receiver and the tests added to the JTAG and USB modules on 2026-11-12 were
-  run there on 2026-11-15, one test per run; the older tests of those two
-  modules were not repeated then, and two of the programs they load changed on
-  2026-11-12 (`usb_ls_device.s` in `dbd4adb`, `jtag_probe.s` in `f7a76c0`). So
-  at gate level the USB program as it is now has 1 of its 11 tests and the
-  JTAG program 2 of its 7; the 10 and the 5 earlier passes are for the images
-  before those commits. The 8 SWD passes stand: `swd_probe.s` has not changed
-  ([`PROTOCOLS.md`](PROTOCOLS.md), section 5).
+  DMX512, 7 of the 10 1-Wire tests and the demo-board host driver. These runs
+  were made by hand and are not repeated on every push. The USB and JTAG programs changed on 2026-11-12,
+  after most of their gate-level runs; their 10 and 5 older tests were run
+  again on 2026-12-27 on the programs as they are, and pass. Every gate-level
+  result quoted here is for the program as it is in the repository: each was
+  either run after the program's last change or is for an image that
+  assembles to the same bytes today ([`PROTOCOLS.md`](PROTOCOLS.md),
+  section 5; [`STATUS.md`](STATUS.md), the two gate-level sections).
 * **The planted faults are ours.** 46 hand-written faults are not a random
   sample, and the co-simulation and system tests alone each catch only 7 of 45.
   The mechanical list initially gave 71.9 %; 85.4 % is after tests for its survivors. Two gaps were structurally invisible: Manchester tests moved the pin exactly on the sample cycles, and a core fault needed the host to win memory on a load's write-back cycle, which never happened.
