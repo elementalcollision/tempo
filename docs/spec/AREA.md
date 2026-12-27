@@ -672,8 +672,8 @@ Street form and, if the organisers require it as well, the Tiny Tapeout portal
 (a question for them in "Questions for the organisers" of `docs/COMPETITION.md`;
 sent 2026-10-26 and again on 2026-11-11 as (c); not answered: their reply
 received by 2026-11-19 said they were checking with Tiny Tapeout, and the one
-received by 2026-11-20 says only "We'll send details on submitting closer to
-the deadline."). Superseded: no further hardening run was made (2026-11-11:
+received by 2026-11-20 says only that details on submitting would follow
+closer to the deadline). Superseded: no further hardening run was made (2026-11-11:
 the layout of `v0.3-signoff` passed the shuttle's precheck unchanged through
 the custom GDS action), and the submission form, read on 2026-12-27, says no
 separate Tiny Tapeout submission is needed. What remains is in

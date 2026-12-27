@@ -6,15 +6,15 @@ Sources: the Jane Street announcement
 2026-09-15, 2026-10-26, 2026-11-10 and the FAQ again 2026-11-11; on 2026-11-10 it carried an
 "Update November 9th" note, revised rules and an FAQ,
 <https://blog.janestreet.com/protocol-emulator-asic-competition/#faq>), the
-organisers' FAQ email of 2026-10-10 and their update email, signed by Ben and
-Anish (the 2026-11-09 update, received by 2026-11-10), Ben's reply to Dave's
-email of 2026-11-11 (received by 2026-11-19; it answers two of the four
-questions), Ben's second reply (received by 2026-11-20; it answers (b)), the
+organisers' FAQ email of 2026-10-10 and their update email (the 2026-11-09
+update, received by 2026-11-10), the organisers' reply to Dave's email of
+2026-11-11 (received by 2026-11-19; it answers two of the four questions),
+their second reply (received by 2026-11-20; it answers (b)), the
 organisers' submission email (received by 2026-12-27) and the submission form
 it links (read 2026-12-27; nothing entered).
-None of these emails is in this repo; the owner holds them. The submission
-email is short and is quoted under "The submission email and form
-(2026-12-27)".
+None of these emails is in this repo; the owner holds them. This page gives
+what they say in its own words and does not quote them; the submission email
+is summarised under "The submission email and form (2026-12-27)".
 Questions go to asic-competition@janestreet.com.
 
 ## Dates and format
@@ -23,12 +23,12 @@ Questions go to asic-competition@janestreet.com.
 |---|---|---|
 | Sign-up form (updates; the final submission link came through it, by email received by 2026-12-27) | <https://docs.google.com/forms/d/e/1FAIpQLSeF7fq756MegxZRQxotBwUJYZx-cL9MrGjxV0z4uD_J0sADxQ/viewform> | done (Dave, by 2026-09-18); not a commitment, just for updates |
 | Template and size | `ttihp-verilog-template`: its `main` branch now targets CMOS5L (`f3fb33bc`, 2026-10-27; `main` was at `4b1204ab`, 2026-10-28, checked 2026-11-10) and the organisers say the `cmos5l` branch is no longer needed. TEMPO's repo is laid out from the `cmos5l` branch, `tiles: "6x4"`. The layout was hardened with `tt-gds-action@ihp-cmos5l`; the template's `gds.yaml` uses `@ttihp27a`. The difference is settled (2026-11-11): the official hardening flow does not reproduce the signoff with TEMPO's settings (the trials of 2026-11-09), but the layout of `v0.3-signoff` passed the `ttihp27a` precheck unchanged through the custom GDS action (run 42928291278), and the public `gds` workflow is that custom-GDS workflow on hosted runners, the route the FAQ names for designs past the 6-hour limit ("Questions for the organisers") | done (`info.yaml`); flow decision settled 2026-11-11 |
-| Submission deadline | **2027-01-18, 23:59 AoE** (Anywhere on Earth, UTC-12; that is 2027-01-19 11:59 UTC), per the organisers' reply received by 2026-11-19 ("11:59pm AoE (Anywhere on Earth) on January 18th, 2027"); the announcement (read 2026-11-10) gives no time or timezone. The submission email (received by 2026-12-27) repeats it: "by January 18, 2027 at 11:59 pm Anywhere on Earth (AoE)". The plan of 2026-11-11 worked to 2027-01-17; Dave's decision of 2026-12-27 is to submit by 2027-01-03 | answered (question (d) below), reply received by 2026-11-19 |
+| Submission deadline | **2027-01-18, 23:59 AoE** (Anywhere on Earth, UTC-12; that is 2027-01-19 11:59 UTC), per the organisers' reply received by 2026-11-19; the announcement (read 2026-11-10) gives no time or timezone. The submission email (received by 2026-12-27) gives the same date, time and timezone. The plan of 2026-11-11 worked to 2027-01-17; Dave's decision of 2026-12-27 is to submit by 2027-01-03 | answered (question (d) below), reply received by 2026-11-19 |
 | Submission form | sent by email to those who signed up (received by 2026-12-27): one entry per team; to update an entry the form is submitted again, and only the latest version received by the deadline is judged ("The submission email and form (2026-12-27)" below) | open; read 2026-12-27; not yet submitted |
 | Announcement of selected designs | early February 2027 | – |
 | Fabrication | March 2027 CMOS5L shuttle, about 4 designs | – |
 | Winners receive | the Tiny Tapeout ETR demo board (RP2350 host), per the FAQ | – |
-| 8x4 tile option (+30 % area) | confirmed on 2026-11-09 for the March 2027 shuttle: the rules give the maximum area as 8x4 tiles per design and say the tile sizes are final (page read 2026-11-10; the organisers' update email confirms 8x4 and says the same of the tile sizes). TEMPO stays 6x4, a size the template's `info.yaml` still lists (`4b1204ab`). The organisers' reply received by 2026-11-19 says: "Yes, 6x4 is fine as it is. 8x4 is the max, not a requirement." | answered (question 4 below); whether 6x4 is accepted, question (a), answered by the reply received by 2026-11-19; TEMPO stays 6x4 |
+| 8x4 tile option (+30 % area) | confirmed on 2026-11-09 for the March 2027 shuttle: the rules give the maximum area as 8x4 tiles per design and say the tile sizes are final (page read 2026-11-10; the organisers' update email confirms 8x4 and says the same of the tile sizes). TEMPO stays 6x4, a size the template's `info.yaml` still lists (`4b1204ab`). The organisers' reply received by 2026-11-19 says that 6x4 is accepted as it is and that 8x4 is the maximum, not a requirement. | answered (question 4 below); whether 6x4 is accepted, question (a), answered by the reply received by 2026-11-19; TEMPO stays 6x4 |
 
 The design is 6x4 tiles and is frozen: the RTL signed off as tag
 `v0.3-signoff` (`42399f0`, 2026-09-21), and `git diff v0.3-signoff HEAD --
@@ -43,8 +43,8 @@ firmware, tests, CI, the layout copy in `gds/` and docs only; the ISA text
 clarification v0.1.5 of 2026-11-11 changes no hardware.
 
 The 8x4 confirmation does not change this. Setting `tiles: "8x4"` in
-`info.yaml`, as the rules on the page and the organisers' email say ("Set the
-tile size in info.yaml to 8x4"), would give a new floorplan and need a full
+`info.yaml`, as the rules on the page say ("Set the
+tile size in info.yaml to 8x4"; the organisers' update email says the same), would give a new floorplan and need a full
 re-signoff, and there is no RTL change waiting to use the extra area
 (`docs/STATUS.md`, "Open items" 10). The page does not say in so many words
 that a smaller size is accepted; 6x4 was taken as valid because the rules give
@@ -66,19 +66,16 @@ tiles. The reason for 6x4 is the owner's to state in the write-up (section 8,
 ### The submission email and form (2026-12-27)
 
 The organisers' submission email was received by 2026-12-27 (its own date is
-not known). Apart from the greeting it reads:
+not known). It is short. In this page's words, it says three things:
 
-> Thanks for signing up! Please use the submission form to send one entry per
-> team by January 18, 2027 at 11:59 pm Anywhere on Earth (AoE).
->
-> To update your entry, submit the form again. We’ll judge only the latest
-> version we receive by the deadline.
->
-> If you have questions, see the rules and FAQ or email
-> asic-competition@janestreet.com. We’re looking forward to trying your
-> designs!
+* one entry per team is sent through the submission form, by 23:59 AoE
+  (Anywhere on Earth) on 2027-01-18;
+* to update an entry the form is submitted again, and only the latest
+  version received by the deadline is judged;
+* questions go to the rules and FAQ on the announcement page, or by email to
+  asic-competition@janestreet.com.
 
-"Submission form" and "rules and FAQ" are links in the email. The form's
+The email links the submission form and the rules and FAQ. The form's
 address went to those who signed up and is not reproduced here. The
 announcement page's banner (read 2026-12-27) says the form went out by email.
 
@@ -141,7 +138,7 @@ explains new techniques or flows. The write-up is [`docs/WRITEUP.md`](WRITEUP.md
 | Verification write-up | `docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`, [`docs/WRITEUP.md`](WRITEUP.md) | WRITEUP.md restructured on 2026-11-11 by AI agents (the counts of the older version were up to `912f050`); Dave's read pending |
 | Description of AI tool use | [`docs/AI_USAGE.md`](AI_USAGE.md) | restructured on 2026-11-11 by AI agents, with a new `docs/PROTOCOLS.md`; Dave's read pending |
 | Datasheet | `docs/info.md` (Tiny Tapeout publishes it): clock, power and reset, a two-thread demo, external pins and parts | done (updated 2026-11-11: the SENT and DMX512 transmitters, the 24-bit pin vector with 19 free pins, the freeze sentence and the verification summary) |
-| Public repository | github.com/elementalcollision/tempo is private (2026-12-27); it goes public before the submission, which is planned by 2027-01-03 | **TODO (Dave)**, see the order below |
+| Public repository | github.com/elementalcollision/tempo is private (2026-12-27); it goes public before the submission, which is planned by 2027-01-03 | open (Dave): see the order below |
 | Tiny Tapeout portal submission | not needed | closed 2026-12-27: the submission form's header says "No separate Tiny Tapeout submission or tile purchase is needed" (question (c) below) |
 
 ## Open owner items
@@ -245,17 +242,17 @@ with `ttihp27a`'s defaults and then at the 17 ns target with `SYNTH_STRATEGY`
 ## Questions for the organisers
 
 Two emails to asic-competition@janestreet.com, and what the organisers have
-said on their page, in their update, in Ben's replies received by
+said on their page, in their update, in their replies received by
 2026-11-19 and 2026-11-20, and in the submission form read on 2026-12-27.
 All four questions of 2026-11-11 are now answered.
 
 **The email of 2026-11-11 (four questions; three answered by reply, (c) by the submission form).** Dave
-sent these after the external review ("Open owner items" above). Ben's
+sent these after the external review ("Open owner items" above). The organisers'
 reply, received by 2026-11-19, has items 1 to 4, read here in order as (a) to
 (d) below (items 1 and 4 match the topics of (a) and (d)): it answers (a) and
 (d); for (b) and (c) it says only that the organisers were checking with Tiny
 Tapeout and would get back to Dave. That reply says nothing else (not what is
-frozen at the deadline, nor anything about the submission form). Ben's second
+frozen at the deadline, nor anything about the submission form). Their second
 reply, received by 2026-11-20 (its own date is not known), answers (b) and
 leaves (c) open; it too says nothing about what is frozen at the deadline, the
 precheck or the power grid. The submission form, read on 2026-12-27, answers
@@ -263,18 +260,18 @@ precheck or the power grid. The submission form, read on 2026-12-27, answers
 
 * (a) **6x4.** Is a 6x4 entry accepted? The rules say "Set the tile size in
   info.yaml to 8x4" and give 8x4 as the maximum area; TEMPO is 6x4.
-  *Answered (reply received by 2026-11-19):* "Yes, 6x4 is fine as it is. 8x4
-  is the max, not a requirement." The tile-size question is closed; TEMPO
+  *Answered (reply received by 2026-11-19):* 6x4 is accepted as it is; 8x4 is
+  the maximum, not a requirement. The tile-size question is closed; TEMPO
   stays 6x4.
 * (b) **Modified SRAM macro views.** Is the SRAM macro with modified GDS and
   LEF views (the Metal4 power straps extended; `macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/README.md`
   lists the sha256 of every view and which are modified), under the foundry
   cell name, accepted, or substituted by the organisers' own copy?
-  *Answered (reply received by 2026-11-20):* "That's fine. The shuttle flow
-  uses your GDS as submitted" and "cell names are made unique per project", so
-  the foundry name does not clash with another project's copy. The macro with
-  its modified views is accepted under the foundry cell name, and the flow
-  uses the GDS as submitted, not a substituted copy. Nothing in the design or
+  *Answered (reply received by 2026-11-20):* yes. The reply says that this is
+  fine, that the shuttle flow uses the GDS as submitted, and that cell names
+  are made unique per project, so the foundry name does not clash with
+  another project's copy. The macro with its modified views is accepted under
+  the foundry cell name, and no copy is substituted. Nothing in the design or
   in `macro/` changes. (The reply received by 2026-11-19 had said only that
   the organisers were checking with Tiny Tapeout.)
 * (c) **Portal.** Is a Tiny Tapeout portal submission required in addition to
@@ -283,11 +280,11 @@ precheck or the power grid. The submission form, read on 2026-12-27, answers
   separate Tiny Tapeout submission or tile purchase is needed." Before that,
   the reply received by 2026-11-19 said the organisers were checking with
   Tiny Tapeout, and the reply received by 2026-11-20 did not say whether a
-  portal submission is required and said only "We'll send details on
-  submitting closer to the deadline."
+  portal submission is required and said only that details on submitting
+  would follow closer to the deadline.
 * (d) **Deadline.** The time and timezone of the 2027-01-18 deadline.
-  *Answered (reply received by 2026-11-19):* "11:59pm AoE (Anywhere on
-  Earth) on January 18th, 2027". AoE is UTC-12, so that is 2027-01-19 11:59
+  *Answered (reply received by 2026-11-19):* 11:59 pm AoE (Anywhere on Earth)
+  on 2027-01-18. AoE is UTC-12, so that is 2027-01-19 11:59
   UTC.
 
 **The email of 2026-10-26 (five questions).** Dave sent these five questions
@@ -336,7 +333,8 @@ area are favoured (see "The page on 2026-12-27" above).
    *Pending (reply received by 2026-11-19):* the organisers are checking with
    Tiny Tapeout and will get back to Dave.
    *Still open (reply received by 2026-11-20):* no answer on whether it is
-   required; "We'll send details on submitting closer to the deadline."
+   required; the reply says only that details on submitting would follow
+   closer to the deadline.
    *Answered (submission form, read 2026-12-27):* not required; the form's
    header says "No separate Tiny Tapeout submission or tile purchase is
    needed."
@@ -355,11 +353,11 @@ area are favoured (see "The page on 2026-12-27" above).
    shuttle flow does with the macro. Asked again as (b) on 2026-11-11.
    *Pending (reply received by 2026-11-19):* the organisers are checking with
    Tiny Tapeout and will get back to Dave.
-   *Answered (reply received by 2026-11-20):* "That's fine. The shuttle flow
-   uses your GDS as submitted", and "cell names are made unique per project".
+   *Answered (reply received by 2026-11-20):* this is fine; the shuttle flow
+   uses the GDS as submitted, and cell names are made unique per project.
    The macro is accepted under the foundry name and no copy is substituted
    (asked again as (b)).
-3. **The cut-off FAQ bullet** of 2026-10-10 (owner to quote it): what is
+3. **The cut-off FAQ bullet** of 2026-10-10: what is
    frozen at the deadline, the tag, the default branch or the form
    submission, and whether later pushes (docs, firmware) count.
    *Answer (2026-11-09 update and FAQ), partial:* not specified. Neither
