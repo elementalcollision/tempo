@@ -32,7 +32,7 @@ in:
 outt   r4, r3, 0x0400      ; pin 10 takes r4's bit at TIME == r3 (the pad shows it one cycle later)
 int    r5, r3              ; sample the 24-bit pin vector at TIME == r3
 waitp  r2, r0, 19, W_FALL  ; r2 = the cycle of the next falling edge on pin 19
-sstart 0, r2               ; serializer 0: bit k at r2 + k * 434.03 cycles
+sstart 0, r2               ; serializer 0: bit k at r2 + k * 434.03 cycles (115200 baud)
 ```
 
 The timestamp is an ordinary register, so firmware computes it with ordinary
@@ -51,16 +51,20 @@ fifth edge from the watcher and subtracts: `S = t5 - t1`. One bit time is `S/8`
 cycles, and the serializer wants that number times 256, so the firmware writes
 `32 * S` into the period register. No divider, no table of rates. The response
 then leaves at the master's bit time to within 0.02 % at all 16 rates swept
-from 1 to 20.8 kbit/s, in simulation. LIN is in none of the design documents; the
+from 1 to 20.8 kbit/s, in simulation (the 16 rates on the instruction-set
+simulator, `test/tempo_tb/tests/test_lin_iss.py`; 4 rates on the RTL,
+`test/system/test_fw_lin.py`). LIN is in none of the design documents; the
 program was written four weeks after the hardware froze.
 
-The chip is 24 Tiny Tapeout tiles (6x4, 0.92 mm² of the 8x4 allowed) on IHP
-SG13CMOS5L, at 50 MHz. Of its 24 pins, 5 are the host SPI port and 19 are free
+The chip is 24 Tiny Tapeout tiles (6x4: 1289.28 x 710.64 um, 0.92 mm²; the
+rules allow up to 8x4) on IHP SG13CMOS5L, at 50 MHz. Of its 24 pins, 5 are the host SPI port and 19 are free
 for protocols, 8 of them bidirectional with open-drain control. Around the core:
 the timed-I/O unit, the two serializers (NRZ, NRZI, Manchester, SPI clocked
-modes, differential pairs), a programmable CRC unit (up to 32 bits, 8 bits per
-step), 4 KB of SRAM for code and data, and host FIFOs. The hardware has no
-protocol logic.
+modes, differential pairs), a programmable CRC engine for each thread (up
+to 32 bits, 8 bits per step), 4 KB of SRAM for code and data, and host FIFOs.
+The hardware has line codes and a CRC but no protocol state machine: no
+framing, no addressing and no handshakes. The [README](../README.md) has a
+block diagram and a timing trace from the RTL.
 
 ## 2. Closest relatives, and what is different
 
@@ -91,7 +95,7 @@ small; one instruction that returns an edge's cycle into a register, with a
 timeout; serializers that start at a timestamp and whose fractional bit period
 firmware rewrites while they run (used for software clock recovery in
 `eth10_rx.s` and for the LIN example above); and machine-checked proofs of fixed
-instruction cost and thread isolation. We found no earlier design that combines
+instruction cost and thread isolation (section 6 gives their scope). We found no earlier design that combines
 them. A larger machine such as xCORE does more; TEMPO's contribution is that
 this much fits in 24 tiles and is small enough to check formally.
 
@@ -255,7 +259,8 @@ These are limits of the loops we wrote, not proof that nothing faster exists.
 
 The specification came first, and two readings of it were made to agree: the
 RTL, and a cycle-accurate instruction-set simulator written by a different
-agent. No single layer is the only evidence for anything.
+agent. Most behaviour is checked by more than one layer; section 8 lists what
+rests on one layer only.
 
 | Layer | What | Result |
 |---|---|---|
@@ -277,12 +282,17 @@ state after such a scan. One instruction fixes it, and a test that failed on the
 RTL before the fix pins it. [`SIGROK.md`](SIGROK.md) has the method and four
 decoder limits, each reproduced without TEMPO.
 
-The simulator-versus-RTL comparison recorded 26 differences. None led to an
-RTL change: the simulator was corrected, the specification's text for several,
-a few RTL corners are documented and not fixed, and one reserved configuration
-is recorded and left ([`spec/VERIFICATION.md`](spec/VERIFICATION.md) section 8).
-After the freeze an RTL fix was not on the table, so these entries do not show
-that the RTL has no defect.
+The simulator-versus-RTL comparison recorded 26 differences, all of them after
+the Verilog last changed (2026-09-16). None led to an RTL change. In the 14
+of 2026-09-17 the RTL followed the specification and the simulator did not.
+The gate-level sweeps and the reviews of their findings added 12 more: 4 on
+2026-09-18 and 8 on 2026-09-24 and 2026-09-25, after the layout was signed off,
+when an RTL fix would have meant a new signoff. Across the 26 the simulator was
+corrected in 25 and the specification's text in at least 16; four RTL corners
+are written down and left as they are, one of them a reserved configuration
+([`spec/VERIFICATION.md`](spec/VERIFICATION.md) section 8 has the table). For
+the later entries an RTL fix was not on the table, so the 26 do not show that
+the RTL has no defect.
 
 | Proof | Method | Holds within |
 |---|---|---|
@@ -294,7 +304,12 @@ that the RTL has no defect.
 | Thread isolation: a thread's PC, registers and requests do not depend on the other thread | k-induction and PDR | the core alone; shared memory contents and shared units are outside it |
 | Edge watcher, both threads | k-induction in two formulations and PDR, 66, 69 and 92 covers | only a reset in the first cycle is assumed |
 
-All are proofs of the RTL, not of the netlist.
+All are proofs of the RTL, not of the netlist. Induction and PDR results hold
+for a run of any length; a bounded proof holds for the stated number of cycles.
+A cover is a reachability check: it shows that the proof's assumptions still
+allow the case of interest, so that the proof is not true only because nothing
+can happen. [`../formal/README.md`](../formal/README.md) lists every task and
+what the proofs leave out.
 
 ## 7. Techniques worth a look
 
@@ -306,8 +321,13 @@ All are proofs of the RTL, not of the netlist.
   the netlist is compiled once to array operations, and thousands of random
   programs run side by side, each compared with the simulator. It found the last
   dozen of the 26 differences.
-* **A second LVS by a separate extractor** (RETRACE), with six faults planted in
-  a copy of the layout, each reported where it was planted.
+* **A second LVS by a separate extractor.** RETRACE
+  (<https://github.com/elementalcollision/retrace>) is a GDS reverse-engineering
+  toolchain by the same owner, in its own public repository. Its extractor is
+  independent of the Magic and Netgen flow that signed the layout off; it was
+  not written by a third party. The `gds` workflow runs it on the committed
+  layout, and its tests plant six faults in a copy of the layout and require
+  each to be reported where it was planted.
 * **An outside review before submission** by a model that had not worked on the
   project ([`AI_USAGE.md`](AI_USAGE.md)). Of its 39 points, the main one was that
   the signed-off layout had never been run through the shuttle's flow. Its open
@@ -327,6 +347,12 @@ All are proofs of the RTL, not of the netlist.
   shared mistakes; they do not make them independent. The checks that do not
   rest on a model's judgement carry the weight: proofs, gate-level runs, planted
   faults, the foundry DRC, the third-party decoders.
+* **One layer only.** UART at 300 baud is shown on the simulator, not the RTL
+  (9600 baud is the slowest RTL rate). The points at which the SENT and DMX512
+  transmitters read their configuration are measured on the simulator only.
+  10BASE-T receive against a sender whose clock is off by up to 200 ppm is a
+  simulator result. The rules for the `LATE` flag are pinned by unit tests and
+  have no proof; nor has the order of the timed-write queue.
 * **Gate level is partial.** CI runs the 6 system tests there. The firmware
   modules were run by hand on the same netlist, except the SENT transmitter,
   DMX512, 7 of the 10 1-Wire tests and the demo-board host driver. The SENT
