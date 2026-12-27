@@ -209,23 +209,20 @@ The plan of 2026-11-11, with its dates replaced on 2026-12-27 (Dave's decisions 
    pre-release `v0.3-signoff` already holds the tag run's six artifacts.
 5. **Publish-safety check, logged-out check, branch clean-up.** The tracked
    tree must name no home directory, no build-host address or login and no
-   secret. The four `lanes/` defaults and `test/tb.gtkw` were fixed on
-   2026-11-11 (`6f7518d`, `b0db939`, `93cf89f`); the check is run again on the
-   judged commit. The history is published as it is (Dave, 2026-11-11): it
-   still contains the build host's login and tailnet address in earlier
-   versions of five files, and no key, token or password; its one author
-   identity becomes public with it. The 331 MB logs release asset was
-   scanned on 2026-11-11 (only generic runner paths); the 230 MB
-   gate-level-results asset was scanned on 2026-12-27 and holds nothing
-   personal. Logged out, check that the README
+   secret. The check is run again on the
+   judged commit. The history is published as it is (Dave, 2026-11-11,
+   confirmed 2026-12-27): it holds no key, token or password, and its one
+   author identity becomes public with it. The six assets of the
+   `v0.3-signoff` release were scanned on 2026-12-27; the `tt_submission`
+   asset is replaced by a copy without its `docs/` folder, which the
+   repository has. Logged out, check that the README
    links and badges resolve for an outside reader; the README's GDS badge
    follows the latest `gds` run on `main`, so a failed run there turns it
    red. Both trial branches were deleted on 2026-11-11, after the custom-GDS
    workflow ran on `main` (run 42974372964, every job green, viewer included).
-6. **Runner service.** The self-hosted runner `mini-orb-tt` was deregistered
-   on 2026-11-11 (GitHub lists none) and no workflow on `main` uses a
-   self-hosted runner. The service is still installed in the VM on the Mac
-   mini; removing it is Dave's (`docs/RUNNER.md`).
+6. **Runner (closed).** The self-hosted runner was deregistered on
+   2026-11-11 (GitHub lists none) and no workflow on `main` uses a
+   self-hosted runner (`docs/RUNNER.md`).
 7. **Make the repository public** (Apache-2.0, already licensed), after
    the steps above and before the submission, planned by 2027-01-03 (the
    date of 2026-11-11 was about 2027-01-14).

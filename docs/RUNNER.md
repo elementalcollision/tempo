@@ -1,13 +1,10 @@
 # The self-hosted CI runner used to harden `v0.3-signoff`
 
-**Status (2026-11-11).** The runner `mini-orb-tt` was deregistered from the
-repository on 2026-11-11 (GitHub lists no runners) and no workflow on `main`
+**Status (2026-11-11).** The runner was deregistered from the repository on 2026-11-11 (GitHub lists no runners) and no workflow on `main`
 uses a self-hosted runner. The `gds` job ran on it until `02c49ed`; since
 then `.github/workflows/gds.yaml` is the custom-GDS workflow on GitHub-hosted
 runners, which packages the layout of the tag run kept in `gds/` and runs the
-shuttle's precheck on it ("The `gds` workflow now" below). The VM's runner
-service on the Mac mini is still installed until Dave removes it ("Removing
-the service"); re-registering it needs a fresh token.
+shuttle's precheck on it ("The `gds` workflow now" below). Registering a runner again needs a fresh token.
 
 This page is now the record of how `v0.3-signoff` was hardened in CI and of
 the runner it was hardened on, and the how-to for re-creating that runner to
@@ -28,9 +25,9 @@ the hardening artifacts and stayed on GitHub-hosted runners.
 
 | Item | Value |
 |---|---|
-| Host | M4 Mac mini (12 cores, 24 GB), reached over Tailscale with key-based ssh as `$REMOTE_HOST` (`user@host`, see "Settings for the scripts" below) |
-| VM | OrbStack machine `tt-runner`, Ubuntu 24.04 arm64, Docker Engine 29 inside the VM |
-| Runner | `mini-orb-tt`, labels `self-hosted, Linux, ARM64, tt-harden`, installed as a systemd service, runs as user `runner` |
+| Host | M4 Mac mini (12 cores, 24 GB); the scripts reach it as `$REMOTE_HOST` (see "Settings for the scripts" below) |
+| VM | an OrbStack machine, Ubuntu 24.04 arm64, Docker Engine 29 inside the VM |
+| Runner | labels `self-hosted, Linux, ARM64, tt-harden`, installed as a systemd service, runs as user `runner` |
 | Runner files | `/home/runner/actions-runner` (`_work/` holds the checkouts and `runs/wokwi`) |
 | Wheelhouse | `/home/runner/wheelhouse`, referenced by `/etc/pip.conf` (`find-links`) |
 
@@ -39,8 +36,7 @@ all 12 cores). The whole `gds` workflow takes about 4.5 hours, because the
 `precheck` job starts after it on a GitHub-hosted runner and takes about 2
 hours itself, almost all of it the KLayout sg13cmos5l DRC (4 h 31 min on the
 `v0.3-signoff` tag run, run 35644092696: `gds` 2 h 20 min 56 s, `precheck`
-2 h 9 min 59 s). The mini is configured never to sleep (`pmset`: sleep 0,
-wake-on-LAN on); the VM and the runner service start with OrbStack.
+2 h 9 min 59 s).
 
 ## Why the VM looks the way it does
 
@@ -64,22 +60,15 @@ wake-on-LAN on); the VM and the runner service start with OrbStack.
 
 ## Operating it
 
-From the Mac (all through the mini):
-
-```bash
-ssh "$REMOTE_HOST" '~/.orbstack/bin/orb -m tt-runner -u runner bash -c "cd ~/actions-runner && sudo ./svc.sh status"'
-```
-
-| Task | Command inside the VM (`orb -m tt-runner -u runner`) |
+| Task | Command inside the VM, as user `runner` |
 |---|---|
 | Restart the runner service | `cd ~/actions-runner && sudo ./svc.sh stop && sudo ./svc.sh start` |
 | Live job log | `journalctl -u 'actions.runner.*' -f` |
 | Free disk after many runs | `rm -rf ~/actions-runner/_work/tempo/tempo/runs/wokwi; docker system prune -f` |
-| Re-register (new token) | `./config.sh remove --token <t>` then `./config.sh --url https://github.com/elementalcollision/tempo --token <t> --name mini-orb-tt --labels tt-harden`; tokens come from `gh api -X POST repos/elementalcollision/tempo/actions/runners/registration-token --jq .token` |
+| Re-register (new token) | `./config.sh remove --token <t>` then `./config.sh --url https://github.com/elementalcollision/tempo --token <t> --name <name> --labels tt-harden`; tokens come from `gh api -X POST repos/elementalcollision/tempo/actions/runners/registration-token --jq .token` |
 | Update the runner | stop the service, download the new `actions-runner-linux-arm64-<ver>.tar.gz` over the directory, start it (or let GitHub auto-update it) |
 
-GitHub side: repository Settings → Actions → Runners shows `mini-orb-tt`
-online/offline; `gh api repos/elementalcollision/tempo/actions/runners`
+GitHub side: repository Settings → Actions → Runners shows the runner online or offline; `gh api repos/elementalcollision/tempo/actions/runners`
 does the same.
 
 ## Expected job outcomes (runs on the runner, up to 2026-10-26)
@@ -220,8 +209,7 @@ On the mini the scripts put this checkout (and the PDK) at the same path
 relative to `$HOME` as on the machine they run on (the mini's `$HOME` is read
 over ssh once per run); `REMOTE_REPO` and `REMOTE_PDK` override that, and
 `MAC_REPO` (the checkout as the VM sees it, default `/mnt/mac$REMOTE_REPO`),
-`ORB_MACHINE` and `ORB_USER` (default `tt-runner`, `runner`) name the VM
-side. The local PDK is `$PDK_ROOT` (default `~/ttsetup/pdk`, as in
+`ORB_MACHINE` and `ORB_USER` name the VM side (the defaults are in the script). The local PDK is `$PDK_ROOT` (default `~/ttsetup/pdk`, as in
 `scripts/env.sh`).
 
 ## Security note
@@ -241,17 +229,7 @@ passed the shuttle's precheck unchanged through the custom GDS action (run
 42928291278), and a new hardening run would give a different, unsigned
 layout on a flow that had drifted (`docs/STATUS.md`, "External review and
 remediation (2026-11-11)"). `gds.yaml` no longer targets the runner (`02c49ed`)
-and `mini-orb-tt` was deregistered. What is left is the service in the VM
-(next section).
-
-### Removing the service
-
-Dave's step, on the mini, in the VM (commands as in "Operating it"; not run
-for this page): `cd ~/actions-runner && sudo ./svc.sh stop && sudo ./svc.sh
-uninstall`, then delete `~/actions-runner` (it also holds the runner's
-local configuration and its `_work/` checkouts, `runs/wokwi` among them).
-Check with `gh api repos/elementalcollision/tempo/actions/runners` that none
-is listed.
+and the runner was deregistered.
 
 ### Re-creating the runner to harden again
 
@@ -265,8 +243,7 @@ Only if a new layout is wanted, which voids the signoff evidence
 2. Register it with a **fresh** registration token (the old registration was
    removed; a token is valid for one registration and expires within the
    hour): `gh api -X POST repos/elementalcollision/tempo/actions/runners/registration-token --jq .token`,
-   then `./config.sh --url https://github.com/elementalcollision/tempo --token <t> --name mini-orb-tt --labels tt-harden`
-   and `sudo ./svc.sh install && sudo ./svc.sh start` (the "Re-register" row
+   then `./config.sh --url https://github.com/elementalcollision/tempo --token <t> --name <name> --labels tt-harden` and `sudo ./svc.sh install && sudo ./svc.sh start` (the "Re-register" row
    of "Operating it").
 3. Restore a hardening job: the `gds` job of `git show 02c49ed^:.github/workflows/gds.yaml`
    (`runs-on: [self-hosted, linux, ARM64, tt-harden]`, `timeout-minutes: 600`,

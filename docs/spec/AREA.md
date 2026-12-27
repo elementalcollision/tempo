@@ -390,7 +390,7 @@ re-validation run; (c) splitting the harden into two jobs with artifacts,
 which means leaving the TT action.
 
 **Option (a) was in place from 2026-09-17 to 2026-11-11** (`docs/RUNNER.md`: Ubuntu/arm64
-VM with Docker on the mini, runner `mini-orb-tt`). The first CI run on it
+VM with Docker on the mini). The first CI run on it
 took 2 h 8 min for the gds job (the flow itself ~1 h 35 min, the rest the TT
 action's packaging and preview render) and produced output identical to
 sprint-6h in all 215 shared final metrics; the CI gate-level test job

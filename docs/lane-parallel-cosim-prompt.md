@@ -1,6 +1,6 @@
 # Prompt: lane-parallel gate-level co-simulation of TEMPO on Apple silicon (Metal/MLX)
 
-> **Record.** The prompt that started the `lanes/` work on 2026-09-18, kept as written as part of the record of AI use ([`AI_USAGE.md`](AI_USAGE.md)). It is not an instruction to a reader of this repository: `lanes/` exists, and [`../lanes/README.md`](../lanes/README.md) describes it.
+> **Record.** The prompt that started the `lanes/` work on 2026-09-18, kept as written, but for one word generalised on 2026-12-27, as part of the record of AI use ([`AI_USAGE.md`](AI_USAGE.md)). It is not an instruction to a reader of this repository: `lanes/` exists, and [`../lanes/README.md`](../lanes/README.md) describes it.
 
 *(Paste this into a new Claude Code session opened in this repository. Written 2026-09-18.)*
 
@@ -74,7 +74,7 @@ pin space. Files to read, in this order:
   (`write_json`) if you add it to the template `syn/synth_cmos5l.ys`.
 
 Environment: macOS on Apple silicon, Python 3.12 in `.venv` (`uv`), `source
-scripts/env.sh`. The Mac mini (Tailscale, `docs/RUNNER.md`, `scripts/remote_cosim.sh`
+scripts/env.sh`. The Mac mini (`docs/RUNNER.md`, `scripts/remote_cosim.sh`
 for syncing and running) is a second M-series machine for long runs; MLX
 runs there too. Icarus and cocotb are available for cross-checks.
 
