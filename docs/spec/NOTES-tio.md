@@ -1,5 +1,7 @@
 # tempo_tio implementation notes
 
+> **Record.** Working notes begun on 2026-09-15 while this part was built, last changed on 2026-10-26 and kept as written. They are not a specification: [`ISA.md`](ISA.md), [`ARCH.md`](ARCH.md) and [`HOST.md`](HOST.md) are, and they are right where these notes differ.
+
 Normative sources: `docs/spec/ISA.md` (v0.1.2), `docs/spec/ARCH.md`. This
 file records ambiguity resolutions, one deliberate port-list addition, a
 toolchain gotcha worth knowing about, and spec observations found while

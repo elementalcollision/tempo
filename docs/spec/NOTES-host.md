@@ -1,5 +1,7 @@
 # tempo_host implementation notes
 
+> **Record.** Working notes begun on 2026-09-15 while this part was built, last changed on 2026-10-26 and kept as written. They are not a specification: [`ISA.md`](ISA.md), [`ARCH.md`](ARCH.md) and [`HOST.md`](HOST.md) are, and they are right where these notes differ.
+
 Companion to `docs/spec/HOST.md` (normative, not modified). Records every
 place the spec left a choice open, plus one place the spec's literal wording
 had to be reinterpreted to meet its own stated timing requirement, and why.

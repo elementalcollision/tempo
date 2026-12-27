@@ -137,6 +137,9 @@ Sources for the table (document names are given where no URL was recorded):
 - **NXP FlexIO**: 32-bit shifters, 16-bit timers and pins, used to emulate
   UART, SPI, I2C, I2S and LIN. The timers are baud counters and triggers, with
   no timestamp operand (https://www.nxp.com/docs/en/application-note/AN12174.pdf).
+  The four nxp.com links in this item and the one above returned HTTP 404 when
+  checked on 2026-12-27; NXP's document numbers are TPURM, AN2933, AN4756 and
+  AN12174. This section was last revised on 2026-11-11.
 - **CDC 6600 peripheral processors and other barrel processors**: ten
   peripheral processors time-shared on one set of logic through a register
   "barrel" (Thornton, "Design of a Computer: The Control Data 6600", 1970, not

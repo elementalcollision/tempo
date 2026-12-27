@@ -1,5 +1,7 @@
 # Flow notes (local environment, macOS arm64)
 
+> **Record.** Working notes on the local flow set-up, begun on 2026-09-15, last changed on 2026-10-26 and kept as written. The current instructions are the README's "Quick start" and [`../RUNNER.md`](../RUNNER.md).
+
 * 2026-09-15: local LibreLane 3.1.0.dev3 (`--dockerized`, image
   `ghcr.io/librelane/librelane:3.1.0.dev3`, arm64) hardened the stock
   cmos5l template (1x1) in 38 s using `tt/tt_tool.py --harden --ihp` with

@@ -1,5 +1,7 @@
 # TEMPO — Product Requirements Document
 
+> **Record.** The requirements document, first written on 2026-09-15 before the first implementation and amended with dated notes until 2026-11-19. It is kept as the plan the design is measured against. What was built is described in [`../spec/ISA.md`](../spec/ISA.md) and [`../WRITEUP.md`](../WRITEUP.md), whose section 8 lists the limits.
+
 **Project:** TEMPO, a timed-I/O protocol emulator ASIC
 **Competition:** Jane Street Protocol Emulator ASIC Competition
 (https://blog.janestreet.com/protocol-emulator-asic-competition/)

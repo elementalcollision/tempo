@@ -1,5 +1,7 @@
 # Handoff: `tools/tempo/iss.py` hot-path patch
 
+> **Record.** A hand-over note of 2026-10-26 for a speed patch to the simulator. The patch has not been applied: `tools/tempo/iss.py` is frozen and still has the checksum given below (checked 2026-12-27). Nothing in the submission depends on it.
+
 For the owner of `tools/tempo/iss.py`, of `lanes/fastiss.c` (which mirrors
 it) and of `test/cosim/` (which `lanes/fastiss.py`'s `REFERENCE` also
 fingerprints). The patch is not applied: `iss.py` is frozen for the

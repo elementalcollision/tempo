@@ -1,5 +1,7 @@
 # Prompt: lane-parallel gate-level co-simulation of TEMPO on Apple silicon (Metal/MLX)
 
+> **Record.** The prompt that started the `lanes/` work on 2026-09-18, kept as written as part of the record of AI use ([`AI_USAGE.md`](AI_USAGE.md)). It is not an instruction to a reader of this repository: `lanes/` exists, and [`../lanes/README.md`](../lanes/README.md) describes it.
+
 *(Paste this into a new Claude Code session opened in this repository. Written 2026-09-18.)*
 
 ## Goal

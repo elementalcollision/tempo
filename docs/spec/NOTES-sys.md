@@ -1,5 +1,7 @@
 # Implementation notes — tempo_fifo, tempo_crc(_block), tempo_sys
 
+> **Record.** Working notes begun on 2026-09-15 while this part was built, last changed on 2026-09-15 and kept as written. They are not a specification: [`ISA.md`](ISA.md), [`ARCH.md`](ARCH.md) and [`HOST.md`](HOST.md) are, and they are right where these notes differ.
+
 Companion to the frozen `docs/spec/ISA.md` / `docs/spec/ARCH.md` / `docs/spec/HOST.md`
 for the FIFO, CRC and system-unit blocks. Nothing in this file overrides those
 documents; it records how ambiguities were resolved and one suspected spec

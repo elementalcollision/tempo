@@ -1,5 +1,7 @@
 # NOTES-core.md — implementation notes for tempo_core / tempo_alu / tempo_arb / tempo_mem
 
+> **Record.** Working notes begun on 2026-09-15 while this part was built, last changed on 2026-09-16 and kept as written. They are not a specification: [`ISA.md`](ISA.md), [`ARCH.md`](ARCH.md) and [`HOST.md`](HOST.md) are, and they are right where these notes differ.
+
 Non-normative companion to ISA.md / ARCH.md, written by the core implementer.
 Documents every ambiguity resolution, the additional ports beyond ARCH.md
 §3's port list, and suspected spec problems, per the task brief. ARCH.md

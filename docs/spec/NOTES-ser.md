@@ -1,5 +1,7 @@
 # tempo_ser / tempo_ser_block implementation notes
 
+> **Record.** Working notes begun on 2026-09-15 while this part was built, last changed on 2026-09-24 and kept as written. They are not a specification: [`ISA.md`](ISA.md), [`ARCH.md`](ARCH.md) and [`HOST.md`](HOST.md) are, and they are right where these notes differ.
+
 Normative sources: `docs/spec/ISA.md` (v0.1.1), `docs/spec/ARCH.md`,
 `src/tempo_defs.vh`. This file records the spec-fix already in flight when
 this unit was implemented, every ambiguity resolution made while writing

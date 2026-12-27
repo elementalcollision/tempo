@@ -1,5 +1,7 @@
 # Toolchain implementation notes
 
+> **Record.** Working notes begun on 2026-09-15 while this part was built, last changed on 2026-10-26 and kept as written. They are not a specification: [`ISA.md`](ISA.md), [`ARCH.md`](ARCH.md) and [`HOST.md`](HOST.md) are, and they are right where these notes differ.
+
 Records ambiguities found while implementing `tools/tempo/` against
 `ISA.md`, `ARCH.md`, and `HOST.md`, the reading picked for each, and the
 one confirmed spec bug (now fixed upstream in ISA.md v0.1.1/v0.1.2). This
