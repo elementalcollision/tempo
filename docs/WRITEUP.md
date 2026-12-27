@@ -255,9 +255,11 @@ All are proofs of the RTL, not of the netlist.
   rest on a model's judgement carry the weight: proofs, gate-level runs, planted
   faults, the foundry DRC, the third-party decoders.
 * **Gate level is partial.** CI runs the 6 system tests there. The firmware
-  modules were run by hand on the same netlist, except SENT (both
-  directions) and DMX512, 7 of the 10 1-Wire tests, the newest JTAG, USB and
-  SENT tests, and the demo-board host driver.
+  modules were run by hand on the same netlist, except the SENT transmitter,
+  DMX512, 7 of the 10 1-Wire tests and the demo-board host driver. The SENT
+  receiver and the tests added to the JTAG and USB modules on 2026-11-12 were
+  run there on 2026-11-15, one test per run; the older tests of those two
+  modules were not repeated then ([`PROTOCOLS.md`](PROTOCOLS.md), section 5).
 * **The planted faults are ours.** 46 hand-written faults are not a random
   sample, and the co-simulation and system tests alone each catch only 7 of 45.
   The mechanical list initially gave 71.9 %; 85.4 % is after tests for its survivors. Two gaps were structurally invisible: Manchester tests moved the pin exactly on the sample cycles, and a core fault needed the host to win memory on a load's write-back cycle, which never happened.
