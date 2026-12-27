@@ -145,7 +145,7 @@ explains new techniques or flows. The write-up is [`docs/WRITEUP.md`](WRITEUP.md
 
 The plan of 2026-11-11, with its dates replaced on 2026-12-27 (Dave's decisions of 2026-11-11; the details and the record of the day are in `docs/STATUS.md`, "External review and remediation (2026-11-11)" and "Open items"). It replaces the sequence of 2026-10-26: that sequence's item 2, a final hardening run by about 2027-01-08, is superseded, because the layout of `v0.3-signoff` passed the shuttle's precheck unchanged through the custom GDS action (run 42928291278) and a re-hardening run would give a different, unsigned layout on a flow that had drifted. The repository goes public before the submission, which Dave decided on 2026-12-27 to make by 2027-01-03. The deadline is 2027-01-18, 23:59 AoE (2027-01-19 11:59 UTC; the organisers' reply received by 2026-11-19, question (d) below); the plan of 2026-11-11 worked to 2027-01-17; since 2026-12-27 it works to 2027-01-03, and a later submission of the form replaces the entry until the deadline.
 
-The order of the last steps, decided by Dave on 2026-12-27 (the numbers are the items below, which keep their numbering of 2026-11-11): the changes are pushed and merged to `main`; the publish-safety check is run and the `tt_submission` release asset replaced (item 5); the repository is made public, with its wiki and projects tabs off (item 7); `gds` and `tempo-ci` are run on `main` at the judged commit (item 3); the tag `submission-2027-01` and the Release follow (item 4); links, badges and the viewer are checked logged out (item 5); the form is submitted (item 8); one documents-only commit then records the submission.
+The order of the last steps, decided by Dave on 2026-12-27 (the numbers are the items below, which keep their numbering of 2026-11-11): the changes are pushed and merged to `main`; the publish-safety check is run and the `tt_submission` release asset replaced (item 5); the repository is made public, with its wiki and projects tabs off (item 7); `gds` and `tempo-ci` are run on `main` at the judged commit (item 3); the tag `submission-2027-01` and the Release follow (item 4); links, badges and the viewer are checked logged out (item 5); the form is submitted (item 8); one documents-only commit then records the submission. Done on 2026-12-27: the push and merge (`main` at `64a8361`) and the asset replacement.
 
 1. **GDS artifact expiry, 2026-12-20: closed on 2026-11-11.** The GitHub
    Actions artifacts of the `v0.3-signoff` run (35644092696, 2026-09-21)
@@ -158,7 +158,10 @@ The order of the last steps, decided by Dave on 2026-12-27 (the numbers are the 
    The zips are `v0.3-signoff_` plus `GDS_logs` (330,681,564 bytes),
    `gatelevel_test_results` (229,858,380), `tt_submission` (21,751,690),
    `gds_render` (19,529,594), `precheck_reports` (6,867) and `lvs_report`
-   (3,158). Done on 2026-11-11 (the digests match for all six zips, and the
+   (3,158). Since 2026-12-27 the `tt_submission` asset is a copy without its
+   `docs/` folder, 17,643,691 bytes (item 5); the size given here and the
+   match with the run's artifact are those of the original, and the other
+   five assets are unchanged. Done on 2026-11-11 (the digests match for all six zips, and the
    corrected notes were applied with Dave's approval). What had been left until then: to compare `SHA256SUMS.txt` with the sha256
    digests GitHub reports for the assets (the six zips already match the
    run's artifacts in size and sha256, checked 2026-10-26), and to make two
@@ -215,8 +218,11 @@ The order of the last steps, decided by Dave on 2026-12-27 (the numbers are the 
    confirmed 2026-12-27): it holds no key, token or password, and its one
    author identity becomes public with it. The six assets of the
    `v0.3-signoff` release were scanned on 2026-12-27; the `tt_submission`
-   asset is replaced by a copy without its `docs/` folder, which the
-   repository has. Logged out, check that the README
+   asset was replaced on 2026-12-27 by a copy without its `docs/` folder (59
+   files, which the repository has at the tag). Its other 32 entries are
+   unchanged entry for entry (same CRC-32, sizes and dates); the release
+   notes give the old and the new sha256, and `SHA256SUMS.txt` carries the
+   new one. Logged out, check that the README
    links and badges resolve for an outside reader; the README's GDS badge
    follows the latest `gds` run on `main`, so a failed run there turns it
    red. Both trial branches were deleted on 2026-11-11, after the custom-GDS

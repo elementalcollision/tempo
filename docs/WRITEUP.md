@@ -476,7 +476,10 @@ in [`gds/`](../gds/README.md) are byte for byte the files of the run's
 submission artifact, and the routed DEF is from the same run; all four have
 checksums. GitHub has since expired
 that run's logs and artifacts; the six artifact zips are attached to the
-[`v0.3-signoff` release](https://github.com/elementalcollision/tempo/releases/tag/v0.3-signoff).
+[`v0.3-signoff` release](https://github.com/elementalcollision/tempo/releases/tag/v0.3-signoff)
+(since 2026-12-27 the submission zip there is a copy without the `docs/`
+folder it was made with; its other entries are unchanged, and the release
+notes give both checksums).
 
 **Result.** 62,262 cells at 71 % utilisation. The flow was run with a 17 ns
 clock (`CLOCK_PERIOD` in `src/config.json`) to leave margin. The chip is
