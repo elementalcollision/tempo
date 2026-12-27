@@ -1,7 +1,7 @@
 # TEMPO test suite
 
-Three independent kinds of tests live here (docs/spec/VERIFICATION.md has
-the full layer map, L0-L6):
+The tests by kind (docs/spec/VERIFICATION.md has the full layer map, L0-L6); the
+first four live here:
 
 | What | Where | Run with |
 |---|---|---|
@@ -72,16 +72,11 @@ mini (2026-10-19, default harness, with up to 13 jobs sharing the machine):
 about the load on the machine. Under Verilator on the laptop (`REC=yes`):
 `test_firmware` 12 s, `test_fw_eth` 6 s, `test_fw_spi` 20 s, `test_fw_i2c` 21 s,
 `test_fw_uart` 56 s, `test_fw_bridge` 162 s, `test_fw_lin` 168 s; `test_fw_ws2812` takes 8 s under Verilator 5.052 (9 pass,
-1 skip). CI runs the four newest under Verilator as `rtl (uart)`,
-`rtl (bridge)`, `rtl (lin)` and `rtl (ws2812)`, and `tempo-slow` runs
-`test_fw_ws2812` under Icarus with the others. (As of 2026-11-11 the `rtl`
-job of `tempo-ci` runs all 15 firmware modules under Verilator, in nine
-matrix jobs, `rtl (sent-dmx512)` among them, and `tempo-slow` runs 18 modules
-under Icarus: `test_system`, `test_firmware`, the 14 `test_fw_*`,
-`test_rp2040_host_rtl` and `test_errata_v015`.) (Since 2026-11-12 `rtl
-(sent-dmx512)` also runs `test_fw_sent_rx`, so `tempo-ci` runs 16 firmware
-modules; `tempo-slow` has 19, with 15 `test_fw_*`. The RTL firmware tests number
-134 across the 16 modules.)
+1 skip). The `rtl` job of `tempo-ci` runs all 16 firmware modules
+under Verilator, in nine matrix jobs (134 tests; since 2026-11-12, when
+`test_fw_sent_rx` joined `rtl (sent-dmx512)`). `tempo-slow` runs 19 modules
+under Icarus: `test_system`, `test_firmware`, the 15 `test_fw_*`,
+`test_rp2040_host_rtl` and `test_errata_v015`.
 
 ### Variables
 
@@ -494,8 +489,9 @@ Planted faults in the peer models and the firmware (the `*_iss.py` and
 `*_model.py` files) count as killed only by a failed check: an
 `AssertionError`, or a rig's `TimeoutError`. Since 2026-11-12 any other
 exception, a crash of the test itself, does not count (six faults had been
-"killed" that way). One weak spot is known: `HANG` in `i2c_iss_rig.py` still
-maps several crash types to a hang verdict.
+"killed" that way). One weak spot of that date was closed on 2026-11-15: `HANG` in
+`i2c_iss_rig.py` mapped several crash types to a hang verdict and is now the
+rig's `TimeoutError` only.
 
 ## Layout
 

@@ -128,6 +128,12 @@ its reviews (VERIFICATION.md section 8, entries 15-26) and now written down;
   an `SSTART` in those programs. Found by an external review, 2026-11-11
   (R-13, R-14).
 
+### Editorial, 2026-12-27 (no version change)
+ISA.md section 6: the rows for `not` and `wait` held drafting notes. They now
+state what the assembler does (`not` is `SUB` then `ADDI -1`; `wait imm` is
+rejected with a message), checked against `tools/tempo/asm.py`. No meaning,
+encoding, tool or hardware changes.
+
 ## Microarchitecture v0.2 — 2026-09-16 (ISA unchanged)
 Instruction-register stage in `tempo_core`: a thread's slot cycle executes
 from its IR and issues its next fetch or data access; the SRAM output is only

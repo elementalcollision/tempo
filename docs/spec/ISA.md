@@ -1,4 +1,4 @@
-# TEMPO ISA Reference — v0.1.5 (instruction set frozen 2026-09-15; text clarified to 2026-11-11, hardware unchanged)
+# TEMPO ISA Reference — v0.1.5 (instruction set frozen 2026-09-15; text clarified to 2026-11-11, hardware unchanged; one editorial correction on 2026-12-27)
 
 TEMPO is a 32-bit, load/store, barrel-threaded microcontroller core whose
 instruction set treats **time as an operand**. This document is normative for
@@ -579,12 +579,12 @@ never fills. The same byte with the serializer is one `SOUT`.
 |---|---|
 | `li rd, imm32` | `LUI`+`ORI` or `ADDI rd, r0, imm` / `ORI rd, r0, imm` |
 | `mov rd, rs` | `ADD rd, rs, r0` |
-| `not rd, rs` | `XORI rd, rs, 0xFFFF` then `LUI`... — implemented as `SUB rd, r0, rs` + `ADDI rd, rd, -1` |
+| `not rd, rs` | `SUB rd, r0, rs` then `ADDI rd, rd, -1` |
 | `neg rd, rs` | `SUB rd, r0, rs` |
 | `inc/dec rd` | `ADDI rd, rd, ±1` |
 | `b label` | `BEQ r0, r0, label` |
 | `bz rs, label` / `bnz rs, label` | `BEQ/BNE rs, r0, label` |
 | `call label` | `JAL r7, label` |
 | `ret` | `JR r7` |
-| `wait imm` | `RDTIME r7`? — no: `WAITT` needs a register; the assembler rejects this; use `rdtime rX; waitt rX, imm` |
+| `wait imm` | not a pseudo-instruction: `WAITT` needs a register, so the assembler rejects it with a message; write `rdtime rX` then `waitt rX, imm` |
 | `halt` | `HALT 0` |

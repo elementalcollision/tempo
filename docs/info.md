@@ -305,7 +305,7 @@ tasks), independent protocol peer models, and a mutation campaign
 `docs/WRITEUP.md`. Counts on 2026-11-15: 212 unit tests; 134 RTL
 firmware tests across 16 modules, plus 6 system tests; 1392 toolchain tests;
 3984 peer-model tests (2944 on every push, of which 47 skip in CI, 1040 on demand); 46 planted RTL
-faults, 45 of the 45 not proven equivalent killed by at least one suite; 96 machine-generated RTL faults, 69 killed (71.9 %) initially, 82 (85.4 %) after tests were written for the survivors, 3 left untested because the specification does not define them. The design, firmware, tests
+faults, 45 of the 45 not proven equivalent killed by at least one suite; 96 machine-generated RTL faults, 69 killed (71.9 %) initially, 82 (85.4 %) after tests were written for the survivors, 3 left untested because the specification does not define them; a second list of 96, drawn on 2026-11-15 and run with no test added, 78 killed (81.2 %), and 83 (86.5 %) after five tests. The design, firmware, tests
 and documentation were produced by Dave Graham working with Claude (Anthropic)
 models as coding and verification assistants; commits carry `Co-Authored-By`
 trailers for the models used. Details: `docs/AI_USAGE.md`.

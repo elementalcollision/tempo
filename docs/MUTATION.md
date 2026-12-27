@@ -53,7 +53,7 @@ Each row plants one fault in the RTL and reports which suites fail against it. "
 | `mem_lane1_src` | tempo_mem | byte lane 1 written from lane 0 of wdata | killed | killed | killed | killed | killed | n/a | ? | 501 |
 | `top_rst_unsynced` | tt_um_elementalcollision_tempo | reset synchronizer bypassed | killed | **survived** | **survived** | **survived** | **survived** | n/a | unproven | 3682 |
 
-The 45 faults in this table are hand-written, chosen by the people who wrote the tests; the initial run killed 88% of them (the "any suite" rate before the three test gaps under Findings were closed), and the 100% below is the state after those gaps were closed. Machine-generated faults nobody chose are in the last section, "Generated faults (2026-11-12)".
+The 46 faults in this table (45 of them not equivalent to the original, "Equivalent mutants" below) are hand-written, chosen by the people who wrote the tests; the initial run killed 88% of them (the "any suite" rate before the three test gaps under Findings were closed), and the 100% below is the state after those gaps were closed. Machine-generated faults nobody chose are in the four sections from "Generated faults (2026-11-12)" to the end.
 
 ## Kill rates
 

@@ -2,7 +2,7 @@
 
 This page is the per-protocol evidence for TEMPO, a 2-thread barrel CPU with timestamped pin I/O (Tiny Tapeout, IHP 130 nm, 6x4 tiles, 50 MHz). Every protocol is firmware in `fw/examples/`. The judge-facing summary is [`WRITEUP.md`](WRITEUP.md); the running record is [`STATUS.md`](STATUS.md). External parts and board wiring are in [`info.md`](info.md).
 
-Everything here is simulation. There is no silicon, no pad or electrical model, and no real device on any pin. Each protocol is checked against a Python "peer model" written by this project, from the standard where the standard was available. Rates are at the 50 MHz clock. Counts of tests are from the tree at commit `6dfbb8e` (2026-11-12); rows changed on that date say so.
+Everything here is simulation. There is no silicon, no pad or electrical model, and no real device on any pin. Each protocol is checked against a Python "peer model" written by this project, from the standard where the standard was available. Rates are at the 50 MHz clock. Counts of tests are those of the tree since `81a5739` (2026-11-15), the last commit that changed a test or a program; the per-push and on-demand counts were collected again on 2026-12-27 and agree.
 
 How to read the tables:
 
@@ -60,7 +60,7 @@ The RTL froze at `v0.3-signoff` = commit `42399f0` (2026-09-21). `git diff v0.3-
 | I2C target (24C02-style EEPROM) | 100 and 400 kHz; follows the controller's clock; never stretches | One thread; no serializer; thread 1 and both SERs free | [`i2c_target.s`](../fw/examples/i2c_target.s) |
 | USB 1.1 low-speed device | 1.5 Mb/s; endpoint 0, plus a NAK for the declared endpoint 1 once configured; enumeration and standard requests | One thread; SER0 TX (NRZI, differential), SER1 raw capture; CRC5/CRC16 on the CRC | [`usb_ls_device.s`](../fw/examples/usb_ls_device.s) |
 | 10BASE-T transmit | 10 Mb/s Manchester (5 cycles per bit); link pulses; UDP frame | Thread 0; SER0 differential; CRC-32 FCS on the CRC | [`eth10_tx.s`](../fw/examples/eth10_tx.s) |
-| 10BASE-T receive | Link integrity; 64 to 1518 byte frames; sender clock within +/-200 ppm (ISS); FCS check | Thread 0 link state machine; thread 1 frame receive on SER1 with clock recovery | [`eth10_rx.s`](../fw/examples/eth10_rx.s) |
+| 10BASE-T receive | Link integrity; 64 to 1518 byte frames; sender clock within +/-200 ppm (1518-byte frames on the RTL at +200 and -200 ppm; the sweep on the ISS); FCS check | Thread 0 link state machine; thread 1 frame receive on SER1 with clock recovery | [`eth10_rx.s`](../fw/examples/eth10_rx.s) |
 | JTAG master | TCK period at least 5 cycles; scans up to 478 bits; device discovery | SER0 master mode (TCK/TDI/TDO); SER1 streams TMS | [`jtag_probe.s`](../fw/examples/jtag_probe.s) |
 | SWD master (ADIv5) | SWCLK period at least 24 cycles (2.08 MHz) | Bit-banged timed writes; CRC as 1-bit parity | [`swd_probe.s`](../fw/examples/swd_probe.s) |
 | PS/2 keyboard device | IBM PS/2 Technical Reference timing | One thread; bit-banged; open drain | [`ps2_keyboard.s`](../fw/examples/ps2_keyboard.s) |
@@ -97,10 +97,10 @@ Where the ceilings come from (header of each file):
 | SPI target and register device | `test_fw_spi` (7; master peer with set-up, hold and CS checks; nRF24L01 register oracle) | `test_spi_target_iss.py` 227 per push, 287 on demand; 34 planted faults (21 target, 10 register device, 3 controller) | 7/7 | `rtl (spi)` |
 | I2C controller | `test_firmware` (1); `test_fw_i2c` (5; UM10204 timing monitor) | `test_i2c_master_iss.py` 141 per push, 58 on demand; `test_i2c_model.py`; 22 planted faults (+11 for the rate-change fix) | `test_fw_i2c` 5/5, `test_firmware` 11/11 | `rtl (i2c)` |
 | I2C target | `test_fw_i2c` (24C02 oracle `eeprom24.py`, timing monitor) | `test_i2c_target_iss.py` 59 per push, 58 on demand; 28 planted faults | 5/5 | `rtl (i2c)` |
-| USB low-speed | `test_fw_usb` (11; Python host `usb.py`, `ImpairedHost`; `test_fw_usb_ep1_nak` is new on 2026-11-12) | `test_usb_robustness_iss.py` 385 per push | 10/10 before the 11th test; `test_fw_usb_ep1_nak` 1/1 on 2026-11-15 | `rtl (firmware)` |
+| USB low-speed | `test_fw_usb` (11; Python host `usb.py`, `ImpairedHost`; `test_fw_usb_ep1_nak` is new on 2026-11-12) | `test_usb_robustness_iss.py` 385 per push; 4 planted faults (endpoint 1) | 10/10 before the 11th test; `test_fw_usb_ep1_nak` 1/1 on 2026-11-15 | `rtl (firmware)` |
 | 10BASE-T | `test_fw_eth` (8: transmit, link integrity, frame receive, clock recovery, runt and bad-FCS rejects) | `test_eth10_rx_iss.py` 50 per push, 84 on demand; `test_eth10_rx_static.py` 31; 7 planted faults | 8/8; the 1518-byte frames are skipped at gate level by design | `rtl (firmware)` |
 | JTAG, SWD | `test_fw_jtag_swd` (15; JTAG TAP chain, ADIv5 SW-DP model) | `test_jtag_model.py` 10, `test_swd_model.py` 13 | 13/13, run before the 14th test (478-bit scan limit, 2026-11-11) and the 15th (`test_fw_jtag_scan_after_longer_scan_ends_in_idle`, 2026-11-12) were added; those two each passed on 2026-11-15 | `rtl (firmware)` |
-| PS/2 | `test_fw_ps2` (3; keyboard-controller model) | `test_ps2_iss.py` 33 per push; `test_ps2_model.py` 16 | 3/3 | `rtl (firmware)` |
+| PS/2 | `test_fw_ps2` (3; keyboard-controller model) | `test_ps2_iss.py` 33 per push; `test_ps2_model.py` 16; 6 planted faults (the sample point) | 3/3 | `rtl (firmware)` |
 | 1-Wire | `test_fw_onewire` (10; DS18B20 and ROM-only models that log any master timing violation) | `test_onewire_iss.py` 48 per push, 85 on demand | 3 of 10 tests | `rtl (onewire)` |
 | CAN 2.0A | `test_fw_can` (9; CAN node and bus model with stuff, form and CRC faults injected) | `test_can_iss.py` 10 per push | 9/9 | `rtl (firmware)` |
 | WS2812 | `test_fw_ws2812` (10; datasheet receiver `ws2812.py`, seven part profiles, written from datasheets, not from the firmware) | `test_ws2812_model.py` 15 per push, 2 on demand; 59 planted model faults. `test_ws2812_iss.py` 247 per push, 88 on demand; 85 planted firmware faults | 9 pass, 1 skipped by design (`time_wrap`) | `rtl (ws2812)` |
@@ -108,6 +108,8 @@ Where the ceilings come from (header of each file):
 | SENT receiver | `test_fw_sent_rx` (4; the same model, `sent.py`, drives the line; Icarus and Verilator) | `test_sent_rx_iss.py` 117 per push, 47 planted faults, each killed by a scenario's problem list, and a loop test with `sent_tx.s` on thread 0 feeding `sent_rx.s` on thread 1 (ISS only); `test_sent_stream.py` 9 (the model's stream helpers) | 4/4 on 2026-11-15 | `rtl (sent-dmx512)` (it now also runs `test_fw_sent_rx`) |
 | DMX512-A transmitter | `test_fw_dmx512` (6; `dmx512.py`, written by an agent that did not see the firmware) | `test_dmx512_model.py` 33; 22 planted model faults. `test_dmx512_iss.py` 148 per push, 33 on demand; 51 planted firmware faults | Not run | `rtl (sent-dmx512)`, same run: 6/6 |
 | Trigger, logic analyser | `test_firmware` (trigger over 6 trials with a noise thread; 2 logic-analyser tests) | `tools/tempo/tests/test_la.py` | Yes | `rtl (firmware)` |
+
+Planted faults in this table: 483 in firmware (UART 35, bridge 52, LIN 53, SPI 34, I2C controller 22 and 11, I2C target 28, USB 4, 10BASE-T 7, PS/2 6, WS2812 85, SENT transmitter 48, SENT receiver 47, DMX512 51) and 101 in the models (WS2812 59, SENT 20, DMX512 22). The 3 in the SPI controller row are among the 34 of the row below it.
 
 **Known gaps, per protocol.** Section 4 has the longer notes.
 
@@ -177,5 +179,5 @@ Four limitations of the decoders were found, each reproduced on an ideal stream 
 
 - No silicon, no real device or board on any pin, and no pad, rise-time, threshold or level-shifting model. The I/O timing of the pads is a Tiny Tapeout estimate, not a measurement.
 - Roles that are absent: LIN master; CAN fault confinement and extended frames; DMX512 receiver and RDM; USB hub or host, and any USB endpoint that carries data (endpoint 1 only NAKs); bus clear in the UART-to-I2C bridge; I2C 1 MHz target; 1-Wire overdrive; SK6812 RGBW.
-- Gate level was not run for the SENT transmitter, DMX512 and 7 of the 10 1-Wire tests. The SENT receiver, the 478-bit and the Idle-after-scan JTAG tests and `test_fw_usb_ep1_nak` were run at gate level on 2026-11-15, one test per run on the laptop (`docs/STATUS.md`, "Gate-level runs and the I2C rig (2026-11-15)"); the other tests of `test_fw_usb` and `test_fw_jtag_swd` were not repeated then. `test_rp2040_host_rtl` has no gate-level run.
+- Gate level was not run for the SENT transmitter, DMX512 and 7 of the 10 1-Wire tests. The SENT receiver, the 478-bit and the Idle-after-scan JTAG tests and `test_fw_usb_ep1_nak` were run at gate level on 2026-11-15, one test per run on the laptop (`docs/STATUS.md`, "Gate-level runs and the I2C rig (2026-11-15)"); the other tests of `test_fw_usb` and `test_fw_jtag_swd` were not repeated then. Two of the programs changed on 2026-11-12, after those earlier runs (`usb_ls_device.s` in `dbd4adb`, `jtag_probe.s` in `f7a76c0`), so the 10 earlier USB passes and the 5 earlier JTAG passes are for the images before those commits; the 8 SWD passes are for the image as it is (`swd_probe.s` has not changed). `test_rp2040_host_rtl` has no gate-level run.
 - Peer models come from this project. For SENT and DMX512 the standards were not read; for WS2812 the datasheets disagree with each other.

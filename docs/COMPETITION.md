@@ -56,6 +56,13 @@ accepted as it stands, was sent on 2026-11-11 (question (a) below) and is
 answered: the reply received by 2026-11-19 says 6x4 is fine as it is and 8x4
 is the maximum, not a requirement.
 
+**The page on 2026-12-27.** The "Area" rule now says more than it did when
+the paragraph above was written (the page as recorded on 2026-11-11): smaller
+designs are allowed, each winner takes up a full 8x4 slot, and the organisers
+will favour designs that make the most of the area. TEMPO uses 24 of the 32
+tiles. The reason for 6x4 is the owner's to state in the write-up (section 8,
+"Tile size").
+
 ### The submission email and form (2026-12-27)
 
 The organisers' submission email was received by 2026-12-27 (its own date is
@@ -316,8 +323,10 @@ action and runs the shuttle's precheck on it (run 42949214523 on a branch;
 public repository with your RTL, tests and a passing GDS/precheck from the
 Tiny Tapeout flow", with documentation of the architecture and instruction
 set, the assembler or toolchain with example programs, and a write-up of the
-verification approach. The FAQ does not mention modified foundry views,
-portal submission, or a tile size below 8x4.
+verification approach. As read on 2026-11-11 the FAQ did not mention modified foundry views, portal
+submission, or a tile size below 8x4; on 2026-12-27 the page's "Area" rule
+says that smaller designs are allowed and that designs making the most of the
+area are favoured (see "The page on 2026-12-27" above).
 
 1. **Tiny Tapeout portal submission.** Is a submission through the Tiny
    Tapeout portal required in addition to the Jane Street form, and by when?
