@@ -522,11 +522,14 @@ mkdir -p build && python -m tools.tempo.asm fw/examples/blink.s -o build/blink.b
 python -m tools.tempo.iss build/blink.bin --pin-log        # the exact pad edges, no simulator needed
 python -m pytest tools/tempo/tests -q                      # toolchain, 1,392 tests, seconds
 make unit                                                  # 212 unit tests (needs Icarus Verilog)
-make -C test COCOTB_TEST_MODULES=test_fw_lin               # one protocol on the RTL
+make -C test COCOTB_TEST_MODULES=test_fw_lin               # one protocol on the RTL (about 20 min under Icarus)
 formal/run_fast.sh                                         # the fast proofs (needs the OSS CAD Suite)
 ```
 
-The README lists the prerequisites and the other suites.
+The README lists the prerequisites and the other suites, and one thing to
+know on Linux (the OSS CAD Suite's own Icarus must stay off the `PATH` of the
+`make` lines). The lines were run from a fresh clone on a new Linux machine on
+2026-12-27; with the README's prerequisites every count matched.
 
 ## 11. AI tools
 

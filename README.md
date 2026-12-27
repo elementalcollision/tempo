@@ -75,8 +75,10 @@ Two ways in: run the tools and the tests (minutes), or build the layout again
 
 ### Try it
 
-Needs Python 3.12 and [uv](https://docs.astral.sh/uv/). Nothing else for the
-first four lines.
+Needs Python 3.12, [uv](https://docs.astral.sh/uv/), `git` and `make`. The
+first five lines need no simulator. cocotb 2.0.1 installs as a wheel on macOS
+and on x86-64 Linux; on arm64 Linux it is compiled during the first line, which
+needs `g++` and `python3-dev` as well.
 
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r test/requirements.txt
@@ -86,24 +88,42 @@ python -m tools.tempo.iss build/blink.bin --pin-log     # the exact pad edges of
 python -m pytest tools/tempo/tests -q                   # toolchain: 1,392 tests, a few seconds
 make unit                                               # 212 unit tests on the RTL
 make -C test                                            # 6 system tests through the SPI host port
-make -C test COCOTB_TEST_MODULES=test_fw_lin            # one protocol's firmware on the RTL
-formal/run_fast.sh                                      # the proofs that take seconds
+make -C test COCOTB_TEST_MODULES=test_fw_lin            # one protocol's firmware on the RTL (about 20 min under Icarus)
+formal/run_fast.sh                                      # the fast proofs, about a minute in all
 ```
 
 | To run | You also need |
 |---|---|
 | `make unit`, `make -C test ...` | [Icarus Verilog](https://github.com/steveicarus/iverilog) 12 or later (`apt install iverilog`, `brew install icarus-verilog`) |
-| `make -C test SIM=verilator ...` (about 6x faster) | Verilator 5.036 or later; CI builds 5.052 |
-| `formal/run_fast.sh`, `sby` | the [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) (release 2026-09-15 in CI), unpacked to `~/ttsetup/oss-cad-suite` or named by `OSS_CAD_SUITE_BIN` |
-| gate-level tests (`GATES=yes`), hardening | the IHP PDK at `2bbec755` under `PDK_ROOT`; `gds/unpack.sh` for the netlist; Docker for hardening |
-| `python -m lanes.run` | `numpy` (`uv pip install numpy`) |
+| `make -C test SIM=verilator ...` (about 6x faster) | Verilator 5.036 or later. Homebrew's is new enough (5.054 on 2026-12-27); Ubuntu 24.04's package is 5.020, so CI builds 5.052 from source (the `verilator` job of `.github/workflows/tempo-ci.yaml`) |
+| `formal/run_fast.sh`, `sby` | the [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) (release 2026-09-15 in CI), unpacked to `~/ttsetup/oss-cad-suite` or named by `OSS_CAD_SUITE_BIN`; then `source scripts/env.sh` again, which adds the suite to `PATH` only where it finds it. On Linux see the note below |
+| gate-level tests (`GATES=yes`), hardening | the IHP PDK at `2bbec755` under `PDK_ROOT`; the netlist from `gds/unpack.sh`, copied to `test/gate_level_netlist.v` (the commands are in [test/README.md](test/README.md#gate-level-simulation-what-to-know)); Docker for hardening |
+| `python -m lanes.run` | `numpy` (`uv pip install numpy`), and `yosys` from the OSS CAD Suite on `PATH`: the netlist it simulates is built on first use |
+
+**On Linux, keep the OSS CAD Suite away from the three `make` lines.**
+`scripts/env.sh` puts the suite ahead of the system `PATH`, so once the suite
+is unpacked its own Icarus is used in place of the system's, and cocotb then
+fails to load. `make unit` and `make -C test` both failed that way on Ubuntu
+24.04 (arm64) on 2026-12-27; x86-64 was not checked. Run the `make` lines
+before unpacking the suite, or in a shell where `export
+OSS_CAD_SUITE_BIN=/nonexistent` came before `source scripts/env.sh`. On macOS
+Homebrew's Icarus comes first and the two do not meet; CI never has both in
+one job.
+
+The nine lines were run on 2026-12-27 from a fresh clone in a new Ubuntu 24.04
+container (arm64, Icarus 12.0 from `apt`, the suite of 2026-09-15). With the
+packages named here and the note above, every line passed and every count
+matched ([docs/STATUS.md](docs/STATUS.md), "Reproduction on a fresh machine").
+The `test_fw_lin` line took 18.5 minutes there; `test_firmware` is the quick
+one to try first (about a minute under Icarus).
 
 Other suites follow the same pattern. Firmware modules: `test_firmware`,
 `test_fw_uart`, `test_fw_spi`, `test_fw_i2c`, `test_fw_bridge`, `test_fw_usb`,
 `test_fw_eth`, `test_fw_jtag_swd`, `test_fw_ps2`, `test_fw_onewire`,
 `test_fw_can`, `test_fw_lin`, `test_fw_ws2812`, `test_fw_sent`,
 `test_fw_sent_rx`, `test_fw_dmx512`. The peer-model tests need no simulator:
-`python -m pytest test/tempo_tb/tests -q` (2,944 tests, about 35 minutes;
+`python -m pytest test/tempo_tb/tests -q` (2,944 tests, 35 to 50 minutes; 47
+of them need `sigrok-cli` and are skipped without it, and 4 skip by design;
 `--runslow` adds 1,040 more). [test/README.md](test/README.md) has every
 option, and [formal/README.md](formal/README.md) every proof.
 

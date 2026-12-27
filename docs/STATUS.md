@@ -455,6 +455,27 @@ Tiny Tapeout's `tt-gds-action@ttihp27a` had six new commits since the last passi
 
 The committed layout passes today's precheck unchanged. This was a trial on the unchanged `main`, not the run on the judged commit, which is "Open items" 4.
 
+## Reproduction on a fresh machine (2026-12-27)
+
+Agent session (an audit sub-agent that changed no file), in a new `ubuntu:24.04` container on the laptop: arm64, 8 CPUs, 12 GB. Fresh clone at `0a14377`. Python 3.12.3, uv 0.14.0, cocotb 2.0.1 (compiled: PyPI has no arm64 Linux wheel), pytest 8.4.2, Icarus 12.0 from `apt`, OSS CAD Suite 2026-09-15 (Yosys 0.69+59). No tracked file was edited and no check was loosened. x86-64 was not run.
+
+As the README stood, the "Try it" lines did not all work on that machine. Three things were missing: `make` was not listed; arm64 Linux needs `g++` and `python3-dev` to compile cocotb; and `scripts/env.sh` puts an unpacked OSS CAD Suite ahead of the system `PATH`, so its Icarus (14.0 devel) replaced the system's and cocotb failed to load (`undefined symbol: XML_SetHashSalt16Bytes`, then `make: *** [Makefile:25: unit] Error 1`). With the two packages, `make`, and the suite kept off `PATH` for the simulator lines, every line passed:
+
+| Line | Result | Wall |
+|---|---|---|
+| `python -m tools.tempo.iss build/blink.bin --pin-log` | pin 10 toggles every 1000 cycles | 0.1 s |
+| `python -m pytest tools/tempo/tests -q` | 1,392 passed | 1.3 s |
+| `make unit` | 212 pass | 6.6 s |
+| `make -C test` | 6 pass | 6.7 s |
+| `make -C test COCOTB_TEST_MODULES=test_fw_lin` | 7 pass | 1,110 s |
+| `make -C test COCOTB_TEST_MODULES=test_fw_uart` | 11 pass | 232 s |
+| `formal/run_fast.sh` | 17 of 17 SymbiYosys tasks pass, 10 of 10 ISA mutants caught | 65 s |
+| `python -m pytest test/tempo_tb/tests -q` | 2,893 passed, 1,091 skipped (the 1,040 on-demand tests, the 47 sigrok tests, which need `sigrok-cli`, and 4 that skip by design) | 2,968 s |
+| `gds/unpack.sh` | all four SHA-256 sums OK | 0.2 s |
+| `python -m lanes.run --seeds 1-10000 --lanes 4096` | 10,000 seeds match, 0 mismatch (needs `numpy` and Yosys) | 43 s |
+
+The README's "Try it" now names the prerequisites, the times and the `PATH` note. `scripts/env.sh` is unchanged: moving the suite behind the system `PATH` on Linux would cure the clash but changes which `yosys` a machine with both uses, and was not tested (left for the owner). Not run in this check: gate-level tests, hardening, `--runslow`, the slow formal jobs, Verilator (Ubuntu 24.04 packages 5.020; the suites need 5.036).
+
 ## Key design decisions (see PRD §3)
 
 * "Time is an operand": `OUTT/INT/WAITE` carry cycle-exact timestamps honoured by hardware; serializers anchored to a timestamp with a 24.8 fixed-point period.

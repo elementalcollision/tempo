@@ -17,9 +17,13 @@ first four live here:
 source scripts/env.sh     # from the repo root
 ```
 
-This puts the project's cocotb 2.0.1 virtualenv (`.venv/bin`), Homebrew's
-Icarus Verilog 13 and Verilator, and the OSS CAD Suite on `PATH` and sets
-`PDK_ROOT`. Machine-specific locations (where the tools and the PDK live, the
+This puts on `PATH` the project's cocotb 2.0.1 virtualenv (`.venv/bin`), on
+macOS Homebrew's `bin` (Icarus Verilog 13 and Verilator there), and the OSS CAD
+Suite where it is unpacked, and sets `PDK_ROOT`. On Linux the simulators are
+the system's own, and the suite's Icarus must not come before them: the
+README's "Try it" has the note. After a change of simulator or of its version
+run `make -C test clean` first: a `sim_build` made by another Icarus version
+is not rebuilt and does not run. Machine-specific locations (where the tools and the PDK live, the
 remote build host) go in the untracked `scripts/local.env`; copy
 `scripts/local.env.example`. Without it the defaults are
 `~/ttsetup/{oss-cad-suite,pdk}`. Verify with `cocotb-config --version` and
@@ -263,7 +267,22 @@ checks `gds/SHA256SUMS`), the custom GDS action packages it into the
 and runs `GATES=yes make` (the default `test_system`, 6 tests; 6 of 6 in run
 42949214523). See `gds/README.md`. Locally, `gds/unpack.sh` puts the same
 netlist at `runs/wokwi/final/nl/tt_um_elementalcollision_tempo.nl.v`, and the
-system tests on it passed 6/6 on 2026-11-11.
+system tests on it passed 6/6 on 2026-11-11. The commands, from the repository
+root after `source scripts/env.sh`:
+
+```bash
+gds/unpack.sh                                   # unpacks to runs/wokwi/final/ and checks gds/SHA256SUMS
+cp runs/wokwi/final/nl/tt_um_elementalcollision_tempo.nl.v test/gate_level_netlist.v
+make -C test GATES=yes NO_DUMP=yes              # test_system on the netlist, 6 tests
+make -C test GATES=yes NO_DUMP=yes COCOTB_TEST_MODULES=test_fw_usb COCOTB_TEST_FILTER=test_fw_usb_ep1_nak   # one test of one module
+```
+
+`PDK_ROOT` must hold IHP-Open-PDK at `2bbec755`. A whole clone works; the
+`gl_test` job of `.github/workflows/gds.yaml` fetches only the two folders of
+cell models that the simulation reads (its step "Fetch the IHP cell models").
+`COCOTB_TEST_FILTER` is a regular expression searched in the test's name, so a
+name that begins another test's name selects both; a `$` at its end does not
+reach cocotb through `make`.
 
 ## Running the unit tests (L1)
 
