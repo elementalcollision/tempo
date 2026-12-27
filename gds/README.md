@@ -3,11 +3,12 @@
 These are the layout files of `v0.3-signoff` (`42399f0`, 2026-09-21), exactly as
 the hardening job of GDS workflow run
 [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696)
-produced them, gzip-compressed (`gzip -9n`). They are here so that the `gds`
+produced them; the GDS, the netlist and the DEF are gzip-compressed
+(`gzip -9n`), the LEF is not. They are here so that the `gds`
 workflow can package and check the layout on GitHub-hosted runners without
-hardening it again: hardening TEMPO takes about two hours on a 12-core machine
-and does not finish inside the 6-hour limit of a hosted runner
-(`docs/RUNNER.md`). The competition FAQ names this route for such designs:
+hardening it again: hardening TEMPO takes about two hours on a 12-core machine;
+on GitHub's 2-core hosted runner it was cancelled at the six-hour limit (run
+35144218577, 2026-09-16; `docs/spec/AREA.md`, `docs/RUNNER.md`). The competition FAQ names this route for such designs:
 run the flow locally and submit through Tiny Tapeout's custom GDS action.
 
 | File | What it is | Unpacked size |
@@ -15,7 +16,7 @@ run the flow locally and submit through Tiny Tapeout's custom GDS action.
 | `tt_um_elementalcollision_tempo.gds.gz` | the layout (`runs/wokwi/final/gds/`) | 31,176,280 bytes |
 | `tt_um_elementalcollision_tempo.lef` | the abstract (`tt_submission/`) | 15,675 bytes |
 | `tt_um_elementalcollision_tempo.v.gz` | the final gate-level netlist (`runs/wokwi/final/nl/*.nl.v`; byte-identical to the `.v` of `tt_submission/`) | 4,710,362 bytes |
-| `tt_um_elementalcollision_tempo.def.gz` | the routed DEF (`runs/wokwi/final/def/`), which the independent LVS reads | 35,129,455 bytes |
+| `tt_um_elementalcollision_tempo.def.gz` | the routed DEF (`runs/wokwi/final/def/`), which the second LVS (RETRACE, the owner's own extractor) reads | 35,129,455 bytes |
 | `SHA256SUMS` | sha256 of each file after unpacking | |
 | `unpack.sh` | unpacks to `runs/wokwi/final/` and checks the sums | |
 
@@ -34,5 +35,5 @@ README has changed since. To harden again, see the README Quick start
 What the `gds` workflow does with them (`.github/workflows/gds.yaml`): unpack
 and check the sums; package with `tt-gds-action/custom_gds@ttihp27a`; run the
 shuttle's precheck (`precheck@ttihp27a`); run the system tests on the netlist
-(gate level); run the independent RETRACE LVS (`lvs.yaml`) on the GDS, DEF and
+(gate level); run the second LVS (RETRACE, the owner's own extractor; `lvs.yaml`) on the GDS, DEF and
 netlist; publish the layout viewer.
