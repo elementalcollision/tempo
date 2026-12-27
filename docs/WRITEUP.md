@@ -8,7 +8,8 @@ was verified, and what is weak. It takes about fifteen minutes to read.
 
 **Everything here is simulation or formal proof. Nothing has run on silicon or
 on an FPGA board.** Numbers are those of the tree on 2026-11-15 unless a row
-says otherwise; each links to the file that holds the evidence.
+says otherwise. The tables of sections 5 and 6 name the test or file behind
+each row, and [`PROTOCOLS.md`](PROTOCOLS.md) does so for each protocol.
 
 | You want | Go to |
 |---|---|
@@ -235,23 +236,25 @@ a line or two, and each file's header gives it in full.
 ## 5. Timing envelope
 
 What the timed instructions can and cannot do, measured on the instruction-set
-simulator (rows marked RTL were repeated on the RTL and agreed). One cycle is
+simulator (rows marked RTL were repeated on the RTL and agreed). The last
+column names the test or the text behind each row; three rows were measured
+with programs that were not kept, and say so. One cycle is
 20 ns. Pads are ideal in simulation: Tiny Tapeout estimates about 10 ns of
 round trip through pads and mux, which is not modelled.
 
-| Quantity | Value |
-|---|---|
-| Earliest on-time stamp | one cycle after the cycle the write executes; the pad shows a write one cycle after its stamp. A stamp already reached is carried out at once and sets `LATE` |
-| Timed-write queue | 2 entries per thread; a third write waits |
-| Edges on an exact grid, one thread | one every 5 cycles (100 ns) indefinitely; every 4 cycles in bursts |
-| Same, two threads on one pin | one every 3 cycles (60 ns) |
-| Serializer bit period | 2.0 cycles accepted in simulation (25 Mb/s); the firmware demonstrates 5 cycles (10 Mb/s) |
-| Input edge to its timestamp | 2 cycles (RTL) |
-| Input edge to a scheduled response | 10 cycles (200 ns), with no jitter, because the response is placed from the timestamp and not from when the thread woke (RTL) |
-| Two edges both timestamped | 3 cycles apart or more; one pending event per thread |
-| Timed sampling | one sample every 7 cycles from one thread |
-| Time base | `TIME` wraps after 85.9 s; a stamp may lie up to 42.9 s ahead |
-| Effect of the other thread | none on any number above (RTL for the response latency). A host memory access that has waited 16 cycles takes one slot from a thread, the one documented exception |
+| Quantity | Value | Where it is checked |
+|---|---|---|
+| Earliest on-time stamp | one cycle after the cycle the write executes; the pad shows a write one cycle after its stamp. A stamp already reached is carried out at once and sets `LATE` | [`spec/ISA.md`](spec/ISA.md) 4.5; on the RTL `test/unit/tio/test_late.py`; on the simulator `tools/tempo/tests/test_iss_errata_v015.py` |
+| Timed-write queue | 2 entries per thread; a third write waits | `test/unit/tio/test_outt.py` (RTL) |
+| Edges on an exact grid, one thread | one every 5 cycles (100 ns) indefinitely; every 4 cycles in bursts | measured on the simulator on 2026-11-11 with programs that were not committed; [`STATUS.md`](STATUS.md) records the 5-cycle figure |
+| Same, two threads on one pin | one every 3 cycles (60 ns) | the same measurement |
+| Serializer bit period | 2.0 cycles accepted in simulation (25 Mb/s); the firmware demonstrates 5 cycles (10 Mb/s) | [`spec/ISA.md`](spec/ISA.md) 4.7 (the contract is 2.0 cycles or more); `eth10_tx.s` |
+| Input edge to its timestamp | 2 cycles (RTL) | cases `pad_*` of `tools/tempo/tests/errata_v015.py`, run on the simulator by `tools/tempo/tests/test_iss_errata_v015.py` and on the RTL by `test/system/test_errata_v015.py` (the manual `tempo-slow` workflow) |
+| Input edge to a scheduled response | 10 cycles (200 ns), with no jitter, because the response is placed from the timestamp and not from when the thread woke (RTL) | the same cases with a response 7 cycles after the stamp (`pad_60_k7`, `pad_61_k7`): 2 + 7 + 1 |
+| Two edges both timestamped | 3 cycles apart or more; one pending event per thread | cases `two_*` of the same file, simulator and RTL |
+| Timed sampling | one sample every 7 cycles from one thread | measured on the simulator; the program was not committed |
+| Time base | `TIME` wraps after 85.9 s; a stamp may lie up to 42.9 s ahead | 2^32 and 2^31 cycles of 20 ns; [`spec/ISA.md`](spec/ISA.md) 1.5 |
+| Effect of the other thread | none on any number above (RTL for the response latency). A host memory access that has waited 16 cycles takes one slot from a thread, the one documented exception | the fixed-cost and isolation proofs of section 6; [`spec/ISA.md`](spec/ISA.md) 1.3 for the exception |
 
 These are limits of the loops we wrote, not proof that nothing faster exists.
 
@@ -262,18 +265,32 @@ RTL, and a cycle-accurate instruction-set simulator written by a different
 agent. Most behaviour is checked by more than one layer; section 8 lists what
 rests on one layer only.
 
-| Layer | What | Result |
-|---|---|---|
-| Unit tests | each block alone, cocotb | 212 |
-| System tests | the chip through its SPI port | 6, also on the gate-level netlist in CI |
-| Firmware against peer models | section 4 | 134 on the RTL; most modules also by hand on the gate-level netlist ([`PROTOCOLS.md`](PROTOCOLS.md) says which) |
-| Simulator against RTL | constrained-random two-thread programs, every pad edge compared | 272 seeds with 35,434 pad edges identical; then 1,200,000 programs against three gate-level netlists |
-| Formal | table below | all pass; 17 tasks run on every push |
-| Planted faults in the RTL, by hand | 46 hand-written faults, every suite run on each | 45 of 45 non-equivalent faults caught; the initial run caught 88 % and the gaps it showed were closed |
-| Planted faults in the RTL, generated | 96 faults drawn mechanically from the Verilog text, fixed before any run | initially 69 killed (71.9 %), 81.2 % of 85 not proven equivalent, 16 test gaps; after tests for them 82 (85.4 %), 96.5 %, 3 untested as unspecified; a second list of 96 drawn on 2026-11-15 and run with no test added: 78 killed (81.2 %), 88.6 % of 88 not proven equivalent; after 5 tests for it 83, 94.3 % |
-| Planted faults in firmware and models | text faults that a named check must catch; since 2026-11-12 a crash of the test does not count as a catch | 483 in firmware, 101 in models, all caught ([`PROTOCOLS.md`](PROTOCOLS.md), section 3, has the count per protocol) |
-| Third-party decoders | sigrok decoders judge simulator traces of 13 example groups | 41 checks pass; run locally, not in CI |
-| Layout | Tiny Tapeout precheck; an independent LVS | precheck passes on the shuttle's flow; 62,262 of 62,262 placements match |
+| Layer | What | Result | Evidence; to rerun |
+|---|---|---|---|
+| Unit tests | each block alone, cocotb | 212 | `test/unit/`; `make unit` |
+| System tests | the chip through its SPI port | 6, also on the gate-level netlist in CI | `test/system/test_system.py`; `make -C test` |
+| Firmware against peer models | section 4 | 134 on the RTL; most modules also by hand on the gate-level netlist | `test/system/test_fw_*.py` and [`PROTOCOLS.md`](PROTOCOLS.md) sections 3 and 5; `make -C test COCOTB_TEST_MODULES=test_fw_lin` for one module |
+| Simulator against RTL | constrained-random two-thread programs, every pad edge compared | 272 seeds with 35,434 pad edges identical; then 1,200,000 programs against three gate-level netlists | [`spec/VERIFICATION.md`](spec/VERIFICATION.md) sections 3 and 8; `make -C test COCOTB_TEST_MODULES=cosim.test_cosim COSIM_SEEDS=24`; [`../lanes/README.md`](../lanes/README.md) for the gate-level sweeps |
+| Formal | table below | all pass; 17 tasks run on every push | [`../formal/README.md`](../formal/README.md); `formal/run_fast.sh` |
+| Planted faults in the RTL, by hand | 46 hand-written faults, every suite run on each | 45 of 45 non-equivalent faults caught; the initial run caught 88 % and the gaps it showed were closed | [`MUTATION.md`](MUTATION.md); `test/mutation/campaign.py` |
+| Planted faults in the RTL, generated | two lists of 96 faults drawn mechanically from the Verilog text, each fixed before any run | 78 of 96 killed on the second list with no test added; the four results are in the table below | [`MUTATION.md`](MUTATION.md), "Generated faults" and "Second draw"; `test/mutation/generate.py` |
+| Planted faults in firmware and models | text faults that a named check must catch; since 2026-11-12 a crash of the test does not count as a catch | 483 in firmware, 101 in models, all caught | [`PROTOCOLS.md`](PROTOCOLS.md) section 3 has the count per protocol; `python -m pytest test/tempo_tb/tests -q` |
+| Third-party decoders | sigrok decoders judge simulator traces of 13 example groups | 41 checks pass; run locally, not in CI | [`SIGROK.md`](SIGROK.md); `python scripts/sigrok_check.py` |
+| Layout | Tiny Tapeout precheck; an independent LVS | precheck passes on the shuttle's flow; 62,262 of 62,262 placements match | the `gds` workflow; section 9 and [`PRECHECK.md`](PRECHECK.md) |
+
+The generated faults, in full. A list is drawn by a script from the Verilog
+text and fixed before any test runs on it. The first row is the one to quote:
+a list drawn after the tests were written, run with none added.
+
+| List of 96 generated faults | Tests | Killed, of 96 | Killed, of those not proven equivalent |
+|---|---|---|---|
+| second, drawn 2026-11-15 | as they stood | 78 (81.2 %) | 78 of 88 (88.6 %) |
+| second | after 5 tests written for its survivors | 83 (86.5 %) | 83 of 88 (94.3 %) |
+| first, drawn 2026-11-12 | as they stood | 69 (71.9 %) | 69 of 85 (81.2 %) |
+| first | after tests for 13 of the 16 gaps it showed | 82 (85.4 %) | 82 of 85 (96.5 %) |
+
+The 3 gaps of the first list that have no test are reset values the
+specification does not define ([`MUTATION.md`](MUTATION.md)).
 
 The decoders (sigrok, written by others) found one firmware defect on
 2026-11-12: after a longer scan, `jtag_probe.s` left the TAPs in Capture-IR, not
