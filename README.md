@@ -21,7 +21,7 @@ on an FPGA board.**
 outt   r4, r3, 0x0400      ; pin 10 takes r4's bit at TIME == r3 (the pad shows it one cycle later)
 int    r5, r3              ; sample the 24-bit pin vector at TIME == r3
 waitp  r2, r0, 19, W_FALL  ; r2 = the cycle of the next falling edge on pin 19
-sstart 0, r2               ; serializer 0: bit k at r2 + k * 434.03 cycles
+sstart 0, r2               ; serializer 0: bit k at r2 + k * 434.03 cycles (115200 baud)
 ```
 
 `TIME` is a free-running 32-bit cycle counter. Firmware computes a timestamp
@@ -63,7 +63,12 @@ DMX512-A, plus a protocol-aware trigger and a logic analyser. Most of them were
 written after the hardware froze, with no hardware change.
 [docs/PROTOCOLS.md](docs/PROTOCOLS.md) has the evidence and the gaps for each.
 
-## Try it
+## Quick start
+
+Two ways in: run the tools and the tests (minutes), or build the layout again
+(hours).
+
+### Try it
 
 Needs Python 3.12 and [uv](https://docs.astral.sh/uv/). Nothing else for the
 first four lines.
@@ -97,7 +102,31 @@ Other suites follow the same pattern. Firmware modules: `test_firmware`,
 `--runslow` adds 1,040 more). [test/README.md](test/README.md) has every
 option, and [formal/README.md](formal/README.md) every proof.
 
+### Harden the layout again
+
+The layout in `gds/` was built by Tiny Tapeout's action
+`tt-gds-action@ihp-cmos5l` at `3412659`. These are that action's steps with the
+versions it used; a local run with them gave the same layout as the tag run
+(equal normalised GDS hash, [docs/PRECHECK.md](docs/PRECHECK.md), 2026-09-21).
+
+```bash
+source scripts/env.sh                         # PDK=ihp-sg13cmos5l, PDK_ROOT, LIBRELANE_TAG=3.1.0.dev3
+git clone -b ihp-sg13cmos5l https://github.com/TinyTapeout/tt-support-tools tt   # once; tt/ is git-ignored
+pip install -r tt/requirements.txt librelane==3.1.0.dev3
+./tt/tt_tool.py --create-user-config --ihp
+./tt/tt_tool.py --harden --ihp                # LibreLane in Docker; 2 h 21 min on 12 cores in the tag run
+```
+
+It needs Docker and IHP-Open-PDK at `2bbec755` under `PDK_ROOT`.
+[gds/README.md](gds/README.md) lists the files to replace afterwards and their
+checksums, and [docs/RUNNER.md](docs/RUNNER.md) describes the runner of the
+tag run. This was not run again for the submission: the last full hardening
+was the dry run of 2026-10-26 (run 40328753431, the same action and versions,
+every job passing). The newer `ttihp27a` line of the action did not produce a
+layout in two trials ([docs/WRITEUP.md](docs/WRITEUP.md), section 9).
+
 ## What is here
+
 
 | | |
 |---|---|
@@ -112,6 +141,13 @@ option, and [formal/README.md](formal/README.md) every proof.
 | `formal/` | SymbiYosys properties and their planted-fault checks |
 | `lanes/` | gate-level co-simulation of many random programs side by side, on CPU or GPU |
 | `docs/` | the write-up, protocol evidence, AI use, the dated status record, the datasheet page (`info.md`) |
+
+**Working records.** `docs/STATUS.md`, `docs/prd/PRD.md`, `docs/RESEARCH.md`,
+`docs/RUNNER.md`, `docs/RUNPOD.md`, `docs/handoff/`,
+`docs/lane-parallel-cosim-prompt.md` and `docs/tt-precheck-message.md` are the
+project's working records, kept as they were written. They are dated and long;
+the write-up and [docs/PROTOCOLS.md](docs/PROTOCOLS.md) carry what a first
+reader needs, and name the record where a figure comes from one.
 
 **Workflows.** `tempo-ci` runs on every push that touches code: lint, the
 toolchain tests, every example assembled, unit and system tests, the fast
@@ -132,14 +168,29 @@ cells and that part has 5,280.
 
 * `macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/`: IHP's SRAM macro from IHP-Open-PDK
   (Apache-2.0, IHP PDK Authors), GDS and LEF modified as its README describes.
-* `test/models/`: IHP's behavioural SRAM model and, in `gl/`, a modified copy
-  of IHP's standard-cell models (Apache-2.0); each file states its changes.
-* `test/Makefile`, `test/tb.v` and the `test`, `docs` and `fpga` workflows
-  derive from the Tiny Tapeout Verilog template (Apache-2.0).
+* `test/models/`: IHP's behavioural SRAM model (two files, unmodified) and, in
+  `gl/`, a modified copy of IHP's standard-cell models, which states its
+  changes (Apache-2.0, IHP PDK Authors).
+* `test/Makefile`, `test/tb.v`, `test/tb.gtkw`, `info.yaml`, `src/config.json`
+  and the `test`, `docs`, `fpga` and `gds` workflows derive from the Tiny
+  Tapeout Verilog template (Apache-2.0); `src/config.json` also draws on
+  [urish/ttihp-sram-test](https://github.com/urish/ttihp-sram-test)
+  (Apache-2.0).
 * sigrok-cli and libsigrokdecode are used locally by `scripts/sigrok_check.py`; they are not vendored and not installed in CI.
-* The power-grid approach for the macro follows
-  [Liamolucko/ttihp0p4-sram-test](https://github.com/Liamolucko/ttihp0p4-sram-test).
+* `src/pdn_cfg.tcl` and `macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/extend_pdn.py`
+  are modified from
+  [Liamolucko/ttihp0p4-sram-test](https://github.com/Liamolucko/ttihp0p4-sram-test)
+  (Apache-2.0). The first descends from
+  [urish/ttihp-sram-test](https://github.com/urish/ttihp-sram-test) and
+  LibreLane's default `pdn_cfg.tcl` (Apache-2.0; Copyright 2025 LibreLane
+  Contributors, Copyright 2020-2022 Efabless Corporation); the second credits
+  [FPGA-Research/heichips25-tapeout](https://github.com/FPGA-Research/heichips25-tapeout)
+  (Apache-2.0).
+* `gds/`: this project's layout; it embeds IHP's standard cells and the SRAM
+  macro above, from IHP-Open-PDK (Apache-2.0, IHP PDK Authors).
 
 ## License
 
-Apache-2.0.
+Apache-2.0 ([LICENSE](LICENSE)) covers the design, firmware, tools and
+documentation in this repository, except the third-party files listed above,
+which keep their own copyright and terms (all of them also Apache-2.0).
