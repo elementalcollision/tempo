@@ -12,7 +12,7 @@ tests, the formal proofs and these documents. One human, Dave Graham, set the
 architecture and scope and made every sign-off, merge and submission decision.
 All results are simulation results or formal proofs; there is no silicon.
 
-Counts are those of `main` at `721cb9d` (2026-11-11), except where a row or paragraph is dated 2026-11-12: those are from branch `review/integ`, which is not yet on `main`.
+Counts are those of `main` at `721cb9d` (2026-11-11), except where a row or paragraph carries a later date. The later work (2026-11-12 to 2026-11-15) has been merged into `main` since.
 
 ## 1. Tools and models
 
@@ -203,7 +203,7 @@ from tests, models or bring-up.
 | `61f0827` (2026-11-11, review) | `docs/MUTATION.md` called the reset-synchronizer bypass something only static timing could see. That was wrong and had never been run. | Unit test `test/unit/top/test_top_reset.py` kills it; mutation result 45 of 45. |
 | `60a993d`, `68cd7a2` (2026-11-11, review) | ISA text unclear on which operations set LATE, WAITT/SSTART, late SSTART and the pin level of serializers. | ISA v0.1.5, hardware unchanged; ISS and RTL agree on every case measured. |
 | `f7a76c0` (2026-11-12, third-party decoder) | `jtag_probe.s`: a `SCAN_DR` of 31 or 32, 63 to 65 or 127 to 129 bits after DISCOVER left the TAPs in Capture-IR, not Run-Test/Idle, with status 0 and correct data. The TMS serializer runs 16 bits ahead, so a scan of n bits uses TMS words 0 to W, and `scan_common` cleared only 0 to W-1. No project test checked the TAP state after such a scan: a real gap in our own tests. This is the second firmware defect class found after the freeze by an independent check. | One instruction (the loop bound includes word W); `test_fw_jtag_scan_after_longer_scan_ends_in_idle` failed on the RTL before the fix and passes after it. |
-| `test/tempo_tb/tests` (2026-11-12, review R-27) | 12 planted-fault tests counted any exception as a kill; six faults were "killed" by a crash of the test, not by a check (2 in `test_ws2812_model.py`, 4 in `test_i2c_target_iss.py`). | A kill is now a failed check only; each of the six got a real check and is still killed. `HANG` in `i2c_iss_rig.py` still maps several crash types to a hang verdict: open. |
+| `test/tempo_tb/tests` (2026-11-12, review R-27) | 12 planted-fault tests counted any exception as a kill; six faults were "killed" by a crash of the test, not by a check (2 in `test_ws2812_model.py`, 4 in `test_i2c_target_iss.py`). | A kill is now a failed check only; each of the six got a real check and is still killed. `HANG` in `i2c_iss_rig.py` still mapped several crash types to a hang verdict; since 2026-11-15 it is `TimeoutError` only, and the three test files that use it pass (`docs/STATUS.md`). |
 | `test_ps2_iss.py` (2026-11-12, review R-33) | The PS/2 sample-point fault `P_SAMP` = 150 passed every test, because no receive test checked the `C_LATE` counter. | Strict host mode, `C_LATE` checks and six planted faults. A late sample of the stop bit alone is still not detected. |
 | README, 2026-11-11 | A README sentence said every ISS-vs-RTL difference "was a bug in the golden model". Several entries are errors in the ISA text, and after the freeze an RTL fix was not an option. | Corrected in the 2026-11-11 rewrite. |
 
