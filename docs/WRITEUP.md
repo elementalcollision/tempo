@@ -389,9 +389,10 @@ what the proofs leave out.
 **One run.** The committed layout comes from one run of Tiny Tapeout's
 LibreLane flow: `gds` workflow run 35644092696 of 2026-09-21, at `42399f0`,
 tagged `v0.3-signoff`. It used `TinyTapeout/tt-gds-action@ihp-cmos5l` at
-`3412659`, LibreLane 3.1.0.dev3 and IHP-Open-PDK `2bbec755`. Nothing in its
-output was edited by hand: unpacked, the files in [`gds/`](../gds/README.md)
-are the run's artifacts byte for byte, with checksums. GitHub has since expired
+`3412659`, LibreLane 3.1.0.dev3 and IHP-Open-PDK `2bbec755`. Nothing in its output was edited by hand: unpacked, the GDS, LEF and netlist
+in [`gds/`](../gds/README.md) are byte for byte the files of the run's
+submission artifact, and the routed DEF is from the same run; all four have
+checksums. GitHub has since expired
 that run's logs and artifacts; the six artifact zips are attached to the
 [`v0.3-signoff` release](https://github.com/elementalcollision/tempo/releases/tag/v0.3-signoff).
 
