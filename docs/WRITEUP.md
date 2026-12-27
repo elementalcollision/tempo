@@ -4,7 +4,7 @@ TEMPO is an entry to the Jane Street Protocol Emulator ASIC Competition: a small
 two-thread CPU whose pin instructions take a time as an operand, so that
 protocols are firmware. This page says what the chip is, why it can be
 reprogrammed for protocols it was not designed for, its timing limits, how it
-was verified, and what is weak. It is about 6,700 words with its tables: allow
+was verified, and what is weak. It is about 7,000 words with its tables: allow
 half an hour for all of it. Sections 1 to 3 and section 8 (the idea, what is
 new, flexibility, limits; 2,800 words) are the short version, about twelve
 minutes.
@@ -80,6 +80,29 @@ For scale: `fifo_echo.s` is 7 words, `blink.s` is 10, and the USB device is
 The hardware has line codes and a CRC but no protocol state machine: no
 framing, no addressing and no handshakes. The [README](../README.md) has a
 block diagram and a timing trace from the RTL.
+
+**Two capabilities to look at first.**
+
+* *A bit rate learned from the bus.* The LIN responder of the worked example
+  sets its bit period from the master's sync byte with one subtraction and
+  one shift. Its response leaves within 0.02 % of the master's bit time at 16
+  rates from 1 to 20.8 kbit/s on the instruction-set simulator and at 4 rates
+  on the RTL (`test/system/test_fw_lin.py`, 7 tests; all 7 also pass on the
+  gate-level netlist, section 8). The hardware was not designed for LIN: the
+  program was written four weeks after the freeze. Untested: a real LIN bus
+  and transceiver.
+* *Two protocols at once.* `uart_i2c_bridge.s` runs a UART on one hardware
+  thread and an I2C controller on the other, with job and reply rings in SRAM
+  between them, and needs nothing from the host while it runs. 10 tests drive
+  both sides at once on the RTL (`test/system/test_fw_bridge.py`), and all 10
+  pass on the gate-level netlist. Behind it is a machine-checked proof that a
+  thread's program counter, registers and requests do not depend on what the
+  other thread runs (section 6 gives its scope: the core alone, with shared
+  memory contents and shared units outside it). The requirements document
+  names such a bridge as a use; the program was written after the freeze,
+  with no hardware change. Untested: real pads and a real I2C target.
+
+Nothing has run on silicon.
 
 ## 2. Closest relatives, and what is different
 
@@ -431,11 +454,17 @@ what the proofs leave out.
   changed in the hardware ([`spec/HOST.md`](spec/HOST.md)).
 * **Not an FPGA design.** It needs 10,543 logic cells; the iCE40UP5K has 5,280.
 * **Tile size.** The rules say to set 8x4; the entry is 6x4. The organisers
-  have answered that 6x4 is fine as it is and that 8x4 is the maximum, not a
-  requirement (reply received by 2026-11-19; [`COMPETITION.md`](COMPETITION.md)).
+  have answered that a 6x4 entry is accepted as it is and that 8x4 is the maximum, not a requirement (reply received by 2026-11-19; [`COMPETITION.md`](COMPETITION.md)).
   The rules page also says that each winner takes a full 8x4 slot and that
   designs which make the most of the area will be favoured (page read
-  2026-12-27). TEMPO uses 24 of the 32 tiles.
+  2026-12-27). TEMPO uses 24 of the 32 tiles. Why 6x4: it is the size the
+  design was specified for ([`prd/PRD.md`](prd/PRD.md), goal G3) and signed
+  off on (2026-09-21), seven weeks before the organisers confirmed 8x4 on
+  2026-11-09. Moving to 8x4 would be a new floorplan and a full re-signoff,
+  with no RTL change waiting to use the extra tiles, and two trial runs of
+  the hardening on the shuttle's current tools failed (one in placement, one
+  on setup timing; section 9). The entry keeps the layout whose checks are on
+  record and leaves eight tiles unused.
 
 ## 9. The layout
 
