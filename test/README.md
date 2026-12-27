@@ -20,8 +20,9 @@ source scripts/env.sh     # from the repo root
 This puts on `PATH` the project's cocotb 2.0.1 virtualenv (`.venv/bin`), on
 macOS Homebrew's `bin` (Icarus Verilog 13 and Verilator there), and the OSS CAD
 Suite where it is unpacked, and sets `PDK_ROOT`. On Linux the simulators are
-the system's own, and the suite's Icarus must not come before them: the
-README's "Try it" has the note. After a change of simulator or of its version
+the system's own: cocotb fails to load on the suite's Icarus, so the script
+sets `ICARUS_BIN_DIR` to the system's (`/usr/local/bin` or `/usr/bin`) when
+the suite's would be found first; the README's "Try it" has the note. After a change of simulator or of its version
 run `make -C test clean` first: a `sim_build` made by another Icarus version
 is not rebuilt and does not run. Machine-specific locations (where the tools and the PDK live, the
 remote build host) go in the untracked `scripts/local.env`; copy

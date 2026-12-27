@@ -96,24 +96,31 @@ formal/run_fast.sh                                      # the fast proofs, about
 |---|---|
 | `make unit`, `make -C test ...` | [Icarus Verilog](https://github.com/steveicarus/iverilog) 12 or later (`apt install iverilog`, `brew install icarus-verilog`) |
 | `make -C test SIM=verilator ...` (about 6x faster) | Verilator 5.036 or later. Homebrew's is new enough (5.054 on 2026-12-27); Ubuntu 24.04's package is 5.020, so CI builds 5.052 from source (the `verilator` job of `.github/workflows/tempo-ci.yaml`) |
-| `formal/run_fast.sh`, `sby` | the [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) (release 2026-09-15 in CI), unpacked to `~/ttsetup/oss-cad-suite` or named by `OSS_CAD_SUITE_BIN`; then `source scripts/env.sh` again, which adds the suite to `PATH` only where it finds it. On Linux see the note below |
+| `formal/run_fast.sh`, `sby` | the [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) (release 2026-09-15 in CI), unpacked to `~/ttsetup/oss-cad-suite` or named by `OSS_CAD_SUITE_BIN`; then `source scripts/env.sh` again, which adds the suite to `PATH` only where it finds it. On Linux see the note below the table |
 | gate-level tests (`GATES=yes`), hardening | the IHP PDK at `2bbec755` under `PDK_ROOT`; the netlist from `gds/unpack.sh`, copied to `test/gate_level_netlist.v` (the commands are in [test/README.md](test/README.md#gate-level-simulation-what-to-know)); Docker for hardening |
 | `python -m lanes.run` | `numpy` (`uv pip install numpy`), and `yosys` from the OSS CAD Suite on `PATH`: the netlist it simulates is built on first use |
 
-**On Linux, keep the OSS CAD Suite away from the three `make` lines.**
-`scripts/env.sh` puts the suite ahead of the system `PATH`, so once the suite
-is unpacked its own Icarus is used in place of the system's, and cocotb then
-fails to load. `make unit` and `make -C test` both failed that way on Ubuntu
-24.04 (arm64) on 2026-12-27; x86-64 was not checked. Run the `make` lines
-before unpacking the suite, or in a shell where `export
-OSS_CAD_SUITE_BIN=/nonexistent` came before `source scripts/env.sh`. On macOS
-Homebrew's Icarus comes first and the two do not meet; CI never has both in
-one job.
+**On Linux, cocotb runs on the system's Icarus, not the suite's.**
+`scripts/env.sh` puts the suite ahead of the system `PATH`, and with the
+suite's own Icarus cocotb fails to load (`make unit` and `make -C test` failed
+that way on Ubuntu 24.04, arm64, on 2026-12-27). So on Linux the script also
+sets `ICARUS_BIN_DIR`, the variable cocotb's makefiles take the simulator
+from, to `/usr/local/bin` or `/usr/bin` when the suite's Icarus would be found
+first and one of those two holds `iverilog` and `vvp`. `PATH` itself is as
+before, so `yosys` and `sby` still come from the suite. An Icarus installed
+somewhere else is named with `export ICARUS_BIN_DIR=...` before the script is
+sourced; a value already set is kept. On macOS the script does none of this
+(Homebrew's Icarus comes first there), and CI never has both in one job.
+x86-64 Linux was not checked.
 
 The nine lines were run on 2026-12-27 from a fresh clone in a new Ubuntu 24.04
 container (arm64, Icarus 12.0 from `apt`, the suite of 2026-09-15). With the
-packages named here and the note above, every line passed and every count
+packages named here, and the suite kept off `PATH` for the `make` lines (the
+script did not yet set `ICARUS_BIN_DIR`), every line passed and every count
 matched ([docs/STATUS.md](docs/STATUS.md), "Reproduction on a fresh machine").
+The script's change was checked the same day in a second container with the
+suite unpacked: `make -C test`, `make unit` and `formal/run_fast.sh` passed in
+one shell.
 The `test_fw_lin` line took 18.5 minutes there; `test_firmware` is the quick
 one to try first (about a minute under Icarus).
 

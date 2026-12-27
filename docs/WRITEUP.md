@@ -555,8 +555,8 @@ formal/run_fast.sh                                         # the fast proofs (ne
 ```
 
 The README lists the prerequisites and the other suites, and one thing to
-know on Linux (the OSS CAD Suite's own Icarus must stay off the `PATH` of the
-`make` lines). The lines were run from a fresh clone on a new Linux machine on
+know on Linux (cocotb has to run on the system's Icarus, not the OSS CAD
+Suite's; `scripts/env.sh` sees to it). The lines were run from a fresh clone on a new Linux machine on
 2026-12-27; with the README's prerequisites every count matched.
 
 ## 11. AI tools
