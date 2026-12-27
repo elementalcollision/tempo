@@ -1,6 +1,6 @@
 # Competition checklist
 
-Current as of 2026-12-27 for the submission email and form, and as of 2026-11-20 for the rest (counts are those of `main` at `721cb9d`, 2026-11-11; the record of 2026-11-11 is `docs/STATUS.md`, "External review and remediation (2026-11-11)"; the organisers' partial reply to the email of 2026-11-11 was received by 2026-11-19, a second reply by 2026-11-20).
+Current as of 2026-12-27 for the submission email and form, the counts, the dates of the plan and the `gds` runs, and as of 2026-11-20 for the rest (the record of 2026-11-11 is `docs/STATUS.md`, "External review and remediation (2026-11-11)"; the organisers' partial reply to the email of 2026-11-11 was received by 2026-11-19, a second reply by 2026-11-20).
 Sources: the Jane Street announcement
 (<https://blog.janestreet.com/protocol-emulator-asic-competition/>, read
 2026-09-15, 2026-10-26, 2026-11-10 and the FAQ again 2026-11-11; on 2026-11-10 it carried an
@@ -117,7 +117,7 @@ explains new techniques or flows. The write-up is [`docs/WRITEUP.md`](WRITEUP.md
 | # | Criterion | Evidence in this repo |
 |---|---|---|
 | 1 | **Flexibility**: can the chip be reprogrammed for protocols it was not designed for | the hardware only knows pins, time and bits; the RTL has not changed since signoff while USB, 10BASE-T, JTAG/SWD, PS/2, 1-Wire, CAN, LIN and more were added as firmware (`docs/info.md`, [`docs/WRITEUP.md`](WRITEUP.md), `docs/spec/PROGRAMMING.md`, `fw/README.md`) |
-| 2 | **Which protocols are demonstrated** | UART (115200, and 300 baud to 1 Mbaud with six frame formats), UART-to-I2C bridge (both protocols at once), SPI (controller; CS-aware target; nRF24L01-style register device), I2C (100/400 kHz controller with repeated START; 24C02-style target), USB 1.1 low-speed device, 10BASE-T transmit and receive, JTAG, SWD, PS/2 keyboard, 1-Wire master, CAN 2.0A node, WS2812 / SK6812 LED driver, LIN 2.x responder, SENT transmitter and receiver and DMX512-A transmitter (LIN, SENT and DMX512 are not in the PRD), plus a protocol-aware trigger and a logic analyser; each against an independent Python peer model in simulation, and 13 example groups also against third-party decoders on 2026-11-12 (`docs/SIGROK.md`) (`fw/README.md`, `README.md` test table, `docs/STATUS.md`). No silicon, no real USB host, PS/2 controller, 1-Wire device, LED strip, CAN or LIN transceiver |
+| 2 | **Which protocols are demonstrated** | UART (115200, and 300 baud to 1 Mbaud with six frame formats), UART-to-I2C bridge (both protocols at once), SPI (controller; CS-aware target; nRF24L01-style register device), I2C (100/400 kHz controller with repeated START; 24C02-style target), USB 1.1 low-speed device, 10BASE-T transmit and receive, JTAG, SWD, PS/2 keyboard, 1-Wire master, CAN 2.0A node, WS2812 / SK6812 LED driver, LIN 2.x responder, SENT transmitter and receiver and DMX512-A transmitter (LIN, SENT and DMX512 are not in the PRD), plus a protocol-aware trigger and a logic analyser; each against an independent Python peer model in simulation, and 13 example groups also against third-party decoders on 2026-11-12 (`docs/SIGROK.md`) (`fw/README.md`, [`docs/PROTOCOLS.md`](PROTOCOLS.md), `docs/STATUS.md`). No silicon, no real USB host, PS/2 controller, 1-Wire device, LED strip, CAN or LIN transceiver |
 | 3 | **Anything unique the architecture enables** | time as an operand: timestamped pin writes and samples, a persistent edge watcher with cycle stamps, anchored serializers, 2-way barrel threading with fixed instruction cost (`README.md`, `docs/spec/ISA.md`, `docs/spec/ARCH.md`; `fw/examples/trigger.s`, `fw/examples/la.s`) |
 | 4 | **How it was designed and verified**, including AI tool use | spec first, ISS vs RTL co-simulation, formal proofs, independent protocol peer models, a 46-fault mutation campaign (45 non-equivalent faults, all caught, `docs/MUTATION.md`), gate-level runs of the signed-off netlist (`docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`); AI use in [`docs/AI_USAGE.md`](AI_USAGE.md) |
 
@@ -126,24 +126,24 @@ explains new techniques or flows. The write-up is [`docs/WRITEUP.md`](WRITEUP.md
 | Required item | Where | Status |
 |---|---|---|
 | RTL | `src/` (14 Verilog-2005 modules and the SRAM macro's blackbox model, 15 files), `macro/` (IHP SRAM; its README documents which views are modified) | done, frozen at `v0.3-signoff` (`src/` and `info.yaml` identical; in `macro/` only the README changed) |
-| Tests | `test/` (unit, system, firmware, co-simulation, peer models), `formal/`, `test/mutation/`; CI in `.github/workflows/tempo-ci.yaml` (unit, system, firmware, toolchain, peer-model and, since 2026-11-11, a `formal` job; all 15 firmware modules under Verilator) and the on-demand `tempo-slow.yaml` (18 Icarus modules) | done; `tempo-ci` passed on `721cb9d` (run 42955195231) |
-| Passing GDS and precheck | the layout of tag `v0.3-signoff` (hardening run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696): RETRACE LVS, gate-level tests, precheck 9/9, viewer all pass; `docs/PRECHECK.md`, `docs/STATUS.md`), kept in `gds/` and put through the custom GDS action and the `ttihp27a` precheck by the `gds` workflow on GitHub-hosted runners | done on a branch: run [42949214523](https://github.com/elementalcollision/tempo/actions/runs/42949214523) (`02c49ed`, 2026-11-11, 32 min): sums OK, packaged, precheck passed, gate-level 6/6, RETRACE LVS 62,262 of 62,262, `viewer` skipped on a branch; the trial run 42928291278 passed the same precheck; the tag run's artifacts are copied to the pre-release `v0.3-signoff` (published 2026-10-18); **the run on `main` is pending: `gds` and `tempo-ci` on the judged commit, artifacts kept in the Release (below)** |
+| Tests | `test/` (unit, system, firmware, co-simulation, peer models), `formal/`, `test/mutation/`; CI in `.github/workflows/tempo-ci.yaml` (unit, system, firmware, toolchain, peer-model and, since 2026-11-11, a `formal` job; all 16 firmware modules under Verilator) and the on-demand `tempo-slow.yaml` (19 Icarus modules) | done; `tempo-ci` passed on `81a5739` (run 43703334012, 2026-11-15); the run on the judged commit is pending |
+| Passing GDS and precheck | the layout of tag `v0.3-signoff` (hardening run [35644092696](https://github.com/elementalcollision/tempo/actions/runs/35644092696): RETRACE LVS, gate-level tests, precheck 9/9, viewer all pass; `docs/PRECHECK.md`, `docs/STATUS.md`), kept in `gds/` and put through the custom GDS action and the `ttihp27a` precheck by the `gds` workflow on GitHub-hosted runners | done on a branch: run [42949214523](https://github.com/elementalcollision/tempo/actions/runs/42949214523) (`02c49ed`, 2026-11-11, 32 min): sums OK, packaged, precheck passed, gate-level 6/6, RETRACE LVS 62,262 of 62,262, `viewer` skipped on a branch; the trial run 42928291278 passed the same precheck; the tag run's artifacts are copied to the pre-release `v0.3-signoff` (published 2026-10-18); the workflow has since passed on `main` twice: run 42974372964 (`8fe84fb`, 2026-11-11, `viewer` included) and, as a trial against the action's newer commits, run 52095052752 (`fd12bdc`, 2026-12-27); **the runs on the judged commit are pending: `gds` and `tempo-ci`, artifacts kept in the Release (below)** |
 | Architecture docs | `docs/spec/ARCH.md`, `README.md`, `docs/spec/AREA.md` | done |
 | ISA docs | `docs/spec/ISA.md`, `docs/spec/CHANGELOG.md`, `docs/spec/HOST.md`, `docs/spec/PROGRAMMING.md` | done |
 | Assembler and toolchain with examples | `tools/tempo/` (assembler, disassembler, cycle-accurate simulator, host library), `fw/examples/` and `fw/README.md`; the examples ship as `.s` sources, built with `python -m tools.tempo.asm fw/examples/<name>.s -o build/<name>.bin` | done |
-| Verification write-up | `docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`, [`docs/WRITEUP.md`](WRITEUP.md) | WRITEUP.md restructured on 2026-11-11 by other sessions (the counts of the older version were up to `912f050`); Dave's read pending |
-| Description of AI tool use | [`docs/AI_USAGE.md`](AI_USAGE.md) | restructured on 2026-11-11 by other sessions, with a new `docs/PROTOCOLS.md`; Dave's read pending |
+| Verification write-up | `docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`, [`docs/WRITEUP.md`](WRITEUP.md) | WRITEUP.md restructured on 2026-11-11 by AI agents (the counts of the older version were up to `912f050`); Dave's read pending |
+| Description of AI tool use | [`docs/AI_USAGE.md`](AI_USAGE.md) | restructured on 2026-11-11 by AI agents, with a new `docs/PROTOCOLS.md`; Dave's read pending |
 | Datasheet | `docs/info.md` (Tiny Tapeout publishes it): clock, power and reset, a two-thread demo, external pins and parts | done (updated 2026-11-11: the SENT and DMX512 transmitters, the 24-bit pin vector with 19 free pins, the freeze sentence and the verification summary) |
-| Public repository | github.com/elementalcollision/tempo is private; planned for about 2027-01-14 | **TODO (Dave)**, see the order below |
+| Public repository | github.com/elementalcollision/tempo is private (2026-12-27); it goes public before the submission, which is planned by 2027-01-03 | **TODO (Dave)**, see the order below |
 | Tiny Tapeout portal submission | not needed | closed 2026-12-27: the submission form's header says "No separate Tiny Tapeout submission or tile purchase is needed" (question (c) below) |
 
 ## Open owner items
 
-The plan as it stands on 2026-11-11 (Dave's decisions of that day; the details and the record of the day are in `docs/STATUS.md`, "External review and remediation (2026-11-11)" and "Open items"). It replaces the sequence of 2026-10-26: that sequence's item 2, a final hardening run by about 2027-01-08, is superseded, because the layout of `v0.3-signoff` passed the shuttle's precheck unchanged through the custom GDS action (run 42928291278) and a re-hardening run would give a different, unsigned layout on a flow that had drifted. The repository goes public about 2027-01-14. The deadline is 2027-01-18, 23:59 AoE (2027-01-19 11:59 UTC; the organisers' reply received by 2026-11-19, question (d) below); the plan, made on 2026-11-11 when no time or timezone was known, still works to 2027-01-17, about a day and a half before the deadline, and keeping or dropping that margin is Dave's decision.
+The plan of 2026-11-11, with its dates replaced on 2026-12-27 (Dave's decisions of 2026-11-11; the details and the record of the day are in `docs/STATUS.md`, "External review and remediation (2026-11-11)" and "Open items"). It replaces the sequence of 2026-10-26: that sequence's item 2, a final hardening run by about 2027-01-08, is superseded, because the layout of `v0.3-signoff` passed the shuttle's precheck unchanged through the custom GDS action (run 42928291278) and a re-hardening run would give a different, unsigned layout on a flow that had drifted. The repository goes public before the submission, which Dave decided on 2026-12-27 to make by 2027-01-03. The deadline is 2027-01-18, 23:59 AoE (2027-01-19 11:59 UTC; the organisers' reply received by 2026-11-19, question (d) below); the plan of 2026-11-11 worked to 2027-01-17; since 2026-12-27 it works to 2027-01-03, and a later submission of the form replaces the entry until the deadline.
 
-1. **GDS artifact expiry, 2026-12-20: copied, checks left.** The GitHub
+1. **GDS artifact expiry, 2026-12-20: closed on 2026-11-11.** The GitHub
    Actions artifacts of the `v0.3-signoff` run (35644092696, 2026-09-21)
-   expire on that date (they were made under the old 90-day retention). The
+   expired on that date (they were made under the old 90-day retention). The
    repository's retention was raised to 400 days, the maximum for a private
    repository, on 2026-10-18; that covers runs made from then on, not this
    run, and a public repository is limited to 90 days. The pre-release
@@ -153,15 +153,17 @@ The plan as it stands on 2026-11-11 (Dave's decisions of that day; the details a
    `gatelevel_test_results` (229,858,380), `tt_submission` (21,751,690),
    `gds_render` (19,529,594), `precheck_reports` (6,867) and `lvs_report`
    (3,158). Done on 2026-11-11 (the digests match for all six zips, and the
-   corrected notes were applied with Dave's approval). What was left, before 2026-12-20: compare `SHA256SUMS.txt` with the sha256
+   corrected notes were applied with Dave's approval). What had been left until then: to compare `SHA256SUMS.txt` with the sha256
    digests GitHub reports for the assets (the six zips already match the
-   run's artifacts in size and sha256, checked 2026-10-26), and make two
-   corrections to the release notes, which wait for Dave's approval of the
-   edit. The worst setup slack in the notes' `gds` row is the figure of the
+   run's artifacts in size and sha256, checked 2026-10-26), and to make two
+   corrections to the release notes (applied on 2026-11-11; the notes say
+   so). The worst setup slack in the notes' `gds` row was the figure of the
    17 ns implementation; the slow-corner setup slack re-timed at 20 ns is
    +3.59 ns (`docs/spec/AREA.md`). The pass count in the notes' `precheck`
-   row is the RETRACE LVS result, 20 passed and 1 skipped; the precheck is
-   9 of 9 (`docs/RUNNER.md`, "Expected job outcomes").
+   row was the RETRACE LVS result, 20 passed and 1 skipped; the precheck is
+   9 of 9 (`docs/RUNNER.md`, "Expected job outcomes"). On 2026-12-27 GitHub
+   no longer holds that run's logs or artifacts; the Release copies are what
+   remains.
 2. **Documents.** README.md, `docs/WRITEUP.md`, `docs/AI_USAGE.md` and a new
    `docs/PROTOCOLS.md` are restructured on 2026-11-11, and Dave reads them
    once. What Dave reviewed is for him to confirm: the documents are not to
@@ -171,7 +173,7 @@ The plan as it stands on 2026-11-11 (Dave's decisions of that day; the details a
 3. **Final runs on the judged commit.** All tree changes land on `main`
    first. First check the hardware is still frozen: `git diff v0.3-signoff
    HEAD -- src info.yaml macro` shows only `macro/.../README.md` (that was so
-   at `721cb9d`, 2026-11-11), otherwise the signoff evidence no longer applies.
+   at `721cb9d`, 2026-11-11, and at `fd12bdc`, 2026-12-27), otherwise the signoff evidence no longer applies.
    Then dispatch `gds` and `tempo-ci` on that commit, so that the judged
    commit, the GDS workflow run and the test run are the same commit. A push
    that touches only paths the filters exclude (documentation, `lanes/`,
@@ -183,8 +185,12 @@ The plan as it stands on 2026-11-11 (Dave's decisions of that day; the details a
    checked. The `gds` workflow (hosted runners only: unpack `gds/`, check the
    sums, `custom_gds@ttihp27a`, `precheck@ttihp27a`, gate-level tests, RETRACE
    LVS, viewer) ran 32 min on a branch on 2026-11-11 (run 42949214523, every
-   job passed, `viewer` skipped on a branch by design) and has not run on
-   `main`, so its `viewer` job has not run with it. The layout viewer is at
+   job passed, `viewer` skipped on a branch by design), then on `main` the
+   same day (run 42974372964, `8fe84fb`, `viewer` included) and again on
+   2026-12-27 (run 52095052752, `fd12bdc`, 33 min, every job passed). The
+   last was a trial: Tiny Tapeout's action had six new commits since
+   2026-11-11 and its precheck installs a newer PDK revision, and the layout
+   passes it unchanged. The layout viewer is at
    <https://elementalcollision.github.io/tempo/> (GitHub Pages in "GitHub
    Actions" mode: only a `viewer` job on `main` or a `v*` tag publishes to
    it; the `github-pages` environment allows those two).
@@ -203,7 +209,8 @@ The plan as it stands on 2026-11-11 (Dave's decisions of that day; the details a
    versions of five files, and no key, token or password; its one author
    identity becomes public with it. The 331 MB logs release asset was
    scanned on 2026-11-11 (only generic runner paths); the 230 MB
-   gate-level-results asset is unscanned. Logged out, check that the README
+   gate-level-results asset was scanned on 2026-12-27 and holds nothing
+   personal. Logged out, check that the README
    links and badges resolve for an outside reader; the README's GDS badge
    follows the latest `gds` run on `main`, so a failed run there turns it
    red. Both trial branches were deleted on 2026-11-11, after the custom-GDS
@@ -212,8 +219,9 @@ The plan as it stands on 2026-11-11 (Dave's decisions of that day; the details a
    on 2026-11-11 (GitHub lists none) and no workflow on `main` uses a
    self-hosted runner. The service is still installed in the VM on the Mac
    mini; removing it is Dave's (`docs/RUNNER.md`).
-7. **Make the repository public, about 2027-01-14** (Apache-2.0, already
-   licensed), after the steps above and before 2027-01-18.
+7. **Make the repository public** (Apache-2.0, already licensed), after
+   the steps above and before the submission, planned by 2027-01-03 (the
+   date of 2026-11-11 was about 2027-01-14).
 8. **Submit** through the Jane Street form (Dave). The form opened by email,
    received by 2026-12-27 ("The submission email and form (2026-12-27)"
    above); Dave's decision of that day is to submit by 2027-01-03, which
@@ -369,14 +377,13 @@ portal submission, or a tile size below 8x4.
    gives only "January 18th, 2027" and says the final submission form will be
    added to that page closer to the deadline. At what time, and in which
    timezone, does the deadline fall? Until this was answered the plan worked to
-   2027-01-17; the plan still does (see the answer below).
+   2027-01-17 (since 2026-12-27 it works to 2027-01-03).
    *Not answered by the 2026-11-09 update:* the page (read 2026-11-10) and
    the email give "January 18th, 2027" with no time or timezone. Asked again
    as (d) on 2026-11-11.
    *Answer (reply received by 2026-11-19), to (d):* 23:59 AoE on 2027-01-18,
-   that is 2027-01-19 11:59 UTC. The plan keeps its date of 2027-01-17, about
-   a day and a half before the deadline; keeping or dropping that margin is
-   Dave's decision.
+   that is 2027-01-19 11:59 UTC. On 2026-12-27 Dave decided to submit by 2027-01-03,
+   which replaces the plan's date of 2027-01-17.
 
 ## Limits to state plainly in the write-up
 
