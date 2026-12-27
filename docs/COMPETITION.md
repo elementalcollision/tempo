@@ -138,14 +138,14 @@ explains new techniques or flows. The write-up is [`docs/WRITEUP.md`](WRITEUP.md
 | Verification write-up | `docs/spec/VERIFICATION.md`, `docs/MUTATION.md`, `docs/STATUS.md`, [`docs/WRITEUP.md`](WRITEUP.md) | WRITEUP.md restructured on 2026-11-11 by AI agents (the counts of the older version were up to `912f050`); Dave's read pending |
 | Description of AI tool use | [`docs/AI_USAGE.md`](AI_USAGE.md) | restructured on 2026-11-11 by AI agents, with a new `docs/PROTOCOLS.md`; Dave's read pending |
 | Datasheet | `docs/info.md` (Tiny Tapeout publishes it): clock, power and reset, a two-thread demo, external pins and parts | done (updated 2026-11-11: the SENT and DMX512 transmitters, the 24-bit pin vector with 19 free pins, the freeze sentence and the verification summary) |
-| Public repository | github.com/elementalcollision/tempo is private (2026-12-27); it goes public before the submission, which is planned by 2027-01-03 | open (Dave): see the order below |
+| Public repository | github.com/elementalcollision/tempo, public since 2026-12-27 (wiki and projects tabs off); checked logged out the same day ("Open owner items" 5 and 7) | done (Dave, 2026-12-27) |
 | Tiny Tapeout portal submission | not needed | closed 2026-12-27: the submission form's header says "No separate Tiny Tapeout submission or tile purchase is needed" (question (c) below) |
 
 ## Open owner items
 
-The plan of 2026-11-11, with its dates replaced on 2026-12-27 (Dave's decisions of 2026-11-11; the details and the record of the day are in `docs/STATUS.md`, "External review and remediation (2026-11-11)" and "Open items"). It replaces the sequence of 2026-10-26: that sequence's item 2, a final hardening run by about 2027-01-08, is superseded, because the layout of `v0.3-signoff` passed the shuttle's precheck unchanged through the custom GDS action (run 42928291278) and a re-hardening run would give a different, unsigned layout on a flow that had drifted. The repository goes public before the submission, which Dave decided on 2026-12-27 to make by 2027-01-03. The deadline is 2027-01-18, 23:59 AoE (2027-01-19 11:59 UTC; the organisers' reply received by 2026-11-19, question (d) below); the plan of 2026-11-11 worked to 2027-01-17; since 2026-12-27 it works to 2027-01-03, and a later submission of the form replaces the entry until the deadline.
+The plan of 2026-11-11, with its dates replaced on 2026-12-27 (Dave's decisions of 2026-11-11; the details and the record of the day are in `docs/STATUS.md`, "External review and remediation (2026-11-11)" and "Open items"). It replaces the sequence of 2026-10-26: that sequence's item 2, a final hardening run by about 2027-01-08, is superseded, because the layout of `v0.3-signoff` passed the shuttle's precheck unchanged through the custom GDS action (run 42928291278) and a re-hardening run would give a different, unsigned layout on a flow that had drifted. The repository has been public since 2026-12-27; the submission is planned by 2027-01-03 (Dave, 2026-12-27). The deadline is 2027-01-18, 23:59 AoE (2027-01-19 11:59 UTC; the organisers' reply received by 2026-11-19, question (d) below); the plan of 2026-11-11 worked to 2027-01-17; since 2026-12-27 it works to 2027-01-03, and a later submission of the form replaces the entry until the deadline.
 
-The order of the last steps, decided by Dave on 2026-12-27 (the numbers are the items below, which keep their numbering of 2026-11-11): the changes are pushed and merged to `main`; the publish-safety check is run and the `tt_submission` release asset replaced (item 5); the repository is made public, with its wiki and projects tabs off (item 7); `gds` and `tempo-ci` are run on `main` at the judged commit (item 3); the tag `submission-2027-01` and the Release follow (item 4); links, badges and the viewer are checked logged out (item 5); the form is submitted (item 8); one documents-only commit then records the submission. Done on 2026-12-27: the push and merge (`main` at `64a8361`) and the asset replacement.
+The order of the last steps, decided by Dave on 2026-12-27 (the numbers are the items below, which keep their numbering of 2026-11-11): the changes are pushed and merged to `main`; the publish-safety check is run and the `tt_submission` release asset replaced (item 5); the repository is made public, with its wiki and projects tabs off (item 7); `gds` and `tempo-ci` are run on `main` at the judged commit (item 3); the tag `submission-2027-01` and the Release follow (item 4); links, badges and the viewer are checked logged out (item 5); the form is submitted (item 8); one documents-only commit then records the submission. Done on 2026-12-27: the push and merge (`main` at `64a8361`), the asset replacement, the publish-safety check and the repository made public (`main` at `1a2a0af`), with a first logged-out check.
 
 1. **GDS artifact expiry, 2026-12-20: closed on 2026-11-11.** The GitHub
    Actions artifacts of the `v0.3-signoff` run (35644092696, 2026-09-21)
@@ -213,8 +213,11 @@ The order of the last steps, decided by Dave on 2026-12-27 (the numbers are the 
    pre-release `v0.3-signoff` already holds the tag run's six artifacts.
 5. **Publish-safety check, logged-out check, branch clean-up.** The tracked
    tree must name no home directory, no build-host address or login and no
-   secret. The check is run again on the
-   judged commit. The history is published as it is (Dave, 2026-11-11,
+   secret. Run on 2026-12-27 on all 494 tracked files of `1a2a0af`, the
+   commit that went public: none found (the only matches were the
+   organisers' public address, two `threading.local` attributes in Python
+   and a chance run of bytes in the compressed DEF). The check is run again
+   on the judged commit. The history is published as it is (Dave, 2026-11-11,
    confirmed 2026-12-27): it holds no key, token or password, and its one
    author identity becomes public with it. The six assets of the
    `v0.3-signoff` release were scanned on 2026-12-27; the `tt_submission`
@@ -225,14 +228,24 @@ The order of the last steps, decided by Dave on 2026-12-27 (the numbers are the 
    new one. Logged out, check that the README
    links and badges resolve for an outside reader; the README's GDS badge
    follows the latest `gds` run on `main`, so a failed run there turns it
-   red. Both trial branches were deleted on 2026-11-11, after the custom-GDS
+   red. First check, 2026-12-27, without a sign-in: the 33 links of the
+   README and the judge-facing documents all answer, both badges read
+   "passing", the release page and its assets download, and the layout
+   viewer draws the layout (deployed from `fd12bdc`, the latest `gds` run).
+   It is repeated after the final runs and the tag. Both trial branches were deleted on 2026-11-11, after the custom-GDS
    workflow ran on `main` (run 42974372964, every job green, viewer included).
 6. **Runner (closed).** The self-hosted runner was deregistered on
    2026-11-11 (GitHub lists none) and no workflow on `main` uses a
    self-hosted runner (`docs/RUNNER.md`).
-7. **Make the repository public** (Apache-2.0, already licensed), after the
-   publish-safety check and before the final runs (the order above), planned
-   by 2027-01-03 (the date of 2026-11-11 was about 2027-01-14).
+7. **Make the repository public: done 2026-12-27** (Apache-2.0, already
+   licensed), after the publish-safety check and before the final runs (the
+   order above); the date of 2026-11-11 was about 2027-01-14. The wiki and
+   projects tabs are off; issues stay on. Nothing else became visible with
+   it: there were no issues, pull requests or commit comments, one release
+   (`v0.3-signoff`), three tags and two branches (`main` and
+   `submission/wrap-up`, an ancestor of `main`). No self-hosted runner is
+   registered, every workflow job runs on a GitHub-hosted runner, and no
+   workflow is triggered by a pull request.
 8. **Submit** through the Jane Street form (Dave). The form opened by email,
    received by 2026-12-27 ("The submission email and form (2026-12-27)"
    above); Dave's decision of that day is to submit by 2027-01-03, which
