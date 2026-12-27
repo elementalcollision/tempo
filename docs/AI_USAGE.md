@@ -12,35 +12,42 @@ tests, the formal proofs and these documents. One human, Dave Graham, set the
 architecture and scope and made every sign-off, merge and submission decision.
 All results are simulation results or formal proofs; there is no silicon.
 
-Counts are those of `main` at `721cb9d` (2026-11-11), except where a row or paragraph carries a later date. The later work (2026-11-12 to 2026-11-15) has been merged into `main` since.
+Counts are those of `main` at `721cb9d` (2026-11-11), except where a row or paragraph carries a later date; the commit and trailer counts of section 1 are those of 2026-12-27. The later work (2026-11-12 to 2026-11-15) has been merged into `main` since.
 
 ## 1. Tools and models
 
 Claude (Anthropic), through Claude Code, is the only AI tool recorded in the
-repository. Seven Claude models appear between 2026-09-15 and 2026-11-11:
+repository. Seven Claude models appear between 2026-09-15 and 2026-12-27:
 Fable 5.1, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5, Haiku 5.5 and, from
-2026-11-11, Fable 5.2. Every commit carries a `Co-Authored-By` trailer naming
-the model or models of the session that produced it.
+2026-11-11, Fable 5.2. Every commit that is not a merge carries a
+`Co-Authored-By` trailer naming the model or models of the session that
+produced it; four of the eight merge commits carry none.
 
 | Model (trailer) | Trailer lines | Commits dated (first to last) |
 |---|---|---|
 | Claude Fable 5.1 | 107 | 2026-09-15 to 2026-09-19 |
 | Claude Opus 5 | 106 | 2026-09-18 to 2026-09-22 |
-| Claude Opus 5.5 | 63 | 2026-09-23 to 2026-11-10 |
+| Claude Opus 5.5 | 65 | 2026-09-23 to 2026-11-20 |
 | Claude Sonnet 5 | 7 | 2026-09-27 to 2026-09-29 |
-| Claude Sonnet 5.5 | 28 | 2026-09-29 to 2026-11-10 |
+| Claude Sonnet 5.5 | 30 | 2026-09-29 to 2026-11-20 |
 | Claude Haiku 5.5 | 9 | 2026-10-14 to 2026-11-10 |
-| Claude Fable 5.2 | 13 | 2026-11-11 |
+| Claude Fable 5.2 | 128 | 2026-11-11 to 2026-12-27 |
 
-There are 293 commits (289 are not merges). 262 have one trailer, 22 have two
-and 9 have three, hence 333 lines. Dave Graham is the author and committer of
-every commit.
+The table is counted at `5240501` (2026-12-27), the commit before the one
+that wrote it. There are 414 commits (406 are not merges). 377 have one
+trailer, 24 have two, 9 have three and 4 have none (four merge commits of
+2026-11-12), hence 452 lines. Dave Graham is the author and committer of
+every commit. At `721cb9d` (2026-11-11), the reference of the rest of this
+page, there were 293 commits and 333 lines.
 
 A trailer names the model of a session. It says nothing about effort, how much
 of a commit is machine-written, or whether anyone reviewed it. Sub-agents were
 used, but only the squashed result is in the history (`4b19440`, `03cf3db`).
+On 2026-12-27 read-only sub-agents on Claude Opus, Sonnet and Haiku models
+audited the documents and one Fable 5.2 session made every edit; the
+sub-agents made no commit, so no trailer names them.
 Reproduce the table with
-`git log 721cb9d --format='%(trailers:key=Co-Authored-By,valueonly)' | grep Claude | sed 's/ <.*//' | sort | uniq -c`.
+`git log 5240501 --format='%(trailers:key=Co-Authored-By,valueonly)' | grep Claude | sed 's/ <.*//' | sort | uniq -c`.
 
 ## 2. What was delegated, and what Dave decided
 
