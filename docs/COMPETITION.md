@@ -103,8 +103,8 @@ What this settles:
   to exist before the form is submitted, and the repository has to be public
   by then.
 * TEMPO's route, a layout hardened off GitHub's hosted runners and packaged
-  by the custom GDS action, is the form's "built locally" case; which option
-  is ticked is Dave's answer when he submits.
+  by the custom GDS action, is the form's "built locally" case, and that is the option Dave has
+  decided to tick (2026-12-27).
 * Dave's decision of 2026-12-27: submit by 2027-01-03. A later submission of
   the form replaces the entry until the deadline.
 
@@ -144,6 +144,8 @@ explains new techniques or flows. The write-up is [`docs/WRITEUP.md`](WRITEUP.md
 ## Open owner items
 
 The plan of 2026-11-11, with its dates replaced on 2026-12-27 (Dave's decisions of 2026-11-11; the details and the record of the day are in `docs/STATUS.md`, "External review and remediation (2026-11-11)" and "Open items"). It replaces the sequence of 2026-10-26: that sequence's item 2, a final hardening run by about 2027-01-08, is superseded, because the layout of `v0.3-signoff` passed the shuttle's precheck unchanged through the custom GDS action (run 42928291278) and a re-hardening run would give a different, unsigned layout on a flow that had drifted. The repository goes public before the submission, which Dave decided on 2026-12-27 to make by 2027-01-03. The deadline is 2027-01-18, 23:59 AoE (2027-01-19 11:59 UTC; the organisers' reply received by 2026-11-19, question (d) below); the plan of 2026-11-11 worked to 2027-01-17; since 2026-12-27 it works to 2027-01-03, and a later submission of the form replaces the entry until the deadline.
+
+The order of the last steps, decided by Dave on 2026-12-27 (the numbers are the items below, which keep their numbering of 2026-11-11): the changes are pushed and merged to `main`; the publish-safety check is run and the `tt_submission` release asset replaced (item 5); the repository is made public, with its wiki and projects tabs off (item 7); `gds` and `tempo-ci` are run on `main` at the judged commit (item 3); the tag `submission-2027-01` and the Release follow (item 4); links, badges and the viewer are checked logged out (item 5); the form is submitted (item 8); one documents-only commit then records the submission.
 
 1. **GDS artifact expiry, 2026-12-20: closed on 2026-11-11.** The GitHub
    Actions artifacts of the `v0.3-signoff` run (35644092696, 2026-09-21)
@@ -200,8 +202,10 @@ The plan of 2026-11-11, with its dates replaced on 2026-12-27 (Dave's decisions 
    it; the `github-pages` environment allows those two).
 4. **Final GitHub Release.** A Release for the judged commit with that run's
    artifacts and a pointer to `docs/WRITEUP.md`; the layout viewer link
-   (check that it resolves) and the precheck log can go in it. A new `v*`
-   tag starts the `gds` workflow again. The Release holds the artifacts
+   (check that it resolves) and the precheck log can go in it. The tag is
+   `submission-2027-01` (Dave, 2026-12-27). It does not match `v*`, so pushing
+   it starts no run: the runs of item 3 are dispatched on the same commit, and
+   their head SHA is compared with the tag's. The Release holds the artifacts
    because a public repository keeps Actions artifacts only 90 days; the
    pre-release `v0.3-signoff` already holds the tag run's six artifacts.
 5. **Publish-safety check, logged-out check, branch clean-up.** The tracked
@@ -220,9 +224,9 @@ The plan of 2026-11-11, with its dates replaced on 2026-12-27 (Dave's decisions 
 6. **Runner (closed).** The self-hosted runner was deregistered on
    2026-11-11 (GitHub lists none) and no workflow on `main` uses a
    self-hosted runner (`docs/RUNNER.md`).
-7. **Make the repository public** (Apache-2.0, already licensed), after
-   the steps above and before the submission, planned by 2027-01-03 (the
-   date of 2026-11-11 was about 2027-01-14).
+7. **Make the repository public** (Apache-2.0, already licensed), after the
+   publish-safety check and before the final runs (the order above), planned
+   by 2027-01-03 (the date of 2026-11-11 was about 2027-01-14).
 8. **Submit** through the Jane Street form (Dave). The form opened by email,
    received by 2026-12-27 ("The submission email and form (2026-12-27)"
    above); Dave's decision of that day is to submit by 2027-01-03, which
@@ -231,7 +235,10 @@ The plan of 2026-11-11, with its dates replaced on 2026-12-27 (Dave's decisions 
    items 3, 4 and 7 come first. No Tiny Tapeout portal submission is needed
    (question (c) below, answered by the form's header). To update the entry
    the form is submitted again; only the latest version received by the
-   deadline is judged.
+   deadline is judged. Afterwards one documents-only commit records the
+   submission here, with the technical answers as sent and no personal field
+   (Dave, 2026-12-27); it comes after the judged tag and is not part of the
+   judged tree.
 
 Closed on 2026-11-11 and kept as record: the official-flow decision (the
 trials of 2026-11-09, runs 42700519007 and 42702325196, failed in hardening
