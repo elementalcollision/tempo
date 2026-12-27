@@ -20,9 +20,13 @@ on an FPGA board.**
 ```
 outt   r4, r3, 0x0400      ; pin 10 takes r4's bit at TIME == r3 (the pad shows it one cycle later)
 int    r5, r3              ; sample the 24-bit pin vector at TIME == r3
-waitp  r2, r0, 19, W_FALL  ; r2 = the cycle of the next falling edge on pin 19
-sstart 0, r2               ; serializer 0: bit k at r2 + k * 434.03 cycles (115200 baud)
+waitp  r2, r0, 19, W_FALL  ; r2 = the cycle of the next falling edge on pin 19 (a start bit)
+addi   r2, r2, 217         ; half a bit later: the centre of the start bit
+sstart 0, r2               ; serializer 0 samples bit k at r2 + k * 434.03 cycles (115200 baud)
 ```
+
+The first two lines are single instructions. The last three are how
+`fw/examples/uart_rx.s` anchors its receiver on the edge of the start bit.
 
 `TIME` is a free-running 32-bit cycle counter. Firmware computes a timestamp
 with ordinary arithmetic and hardware next to the pins acts on it, so the CPU

@@ -32,9 +32,13 @@ in:
 ```
 outt   r4, r3, 0x0400      ; pin 10 takes r4's bit at TIME == r3 (the pad shows it one cycle later)
 int    r5, r3              ; sample the 24-bit pin vector at TIME == r3
-waitp  r2, r0, 19, W_FALL  ; r2 = the cycle of the next falling edge on pin 19
-sstart 0, r2               ; serializer 0: bit k at r2 + k * 434.03 cycles (115200 baud)
+waitp  r2, r0, 19, W_FALL  ; r2 = the cycle of the next falling edge on pin 19 (a start bit)
+addi   r2, r2, 217         ; half a bit later: the centre of the start bit
+sstart 0, r2               ; serializer 0 samples bit k at r2 + k * 434.03 cycles (115200 baud)
 ```
+
+The first two lines are single instructions. The last three are how
+[`fw/examples/uart_rx.s`](../fw/examples/uart_rx.s) anchors its receiver on the edge of the start bit.
 
 The timestamp is an ordinary register, so firmware computes it with ordinary
 arithmetic. Hardware next to the pins acts on it: a two-entry queue of timed
@@ -85,9 +89,13 @@ The competition post names two others, and asks what we would do differently.
 delay bits); it has no adder and no timestamp, and 32 instructions per block
 shared by four state machines. **TI's PRU** is a deterministic 32-bit core that
 polls or shifts its pins and reads a separate timer. In both, a program's timing
-follows from how many instructions it runs. In TEMPO it does not: the program
-says when, and a late answer is flagged (`LATE`) instead of silently shifting an
-edge.
+follows from how many instructions it runs. In TEMPO it does not: the program says when. A timed write or a timed sample
+whose time has already passed is carried out at once and sets a flag (`LATE`),
+so the program can tell. Two late cases set no flag and are for the program
+to check against `TIME`: a serializer started at a time already past works through its overdue bits
+one per cycle until it has caught up, and a write that waits in
+the two-entry queue behind one with a later time fires after it
+([`spec/ISA.md`](spec/ISA.md) 1.5).
 
 What we did not find in any of these, after a search of vendor documents and
 the papers ([`RESEARCH.md`](RESEARCH.md) has the sources): the timestamp as a
@@ -154,8 +162,10 @@ RTL. `test_fw_blink` in `test/system/test_firmware.py` is fifteen lines: it
 boots the chip, loads the program through the SPI port, runs thread 0 and
 checks every gap between edges.
 `make -C test COCOTB_TEST_MODULES=test_firmware COCOTB_TESTCASE=test_fw_blink`
-runs it in a few seconds, and a copy of it that names your file (in
-`fw/examples/`) and your expected gap is the test of your program.
+runs it in a few seconds. A copy of it is the test of your program once three
+things are changed: the file it loads (put yours in `fw/examples/`), the pin it
+watches (it watches pin 10, and the edit above moved the output to pin 11) and
+the gap it expects.
 
 On a board the host does what that test does. `tools/tempo/rp2040_host.py`
 (MicroPython, for the Tiny Tapeout demo board) has `boot()`, `load_bin()`,
@@ -244,7 +254,7 @@ round trip through pads and mux, which is not modelled.
 
 | Quantity | Value | Where it is checked |
 |---|---|---|
-| Earliest on-time stamp | one cycle after the cycle the write executes; the pad shows a write one cycle after its stamp. A stamp already reached is carried out at once and sets `LATE` | [`spec/ISA.md`](spec/ISA.md) 4.5; on the RTL `test/unit/tio/test_late.py`; on the simulator `tools/tempo/tests/test_iss_errata_v015.py` |
+| Earliest on-time stamp | one cycle after the cycle the write executes; the pad shows a write one cycle after its stamp. A stamp already reached is carried out at once and sets `LATE`. A late serializer start and a write queued behind a later one are not flagged (section 2) | [`spec/ISA.md`](spec/ISA.md) 4.5; on the RTL `test/unit/tio/test_late.py`; on the simulator `tools/tempo/tests/test_iss_errata_v015.py` |
 | Timed-write queue | 2 entries per thread; a third write waits | `test/unit/tio/test_outt.py` (RTL) |
 | Edges on an exact grid, one thread | one every 5 cycles (100 ns) indefinitely; every 4 cycles in bursts | measured on the simulator on 2026-11-11 with programs that were not committed; [`STATUS.md`](STATUS.md) records the 5-cycle figure |
 | Same, two threads on one pin | one every 3 cycles (60 ns) | the same measurement |
