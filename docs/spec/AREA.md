@@ -51,7 +51,9 @@ is frozen (`git diff v0.3-signoff HEAD -- src info.yaml macro` is empty up to
 
 SRAM power: TopMetal1 is reserved by TT on cmos5l and the macro occupies
 Metal1-4, so the macro's vertical Metal4 straps are extended 19 um past its
-top/bottom edges (`macro/*/extend_pdn.py`) and tied to a Metal2/Metal3 ring
+top/bottom edges (`macro/*/extend_pdn.py`; that was the first version: since
+the sprint-1 run of 2026-09-16 below, and in the signed-off macro, they are
+extended 27 um on the lower side) and tied to a Metal2/Metal3 ring
 (`src/pdn_cfg.tcl`, from Liamolucko/ttihp0p4-sram-test); PDN generation,
 placement and CTS pass with this.
 
@@ -387,13 +389,16 @@ post-GRT design repair) for a public 4-core runner, each needing a
 re-validation run; (c) splitting the harden into two jobs with artifacts,
 which means leaving the TT action.
 
-**Option (a) is in place since 2026-09-17** (`docs/RUNNER.md`: Ubuntu/arm64
+**Option (a) was in place from 2026-09-17 to 2026-11-11** (`docs/RUNNER.md`: Ubuntu/arm64
 VM with Docker on the mini, runner `mini-orb-tt`). The first CI run on it
 took 2 h 8 min for the gds job (the flow itself ~1 h 35 min, the rest the TT
 action's packaging and preview render) and produced output identical to
 sprint-6h in all 215 shared final metrics; the CI gate-level test job
-passes on that build. GitHub-hosted runners keep the precheck, gate-level
-test and viewer jobs.
+passes on that build. GitHub-hosted runners kept the precheck, gate-level
+test and viewer jobs. The runner was deregistered on 2026-11-11: since then
+nothing is hardened in CI, and the committed layout of `v0.3-signoff` goes
+through Tiny Tapeout's custom GDS action and precheck on hosted runners
+(`gds/README.md`).
 
 
 
@@ -668,4 +673,8 @@ Street form and, if the organisers require it as well, the Tiny Tapeout portal
 sent 2026-10-26 and again on 2026-11-11 as (c); not answered: their reply
 received by 2026-11-19 said they were checking with Tiny Tapeout, and the one
 received by 2026-11-20 says only "We'll send details on submitting closer to
-the deadline.").
+the deadline."). Superseded: no further hardening run was made (2026-11-11:
+the layout of `v0.3-signoff` passed the shuttle's precheck unchanged through
+the custom GDS action), and the submission form, read on 2026-12-27, says no
+separate Tiny Tapeout submission is needed. What remains is in
+`docs/STATUS.md`, "Open items".
