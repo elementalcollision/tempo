@@ -85,7 +85,8 @@ paragraph is to be updated then with what that review covered.
 The evidence does not rest on anyone's reading. The checks that carry the
 weight do not depend on a person's or a model's judgement: formal proofs,
 gate-level simulation, the planted-fault results, the foundry DRC and Tiny
-Tapeout precheck, and an independent LVS.
+Tapeout precheck, and a second LVS. That LVS tool is the owner's own, so it is
+independent of the flow's tools and not of the project.
 
 ## 4. How independence was enforced
 
@@ -225,7 +226,7 @@ corrected after review (`7e7c278`).
   history was committed by Dave Graham.
 * **Numbers come from logs.** Commit messages quote the runs behind them;
   documents say when a figure is modelled.
-* **Planted faults.** The 46 hand-written RTL faults are the project's own list. The 96 machine-generated faults of 2026-11-12 are a second, mechanical list; their initial kill rate (71.9 %) was lower than the hand-written 45 of 45, with 16 real gaps in the tests; after tests for those, 85.4 % (measured after the tests, not on a fresh draw), with 3 faults untested as unspecified.
+* **Planted faults.** The 46 hand-written RTL faults are the project's own list. The 96 machine-generated faults of 2026-11-12 are a second, mechanical list; their initial kill rate (71.9 %) was lower than the hand-written 45 of 45, with 16 real gaps in the tests; after tests for those, 85.4 % (measured after the tests, not on a fresh draw), with 3 faults untested as unspecified. A fresh list of 96 was drawn on 2026-11-15 and run with no test added: 81.2 % killed, 88.6 % of those not proven equivalent; 13 of its faults repeat faults of the first list (`docs/MUTATION.md`, "Second draw").
 * **A coverage gap.** The cocotb functional-coverage plan is not implemented
   (`VERIFICATION.md` §5); mutation testing stands in for it.
 * **Common-mode risk.** Every agent and the external reviewer are Claude

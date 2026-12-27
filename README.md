@@ -8,8 +8,9 @@ Tiny Tapeout (6x4 tiles, 0.92 mm², 50 MHz). It is a small two-thread CPU whose
 pin instructions take a time as an operand. The hardware knows about pins, time
 and bits; every protocol is firmware.
 
-**For judges: start with [docs/WRITEUP.md](docs/WRITEUP.md)** (fifteen minutes:
-the idea, flexibility, timing limits, verification, limits), then
+**For judges: start with [docs/WRITEUP.md](docs/WRITEUP.md)** (half an hour in
+full: the idea, flexibility, timing limits, verification, limits; its sections
+1 to 3 and 8 are a twelve-minute version), then
 [docs/AI_USAGE.md](docs/AI_USAGE.md) (how AI tools were used).
 
 **Everything here is simulation or formal proof. Nothing has run on silicon or
@@ -116,12 +117,14 @@ versions it used; a local run with them gave the same layout as the tag run
 ```bash
 source scripts/env.sh                         # PDK=ihp-sg13cmos5l, PDK_ROOT, LIBRELANE_TAG=3.1.0.dev3
 git clone -b ihp-sg13cmos5l https://github.com/TinyTapeout/tt-support-tools tt   # once; tt/ is git-ignored
+git -C tt checkout f6bf5c58                   # the tools commit of the tag run (its commit_id.json)
 pip install -r tt/requirements.txt librelane==3.1.0.dev3
 ./tt/tt_tool.py --create-user-config --ihp
 ./tt/tt_tool.py --harden --ihp                # LibreLane in Docker; 2 h 21 min on 12 cores in the tag run
 ```
 
-It needs Docker and IHP-Open-PDK at `2bbec755` under `PDK_ROOT`.
+It needs Docker and IHP-Open-PDK at `2bbec755` under `PDK_ROOT`. The tools
+branch has had one commit since the tag run (`d66cf179`, the 8x4 tile size).
 [gds/README.md](gds/README.md) lists the files to replace afterwards and their
 checksums, and [docs/RUNNER.md](docs/RUNNER.md) describes the runner of the
 tag run. This was not run again for the submission: the last full hardening
@@ -158,8 +161,7 @@ toolchain tests, every example assembled, unit and system tests, the fast
 proofs, the 16 firmware modules under Verilator, and the per-push peer-model
 tests. `tempo-slow` (manual) adds the long sweeps and every RTL module under
 Icarus. `gds` packages the layout in `gds/` with Tiny Tapeout's custom GDS
-action and runs the shuttle's precheck, the gate-level tests, an independent
-LVS and the layout viewer, all on GitHub-hosted runners; the layout is not
+action and runs the shuttle's precheck, the gate-level tests, a second LVS (RETRACE, the owner's own extractor) and the layout viewer, all on GitHub-hosted runners; the layout is not
 hardened there: the flow was cancelled at the six-hour limit on GitHub's
 2-core runner and is projected at 5 to 5.5 hours on the 4-core runner of a
 public repository ([docs/WRITEUP.md](docs/WRITEUP.md) section 9,
