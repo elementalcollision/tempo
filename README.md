@@ -120,8 +120,10 @@ tests. `tempo-slow` (manual) adds the long sweeps and every RTL module under
 Icarus. `gds` packages the layout in `gds/` with Tiny Tapeout's custom GDS
 action and runs the shuttle's precheck, the gate-level tests, an independent
 LVS and the layout viewer, all on GitHub-hosted runners; the layout is not
-hardened there, because hardening does not finish inside a hosted runner's
-six-hour limit ([gds/README.md](gds/README.md)). `test` and `docs` are the
+hardened there: the flow was cancelled at the six-hour limit on GitHub's
+2-core runner and is projected at 5 to 5.5 hours on the 4-core runner of a
+public repository ([docs/WRITEUP.md](docs/WRITEUP.md) section 9,
+[gds/README.md](gds/README.md)). `test` and `docs` are the
 Tiny Tapeout template's. `fpga` (manual) is the template's iCE40UP5K build; it
 is expected to fail and is named so, because the design needs 10,543 logic
 cells and that part has 5,280.

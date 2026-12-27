@@ -1,10 +1,14 @@
 # Tiny Tapeout precheck status (ihp-sg13cmos5l)
 
-Current (2026-09-21): the submission layout is `v0.3-signoff`, whose power
-grid (option C of the hedge below) passes the Pin check without a waiver;
-with the Layer check fixed upstream it passes all 9 checks locally, and the CI precheck of its tag run passes
-too, 9 of 9 (the last dated section). The
-sections below are the log in date order.
+Current (2026-12-27): the submission layout is `v0.3-signoff`, whose power
+grid (option C of the hedge below) passes the Pin check without a waiver. It
+passed all 9 checks of the precheck of its own tag run on 2026-09-21, and it
+has since passed the shuttle's `ttihp27a` precheck unchanged, through the
+custom GDS action, on 2026-11-11 and on 2026-12-27 (the last dated section).
+The first sections below show failures; they are the log, in date order, of
+how the layout came to pass, and the two sections after the dated ones ("Why
+the two failures happen", "Options") describe the state of 2026-09-17, which
+the later sections resolve.
 
 `tt/precheck/precheck.py` (tt-support-tools branch `ihp-sg13cmos5l`, commit
 da63c99) run on the sprint-0 GDS on 2026-09-16, with KLayout 0.30.9 from the
@@ -167,6 +171,30 @@ it, for the first time:
 | Layer check | pass |
 | Cell name check | pass |
 | Analog pin check | pass |
+
+## 2026-11-11 and 2026-12-27 — the shuttle's precheck (`ttihp27a`) on the same layout
+
+The shuttle for this competition uses `TinyTapeout/tt-gds-action@ttihp27a`, a
+later line of the action than the `ihp-cmos5l` branch the layout was built
+with, and its precheck installs a newer IHP-Open-PDK. The layout was not built
+again. The `gds` workflow unpacks the files in `gds/`, checks their sums,
+packages them with `custom_gds@ttihp27a` and runs `precheck@ttihp27a`, the six
+system tests on the gate-level netlist and the RETRACE LVS, all on
+GitHub-hosted runners (`gds/README.md`, `docs/RUNNER.md`).
+
+| Run | Date | Commit | Result |
+|---|---|---|---|
+| [42928291278](https://github.com/elementalcollision/tempo/actions/runs/42928291278) | 2026-11-11 | a trial branch | packaging and precheck pass |
+| [42949214523](https://github.com/elementalcollision/tempo/actions/runs/42949214523) | 2026-11-11 | `02c49ed`, a branch | sums, packaging, precheck, gate-level 6 of 6 and RETRACE LVS (62,262 of 62,262 placements) pass; `viewer` skipped on a branch by design |
+| [42974372964](https://github.com/elementalcollision/tempo/actions/runs/42974372964) | 2026-11-11 | `8fe84fb`, `main` | every job passes, `viewer` included |
+| [52095052752](https://github.com/elementalcollision/tempo/actions/runs/52095052752) | 2026-12-27 | `fd12bdc`, `main` | every job passes: `gds` 22 min 50 s, `precheck` 10 min 21 s, `gl_test` 7 min 11 s, `lvs` 3 min 35 s, `viewer` 24 s |
+
+The run of 2026-12-27 was a trial after the action had gained six commits
+(it ran at `cb8b422`, 2026-12-23) and its precheck had moved to IHP-Open-PDK
+`e73adb40`; the layout was hardened at `2bbec755`. The precheck's log ends
+"Precheck passed for tt_submission/tt_um_elementalcollision_tempo.gds". The
+run on the submitted commit is not in this table: this page is part of that
+commit. It is named in the submission and in the commit's Release.
 
 ## Why the two failures happen, and what they mean
 

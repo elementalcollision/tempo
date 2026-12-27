@@ -386,14 +386,75 @@ what the proofs leave out.
 
 ## 9. The layout
 
-The layout was hardened once, for `v0.3-signoff`, with the Tiny Tapeout
-LibreLane flow: 62,262 cells at 71 % utilisation, +3.59 ns of setup slack in the
-slow corner at 20 ns, hold met in every corner. Hardening does not finish inside
-a GitHub-hosted runner's six-hour limit, so the repository follows the route the
-competition FAQ gives: the layout files are in [`gds/`](../gds/README.md) with
-checksums, and the `gds` workflow packages them with the custom GDS action and
-runs the precheck, the gate-level tests and the independent LVS on hosted
-runners. The SRAM macro's power straps are extended; its README has the recipe.
+**One run.** The committed layout comes from one run of Tiny Tapeout's
+LibreLane flow: `gds` workflow run 35644092696 of 2026-09-21, at `42399f0`,
+tagged `v0.3-signoff`. It used `TinyTapeout/tt-gds-action@ihp-cmos5l` at
+`3412659`, LibreLane 3.1.0.dev3 and IHP-Open-PDK `2bbec755`. Nothing in its
+output was edited by hand: unpacked, the files in [`gds/`](../gds/README.md)
+are the run's artifacts byte for byte, with checksums. GitHub has since expired
+that run's logs and artifacts; the six artifact zips are attached to the
+[`v0.3-signoff` release](https://github.com/elementalcollision/tempo/releases/tag/v0.3-signoff).
+
+**Result.** 62,262 cells at 71 % utilisation. The flow was run with a 17 ns
+clock (`CLOCK_PERIOD` in `src/config.json`) to leave margin. The chip is
+specified at 50 MHz, 20 ns, where the slow corner has +3.59 ns of setup slack;
+hold is met in every corner ([`spec/AREA.md`](spec/AREA.md), "Adopted:
+v0.3-signoff").
+
+**Why the layout is committed and not rebuilt in CI.** The flow took 2 h 21 min
+on the 12-core machine of that run. On GitHub's 2-core hosted runner it was
+cancelled at the six-hour limit (run 35144218577, 2026-09-16), and for the
+4-core runner a public repository gets, our projection is 5 to 5.5 hours, too
+close to the limit to rely on ([`spec/AREA.md`](spec/AREA.md)). The repository
+therefore follows the route the competition FAQ gives for such designs: the
+`gds` workflow takes the files in `gds/`, packages them with Tiny Tapeout's
+custom GDS action and runs the shuttle's precheck, the six system tests on the
+gate-level netlist and the second LVS, on GitHub-hosted runners. It passed on
+`main` on 2026-11-11 (run 42974372964) and again on 2026-12-27 (run
+52095052752) against the action and the precheck as they were on that day; a
+run on the submitted commit goes with the submission
+([`PRECHECK.md`](PRECHECK.md) has the history). The README's "Quick start"
+has the command that hardens it again. Two trial runs of the newer upstream
+flow on 2026-11-09 did not produce a layout (the first failed in placement
+after LibreLane's default synthesis strategy changed; the second, with the old
+strategy, failed setup timing at 17 ns), which is why the signed-off layout is
+the one submitted ([`STATUS.md`](STATUS.md), "Organisers' update and the
+official flow").
+
+**The SRAM macro's power straps.** Tiny Tapeout reserves the top metal on this
+process, so the foundry macro's Metal4 power straps cannot be reached from
+above. One script, `macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/extend_pdn.py`,
+lengthens the straps in the macro's GDS and LEF together: 19 um above the macro
+and 27 um below it for VDD! and VSS!, and above only for VDDARRAY!. A
+Metal2/Metal3 ring (`src/pdn_cfg.tcl`) connects to them by vias, and no power
+stripe runs over the macro. This is in place of the template's
+`ExtendPowerStripes` step, after the approach of Liamolucko/ttihp0p4-sram-test.
+Running that script is the one manual step on an input to the flow; the
+macro's [README](../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/README.md) has the
+recipe and the checksums. What checks the result:
+
+* The flow's own LVS (Netgen): "Circuits match uniquely", 35,713 devices and
+  35,648 nets on each side, with the macro as a black box.
+* The second LVS (RETRACE): 62,262 of 62,262 placements match, no net is
+  undriven or driven twice, and the supplies are not shorted. Neither LVS looks
+  inside the SRAM.
+* The flow's IR-drop report: all shapes of VPWR and of VGND are connected, and
+  the worst drop is 1.40 mV on VPWR and 1.16 mV on VGND (typical corner, 17 ns
+  clock; `runs/wokwi/58-openroad-irdropreport/irdrop.rpt` in
+  `v0.3-signoff_GDS_logs.zip` of the release).
+* The organisers answered that the macro with its modified views is accepted
+  and that the shuttle uses the GDS as submitted (reply received by
+  2026-11-20; [`COMPETITION.md`](COMPETITION.md)).
+
+**DRC.** The sign-off DRC is KLayout with the foundry's SG13CMOS5L deck, run by
+the precheck; it passes. The flow's Magic DRC step is switched off
+(`RUN_MAGIC_DRC` in `src/config.json`): on an earlier layout Magic's deck for
+this process reported 177,215 errors, which the flow was already set to ignore,
+and the step took 29 minutes ([`spec/AREA.md`](spec/AREA.md)). The tree does
+not record where those errors were. The other departures from the flow's
+defaults (65 % placement density, placement halos round the macro, repair
+steps after global routing, wire RC values) are commented one by one in
+`src/config.json`.
 
 ## 10. Reproduce it
 

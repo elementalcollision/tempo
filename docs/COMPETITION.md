@@ -306,7 +306,10 @@ design is big enough to hit GitHub Actions' 6-hour limit, you can run the
 flow locally and submit using Tiny Tapeout's custom GDS action instead. It
 still needs to pass precheck." (The ellipsis is in the record of the page,
 not a cut made here.) TEMPO's hardening takes about two hours on a 12-core
-machine and does not finish inside a hosted runner's 6-hour limit, so the
+machine. On GitHub's 2-core hosted runner it was cancelled at the 6-hour
+limit (run 35144218577, 2026-09-16), and the projection for the 4-core runner
+of a public repository is 5 to 5.5 hours, too close to the limit to rely on
+(`docs/spec/AREA.md`), so the
 `gds` workflow packages the layout of `v0.3-signoff` with the custom GDS
 action and runs the shuttle's precheck on it (run 42949214523 on a branch;
 `gds/README.md`). Also from the FAQ: what to submit is "A link to your
