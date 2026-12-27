@@ -209,7 +209,8 @@ setting (its 9 tests; `time_wrap` is skipped there), without `COCOTB_TESTCASE`.
 The modules recorded this way on 2026-10-19 (eight, `test_fw_ws2812` among
 them) and their results are in
 docs/spec/VERIFICATION.md ("Simulators and equivalence"); a `test_fw_uart`
-SPI-load run took 2,318 s on the Mac mini.
+SPI-load run took 2,318 s on the Mac mini (that one figure is recorded here
+only).
 
 ### Regenerating a waveform golden file
 

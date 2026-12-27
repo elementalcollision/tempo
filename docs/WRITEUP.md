@@ -151,7 +151,8 @@ simulator; 2,944 are the per-push set (47 of them, the decoder checks of
 section 6, skip in CI). The largest gaps, in one place: no real
 device was ever connected; USB transmit packets are encoded and CRC'd by a host
 tool at build time, while receive is done on the chip, because an on-chip
-encoder needs 970 words and 960 are available; DMX512 is transmit-only; the
+encoder needs at least 970 words and 960 are available
+([`PROTOCOLS.md`](PROTOCOLS.md) has the sum); DMX512 is transmit-only; the
 SENT and DMX512 models are built from secondary sources because the standards
 are sold; 300 baud is shown on the simulator only.
 
