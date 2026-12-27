@@ -15,10 +15,11 @@ says otherwise; each links to the file that holds the evidence.
 | RTL, layout, precheck | `src/` (14 Verilog modules and the IHP 1024x32 SRAM macro); [`gds/`](../gds/README.md) (the signed-off layout); the `gds` workflow (precheck, gate-level test, independent LVS) |
 | Instruction set, architecture, host port | [`spec/ISA.md`](spec/ISA.md), [`spec/ARCH.md`](spec/ARCH.md), [`spec/HOST.md`](spec/HOST.md), [`spec/PROGRAMMING.md`](spec/PROGRAMMING.md) |
 | Toolchain and examples | `tools/tempo/` (assembler, disassembler, simulator, host library), `fw/examples/` (28 programs), [`../fw/README.md`](../fw/README.md) |
+| Pins, clock and reset, loading a program, external parts | [`info.md`](info.md) (the datasheet Tiny Tapeout publishes) |
 | Evidence per protocol | [`PROTOCOLS.md`](PROTOCOLS.md) |
 | Verification in detail | [`spec/VERIFICATION.md`](spec/VERIFICATION.md), [`../formal/README.md`](../formal/README.md), [`MUTATION.md`](MUTATION.md) |
 | How AI tools were used | [`AI_USAGE.md`](AI_USAGE.md) |
-| Dated record, open items | [`STATUS.md`](STATUS.md), [`COMPETITION.md`](COMPETITION.md) |
+| Dated record, open items | [`STATUS.md`](STATUS.md) (the project's working record: long, and in the order the work was done), [`COMPETITION.md`](COMPETITION.md) (the rules, item by item) |
 
 ## 1. The idea: time is an operand
 
@@ -98,29 +99,69 @@ this much fits in 24 tiles and is small enough to check formally.
 
 The RTL was signed off as `v0.3-signoff` (`42399f0`) on 2026-09-21.
 `git diff v0.3-signoff HEAD -- src info.yaml` is empty, and in `macro/` only a
-README has changed. Everything below was added afterwards as firmware, loaded
-into SRAM at run time.
+README has changed. Everything below was written or rewritten afterwards as firmware, loaded
+into SRAM at run time. Twelve of the 28 programs existed before the freeze:
+blink, the FIFO echo, four fixed-rate UART programs, the trigger, the logic
+analyser, and first versions of the SPI controller, the SPI target, the I2C
+controller and the WS2812 driver. The table says which rows are new and which
+rewrite one of those.
 
-| Date | Added in firmware | What it shows |
-|---|---|---|
-| 2026-09-27 | USB 1.1 low-speed device; 10BASE-T transmit and receive; JTAG and SWD masters | the two stretch goals and two debug protocols, on the serializers and the CRC unit |
-| 2026-09-29 | PS/2 keyboard device, 1-Wire master, CAN 2.0A node | open-drain timing, watcher-timed slots, a software CAN bit engine on one thread with the frame builder on the other |
-| 2026-10-14 | clock recovery for 10BASE-T receive | a software tracking loop trims the serializer period to follow an independently clocked sender |
-| 2026-10-15 | SPI target, an nRF24L01-style register device, an I2C controller to 1 MHz, a 24C02-style EEPROM target | target roles, and two specific third-party parts emulated |
-| 2026-10-18 | UART at any baud rate; UART-to-I2C bridge; LIN responder | the bit rate as data (300 baud to 1 Mbaud from one image); two protocols at once; a bit rate learned from the bus |
-| 2026-10-19 | WS2812 driver rewritten | every edge a timed write inside the datasheet windows |
-| 2026-11-10 | SENT (SAE J2716) transmitter; DMX512-A transmitter | pulse widths and gaps set by the host to the clock cycle |
-| 2026-11-12 | SENT receiver | the edge watcher as an input: 215 words, the tick learnt from each frame |
+| Date | Firmware | New or rewritten | What it shows |
+|---|---|---|---|
+| 2026-09-27 | USB 1.1 low-speed device; 10BASE-T transmit and receive; JTAG and SWD masters | new | the two stretch goals and two debug protocols, on the serializers and the CRC unit |
+| 2026-09-29 | PS/2 keyboard device, 1-Wire master, CAN 2.0A node | new | open-drain timing, watcher-timed slots, a software CAN bit engine on one thread with the frame builder on the other |
+| 2026-10-14 | clock recovery for 10BASE-T receive | new, in the receiver of 2026-09-27 | a software tracking loop trims the serializer period to follow an independently clocked sender |
+| 2026-10-15 | SPI controller and SPI target; I2C controller, now also at 400 kHz and 1 MHz | rewritten | a target that follows chip select; a controller that buffers the whole frame, so the clock never waits for the host (the first version corrupted data at some rates); I2C at three rates, with repeated START |
+| 2026-10-15 | an nRF24L01-style SPI register device; a 24C02-style I2C EEPROM target | new | two specific third-party parts emulated; the I2C target role |
+| 2026-10-18 | UART at any baud rate; UART-to-I2C bridge; LIN responder | new | the bit rate as data (300 baud to 1 Mbaud from one image); two protocols at once; a bit rate learned from the bus |
+| 2026-10-19 | WS2812 driver | rewritten | every edge a timed write inside the datasheet windows |
+| 2026-11-10 | SENT (SAE J2716) transmitter; DMX512-A transmitter | new | pulse widths and gaps set by the host to the clock cycle |
+| 2026-11-12 | SENT receiver | new | the edge watcher as an input: 215 words, the tick learnt from each frame |
 
 Stated plainly: the hardware was designed knowing the competition's list.
 USB, 10BASE-T, JTAG, SWD, PS/2, 1-Wire, CAN and WS2812 are named in the
 requirements document, written six days before the freeze; the differential,
 Manchester, CRC and open-drain features exist because of them.
 What the table shows is that none of them needed a hardware change, and that
-LIN, SENT (both directions), DMX512, the two emulated parts, the target roles and the clock
-recovery were not on that list. Where the hardware did limit us: SPI read data reaches clk/6 as
+LIN, SENT (both directions), DMX512, the two emulated parts, the I2C target role and the clock
+recovery were not on that list (an SPI target was). Where the hardware did limit us: SPI read data reaches clk/6 as
 controller and clk/8 as target, not the clk/4 we aimed for (the input
 synchronizer path costs three cycles).
+
+### Try it: edit a program, run it, load it
+
+A protocol is one assembly file. [`spec/PROGRAMMING.md`](spec/PROGRAMMING.md)
+is the guide to writing one: the time cursor, anchoring on an observed edge,
+when to use a serializer, open-drain buses, two threads. The path from an edit
+to the pins, with the tools of section 10 installed:
+
+```bash
+mkdir -p build
+# blink.s toggles pin 10 every 1000 cycles; make it pin 11 every 250
+sed 's/1000/250/g; s/PIN_UO2/PIN_UO3/g' fw/examples/blink.s > build/myblink.s
+python -m tools.tempo.asm build/myblink.s -o build/myblink.bin
+python -m tools.tempo.iss build/myblink.bin --pin-log | grep 'pin=11'
+```
+
+The simulator prints the pad edges with their cycles: `t=34 pin=11 val=1`,
+`t=284 pin=11 val=0`, and so on every 250 cycles. The same image runs on the
+RTL. `test_fw_blink` in `test/system/test_firmware.py` is fifteen lines: it
+boots the chip, loads the program through the SPI port, runs thread 0 and
+checks every gap between edges.
+`make -C test COCOTB_TEST_MODULES=test_firmware COCOTB_TESTCASE=test_fw_blink`
+runs it in a few seconds, and a copy of it that names your file (in
+`fw/examples/`) and your expected gap is the test of your program.
+
+On a board the host does what that test does. `tools/tempo/rp2040_host.py`
+(MicroPython, for the Tiny Tapeout demo board) has `boot()`, `load_bin()`,
+`set_pc1()` and `run()`; [`info.md`](info.md) gives the steps and the raw SPI
+commands ("Quick check" and "On the Tiny Tapeout demo board"), and
+[`spec/HOST.md`](spec/HOST.md) section 3 the boot sequence. The driver has run
+against the RTL in simulation and never on a board.
+
+A new protocol usually starts from the nearest example: `lin_node.s` for a bus
+whose rate must be measured, `sent_rx.s` for pulse widths, `dmx512_tx.s` for
+gaps set to the cycle, `uart_i2c_bridge.s` for two protocols at once.
 
 ## 4. Protocols demonstrated
 
@@ -155,6 +196,37 @@ encoder needs at least 970 words and 960 are available
 ([`PROTOCOLS.md`](PROTOCOLS.md) has the sum); DMX512 is transmit-only; the
 SENT and DMX512 models are built from secondary sources because the standards
 are sold; 300 baud is shown on the simulator only.
+
+### What runs on the chip, and what the host does
+
+The host is whatever drives the SPI port. It loads the program and starts the
+threads; after that it passes data through two FIFOs or reads and writes the
+SRAM. In every program the chip does the bit timing, the framing and the
+protocol's checks while it runs, and the host supplies payload and settings.
+One piece of protocol work is done off the chip: USB transmit encoding.
+
+| Protocol | On the chip | From or to the host |
+|---|---|---|
+| UART | start and stop bits, parity, sampling, bit timing | bytes through the FIFOs; for `uart_baud.s` one word first, with the bit period and frame format |
+| SPI controller | SCK, chip select and shifting of a whole buffered frame | a descriptor (length, mode, clock period) and the bytes to send; the received bytes |
+| SPI target, register device | chip-select handling, MISO drive; for the register device, the command decode | mailbox buffers and the register file, in SRAM; one FIFO word per frame |
+| I2C controller | START, STOP, repeated START, ACK and NACK, clock stretching, timing at the pad | a descriptor per transfer (address, rate, length) and its data; read bytes and a status word |
+| I2C EEPROM target | address match, ACK, address pointer, page write, sequential read | the 256 bytes in SRAM, the bus address and the write time; one FIFO word per transaction |
+| UART-to-I2C bridge | both protocols, and the command protocol between them | nothing while it runs: commands arrive over the UART |
+| USB low-speed device | finding SYNC, NRZI decode, destuffing, CRC5 and CRC16 checks, handshakes, the control-transfer state machine | **transmit packets are encoded off the chip**: `tools/tempo/usb_pktgen.py` does NRZI, bit stuffing and CRC16 at build time and the records sit in the image; counters are readable over SPI |
+| 10BASE-T | link pulses, Manchester coding, IP and UDP checksums and the FCS on transmit; link integrity, clock recovery and the FCS check on receive | a command to send the frame, whose contents are fixed in the image; link and frame events through the FIFO, the frame's first 60 bytes and its length in SRAM |
+| JTAG, SWD | TAP sequencing, turnarounds, parity, WAIT retries | one command word per operation (reset, scan, discover; a DP or AP read or write); JTAG scan data in SRAM |
+| PS/2 keyboard | frames, parity, inhibit handling, the answers to the PC's commands | key events |
+| 1-Wire master | reset and presence, time slots, the ROM search, CRC-8 | commands (read ROM, search, convert, read scratchpad) and their results |
+| CAN node | bit timing, resynchronisation, stuffing, CRC-15, arbitration, ACK, error frames | frames to send; received frames and completions |
+| LIN responder | break detection, rate measurement, identifier parity, checksums, the response | a frame table in SRAM; the master role and the sleep state are left to the host |
+| WS2812 | every pulse edge and the latch gap | one 24-bit colour word per LED |
+| SENT | pulse timing and the CRC nibble on transmit; tick learning, decoding and the CRC check on receive | one word per message and five configuration words on transmit; the nominal tick, and one word per received event |
+| DMX512 | BREAK, the marks and every bit cell | the universe (1 to 512 slots) in SRAM, the gap lengths, send and stop commands |
+| Trigger, logic analyser | the byte match and the pulse; a timestamp for every edge | pattern, offset and width; the analyser's protocol decoders run on the host (`tools/tempo/la.py`) |
+
+[`../fw/README.md`](../fw/README.md) gives the host protocol of each program in
+a line or two, and each file's header gives it in full.
 
 ## 5. Timing envelope
 
