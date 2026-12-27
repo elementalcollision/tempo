@@ -96,7 +96,12 @@ port (SCK, CS_n, MOSI, MISO, IRQ), so 19 pins are free for emulation: 0-7
   cycles per bit). The firmware does **not** adapt to another clock: at any
   other frequency the baud rates, SPI/I2C/USB/Ethernet/CAN timings all
   change, and the constants must be re-derived. The SPI host port needs
-  SCK <= clk/6.
+  SCK <= clk/6. On the demo board the RP2350 generates the clock, and its
+  accuracy is that of the board's crystal: the competition FAQ reports one
+  board measured at +92 ppm and advises a dedicated oscillator on the clock
+  pin where a protocol needs about 100 ppm, naming 10BASE-T. That applies to
+  `eth10_tx.s`, whose bit rate is the clock divided by 5; the receiver
+  `eth10_rx.s` follows the sender's clock.
 * **Power and reset.** Tiny Tapeout powers a design only while it is
   selected (the top module's `ena` is 1 while powered). Deselecting TEMPO
   powers it down and **loses the SRAM and all thread state**, and SRAM

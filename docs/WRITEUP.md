@@ -57,8 +57,8 @@ simulator, `test/tempo_tb/tests/test_lin_iss.py`; 4 rates on the RTL,
 `test/system/test_fw_lin.py`). LIN is in none of the design documents; the
 program was written four weeks after the hardware froze.
 
-The chip is 24 Tiny Tapeout tiles (6x4: 1289.28 x 710.64 um, 0.92 mm²; the
-rules allow up to 8x4) on IHP SG13CMOS5L, at 50 MHz. Of its 24 pins, 5 are the host SPI port and 19 are free
+The chip is 24 Tiny Tapeout tiles (6x4: an outline of 1289.28 x 710.64 um, 0.92 mm², in
+Tiny Tapeout's tile table; the rules allow up to 8x4) on IHP SG13CMOS5L, at 50 MHz. Of its 24 pins, 5 are the host SPI port and 19 are free
 for protocols, 8 of them bidirectional with open-drain control. Around the core:
 the timed-I/O unit, the two serializers (NRZ, NRZI, Manchester, SPI clocked
 modes, differential pairs), a programmable CRC engine for each thread (up
