@@ -1,6 +1,6 @@
 # TEMPO — status (updated 2026-12-27, `v0.3-signoff`)
 
-**What this file is.** The project's working record: long, in the order the work was done, and written for the people and agents doing it. To judge the entry, start with [`WRITEUP.md`](WRITEUP.md). The current state is in "What exists" and "Open items"; the dated sections between them are history and are not rewritten when later work supersedes them.
+**What this file is.** The project's working record: long, in the order the work was done, and written for the people and agents doing it. To judge the entry, start with [`WRITEUP.md`](WRITEUP.md). The current state is in "What exists" and "Open items"; the dated sections between them are history and are not rewritten when later work supersedes them (on 2026-12-27 some passages were shortened before publication, "Decisions before publication").
 
 Every count in this file is that of `main` up to `9697a2f` (2026-10-20) unless its row or section carries its own date; the documentation refresh of 2026-10-26 changes documents only, and the Dagger harness merged the same day (`scripts/dagger_slow.py`, `346c9f2`, merge `d01b437`) adds a script and no test, so the counts stand. The SENT and DMX512 transmitters of 2026-11-10 (branch `fw/sent-dmx512`, "SENT and DMX512 transmitters (2026-11-10)" below) add two firmware programs and their tests; their counts are in that section and in the rows that carry its date. The external review and its remediation of 2026-11-11 ("External review and remediation (2026-11-11)" below) change tests, CI, `gds/` and documents, and not `src/`, `info.yaml` or the layout; the rows and sections it corrects carry their own date, and its counts are those of `main` at `721cb9d`. A bracketed "(since 2026-11-11: ...)" or "(since 2026-11-12: ...)" in a dated section marks a statement that was true on its date and no longer is; the section itself is left as it was. The work of 2026-11-12 (branch `review/integ`, not yet on `main`) is in "Follow-up of the external review (2026-11-12)" below; its counts are those of the branch at `6dfbb8e` plus its documents. The organisers' replies, received by 2026-11-19 (answers (a) and (d)) and by 2026-11-20 (answers (b), and leaves (c) open), are recorded in "Open items" 1 and in `docs/COMPETITION.md`; they change no count.
 
@@ -511,6 +511,22 @@ Agent session, laptop (M5, Icarus 13.0, cocotb 2.0.1). No RTL, layout, firmware 
 **Result.** With the runs of 2026-11-15, all 11 tests of `test_fw_usb` and all 7 JTAG tests of `test_fw_jtag_swd` have passed at gate level on the programs as they are. The 8 SWD tests passed on `swd_probe.s`, which is unchanged. Every gate-level result quoted in the documents is now for the image in the repository.
 
 **Not done.** The SENT transmitter, DMX512, 7 of the 10 1-Wire tests and `test_rp2040_host_rtl` still have no gate-level run. `tempo-ci` was not run on this change (documents only).
+
+## Decisions before publication (2026-12-27)
+
+Dave's decisions of 2026-12-27 on the points the audits of that day left to him, and what was done with each (agent session; documents and one script; no RTL, layout, test or flow setting changed, and nothing was pushed on that day).
+
+* **History.** The git history is published as it is, with no rewrite. It holds no key, token or password ("Repository hygiene"). Some passages about the owner's machines were shortened; `docs/RUNNER.md` keeps the machine, the timings and the VM's set-up.
+* **The organisers' emails** are given in this repository's own words, without quotation and without names (`docs/COMPETITION.md`; this page's "Open items" 1). Dates and what each reply answered are unchanged.
+* **Release asset.** The `tt_submission` zip of the `v0.3-signoff` release is to be replaced, before the repository goes public, by a copy without its `docs/` folder (59 files that the repository has at the tag). Prepared and checked locally: the other 32 entries are unchanged entry for entry. Not uploaded on writing.
+* **Two frozen folders, README text only** (with Dave's explicit OK, the diff shown first). `gds/README.md`: the LEF is not gzip-compressed; the hosted hardening run was cancelled at the six-hour limit (run 35144218577), which is what was observed; "the second LVS (RETRACE, the owner's own extractor)" in place of "independent LVS". The macro README: the VDDARRAY! straps are extended above the macro only. No layout file, checksum or script changed; `git diff v0.3-signoff HEAD -- src info.yaml macro` still shows only the macro README.
+* **One CI comment.** `.github/workflows/tempo-slow.yaml` gives the current count of peer-model tests (3984) beside the count its timing was measured with (2935). No setting changed.
+* **`scripts/env.sh`** sets `ICARUS_BIN_DIR` on Linux ("Reproduction on a fresh machine", last paragraph).
+* **The write-up** says why the entry is 6x4 (section 8) and names two capabilities to look at first (end of section 1; Dave chose the two, and the wording awaits his approval).
+* **`info.yaml`.** The empty `discord` field stays empty, so the file is still identical to the tag.
+* **The last steps.** Their order, the tag name `submission-2027-01` and what is recorded after the submission are in `docs/COMPETITION.md`, "Open owner items". Each outward step (push, merge, release edit, visibility, dispatch, tag) is made only with Dave's approval at the time.
+
+Still Dave's on writing: his read of README.md, `docs/WRITEUP.md` and `docs/AI_USAGE.md`, the passages of `docs/AI_USAGE.md` that are his own account, and the form itself.
 
 ## Key design decisions (see PRD §3)
 
