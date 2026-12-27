@@ -181,8 +181,10 @@ that `lvs.yaml` reads, and packages the GDS, LEF and netlist with
 on `ubuntu-24.04`. Run 42949214523 on a branch (`02c49ed`, 2026-11-11) took 32
 min and passed every job (`viewer` skipped on a branch by design); the trial
 run 42928291278 passed the packaging and the precheck on the same layout.
-`gds/README.md` says where the files come from. The workflow has not run on
-`main` yet (`docs/STATUS.md`, "Open items" 4).
+`gds/README.md` says where the files come from. The workflow ran on
+`main` on 2026-11-11 (run 42974372964, `viewer` included) and again on
+2026-12-27 (run 52095052752); the run on the judged commit is still to come
+(`docs/STATUS.md`, "Open items" 4).
 
 ## Co-simulation sweeps in the VM
 
