@@ -15,9 +15,10 @@ permissions:
 jobs:
   slow-sweeps:
     runs-on: ubuntu-24.04
-    # An eighth of the full run each. In four shards the full run (2935 tests)
-    # took 65 to 67 minutes per shard on the Mac mini (2026-10-18), so an
-    # eighth is about half of that there; past 2 hours is hung.
+    # An eighth of the full run each. In four shards the full run (2935 tests
+    # then, 3984 since 2026-11-12) took 65 to 67 minutes per shard on the Mac
+    # mini (2026-10-18), so an eighth is about half of that there; past 2
+    # hours is hung.
     timeout-minutes: 120
     strategy:
       fail-fast: false
