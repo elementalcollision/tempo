@@ -1,6 +1,6 @@
 # Competition checklist
 
-Current as of 2026-11-20 (counts are those of `main` at `721cb9d`, 2026-11-11; the record of 2026-11-11 is `docs/STATUS.md`, "External review and remediation (2026-11-11)"; the organisers' partial reply to the email of 2026-11-11 was received by 2026-11-19, a second reply by 2026-11-20).
+Current as of 2026-12-27 for the submission email and form, and as of 2026-11-20 for the rest (counts are those of `main` at `721cb9d`, 2026-11-11; the record of 2026-11-11 is `docs/STATUS.md`, "External review and remediation (2026-11-11)"; the organisers' partial reply to the email of 2026-11-11 was received by 2026-11-19, a second reply by 2026-11-20).
 Sources: the Jane Street announcement
 (<https://blog.janestreet.com/protocol-emulator-asic-competition/>, read
 2026-09-15, 2026-10-26, 2026-11-10 and the FAQ again 2026-11-11; on 2026-11-10 it carried an
@@ -9,18 +9,22 @@ Sources: the Jane Street announcement
 organisers' FAQ email of 2026-10-10 and their update email, signed by Ben and
 Anish (the 2026-11-09 update, received by 2026-11-10), Ben's reply to Dave's
 email of 2026-11-11 (received by 2026-11-19; it answers two of the four
-questions), and Ben's second reply (received by 2026-11-20; it answers (b)).
-None of these emails is in this repo; the owner holds them.
+questions), Ben's second reply (received by 2026-11-20; it answers (b)), the
+organisers' submission email (received by 2026-12-27) and the submission form
+it links (read 2026-12-27; nothing entered).
+None of these emails is in this repo; the owner holds them. The submission
+email is short and is quoted under "The submission email and form
+(2026-12-27)".
 Questions go to asic-competition@janestreet.com.
 
 ## Dates and format
 
 | Item | Value | Status |
 |---|---|---|
-| Sign-up form (updates; the final submission link will come through it) | <https://docs.google.com/forms/d/e/1FAIpQLSeF7fq756MegxZRQxotBwUJYZx-cL9MrGjxV0z4uD_J0sADxQ/viewform> | done (Dave, by 2026-09-18); not a commitment, just for updates |
+| Sign-up form (updates; the final submission link came through it, by email received by 2026-12-27) | <https://docs.google.com/forms/d/e/1FAIpQLSeF7fq756MegxZRQxotBwUJYZx-cL9MrGjxV0z4uD_J0sADxQ/viewform> | done (Dave, by 2026-09-18); not a commitment, just for updates |
 | Template and size | `ttihp-verilog-template`: its `main` branch now targets CMOS5L (`f3fb33bc`, 2026-10-27; `main` was at `4b1204ab`, 2026-10-28, checked 2026-11-10) and the organisers say the `cmos5l` branch is no longer needed. TEMPO's repo is laid out from the `cmos5l` branch, `tiles: "6x4"`. The layout was hardened with `tt-gds-action@ihp-cmos5l`; the template's `gds.yaml` uses `@ttihp27a`. The difference is settled (2026-11-11): the official hardening flow does not reproduce the signoff with TEMPO's settings (the trials of 2026-11-09), but the layout of `v0.3-signoff` passed the `ttihp27a` precheck unchanged through the custom GDS action (run 42928291278), and the public `gds` workflow is that custom-GDS workflow on hosted runners, the route the FAQ names for designs past the 6-hour limit ("Questions for the organisers") | done (`info.yaml`); flow decision settled 2026-11-11 |
-| Submission deadline | **2027-01-18, 23:59 AoE** (Anywhere on Earth, UTC-12; that is 2027-01-19 11:59 UTC), per the organisers' reply received by 2026-11-19 ("11:59pm AoE (Anywhere on Earth) on January 18th, 2027"); the announcement (read 2026-11-10) gives no time or timezone. The plan still works to 2027-01-17, about a day and a half before the deadline; keeping or dropping that margin is Dave's decision | answered (question (d) below), reply received by 2026-11-19 |
-| Submission form | added to the announcement page closer to the deadline | waiting; checked 2026-10-26 and 2026-11-10, not yet on the announcement page, which says it will be added closer to the deadline; the organisers' reply received by 2026-11-20 says "We'll send details on submitting closer to the deadline." |
+| Submission deadline | **2027-01-18, 23:59 AoE** (Anywhere on Earth, UTC-12; that is 2027-01-19 11:59 UTC), per the organisers' reply received by 2026-11-19 ("11:59pm AoE (Anywhere on Earth) on January 18th, 2027"); the announcement (read 2026-11-10) gives no time or timezone. The submission email (received by 2026-12-27) repeats it: "by January 18, 2027 at 11:59 pm Anywhere on Earth (AoE)". The plan of 2026-11-11 worked to 2027-01-17; Dave's decision of 2026-12-27 is to submit by 2027-01-03 | answered (question (d) below), reply received by 2026-11-19 |
+| Submission form | sent by email to those who signed up (received by 2026-12-27): one entry per team; to update an entry the form is submitted again, and only the latest version received by the deadline is judged ("The submission email and form (2026-12-27)" below) | open; read 2026-12-27; not yet submitted |
 | Announcement of selected designs | early February 2027 | – |
 | Fabrication | March 2027 CMOS5L shuttle, about 4 designs | – |
 | Winners receive | the Tiny Tapeout ETR demo board (RP2350 host), per the FAQ | – |
@@ -51,6 +55,54 @@ re-hardening names 8x4 only. The follow-up question, whether a 6x4 entry is
 accepted as it stands, was sent on 2026-11-11 (question (a) below) and is
 answered: the reply received by 2026-11-19 says 6x4 is fine as it is and 8x4
 is the maximum, not a requirement.
+
+### The submission email and form (2026-12-27)
+
+The organisers' submission email was received by 2026-12-27 (its own date is
+not known). Apart from the greeting it reads:
+
+> Thanks for signing up! Please use the submission form to send one entry per
+> team by January 18, 2027 at 11:59 pm Anywhere on Earth (AoE).
+>
+> To update your entry, submit the form again. We’ll judge only the latest
+> version we receive by the deadline.
+>
+> If you have questions, see the rules and FAQ or email
+> asic-competition@janestreet.com. We’re looking forward to trying your
+> designs!
+
+"Submission form" and "rules and FAQ" are links in the email. The form's
+address went to those who signed up and is not reproduced here. The
+announcement page's banner (read 2026-12-27) says the form went out by email.
+
+The form was read on 2026-12-27; nothing has been entered in it. Its header
+repeats the deadline, says "No separate Tiny Tapeout submission or tile
+purchase is needed", reminds entrants to make the repository public when they
+submit, and allows the technical questions to be answered with links to pages
+or files in the repository. What it asks, paraphrased:
+
+| Section | Asked |
+|---|---|
+| Team info | Team name, main contact, contact email, each member's name, status, affiliation and optional website, and the country the demo board would be shipped to |
+| Tapeout details | Project name; the URL of the public GitHub repository; the commit SHA or release tag to judge |
+| Your chip (answered in the form itself) | Five answers of at most 100 words each: what the chip does and what makes it unique; which protocols are demonstrated (what runs on the chip and what on the host, how to try a new protocol without changing the RTL, an example program or configuration to edit, build and load); the two or three capabilities the entrant is proudest of (for each a test or result at the submitted commit, what was tested, under what conditions, what is still untested); how the design was verified (unusual techniques, instructions for re-running the tests); and, if AI tools were used, how the entrant convinced themselves of the design's correctness and consistency with the specification. Then, with no word limit: where to read about the design (architecture, instruction set or bitstream format, unusual design techniques) |
+| Tiny Tapeout | Whether the Tiny Tapeout flow and the hosted `ttihp27a` precheck passed on the exact GDS submitted. "Yes, built on GitHub Actions" asks for a link to the passing run. "Yes, built locally" asks for a link to the passing `custom_gds` precheck run on GitHub, a description of any manual steps, and pointers to the GDS, the matching LEF, the Verilog stub or netlist, scripts, tool and PDK versions and verification results in the repository. "No" asks which step failed or has not run; the form says the submitted GDS must pass the hosted precheck by the deadline to qualify for tapeout |
+| Flow, licences and shuttle | Optional: anything changed in the flow that the organisers or Tiny Tapeout should know (its examples: SRAM power fixes, custom timing constraints, pinned tool versions). Required: which open-source licences cover the design and the documentation, with links to the licence files; both must be compatible with Apache 2.0 under Tiny Tapeout's terms (section 4.1). Required: whether the entrant could help with small, non-functional fixes for the March 2027 shuttle (its example: re-running the build with a newer tool version). Optional: timing constraints to know about |
+| Featuring your work | Whether Jane Street may feature the project and link to the repository, how to credit the team, optional interest in roles at Jane Street, comments |
+| Terms | Agreement to Tiny Tapeout's terms and conditions, and that a selected design must be submitted to the March 2027 shuttle by Tiny Tapeout's deadline, which will not be extended |
+
+What this settles:
+
+* Question (c) is answered: no separate Tiny Tapeout submission is needed
+  ("Questions for the organisers").
+* The judged version is named by commit SHA or release tag, so the tag has
+  to exist before the form is submitted, and the repository has to be public
+  by then.
+* TEMPO's route, a layout hardened off GitHub's hosted runners and packaged
+  by the custom GDS action, is the form's "built locally" case; which option
+  is ticked is Dave's answer when he submits.
+* Dave's decision of 2026-12-27: submit by 2027-01-03. A later submission of
+  the form replaces the entry until the deadline.
 
 ## Judging criteria (FAQ order) and where each is answered
 
@@ -83,7 +135,7 @@ explains new techniques or flows. The write-up is [`docs/WRITEUP.md`](WRITEUP.md
 | Description of AI tool use | [`docs/AI_USAGE.md`](AI_USAGE.md) | restructured on 2026-11-11 by other sessions, with a new `docs/PROTOCOLS.md`; Dave's read pending |
 | Datasheet | `docs/info.md` (Tiny Tapeout publishes it): clock, power and reset, a two-thread demo, external pins and parts | done (updated 2026-11-11: the SENT and DMX512 transmitters, the 24-bit pin vector with 19 free pins, the freeze sentence and the verification summary) |
 | Public repository | github.com/elementalcollision/tempo is private; planned for about 2027-01-14 | **TODO (Dave)**, see the order below |
-| Tiny Tapeout portal submission | not done | **TODO (Dave)**; whether it is required is question (c) below: not yet answered; the organisers said they were checking with Tiny Tapeout (reply received by 2026-11-19), and the latest word, in the reply received by 2026-11-20, is "We'll send details on submitting closer to the deadline." |
+| Tiny Tapeout portal submission | not needed | closed 2026-12-27: the submission form's header says "No separate Tiny Tapeout submission or tile purchase is needed" (question (c) below) |
 
 ## Open owner items
 
@@ -162,11 +214,15 @@ The plan as it stands on 2026-11-11 (Dave's decisions of that day; the details a
    mini; removing it is Dave's (`docs/RUNNER.md`).
 7. **Make the repository public, about 2027-01-14** (Apache-2.0, already
    licensed), after the steps above and before 2027-01-18.
-8. **Submit** through the Jane Street form, which the organisers add to the
-   announcement page closer to the deadline (not there on 2026-10-26 or
-   2026-11-10), and through the Tiny Tapeout portal if that turns out to be
-   required (question (c) below; not answered by 2026-11-20: the organisers
-   say they will send details on submitting closer to the deadline).
+8. **Submit** through the Jane Street form (Dave). The form opened by email,
+   received by 2026-12-27 ("The submission email and form (2026-12-27)"
+   above); Dave's decision of that day is to submit by 2027-01-03, which
+   replaces the dates of 2026-11-11 in this list. The form asks for the
+   commit SHA or release tag to judge and for the passing precheck run, so
+   items 3, 4 and 7 come first. No Tiny Tapeout portal submission is needed
+   (question (c) below, answered by the form's header). To update the entry
+   the form is submitted again; only the latest version received by the
+   deadline is judged.
 
 Closed on 2026-11-11 and kept as record: the official-flow decision (the
 trials of 2026-11-09, runs 42700519007 and 42702325196, failed in hardening
@@ -177,11 +233,11 @@ with `ttihp27a`'s defaults and then at the 17 ns target with `SYNTH_STRATEGY`
 ## Questions for the organisers
 
 Two emails to asic-competition@janestreet.com, and what the organisers have
-said on their page, in their update and in Ben's replies received by
-2026-11-19 and 2026-11-20. Further answers are recorded in this file when
-they arrive.
+said on their page, in their update, in Ben's replies received by
+2026-11-19 and 2026-11-20, and in the submission form read on 2026-12-27.
+All four questions of 2026-11-11 are now answered.
 
-**The email of 2026-11-11 (four questions; three answered, (c) open).** Dave
+**The email of 2026-11-11 (four questions; three answered by reply, (c) by the submission form).** Dave
 sent these after the external review ("Open owner items" above). Ben's
 reply, received by 2026-11-19, has items 1 to 4, read here in order as (a) to
 (d) below (items 1 and 4 match the topics of (a) and (d)): it answers (a) and
@@ -190,7 +246,8 @@ Tapeout and would get back to Dave. That reply says nothing else (not what is
 frozen at the deadline, nor anything about the submission form). Ben's second
 reply, received by 2026-11-20 (its own date is not known), answers (b) and
 leaves (c) open; it too says nothing about what is frozen at the deadline, the
-precheck or the power grid:
+precheck or the power grid. The submission form, read on 2026-12-27, answers
+(c):
 
 * (a) **6x4.** Is a 6x4 entry accepted? The rules say "Set the tile size in
   info.yaml to 8x4" and give 8x4 as the maximum area; TEMPO is 6x4.
@@ -210,11 +267,12 @@ precheck or the power grid:
   the organisers were checking with Tiny Tapeout.)
 * (c) **Portal.** Is a Tiny Tapeout portal submission required in addition to
   the Jane Street form, and by when?
-  *Open:* the reply received by 2026-11-19 said the organisers were checking
-  with Tiny Tapeout; the reply received by 2026-11-20 does not say whether a
-  portal submission is required and says only "We'll send details on
-  submitting closer to the deadline." Whether it is required is not answered
-  by that reply.
+  *Answered (submission form, read 2026-12-27):* the form's header says "No
+  separate Tiny Tapeout submission or tile purchase is needed." Before that,
+  the reply received by 2026-11-19 said the organisers were checking with
+  Tiny Tapeout, and the reply received by 2026-11-20 did not say whether a
+  portal submission is required and said only "We'll send details on
+  submitting closer to the deadline."
 * (d) **Deadline.** The time and timezone of the 2027-01-18 deadline.
   *Answered (reply received by 2026-11-19):* "11:59pm AoE (Anywhere on
   Earth) on January 18th, 2027". AoE is UTC-12, so that is 2027-01-19 11:59
@@ -228,7 +286,8 @@ on 2026-10-26; no reply to that email is recorded. The organisers' update of
 update" say what they cover. Questions 1, 2 and 5 are asked again as (c), (b)
 and (d) above; question 4 is asked again, as a different question, as (a).
 The reply received by 2026-11-19 answers (a) and (d) and leaves (b) and (c)
-pending; the reply received by 2026-11-20 answers (b) and leaves (c) open. The
+pending; the reply received by 2026-11-20 answers (b) and leaves (c) open;
+the submission form (read 2026-12-27) answers (c). The
 lines marked "Answer (reply received by 2026-11-19)", "Answered (reply
 received by 2026-11-20)", "Still open (reply received by 2026-11-20)" or
 "Pending" below say how they bear on each.
@@ -261,6 +320,9 @@ portal submission, or a tile size below 8x4.
    Tiny Tapeout and will get back to Dave.
    *Still open (reply received by 2026-11-20):* no answer on whether it is
    required; "We'll send details on submitting closer to the deadline."
+   *Answered (submission form, read 2026-12-27):* not required; the form's
+   header says "No separate Tiny Tapeout submission or tile purchase is
+   needed."
 2. **Patched same-name SRAM macro.** `macro/RM_IHPSG13_1P_1024x32_c2_bm_bist/`
    is the IHP macro with its Metal4 power straps extended (`extend_pdn.py`,
    that directory's `README.md`), under the foundry cell name. Does the final
@@ -333,5 +395,6 @@ portal submission, or a tile size below 8x4.
 * Confirmed by the organisers: that a 6x4 entry is accepted (question (a),
   reply received by 2026-11-19) and that the SRAM macro with modified views,
   under the foundry cell name, is accepted: the shuttle flow uses the GDS as
-  submitted (question (b), reply received by 2026-11-20). Not confirmed: whether
-  a Tiny Tapeout portal submission is required (question (c), open).
+  submitted (question (b), reply received by 2026-11-20). A Tiny Tapeout portal
+  submission is not required: the submission form says no separate Tiny
+  Tapeout submission is needed (question (c), read 2026-12-27).
